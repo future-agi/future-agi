@@ -68,6 +68,31 @@ export function useUpdateEval(templateId, options) {
   });
 }
 
+/**
+ * Hook to publish an eval template whose id is known only when the mutation
+ * runs, such as a draft the save itself created. Sends the same payload as
+ * useUpdateEval with { isDraft: false } and invalidates the same caches.
+ * Call it as mutateAsync({ templateId, payload }).
+ */
+export function usePublishEvalById() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ templateId, payload }) => {
+      const { data } = await axios.put(
+        endpoints.develop.eval.updateEvalTemplate(templateId),
+        toEvalUpdatePayload({ ...payload, is_draft: false }),
+      );
+      return data?.result;
+    },
+    onSuccess: (_result, { templateId }) => {
+      queryClient.invalidateQueries({
+        queryKey: ["evals", "detail", templateId],
+      });
+      queryClient.invalidateQueries({ queryKey: ["evals", "list"] });
+    },
+  });
+}
+
 const COPY_SUFFIX = /(_copy_\d{2}-\d{2}-\d{4}_\d{2}-\d{2}-\d{2})+$/;
 
 // Strip any prior _copy_<timestamp> so duplicating a copy stays flat.

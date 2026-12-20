@@ -475,7 +475,7 @@ class TestAuditFixesAndOssBoundary:
                 ],
             }
         )
-        monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+        monkeypatch.setattr(storage_client, "build_storage_client", lambda http: client)
 
         assert storage_client.tighten_bundled_bucket_policy_on_startup() is True
         client.bucket_exists.assert_called_once_with("custom-helm-uploads")
@@ -489,7 +489,7 @@ class TestAuditFixesAndOssBoundary:
 
         client = MagicMock()
         client.bucket_exists.return_value = False
-        monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+        monkeypatch.setattr(storage_client, "build_storage_client", lambda http: client)
 
         assert storage_client.ensure_bundled_private_bucket_on_startup() is True
         client.make_bucket.assert_called_once_with("futureagi-private")
@@ -704,7 +704,7 @@ class TestAuditFixesAndOssBoundary:
 
         client = MagicMock()
         client.bucket_exists.return_value = False
-        monkeypatch.setattr(storage_client, "get_storage_client", lambda: client)
+        monkeypatch.setattr(storage_client, "build_storage_client", lambda http: client)
 
         assert storage_client.ensure_bundled_private_bucket_on_startup() is True
         client.make_bucket.assert_called_once_with("futureagi-private-private")

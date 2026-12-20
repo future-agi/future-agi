@@ -1105,7 +1105,9 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         self.params["start_date"] = start_date
         self.params["end_date"] = end_date
 
-        fb = ClickHouseFilterBuilder(
+        # Same compiler as build(): on the v2 builder a content filter reads
+        # the logical text, so this id set matches the list's own selection.
+        fb = self._FILTER_BUILDER_CLS(
             eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
@@ -1250,7 +1252,8 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
 
     def build_count_query(self) -> tuple[str, dict[str, Any]]:
         """Build a query to count total matching voice calls."""
-        fb = ClickHouseFilterBuilder(
+        # Same compiler as build(), so the total counts the rows the page lists.
+        fb = self._FILTER_BUILDER_CLS(
             eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
@@ -1527,9 +1530,26 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         self,
         trace_ids: list[str],
     ) -> tuple[str, dict[str, Any]]:
-        """Build query to fetch child spans for voice call traces."""
+        """Build query to fetch child spans for voice call traces.
+
+        The statement selects the stored ``input``, ``output`` and
+        ``span_attributes_raw`` columns and no trajectory pointers, so it
+        cannot rebuild a compacted side. While the read state projects
+        pointers it refuses with ``TrajectoryHydrationUnavailable`` rather
+        than return a preview as content.
+        """
         if not trace_ids:
             return "", {}
+
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+            trajectory_read_state,
+        )
+
+        if trajectory_read_state().projects_pointers:
+            raise TrajectoryHydrationUnavailable(
+                "logical_voice_child_spans_unsupported"
+            )
 
         params: dict[str, Any] = {
             "project_id": self.project_id,

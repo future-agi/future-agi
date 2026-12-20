@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "src/utils/test-utils";
+import { STALE_BUILD_TOOLTIP } from "../myEnvironments.constants";
 
 const navigate = vi.fn();
 
@@ -606,5 +607,55 @@ describe("MyEnvironmentsTable", () => {
       (c) => c.enableSorting !== false,
     );
     expect(sortable.map((c) => c.id)).toEqual([]);
+  });
+
+  it("shows Failed with stale-build tooltip for stale runtime build rows while keeping queued and retried-read rows active", async () => {
+    const [base] = HARNESS_ENVS.results;
+    listHarnessEnvironments.mockResolvedValue({
+      ...HARNESS_ENVS,
+      count: 3,
+      results: [
+        {
+          ...base,
+          id: "job-stale",
+          name: "Stuck Build Env",
+          status: "building",
+          stage: "generating_environment",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+        {
+          ...base,
+          id: "job-requeued",
+          name: "Requeued Build Env",
+          status: "building",
+          stage: "queued",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+        {
+          ...base,
+          id: "job-retried-read",
+          name: "Retried Read Env",
+          status: "reading",
+          stage: "understanding_agent",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+      ],
+    });
+    renderTab();
+    await screen.findByText("Stuck Build Env");
+
+    const failedBadge = within(rowFor("Stuck Build Env")).getByText("Failed");
+    expect(failedBadge).toBeInTheDocument();
+    fireEvent.mouseOver(failedBadge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      STALE_BUILD_TOOLTIP,
+    );
+
+    expect(
+      within(rowFor("Requeued Build Env")).getByText("Building"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Retried Read Env")).getByText("Reading the agent"),
+    ).toBeInTheDocument();
   });
 });

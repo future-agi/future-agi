@@ -101,6 +101,12 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Model = rc.Model
 
+	callerModel := rc.Model
+	if !h.enforceAccessGroups(w, r, rc) {
+		return
+	}
+	req.Model = rc.Model
+
 	// Resolve provider.
 	provider, upstreamModel, err := h.resolveProvider(ctx, rc, req.Model)
 	if err != nil {
@@ -127,6 +133,9 @@ func (h *Handlers) CreateEmbedding(w http.ResponseWriter, r *http.Request) {
 				rc.Metadata["billing_mode"] = billingBYOK
 			}
 		}
+	}
+	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
+		return
 	}
 	if apiErr := h.routedModelACL(rc); apiErr != nil {
 		models.WriteErrorFromError(w, h.routeRefusal(ctx, rc, apiErr))

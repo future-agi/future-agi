@@ -25,11 +25,27 @@ SUPPORTED_SHARED_RESOURCE_TYPE_CHOICES = [
 ]
 
 
+def _access_user_in_organization(access):
+    """True when the linked user is an active member of the link's organization."""
+    user = getattr(access, "user", None)
+    link = getattr(access, "shared_link", None)
+    organization = getattr(link, "organization", None)
+    if user is None or organization is None or not user.is_active:
+        return False
+    return user.get_membership_level(organization) is not None
+
+
 class SharedLinkAccessSerializer(serializers.ModelSerializer):
     class Meta:
         model = SharedLinkAccess
         fields = ["id", "email", "user", "granted_by", "created_at"]
         read_only_fields = ["id", "user", "granted_by", "created_at"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get("user") is not None and not _access_user_in_organization(instance):
+            data["user"] = None
+        return data
 
 
 class SharedLinkListSerializer(serializers.ModelSerializer):
@@ -175,7 +191,10 @@ class SharedLinkResolvedDataSerializer(serializers.Serializer):
 
 class SharedLinkResolveResponseSerializer(serializers.Serializer):
     resource_type = serializers.ChoiceField(choices=ResourceType.choices)
-    resource_id = serializers.CharField()
+    resource_id = serializers.CharField(
+        required=False,
+        help_text="Identifier of the resolved resource; omitted for dashboard links.",
+    )
     access_type = serializers.ChoiceField(choices=AccessType.choices)
     data = SharedLinkResolvedDataSerializer()
 

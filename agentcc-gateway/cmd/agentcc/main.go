@@ -23,6 +23,7 @@ import (
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
+	"github.com/futureagi/agentcc-gateway/internal/catalog/sources"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
@@ -90,6 +91,7 @@ func checkConditionalRoutes(cfg *config.Config) error {
 }
 
 func main() {
+	applyAutoGOMEMLIMIT()
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
 	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
 	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
@@ -266,9 +268,11 @@ func main() {
 	}
 
 	// Create RBAC plugin.
+	var rbacPlugin *rbacplugin.Plugin
 	if cfg.RBAC.Enabled {
 		rbacStore := rbac.NewStore(cfg.RBAC)
-		plugins = append(plugins, rbacplugin.New(rbacStore, true))
+		rbacPlugin = rbacplugin.New(rbacStore, true)
+		plugins = append(plugins, rbacPlugin)
 		slog.Info("rbac enabled",
 			"roles", len(cfg.RBAC.Roles),
 			"teams", len(cfg.RBAC.Teams),
@@ -404,6 +408,11 @@ func main() {
 		if guardrailPlugin != nil {
 			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
 		}
+		if rbacPlugin != nil {
+			cachePlugin.SetHitPermissionChecker(func(ctx context.Context, rc *models.RequestContext, servedModel, servedProvider string) bool {
+				return rbacPlugin.CheckHop(ctx, rc, servedProvider, servedModel) == nil
+			})
+		}
 
 		if cfg.Cache.Semantic.Enabled {
 			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
@@ -492,6 +501,7 @@ func main() {
 		redis:          redisClient,
 		stateRedis:     stateRedis,
 		keyStore:       keyStore,
+		tenantStore:    tenantStore,
 		catalogStore:   catalogStore,
 		catalogSources: catalogSources,
 		creditStore:    redisCreditStore,
@@ -501,6 +511,11 @@ func main() {
 	if err := runWiring(wiring, wiringOrder); err != nil {
 		_ = earlyHTTP.Close()
 		slog.Error("failed to wire the gateway", "error", err)
+		os.Exit(1)
+	}
+	if err := configureConnectorTriggerControlPlane(wiring); err != nil {
+		_ = earlyHTTP.Close()
+		slog.Error("failed to configure connector trigger control plane", "error", err)
 		os.Exit(1)
 	}
 	plugins = wiring.plugins
@@ -602,8 +617,24 @@ func main() {
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
-		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
-			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+		// Days until each loaded price card goes stale, set on every card load.
+		metricsRegistry.SetCollector("price_card_expiry", sources.PriceCardExpiryFamilies)
+		if spoolingFlusher != nil {
+			// The telemetry_drops collector set below already reports the
+			// flusher's dropped-records counter; skip it here so it renders once.
+			metricsRegistry.SetCollector("logflusher", func() []metrics.Family {
+				families := spoolingFlusher.FlusherMetrics()
+				kept := make([]metrics.Family, 0, len(families))
+				for _, family := range families {
+					if family.Name != "agentcc_log_flusher_dropped_records_total" {
+						kept = append(kept, family)
+					}
+				}
+				return kept
+			})
+			if spoolingFlusher.Spool() != nil {
+				metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+			}
 		}
 		if redisDurability != nil {
 			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
@@ -633,7 +664,29 @@ func main() {
 	defer stopSignals()
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
+	srv.SetTelemetryDropSources(func() int64 { return loggingPlugin.Dropped() })
+	// otelPlugin is nil when OTel is off; (*Plugin).Dropped is nil-safe and
+	// reports 0, so the endpoint and metric always carry the field.
+	otelDropped := func() int64 { return otelPlugin.Dropped() }
+	srv.SetOTelDropSource(otelDropped)
+	if metricsRegistry != nil {
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_log_flusher_dropped_records_total",
+			"Total request log records dropped by the webhook log flusher",
+			func() int64 { return loggingPlugin.Dropped() },
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_otel_spans_dropped_total",
+			"Total OTel trace spans dropped by the gateway exporter",
+			otelDropped,
+		)
+	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
+	// Channel tests send through the alerting plugin's own egress dialer, so
+	// a test is refused or delivered exactly as a real alert would be.
+	if alertingPlugin != nil {
+		srv.SetAlertEgress(alertingPlugin.Dialer())
+	}
 	if redisDurability != nil {
 		srv.SetStateStoreDurability(redisDurability)
 	}
@@ -692,6 +745,7 @@ func main() {
 	})
 
 	// The wiring that needs the running server, in wiringOrder.
+	wiring.metrics = metricsRegistry
 	wiring.engine, wiring.server, wiring.handlers, wiring.ctx = engine, srv, srv.Handlers(), syncCtxBg
 	if err := wiring.startServerWiring(); err != nil {
 		_ = earlyHTTP.Close()
@@ -762,25 +816,36 @@ func main() {
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 		defer cancel()
 
-		// When requests outlast shutdown_timeout, still deliver what is
-		// buffered below, then exit 1.
-		shutdownErr := srv.Shutdown(shutdownCtx)
-		if shutdownErr != nil {
-			slog.Error("shutdown error", "error", shutdownErr)
-		}
+		drainTimeout := resolveShutdownDrainTimeout(cfg)
 
-		// Drain buffered trace records and deliver the buffered request logs.
-		loggingPlugin.Close()
+		targets := shutdownDrainTargets{
+			stopServer:      srv.Shutdown,
+			drainMCPCredits: wiring.mcpCreditsDrain,
+			closeLogging:    loggingPlugin.CloseContext,
+			droppedLogs:     loggingPlugin.Dropped,
+		}
+		if wiring.creditsPlugin != nil {
+			targets.drainCredits = wiring.creditsPlugin.Drain
+		}
 		if auditPlugin != nil {
-			auditPlugin.Close()
+			targets.closeAudit = auditPlugin.Close
 		}
 		if otelPlugin != nil {
-			otelPlugin.Close()
+			targets.closeOTel = otelPlugin.Close
 		}
 		if redisClient != nil {
-			redisClient.Close()
+			targets.closeRedis = func() {
+				if err := redisClient.Close(); err != nil {
+					slog.Warn("shutdown: failed to close redis client", "error", err)
+				}
+			}
 		}
-		if shutdownErr != nil {
+
+		// When requests outlast shutdown_timeout, still flush buffered state
+		// within a fresh post-shutdown drainTimeout window before closing Redis,
+		// then exit 1.
+		summary := executeGracefulShutdown(shutdownCtx, drainTimeout, targets)
+		if summary.ServerErr != nil {
 			os.Exit(1)
 		}
 	}()
@@ -1200,18 +1265,37 @@ func (s *spendSeeder) run() {
 	start := logspool.SummaryPeriodStart(summary, period, time.Now())
 	summary = logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start)
 	seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period, summary)
-	s.seedOtherPeriods(period)
+	s.seedOtherPeriods(period, spooled)
 	markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
 }
 
-// seedOtherPeriods seeds the node's levels that count over a period other than
-// the default, each from a summary read for that period. A read that fails
-// is warned about and leaves those levels counting from zero.
-func (s *spendSeeder) seedOtherPeriods(defaultPeriod string) {
-	if s.tracker == nil {
-		return
+// seedOtherPeriods seeds node and tenant budget levels that count over a period
+// other than the default, reading each distinct non-default period once from
+// the control plane. A read that fails is warned about and leaves those levels
+// counting from zero.
+func (s *spendSeeder) seedOtherPeriods(defaultPeriod string, spooled *logspool.Raw) {
+	seen := map[string]bool{defaultPeriod: true}
+	var periods []string
+	addPeriod := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		periods = append(periods, p)
 	}
-	for _, p := range s.tracker.OtherSeedPeriods() {
+	if s.tracker != nil {
+		for _, p := range s.tracker.OtherSeedPeriods() {
+			addPeriod(p)
+		}
+	}
+	if s.budgetPlugin != nil && s.tenantStore != nil {
+		for orgID := range s.tenantStore.GetAll() {
+			for _, p := range s.budgetPlugin.OrgBudgetPeriods(orgID) {
+				addPeriod(p)
+			}
+		}
+	}
+	for _, p := range periods {
 		if s.stopped() {
 			return
 		}
@@ -1222,8 +1306,18 @@ func (s *spendSeeder) seedOtherPeriods(defaultPeriod string) {
 			slog.Warn("spend seed: the summary for another budget period could not be read; its levels count from zero", "period", p, "default_period", defaultPeriod, "error", err)
 			continue
 		}
-		if summary != nil {
+		if summary == nil {
+			continue
+		}
+		start := logspool.SummaryPeriodStart(summary, p, time.Now())
+		summary = logspool.Merge(summary, spooledRaw(spooled).Spend(p, start), p, start)
+		if s.tracker != nil {
 			seedNodeTracker(s.tracker, p, summary)
+		}
+		if s.budgetPlugin != nil {
+			for orgID := range summary.Orgs {
+				s.budgetPlugin.SeedOrgFromSummary(orgID, summary)
+			}
 		}
 	}
 }
@@ -1458,7 +1552,7 @@ func (s *spendSeeder) retrySeedSummary(period string, spooled *logspool.Raw, bac
 			start := logspool.SummaryPeriodStart(summary, period, time.Now())
 			seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period,
 				logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start))
-			s.seedOtherPeriods(period)
+			s.seedOtherPeriods(period, spooled)
 			markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
 			return
 		}

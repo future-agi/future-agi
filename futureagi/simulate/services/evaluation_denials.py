@@ -1,5 +1,7 @@
 """Persist refused grading without inventing a score or changing model choices."""
 
+import threading
+
 from django.utils import timezone
 
 from model_hub.models.choices import StatusType
@@ -7,7 +9,16 @@ from simulate.services.scoring_status import locked_store_eval_row
 from simulate.utils.eval_summary import derive_kpi_output_type
 
 
-def record_evaluation_denial(call_execution, eval_config, denial):
+def record_evaluation_denial(
+    call_execution,
+    eval_config,
+    denial,
+    *,
+    expected_reset: str | None = None,
+    child_rerun_id: str | None = None,
+    cancel_event=None,
+    owner_lost=None,
+):
     # FAILED is the existing terminal state used by completion/rerun selectors.
     # The explicit denial payload distinguishes blocked grading from a crash.
     row = {
@@ -21,7 +32,24 @@ def record_evaluation_denial(call_execution, eval_config, denial):
         "output": None,
         "output_type": derive_kpi_output_type(eval_config.eval_template),
     }
+    local_owner_lost = owner_lost
+    if child_rerun_id is not None and local_owner_lost is None:
+        local_owner_lost = threading.Event()
     # A refused regrade leaves the harness's own result in place.
-    locked_store_eval_row(call_execution, str(eval_config.id), row)
+    written = locked_store_eval_row(
+        call_execution,
+        str(eval_config.id),
+        row,
+        expected_reset=expected_reset,
+        child_rerun_id=child_rerun_id,
+        cancel_event=cancel_event,
+        owner_lost=local_owner_lost,
+    )
+    if (local_owner_lost is not None and local_owner_lost.is_set()) or (
+        cancel_event is not None and cancel_event.is_set()
+    ):
+        return
+    if not written and expected_reset is not None:
+        return
     eval_config.status = StatusType.FAILED.value
     eval_config.save(update_fields=["status", "updated_at"])

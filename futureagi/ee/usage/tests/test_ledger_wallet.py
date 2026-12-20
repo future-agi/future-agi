@@ -12,6 +12,9 @@ from django.test import override_settings
 from jsonschema import Draft202012Validator
 
 from accounts.models.organization import Organization
+from agentcc.auto_reload_terms import AUTO_RELOAD_CONSENT_VERSION
+from agentcc.models.auto_reload_consent import AgentccAutoReloadConsent
+from agentcc.services.auto_reload_consent import has_current_auto_reload_consent
 from ee.usage.models.billing_ledger import StripeEventLog, UsageEventRecord
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.models.usage import UsageEventLog
@@ -688,15 +691,9 @@ class TestAutoTopup:
     def _actor(self, user):
         # Every enabled save is a signed-in user acknowledging the current terms.
         self.actor = user
-        self.auto_reload_consent_version = pytest.importorskip(
-            "agentcc.auto_reload_terms"
-        ).AUTO_RELOAD_CONSENT_VERSION
-        self.agentcc_auto_reload_consent = pytest.importorskip(
-            "agentcc.models.auto_reload_consent"
-        ).AgentccAutoReloadConsent
-        self.has_current_auto_reload_consent = pytest.importorskip(
-            "agentcc.services.auto_reload_consent"
-        ).has_current_auto_reload_consent
+        self.auto_reload_consent_version = AUTO_RELOAD_CONSENT_VERSION
+        self.agentcc_auto_reload_consent = AgentccAutoReloadConsent
+        self.has_current_auto_reload_consent = has_current_auto_reload_consent
 
     def _enable(self, org, **overrides):
         args = {

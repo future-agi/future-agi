@@ -16,7 +16,7 @@ vi.mock("src/utils/Mixpanel", () => ({
   PropertyName: { formFields: "formFields" },
 }));
 
-describe("applyAlertServerError & useCreateAlertMutation onError (OME-1810)", () => {
+describe("applyAlertServerError & useCreateAlertMutation onError", () => {
   it("maps 400 serializer.errors fields to setError and clears banner", () => {
     const setError = vi.fn();
     const setServerError = vi.fn();

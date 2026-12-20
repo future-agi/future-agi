@@ -1,8 +1,13 @@
 import re
+from decimal import Decimal
 
 from rest_framework import serializers
 
-from simulate.credential_validation import is_runner_reserved_environment
+from simulate.credential_validation import (
+    STORED_PREFIX_ERROR,
+    has_encrypted_prefix,
+    is_runner_reserved_environment,
+)
 from simulate.models.run_policy import MAX_RUN_CREDITS
 
 
@@ -42,9 +47,12 @@ class CallExecutionRerunSerializer(serializers.Serializer):
         ),
     )
     # Raise this run's credit limit before resuming; allowed only with unfinished_only.
-    max_credits = serializers.IntegerField(
-        min_value=1,
-        max_value=MAX_RUN_CREDITS,
+    max_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
+        min_value=Decimal("0.01"),
+        max_value=Decimal(str(MAX_RUN_CREDITS)),
         required=False,
         allow_null=True,
     )
@@ -85,6 +93,8 @@ class CallExecutionRerunSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "uploaded rerun environment exceeds the 256 variable / 256 KiB limit"
             )
+        if any(has_encrypted_prefix(item) for item in value.values()):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
         return value
 
     def validate(self, data):

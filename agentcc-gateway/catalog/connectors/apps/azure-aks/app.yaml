@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "azure-aks"
-version: "1.0.0"
+version: "1.0.1"
 name: "Azure Kubernetes Service"
 description: "Provision Azure Kubernetes Service clusters, agent pools, maintenance windows, and snapshots."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/rest/api/aks/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/rest/api/aks/"

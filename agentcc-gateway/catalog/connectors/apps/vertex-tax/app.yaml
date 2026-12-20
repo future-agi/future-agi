@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "vertex-tax"
-version: "1.0.0"
+version: "1.0.1"
 name: "Vertex Indirect Tax"
 description: "Enterprise indirect tax engine (O Series) calculating global VAT, GST, and US sales and use tax."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://developer.vertexinc.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.vertexinc.com/"

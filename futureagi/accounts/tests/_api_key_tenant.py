@@ -201,11 +201,13 @@ def _refused_membership_elsewhere(
     return first, None
 
 
-def _refused_without_linked_user(
+def _owner_elsewhere_without_linked_user(
     organization: Organization,
 ) -> tuple[User, User | None]:
-    # The only member's own organization is another one.
-    return _owner_elsewhere(organization), None
+    # The only member's own organization is another one; with no linked user,
+    # the system key falls back to the earliest active membership.
+    owner = _owner_elsewhere(organization)
+    return owner, owner
 
 
 # Each case builds an organization's users and returns the user to create the
@@ -218,7 +220,7 @@ SYSTEM_KEY_CASES: dict[str, Callable[[Organization], tuple[User, User | None]]] 
     "refused_deleted_membership": _refused_deleted_membership,
     "refused_without_membership": _refused_without_membership,
     "refused_membership_elsewhere": _refused_membership_elsewhere,
-    "refused_without_linked_user": _refused_without_linked_user,
+    "owner_elsewhere_without_linked_user": _owner_elsewhere_without_linked_user,
 }
 
 # The cases whose key acts as a Member with no workspace seat in the key's

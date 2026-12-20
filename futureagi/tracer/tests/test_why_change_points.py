@@ -231,6 +231,120 @@ def test_latency_series_read_the_p50_and_p95_of_the_digest():
         assert f"{digest}[{index}] AS value" in sql, metric
 
 
+SCOPE = [
+    {"key": "attr:language", "op": "eq", "value": "Spanish"},
+    {"key": "service_name", "op": "eq", "value": "Checkout"},
+]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "span_attr_str",
+        "service_name OR 1=1",
+        "Attr:language",
+        "attr:",
+        "attr:" + "x" * 4097,
+        None,
+        42,
+    ],
+)
+def test_scope_keys_other_than_the_service_or_an_attribute_are_refused(key):
+    with pytest.raises(ValueError):
+        why_series.scope_attribute(key)
+    with pytest.raises(ValueError):
+        why_series.scope_predicate([{"key": key, "op": "eq", "value": "x"}])
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"key": "service_name", "op": "contains", "value": "x"},
+        {"key": "attr:language", "op": "eq", "value": 3},
+    ],
+)
+def test_a_scope_filter_is_an_equality_on_text(item):
+    with pytest.raises(ValueError):
+        why_series.scope_predicate([item])
+
+
+def test_an_attribute_key_shaped_like_sql_is_bound_never_written():
+    key = "key'] OR 1=1 --"
+    value = "x') OR ('1'='1"
+    sql, params = why_series.system_series_query(
+        "p1",
+        "error_rate",
+        T0,
+        T0 + HOUR,
+        "hour",
+        [{"key": f"attr:{key}", "op": "eq", "value": value}],
+    )
+    assert key not in sql and value not in sql and value.lower() not in sql
+    names = [name for name, bound in params.items() if bound == key]
+    assert names and all(f"%({name})s" in sql for name in names)
+    assert value.lower() in params.values()
+
+
+def test_a_scoped_series_reads_only_the_matching_spans():
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    end = start + timedelta(days=7)
+    sql, params = why_series.system_series_query(
+        "p1", "error_rate", start, end, "hour", SCOPE
+    )
+    # The filters are matched once, on each span's latest version, read for
+    # the project over the window's whole hours.
+    service = "lowerUTF8(toString(service_name)) = %(scope_service_1)s"
+    assert sql.count(service) == 1
+    assert "FROM spans FINAL" in sql
+    assert "winner.2 = 0 AND winner.3 = 1" in sql
+    # The spans table's own attribute map, not the legacy name.
+    assert "attrs_string[%(latest_filter_key_0)s]" in sql
+    assert "span_attr" not in sql
+    assert sql.count("project_id = %(project_id)s") == 1
+    assert "max_bytes_to_read" in sql
+    assert params["latest_filter_key_0"] == "language"
+    # Text compares as the span filters compare it, ignoring case.
+    assert params["latest_filter_param_0"] == "spanish"
+    assert params["scope_service_1"] == "checkout"
+    assert params["project_id"] == "p1"
+
+
+def test_an_unscoped_series_reads_as_it_always_did():
+    start = datetime(2026, 11, 1, tzinfo=UTC)
+    end = start + timedelta(days=7)
+    plain_sql, plain_params = why_series.system_series_query(
+        "p1", "error_rate", start, end, "hour"
+    )
+    empty = why_series.system_series_query("p1", "error_rate", start, end, "hour", ())
+    assert empty == (plain_sql, plain_params)
+    assert "service_name" not in plain_sql and "span_attr" not in plain_sql
+    assert set(plain_params) == {
+        "project_id",
+        "start",
+        "end",
+        "read_bytes",
+        "result_rows",
+    }
+
+
+def test_series_build_narrows_system_metrics_only():
+    project = SimpleNamespace(id="p1")
+    reads = []
+
+    def run(sql, params):
+        reads.append((sql, params))
+        return []
+
+    metric = {"type": "system_metric", "id": "error_rate"}
+    series.build(project, metric, T0, T0 + HOUR, "hour", run=run, filters=SCOPE)
+    assert reads[-1][1]["scope_service_1"] == "checkout"
+    series.build(project, metric, T0, T0 + HOUR, "hour", run=run)
+    assert "scope_service_1" not in reads[-1][1]
+    evals = {"type": "eval_metric", "id": "c1", "output": PASS_FAIL}
+    with pytest.raises(ValueError):
+        series.build(project, evals, T0, T0 + HOUR, "hour", run=run, filters=SCOPE)
+
+
 def test_cost_and_span_count_count_empty_hours_as_zero():
     naive = T0.replace(tzinfo=None)
     rows = [

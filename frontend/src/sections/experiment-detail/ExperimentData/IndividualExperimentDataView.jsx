@@ -1,5 +1,5 @@
 import { Box } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useMutation } from "@tanstack/react-query";
 import React, {
@@ -112,7 +112,8 @@ const IndividualExperimentDataView = () => {
   }, [columnConfig]);
   const getMainMenuItems = (params) => {
     const menuItems = params.defaultItems.slice(0);
-    const column = params.column.colDef.col;
+    const column =
+      params.column.colDef?.context?.col ?? params.column.colDef.col;
     const extraMenuItems = [];
     if (
       ["run_prompt", "evaluation", "optimization"].includes(
@@ -215,9 +216,16 @@ const IndividualExperimentDataView = () => {
                   ? `Average : ${average.toFixed(2)}%`
                   : "";
             } else {
-              const eachCol = cols.find(
-                (v) => (v?.origin_type ?? v?.originType) === "evaluation",
-              );
+              const eachCol =
+                cols.find(
+                  (v) =>
+                    (v?.origin_type ?? v?.originType) === "evaluation" &&
+                    !(v?.name || "").endsWith("-reason"),
+                ) ||
+                cols.find(
+                  (v) => (v?.origin_type ?? v?.originType) === "evaluation",
+                ) ||
+                cols[0];
               const children = cols.map((v) =>
                 getIndividualExperimentColumnConfig({
                   eachCol: v,

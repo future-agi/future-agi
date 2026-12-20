@@ -65,7 +65,7 @@ func spoolWithSpend(t *testing.T, c *redisstate.Client, prefix string, requestID
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Put(context.Background(), b); err != nil {
+	if _, _, err := store.Put(context.Background(), b); err != nil {
 		t.Fatal(err)
 	}
 	return store

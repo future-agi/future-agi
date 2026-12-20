@@ -411,48 +411,15 @@ class TestErrorLocalizerTask:
     """Tests for error_localizer_task Temporal activity."""
 
     @patch("model_hub.tasks.user_evaluation.process_single_error_localization")
-    @patch("model_hub.tasks.user_evaluation.ErrorLocalizerTask")
-    def test_processes_pending_tasks(self, mock_error_task, mock_process):
-        """Test that pending error localization tasks are processed."""
+    def test_processes_pending_tasks(self, mock_process):
+        from model_hub.models.error_localizer_model import ErrorLocalizerTask
         from model_hub.tasks.user_evaluation import error_localizer_task
 
-        task_id = "550e8400-e29b-41d4-a716-446655440003"
-        mock_task = MagicMock()
-        mock_task.id = task_id
-
-        # Create mock querysets for different filter calls
-        # First call: filter(status=PENDING).values_list("id", flat=True)[:50]
-        mock_qs_for_ids = MagicMock()
-        mock_values_list = MagicMock()
-        mock_values_list.__getitem__ = MagicMock(return_value=[task_id])
-        mock_qs_for_ids.values_list.return_value = mock_values_list
-
-        # Second call: filter(id__in=...).update(...)
-        mock_qs_for_update = MagicMock()
-        mock_qs_for_update.update.return_value = 1
-
-        # Third call: filter(id__in=...) - needs to be iterable
-        mock_qs_for_tasks = MagicMock()
-        mock_qs_for_tasks.__iter__ = MagicMock(return_value=iter([mock_task]))
-
-        # Track filter calls and return appropriate mock
-        call_count = [0]
-
-        def filter_side_effect(**kwargs):
-            call_count[0] += 1
-            if call_count[0] == 1:
-                return mock_qs_for_ids
-            elif call_count[0] == 2:
-                return mock_qs_for_update
-            else:
-                return mock_qs_for_tasks
-
-        mock_error_task.objects.filter.side_effect = filter_side_effect
-
-        error_localizer_task()
-
-        mock_task.mark_as_running.assert_called_once()
-        mock_process.apply_async.assert_called_once_with(args=(task_id,))
+        task = ErrorLocalizerTask.objects.create(source="dataset", status="pending")
+        error_localizer_task._original_func()
+        task.refresh_from_db()
+        assert task.status == "running"
+        mock_process.apply_async.assert_called_once_with(args=(task.id,))
 
     @patch("model_hub.tasks.user_evaluation.ErrorLocalizerTask")
     def test_handles_no_pending_tasks(self, mock_error_task):
@@ -1772,3 +1739,110 @@ class TestTriggerMetadataSnapshot:
         mock_resolve.assert_called_once_with(eval_template, eval_config.config)
         update_kwargs = mock_task.no_workspace_objects.update_or_create.call_args.kwargs
         assert update_kwargs["defaults"]["metadata"]["pass_threshold"] == self._SENTINEL
+
+
+class TestStandaloneInputTypesDeferred:
+    """The SDK request no longer sniffs inputs; the localizer worker does."""
+
+    URL_INPUT = {"q": "https://media.example.invalid/clip"}
+
+    @patch("model_hub.tasks.user_evaluation.detect_input_type")
+    @patch("model_hub.tasks.user_evaluation.ErrorLocalizerTask")
+    @patch("model_hub.tasks.user_evaluation.resolve_pass_threshold")
+    def test_request_thread_does_not_sniff(self, _resolve, mock_task, mock_detect):
+        from model_hub.tasks.user_evaluation import (
+            trigger_error_localization_for_standalone,
+        )
+
+        evaluation = MagicMock()
+        evaluation.eval_template.config = {"rule_prompt": "r"}
+        evaluation.input_data = dict(self.URL_INPUT)
+        evaluation.data = "Failed"
+
+        trigger_error_localization_for_standalone(evaluation)
+
+        mock_detect.assert_not_called()
+        create_kwargs = mock_task.objects.create.call_args.kwargs
+        assert create_kwargs["input_types"] == {}
+        assert create_kwargs["input_data"] == self.URL_INPUT
+        assert create_kwargs["input_keys"] == ["q"]
+
+    @staticmethod
+    def _standalone_task(organization, workspace, eval_result):
+        from model_hub.models.error_localizer_model import (
+            ErrorLocalizerSource,
+            ErrorLocalizerStatus,
+            ErrorLocalizerTask,
+        )
+
+        template = TestErrorLocalizerGateE2E._make_template(
+            organization, workspace, output_type_normalized="percentage"
+        )
+        return ErrorLocalizerTask.objects.create(
+            eval_template=template,
+            source=ErrorLocalizerSource.STANDALONE,
+            source_id=uuid.uuid4(),
+            input_data=dict(TestStandaloneInputTypesDeferred.URL_INPUT),
+            input_keys=["q"],
+            input_types={},
+            eval_result=eval_result,
+            eval_explanation="",
+            rule_prompt="is the answer correct?",
+            organization=organization,
+            workspace=workspace,
+            status=ErrorLocalizerStatus.PENDING,
+            metadata={},
+        )
+
+    @pytest.mark.django_db
+    @patch("model_hub.tasks.user_evaluation.close_old_connections")
+    @patch("model_hub.tasks.user_evaluation.detect_input_type")
+    @patch("model_hub.tasks.user_evaluation.ErrorLocalizer")
+    @patch("model_hub.tasks.user_evaluation.log_and_deduct_cost_for_api_request")
+    def test_worker_detects_types_before_localizing(
+        self,
+        mock_log_cost,
+        mock_localizer,
+        mock_detect,
+        _close,
+        organization,
+        workspace,
+    ):
+        from model_hub.models.error_localizer_model import ErrorLocalizerStatus
+        from model_hub.tasks.user_evaluation import process_single_error_localization
+        from tfc.constants.api_calls import APICallStatusChoices
+
+        mock_detect.return_value = {"type": "image"}
+        mock_log_cost.return_value = MagicMock(
+            status=APICallStatusChoices.PROCESSING.value
+        )
+        mock_localizer.return_value.localize_errors.return_value = LocalizerResult(
+            analysis={"summary": "s"}, selected_key="q"
+        )
+        task = self._standalone_task(organization, workspace, eval_result=0.4)
+
+        process_single_error_localization._original_func(str(task.id))
+
+        mock_detect.assert_called_once_with(self.URL_INPUT["q"])
+        # The localizer sees the same types the request used to store.
+        assert mock_localizer.call_args.kwargs["input_type"] == {"q": "image"}
+        task.refresh_from_db()
+        assert task.input_types == {"q": "image"}
+        assert task.status == ErrorLocalizerStatus.COMPLETED
+
+    @pytest.mark.django_db
+    @patch("model_hub.tasks.user_evaluation.close_old_connections")
+    @patch("model_hub.tasks.user_evaluation.detect_input_type")
+    def test_skipped_localization_never_sniffs(
+        self, mock_detect, _close, organization, workspace
+    ):
+        from model_hub.models.error_localizer_model import ErrorLocalizerStatus
+        from model_hub.tasks.user_evaluation import process_single_error_localization
+
+        task = self._standalone_task(organization, workspace, eval_result=0.9)
+
+        process_single_error_localization._original_func(str(task.id))
+
+        task.refresh_from_db()
+        assert task.status == ErrorLocalizerStatus.SKIPPED
+        mock_detect.assert_not_called()

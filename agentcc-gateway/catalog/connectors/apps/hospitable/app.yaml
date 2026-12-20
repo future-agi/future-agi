@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "hospitable"
-version: "1.0.0"
+version: "1.0.1"
 name: "Hospitable"
 description: "Automate rental guest messaging, calendar availability, reviews, and payouts via Hospitable."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.hospitable.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.hospitable.com/"

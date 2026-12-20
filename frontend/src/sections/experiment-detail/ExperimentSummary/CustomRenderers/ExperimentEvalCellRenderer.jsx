@@ -7,7 +7,7 @@ import { OutputTypes } from "src/sections/common/DevelopCellRenderer/CellRendere
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 
 const ExperimentEvalCellRenderer = ({ value, eGridCell, ...rest }) => {
-  const column = rest?.colDef?.col;
+  const column = rest?.colDef?.context?.col ?? rest?.colDef?.col;
   const reverseOutput = column?.reverse_output ?? column?.reverseOutput;
   const outputType = column?.output_type;
   const isNumeric = outputType === OutputTypes.NUMERIC;

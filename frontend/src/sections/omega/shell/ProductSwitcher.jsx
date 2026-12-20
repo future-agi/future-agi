@@ -69,6 +69,10 @@ function ProductName({ productId }) {
         fontWeight: 600,
         color: "text.primary",
         whiteSpace: "nowrap",
+        // A long name gives way before the chevron leaves the pill.
+        minWidth: 0,
+        overflow: "hidden",
+        textOverflow: "ellipsis",
       }}
     >
       {PRODUCTS.find((product) => product.id === productId)?.label}
@@ -252,7 +256,7 @@ export default function ProductSwitcher({
         ...(waiting ? { position: "relative" } : {}),
         display: "inline-flex",
         alignItems: "center",
-        gap: "6px",
+        gap: "4px",
         minWidth: 0,
         ml: "8px",
         height: 32,
@@ -304,7 +308,7 @@ export default function ProductSwitcher({
         size={20}
         sx={{
           color: "text.primary",
-          ml: "2px",
+          flexShrink: 0,
           transition: "transform 150ms ease",
           transform: open ? "rotate(180deg)" : "none",
           "@media (prefers-reduced-motion: reduce)": { transition: "none" },

@@ -121,7 +121,7 @@ func TestStream_PureText(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	events, errs := tr.StreamEventsFromCanonical(ctx, feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(ctx, nil, feedChunks(chunks))
 	got := collectEvents(t, events, errs)
 
 	names := getEventNames(got)
@@ -215,7 +215,7 @@ func TestStream_TextToToolUse(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	events, errs := tr.StreamEventsFromCanonical(ctx, feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(ctx, nil, feedChunks(chunks))
 	got := collectEvents(t, events, errs)
 	names := getEventNames(got)
 	t.Logf("event sequence: %v", names)
@@ -290,7 +290,7 @@ func TestStream_TwoParallelToolCalls(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	events, errs := tr.StreamEventsFromCanonical(ctx, feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(ctx, nil, feedChunks(chunks))
 	got := collectEvents(t, events, errs)
 	names := getEventNames(got)
 	t.Logf("event sequence: %v", names)
@@ -327,7 +327,7 @@ func TestStream_FinishReasonThenUsageChunk(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	events, errs := tr.StreamEventsFromCanonical(ctx, feedChunks(chunks))
+	events, errs := tr.StreamEventsFromCanonical(ctx, nil, feedChunks(chunks))
 	got := collectEvents(t, events, errs)
 	names := getEventNames(got)
 	t.Logf("event sequence: %v", names)
@@ -367,7 +367,7 @@ func TestStream_MidStreamError(t *testing.T) {
 	}
 	// Don't close chunks — cancel the context instead.
 
-	events, errs := tr.StreamEventsFromCanonical(ctx, chunks)
+	events, errs := tr.StreamEventsFromCanonical(ctx, nil, chunks)
 
 	// Read the first event (message_start).
 	var gotMessageStart bool
@@ -402,7 +402,7 @@ func TestStream_EmptyStream(t *testing.T) {
 	close(chunks)
 
 	ctx := context.Background()
-	events, errs := tr.StreamEventsFromCanonical(ctx, chunks)
+	events, errs := tr.StreamEventsFromCanonical(ctx, nil, chunks)
 	got := collectEvents(t, events, errs)
 
 	// With an empty stream, no message_start was emitted so no message_stop
@@ -424,7 +424,7 @@ func TestStream_ContextCancellation(t *testing.T) {
 
 	chunks := make(chan models.StreamChunk) // never written to
 
-	events, errs := tr.StreamEventsFromCanonical(ctx, chunks)
+	events, errs := tr.StreamEventsFromCanonical(ctx, nil, chunks)
 	cancel() // cancel immediately
 
 	// Both channels should close quickly.

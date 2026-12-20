@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ecwid"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ecwid by Lightspeed"
 description: "Embeddable omnichannel online store API managing products, orders, discounts, and variations."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.ecwid.com/api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.ecwid.com/api-reference"

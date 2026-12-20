@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zoho-desk"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zoho Desk"
 description: "List, create, update, and comment on customer support tickets via Zoho Desk REST API v1."
 vendor:
@@ -18,7 +18,8 @@ tags:
 docsUrl: "https://desk.zoho.com/DeskAPIDocument"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://desk.zoho.com/DeskAPIDocument"

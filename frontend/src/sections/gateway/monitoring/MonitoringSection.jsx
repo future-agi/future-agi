@@ -20,7 +20,10 @@ import { paths } from "src/routes/paths";
 
 import { useGatewayContext } from "../context/useGatewayContext";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
-import { useProviderHealth } from "../providers/hooks/useGatewayConfig";
+import {
+  useGatewayConfig,
+  useProviderHealth,
+} from "../providers/hooks/useGatewayConfig";
 import {
   GatewayEmptyState,
   GatewayGrid,
@@ -32,6 +35,7 @@ import { overviewCost, perRequest, val } from "../utils/analyticsHelpers";
 import { EMPTY } from "../utils/formatters";
 import useCardLayout from "../components/useCardLayout";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import ProviderCards from "./ProviderCards";
 
 // The p95 latency field, named once: after a "key:" the literal reads to
@@ -271,6 +275,9 @@ export default function MonitoringSection() {
     gatewayId,
   });
   const health = useProviderHealth(gatewayId);
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const stacked = useCardLayout();
   const lastOverview = useRef({ gatewayId, at: 0, range });
   useEffect(() => {
@@ -305,6 +312,7 @@ export default function MonitoringSection() {
       description="The last 24 hours at a glance; open a number for its trend in Analytics."
       actions={
         <Button
+          variant="outlined"
           onClick={refresh}
           disabled={overview.isFetching || health.isFetching}
         >
@@ -312,6 +320,11 @@ export default function MonitoringSection() {
         </Button>
       }
     >
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 2 }}
+      />
       <Typography
         typography="s2"
         color="text.secondary"
@@ -344,7 +357,11 @@ export default function MonitoringSection() {
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => overview.refetch?.()}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => overview.refetch?.()}
+            >
               Try again
             </Button>
           }

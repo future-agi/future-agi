@@ -1,6 +1,11 @@
 """RL path B's runs API: what a trainer sends to start a run and what it reads back."""
 
+from decimal import Decimal
+
 from rest_framework import serializers
+
+from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
+from simulate.models.run_policy import MAX_RUN_CREDITS
 
 
 class RlPolicySerializer(serializers.Serializer):
@@ -12,6 +17,11 @@ class RlPolicySerializer(serializers.Serializer):
         choices=("header", "path"), required=False, default="header"
     )
     model = serializers.CharField(required=False, allow_blank=False, max_length=255)
+
+    def validate_api_key(self, value):
+        if has_encrypted_prefix(value):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
+        return value
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and set(data) - set(self.fields):
@@ -51,6 +61,19 @@ class RlRunRequestSerializer(serializers.Serializer):
     round = serializers.IntegerField(required=False, allow_null=True)
     checkpoint = serializers.CharField(
         required=False, allow_null=True, allow_blank=True
+    )
+    max_credits = serializers.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        coerce_to_string=False,
+        min_value=Decimal("0.01"),
+        max_value=Decimal(str(MAX_RUN_CREDITS)),
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Per-run credit limit at list rates. Omitting it uses the workspace maximum "
+            "if one is configured; a value above the workspace maximum is refused."
+        ),
     )
 
 

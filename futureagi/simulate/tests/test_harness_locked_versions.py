@@ -16,6 +16,7 @@ from simulate.models import (
     HarnessLockedVersion,
     HarnessNudge,
     HarnessSuiteMember,
+    HarnessSuiteValidation,
     HarnessSuiteVersion,
     HarnessTaskSplit,
     HostedHarnessJob,
@@ -24,9 +25,7 @@ from simulate.models import (
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.backfill import backfill_environment
 from simulate.services.harness_versioning.locked_versions import (
-    Task,
     lock_version,
-    plan_splits,
     target_test_size,
 )
 from simulate.services.hosted_harness import (
@@ -182,234 +181,6 @@ def _as_workspace_admin(user):
     WorkspaceMembership.no_workspace_objects.filter(user=user).update(
         level=Level.WORKSPACE_ADMIN, role="Workspace Admin"
     )
-
-
-def _tasks(sizes):
-    return [
-        Task(f"{name}-{index}", f"{name}-{index}", name)
-        for name, size in sizes.items()
-        for index in range(size)
-    ]
-
-
-def _tests_by_category(assign, names):
-    return {
-        name: sum(
-            1
-            for key, split in assign.items()
-            if key.startswith(f"{name}-") and split == "test"
-        )
-        for name in names
-    }
-
-
-class TestTestTarget:
-    @pytest.mark.parametrize(
-        ("scorable", "expected"),
-        [
-            (10, 3),
-            (11, 4),
-            (20, 6),
-            (100, 30),
-            (200, 60),
-            (250, 60),
-            (300, 60),
-            (500, 100),
-        ],
-    )
-    def test_thirty_percent_small_twenty_percent_large(self, scorable, expected):
-        assert target_test_size(scorable) == expected
-
-
-class TestPlanSplits:
-    def test_named_categories_take_seats_before_the_pool(self):
-        # Five categories of two and six single-task ones: N = 16, target 5.
-        sizes = dict.fromkeys("abcde", 2) | {f"solo{i}": 1 for i in range(6)}
-
-        plan = plan_splits(_tasks(sizes), {}, "env")
-
-        assert plan.test_target == 5
-        assert _tests_by_category(plan.assign, "abcde") == dict.fromkeys("abcde", 1)
-        assert not any(
-            split == "test"
-            for key, split in plan.assign.items()
-            if key.startswith("solo")
-        )
-
-    def test_first_lock_follows_category_sizes(self):
-        plan = plan_splits(_tasks({"a": 20, "b": 15, "c": 4, "d": 1}), {}, "env")
-
-        tests = {
-            name: sum(
-                1
-                for key, split in plan.assign.items()
-                if key.startswith(f"{name}-") and split == "test"
-            )
-            for name in "abcd"
-        }
-        assert plan.test_target == 12
-        assert (plan.train, plan.test) == (28, 12)
-        assert tests == {"a": 6, "b": 5, "c": 1, "d": 0}
-
-    def test_a_lone_single_task_category_stays_in_train(self):
-        # One single-task category alone forms a group of one, which keeps its train task.
-        plan = plan_splits(_tasks({"a": 14, "lonely": 1}), {}, "env")
-
-        assert plan.assign["lonely-0"] == "train"
-        assert plan.test == target_test_size(15)
-
-    def test_single_task_categories_split_as_one_group(self):
-        # Three single-task categories pool into one group of three: it is covered like
-        # any category of two or more, and keeps at least one train task.
-        sizes = {"a": 14, "s1": 1, "s2": 1, "s3": 1}
-
-        plan = plan_splits(_tasks(sizes), {}, "env")
-
-        pooled = [plan.assign[f"s{i}-0"] for i in (1, 2, 3)]
-        assert pooled.count("test") == 1
-        assert plan.test == target_test_size(17)
-
-    def test_every_category_keeps_a_train_task(self):
-        plan = plan_splits(_tasks({"a": 2, "b": 2, "c": 2, "d": 2, "e": 2}), {}, "env")
-
-        for name in "abcde":
-            assert "train" in {
-                plan.assign[f"{name}-0"],
-                plan.assign[f"{name}-1"],
-            }
-
-    def test_the_same_tasks_always_get_the_same_splits(self):
-        tasks = _tasks({"a": 30, "b": 10})
-
-        assert (
-            plan_splits(tasks, {}, "env").assign
-            == plan_splits(list(reversed(tasks)), {}, "env").assign
-        )
-
-    def test_growth_keeps_old_splits_and_only_new_tasks_fill_seats(self):
-        first = plan_splits(_tasks({"a": 40}), {}, "env")
-        grown = _tasks({"a": 60})
-
-        second = plan_splits(grown, dict(first.assign), "env")
-
-        assert set(second.assign) == {f"a-{index}" for index in range(40, 60)}
-        assert second.test == target_test_size(60)
-        assert sum(1 for split in second.assign.values() if split == "test") == (
-            target_test_size(60) - first.test
-        )
-
-    def test_a_first_lock_puts_every_category_in_test(self):
-        plan = plan_splits(_tasks({"a": 14, "b": 2, "c": 2, "d": 2}), {}, "env")
-
-        assert (plan.train, plan.test) == (14, 6)
-        assert _tests_by_category(plan.assign, "abcd") == {
-            "a": 3,
-            "b": 1,
-            "c": 1,
-            "d": 1,
-        }
-
-    def test_growth_never_takes_the_suite_past_its_target(self):
-        first = plan_splits(_tasks({"a": 100, "b": 100}), {}, "env")
-        assert first.test == 60
-
-        second = plan_splits(_tasks({"a": 100, "b": 200}), dict(first.assign), "env")
-
-        # Retained test tasks already fill the target of 300: the new ones train.
-        assert (second.train, second.test, second.test_target) == (240, 60, 60)
-        assert set(second.assign.values()) == {"train"}
-
-    def test_a_new_category_on_a_full_split_takes_one_test_task(self):
-        # Option C: a category with no test task takes one seat from its new tasks even
-        # when the target is met, while the split stays within 30% of N. Nothing moves.
-        first = plan_splits(_tasks({"a": 100, "b": 100}), {}, "env")
-
-        second = plan_splits(
-            _tasks({"a": 100, "b": 100, "c": 50}), dict(first.assign), "env"
-        )
-
-        assert second.test_target == 60
-        assert second.test == 61
-        assert _tests_by_category(second.assign, "c") == {"c": 1}
-        assert all(
-            second.assign.get(key, split) == split
-            for key, split in first.assign.items()
-        )
-
-    def test_each_new_category_on_a_full_split_takes_one(self):
-        first = plan_splits(_tasks({"a": 100, "b": 100}), {}, "env")
-
-        second = plan_splits(
-            _tasks({"a": 100, "b": 100, "c": 20, "d": 20, "e": 20}),
-            dict(first.assign),
-            "env",
-        )
-
-        assert second.test == 63
-        assert _tests_by_category(second.assign, "cde") == dict.fromkeys("cde", 1)
-
-    def test_a_growing_target_absorbs_the_coverage_seats(self):
-        first = plan_splits(_tasks({"a": 100, "b": 100}), {}, "env")
-        covered = plan_splits(
-            _tasks({"a": 100, "b": 100, "c": 50}), dict(first.assign), "env"
-        )
-        assigned = {**first.assign, **covered.assign}
-
-        # N = 400: target 80. The 61 retained tests count towards it.
-        third = plan_splits(
-            _tasks({"a": 100, "b": 100, "c": 50, "d": 150}), assigned, "env"
-        )
-
-        assert third.test == third.test_target == 80
-
-    def test_the_30_percent_cap_binds_coverage(self):
-        # 40 tasks in 15 categories: the cap is ceil(0.3 × 40) = 12, so 12 are covered.
-        sizes = {"big": 12} | {f"c{i}": 2 for i in range(14)}
-
-        plan = plan_splits(_tasks(sizes), {}, "env")
-
-        assert plan.test == 12
-        covered = [
-            name for name in sizes if _tests_by_category(plan.assign, [name])[name]
-        ]
-        assert len(covered) == 12
-
-    def test_coverage_never_takes_a_category_s_only_train_task(self):
-        # Four pairs: 8 tasks, cap ceil(0.3 × 8) = 3. Each pair keeps a train task.
-        plan = plan_splits(_tasks({f"p{i}": 2 for i in range(4)}), {}, "env")
-
-        assert plan.test == 3
-        for i in range(4):
-            assert "train" in {plan.assign[f"p{i}-0"], plan.assign[f"p{i}-1"]}
-
-    def test_an_all_assigned_train_category_stays_uncovered(self):
-        first = plan_splits(_tasks({"a": 100, "b": 100}), {}, "env")
-        trained = {f"b-{i}": "train" for i in range(100)}
-        assigned = {**first.assign, **trained}
-
-        # b has no new tasks: nothing can move, so b stays without a test task.
-        again = plan_splits(_tasks({"a": 100, "b": 100}), assigned, "env")
-
-        assert again.assign == {}
-
-    def test_growth_fills_the_target_from_the_new_tasks(self):
-        first = plan_splits(_tasks({"a": 40}), {}, "env")
-
-        second = plan_splits(_tasks({"a": 40, "b": 60}), dict(first.assign), "env")
-
-        assert second.test == target_test_size(100) == 30
-        assert _tests_by_category(second.assign, "ab") == {"a": 0, "b": 18}
-
-    def test_a_test_task_never_moves_to_train(self):
-        first = plan_splits(_tasks({"a": 40}), {}, "env")
-        tested = {key for key, split in first.assign.items() if split == "test"}
-
-        # Every train task is removed; the test tasks stay in test.
-        kept = [task for task in _tasks({"a": 40}) if task.key in tested]
-        second = plan_splits(kept, dict(first.assign), "env")
-
-        assert second.assign == {}
-        assert (second.train, second.test) == (0, len(tested))
 
 
 class TestLock:
@@ -1731,3 +1502,200 @@ def test_a_blocked_non_latin_key_excludes_only_its_own_member():
     assert _blocked_members(members, {registration_key("退款")}) == {refund}
     # The empty key blocks nothing.
     assert _blocked_members([*members, (order, "", None)], {""}) == set()
+
+
+def test_a_suite_of_only_already_assigned_test_tasks_cannot_lock(
+    auth_client, user, workspace, storage
+):
+    environment = _environment(user, workspace, storage)
+    _suite(environment, _scenarios(20))
+    first = _lock(auth_client, environment)
+    assert first.status_code == 200, first.json()
+
+    test_keys = sorted(
+        key for key, split in _splits(environment).items() if split == "test"
+    )
+    assert len(test_keys) == 6
+    _suite(environment, [(key, "refunds", [{"name": GOAL}]) for key in test_keys])
+
+    lock = _preview(auth_client, environment)
+    response = _lock(auth_client, environment)
+
+    assert lock["can_lock"] is False
+    assert lock["refusal"]["code"] == "lock_too_few_train"
+    assert (lock["train"], lock["test"]) == (0, 6)
+    assert response.status_code == 422
+    locked_count = HarnessLockedVersion.no_workspace_objects.filter(
+        environment=environment
+    ).count()
+    assert locked_count == 1
+
+
+def test_a_second_unlock_keeps_the_first_unlock_s_audit_record(
+    auth_client, user, workspace, storage
+):
+    from accounts.models.user import User
+    from simulate.services.harness_versioning.locked_versions import unlock_version
+
+    environment = _environment(user, workspace, storage)
+    _suite(environment, _scenarios(20))
+    locked_resp = _lock(auth_client, environment)
+    assert locked_resp.status_code == 200, locked_resp.json()
+    locked_id = uuid.UUID(locked_resp.json()["locked_versions"][0]["id"])
+
+    unlock_version(environment, locked_id, user=user)
+    row = HarnessLockedVersion.no_workspace_objects.get(id=locked_id)
+    first_unlocked_at = row.unlocked_at
+    first_unlocked_by_id = row.unlocked_by_id
+    assert first_unlocked_at is not None
+    assert first_unlocked_by_id == user.id
+
+    second_admin = User.objects.create_user(
+        email=f"second-admin-{uuid.uuid4().hex}@example.invalid",
+        password="Synthetic-password-1",
+        name="Second Admin",
+        organization=user.organization,
+        organization_role="Admin",
+    )
+    OrganizationMembership.no_workspace_objects.get_or_create(
+        user=second_admin,
+        organization=user.organization,
+        defaults={"role": "Admin", "level": Level.ADMIN},
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=second_admin,
+        workspace=workspace,
+        defaults={"role": "Workspace Admin", "level": Level.WORKSPACE_ADMIN},
+    )
+
+    unlock_version(environment, locked_id, user=second_admin)
+    row.refresh_from_db()
+    assert row.unlocked_at == first_unlocked_at
+    assert row.unlocked_by_id == first_unlocked_by_id
+
+
+def test_reference_passes_belongs_to_the_current_version_pair(
+    auth_client, user, workspace, storage
+):
+    environment = _environment(user, workspace, storage)
+    first_suite = _suite(environment, _scenarios(20))
+    assert _preview(auth_client, environment)["proved"] is False
+
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=first_suite,
+        environment_version=environment.environment_version,
+        defaults={
+            "status": HarnessSuiteValidation.Status.PASSED,
+            "proved_at": timezone.now(),
+        },
+    )
+    assert _preview(auth_client, environment)["proved"] is True
+
+    second_suite = _suite(environment, _scenarios(22))
+    assert _preview(auth_client, environment)["proved"] is False
+
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=second_suite,
+        environment_version=environment.environment_version,
+        defaults={
+            "status": HarnessSuiteValidation.Status.FAILED,
+            "proved_at": timezone.now(),
+        },
+    )
+    assert _preview(auth_client, environment)["proved"] is False
+
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=second_suite,
+        environment_version=environment.environment_version,
+        defaults={
+            "status": HarnessSuiteValidation.Status.PASSED,
+            "proved_at": timezone.now(),
+        },
+    )
+    assert _preview(auth_client, environment)["proved"] is True
+
+    current_env_version = HarnessEnvironmentVersion.no_workspace_objects.get(
+        id=environment.environment_version_id
+    )
+    env_fields = {
+        field.name: getattr(current_env_version, field.name)
+        for field in HarnessEnvironmentVersion._meta.concrete_fields
+        if field.name not in ("id", "created_at", "updated_at")
+    }
+    env_fields.update(
+        version_number=(current_env_version.version_number or 0) + 1,
+        hash="sha256:" + "b" * 64,
+        parent=current_env_version,
+    )
+    next_env_version = HarnessEnvironmentVersion._base_manager.create(**env_fields)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        environment_version=next_env_version
+    )
+    environment.refresh_from_db()
+    assert _preview(auth_client, environment)["proved"] is False
+
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=second_suite,
+        environment_version=next_env_version,
+        defaults={
+            "status": HarnessSuiteValidation.Status.PASSED,
+            "proved_at": timezone.now(),
+        },
+    )
+    assert _preview(auth_client, environment)["proved"] is True
+
+
+def test_a_soft_deleted_scenario_keeps_its_split_row_when_readded(
+    auth_client, user, workspace, storage
+):
+    from simulate.services.harness_scenarios import index_scenarios
+
+    environment = _environment(user, workspace, storage)
+    _suite(environment, _scenarios(20))
+    first = _lock(auth_client, environment)
+    assert first.status_code == 200, first.json()
+
+    initial_splits = _splits(environment)
+    test_key = next(key for key, split in initial_splits.items() if split == "test")
+    original_scenario = HostedHarnessScenario.no_workspace_objects.get(
+        job=environment, scenario_key=test_key
+    )
+    original_split = HarnessTaskSplit.no_workspace_objects.get(
+        scenario_id=original_scenario.id
+    )
+
+    docs = [
+        {"name": key, "scenario_key": key, "tests": "t"}
+        for key in sorted(initial_splits)
+    ]
+    index_scenarios(
+        environment,
+        [doc for doc in docs if doc["scenario_key"] != test_key],
+        prune=True,
+        strict_keys=True,
+    )
+    pruned = HostedHarnessScenario.all_objects.get(id=original_scenario.id)
+    assert pruned.deleted is True
+    assert pruned.deleted_at is not None
+    split_while_pruned = HarnessTaskSplit.no_workspace_objects.get(
+        scenario_id=original_scenario.id
+    )
+    assert split_while_pruned.id == original_split.id
+    assert split_while_pruned.split == "test"
+
+    index_scenarios(environment, docs, prune=True, strict_keys=True)
+    readded = HostedHarnessScenario.no_workspace_objects.get(
+        job=environment, scenario_key=test_key
+    )
+    assert readded.id == original_scenario.id
+    assert readded.deleted is False
+    split_after_readd = HarnessTaskSplit.no_workspace_objects.get(
+        scenario_id=original_scenario.id
+    )
+    assert split_after_readd.id == original_split.id
+    assert split_after_readd.split == "test"
+
+    _suite(environment, _scenarios(22))
+    second = _lock(auth_client, environment)
+    assert second.status_code == 200, second.json()
+    assert _splits(environment)[test_key] == "test"

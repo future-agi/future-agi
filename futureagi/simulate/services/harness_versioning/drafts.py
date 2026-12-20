@@ -434,7 +434,13 @@ def retire_chat_runtime(
     conversation: HostedHarnessConversation | None = None,
 ) -> int:
     """Expire the idle chat sandboxes of one conversation or of all the environment's,
-    so the next turn starts from the current files. A running turn keeps its sandbox."""
+    so the next turn starts from the current files, and delete each stopped one after
+    commit. A running turn or a fresh runtime start keeps its sandbox."""
+    from simulate.services.hosted_harness_conversation import (
+        RUNTIME_START_SECONDS,
+        stop_chat_sandboxes_after_commit,
+    )
+
     conversations = (
         HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id)
         if conversation is not None
@@ -443,17 +449,41 @@ def retire_chat_runtime(
     idle = [one.id for one in conversations if not _in_flight(one)]
     if not idle:
         return 0
-    return HostedHarnessConversationLease.no_workspace_objects.filter(
+    State = HostedHarnessConversationLease.State
+    now = timezone.now()
+    cutoff = now - timedelta(seconds=RUNTIME_START_SECONDS)
+    retireable = HostedHarnessConversationLease.no_workspace_objects.filter(
         conversation_id__in=idle,
         attempt__isnull=True,
-        state__in=(
-            HostedHarnessConversationLease.State.STARTING,
-            HostedHarnessConversationLease.State.ACTIVE,
-        ),
-    ).update(
-        state=HostedHarnessConversationLease.State.EXPIRED,
-        updated_at=timezone.now(),
+    ).filter(
+        Q(state=State.ACTIVE)
+        | Q(state=State.STARTING, heartbeat_at__lte=cutoff)
+        | Q(state=State.STARTING, heartbeat_at__isnull=True)
     )
+    running = list(
+        retireable.exclude(provider_ref="")
+        .exclude(provider_ref__startswith="pending:")
+        .values_list("id", "conversation_id", "state", "provider_ref")
+    )
+    expired = 0
+    stops: list[tuple[Any, str]] = []
+    for lease_id, conversation_id, lease_state, ref in running:
+        # Only the lease as it was read: one restarted meanwhile is left alone.
+        update_qs = HostedHarnessConversationLease.no_workspace_objects.filter(
+            id=lease_id, state=lease_state, provider_ref=ref
+        )
+        if lease_state == State.STARTING:
+            update_qs = update_qs.filter(
+                Q(heartbeat_at__lte=cutoff) | Q(heartbeat_at__isnull=True)
+            )
+        if update_qs.update(state=State.EXPIRED, updated_at=now):
+            expired += 1
+            stops.append((conversation_id, ref))
+    stop_chat_sandboxes_after_commit(stops)
+    expired += retireable.filter(
+        Q(provider_ref="") | Q(provider_ref__startswith="pending:")
+    ).update(state=State.EXPIRED, updated_at=now)
+    return expired
 
 
 # --- archives -----------------------------------------------------------------------
@@ -677,6 +707,7 @@ def record_draft(
     message_id: str = "",
     checked: set[str] | None = None,
     used_files: list[UsedFile] | None = None,
+    keep_equal: bool = False,
 ) -> DraftWrite | None:
     """Write an edited authoring tree into the environment's drafts.
 
@@ -816,7 +847,11 @@ def record_draft(
             if piece not in wanted:
                 continue
             default = getattr(locked, f"{piece}_version")
-            if default.hash == hashes[piece] and default.hash_kind == HashKind.TREE_V1:
+            if (
+                not keep_equal
+                and default.hash == hashes[piece]
+                and default.hash_kind == HashKind.TREE_V1
+            ):
                 if fresh:
                     discard_version(draft, user=user, discarded_by=origin)
                     discarded.add(piece)
@@ -998,6 +1033,7 @@ def write_suite_edit(
     *,
     user: Any,
     restored_files: Mapping[str, bytes] | None = None,
+    keep_equal: bool = False,
 ) -> DraftWrite | None:
     """A Scenarios-tab edit, written into the suite draft on top of the unsaved changes.
 
@@ -1062,6 +1098,7 @@ def write_suite_edit(
             expected=refs,
             # Validated against the actor list: an actor edit landing meanwhile refuses this one.
             checked=set(DRAFT_PIECES),
+            keep_equal=keep_equal,
         )
     except HostedHarnessError as exc:
         if exc.code != "draft_changed":
@@ -1147,8 +1184,10 @@ def compose_workspace(
             sealed = archives.split_authoring(
                 archives.read_archive(archives.get_archive(key))
             ).sealed
+    from simulate.services.evidence_drafts import record_start
     from simulate.services.harness_versioning.versions import suite_documents
 
+    record_start(conversation, suite=files["suite"])
     return ComposedWorkspace(
         files=archives.compose(files["environment"], files["suite"], sealed),
         scenario_count=len(suite_documents(files["suite"])),
@@ -1676,13 +1715,21 @@ def drop_archived(locked: HostedHarnessJob, draft: Any, *, user: Any) -> Any:
         if scenario_token(one.get("scenario_key")) not in archived
     ]
     try:
-        write_suite_edit(locked, kept, user=user)
+        write_suite_edit(locked, kept, user=user, keep_equal=True)
     except AuthoringArchiveKept as exc:
         raise _archive_kept_refused() from exc
     rewritten = open_drafts(locked, {"suite"})["suite"]
-    # This internal edit must keep the changes recorded by apply_review.
+    # This internal edit keeps review changes for surviving items and drops archived ones.
     if "review_changes" in (draft.documents or {}):
-        rewritten.documents["review_changes"] = draft.documents["review_changes"]
+        rewritten.documents["review_changes"] = [
+            one
+            for one in (draft.documents["review_changes"] or [])
+            if not (
+                isinstance(one, dict)
+                and one.get("kind") == "scenario"
+                and scenario_token(one.get("key")) in archived
+            )
+        ]
         rewritten.save(update_fields=["documents", "updated_at"])
     return rewritten
 

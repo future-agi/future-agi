@@ -301,6 +301,14 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     # on CI: it skipped 0 times in #4296's own run and its landing merge group
     # (artifact backend-runtime-skips 14893650282). Its rule is gone as well.
     HOURLY = "tracer/tests/test_hourly_aggregate_state_route_live_ch.py"
+    # These files' live tests no longer dial a hard-coded local port: they take
+    # the CI ClickHouse sidecar through the shared conftest opener, so their
+    # measured "local ClickHouse is unavailable" skips cannot happen on CI.
+    # Their rules are gone as well.
+    SIDECAR = (
+        "tracer/tests/test_exact_attribute_detail.py",
+        "tracer/tests/test_span_attribute_null_target_grain.py",
+    )
     # The measurement date; rules are read as of it so these tests do not age.
     DAY = datetime.date(2026, 11, 22)
 
@@ -401,16 +409,36 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # Every skipped test of a real Backend CI run on 22 Nov, plus the 16 of the
         # platform and ALK source lifecycle suites measured on 1 Dec and 2 live
         # change-discovery tests added later, plus four ready-copy source cases
-        # measured on 9 Dec. Each is under an exact, ticketed,
-        # owned and expiring rule.
-        self.assertEqual(self.MEASURED["total"], 749)
+        # measured on 9 Dec, plus the release's deferred-slice and opt-in skips
+        # measured on 12 and 14 Dec, less the 24 Billing V2 made run (see
+        # test_retired_measured_skips_have_no_rule), plus its 2 loader skips
+        # measured on 15 Dec, less the 320 the 17 Dec integration merges made
+        # run, plus the 216 lifecycle skips that now wait for the route test
+        # support, less the 3 the 18 Dec round-14 integration made run, less the 1
+        # the QA land super-batch (#13023, #12941's managed_models) made run,
+        # less the 1 batch r33 made run (#12955's hard_erase), plus the 3 live
+        # ClickHouse opt-in tests #13091 added on 19 Dec, less the 3 Slice F
+        # tests whose fixture now seeds an Organization (#12733).
+        # Each is under an exact, ticketed, owned and expiring rule.
+        # The SIDECAR files' 2 skips are left out (see SIDECAR).
+        self.assertEqual(self.MEASURED["total"], 618)
+        self.assertEqual(
+            sum(pair["tests"] for pair in self.MEASURED["pairs"]),
+            self.MEASURED["total"],
+        )
+        kept = {
+            **self.MEASURED,
+            "pairs": [
+                p for p in self.MEASURED["pairs"] if p["file"] not in self.SIDECAR
+            ],
+        }
         error, report, _ = self.report(
-            self.measured_rows(), files=self.measured_files()
+            self.measured_rows(kept), files=self.measured_files()
         )
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])
-        self.assertEqual(len(report["allowed"]), self.MEASURED["total"])
+        self.assertEqual(len(report["allowed"]), self.MEASURED["total"] - 2)
 
     def test_enforced_a_measured_oss_run_passes(self):
         # Every skipped test of a real merge group on 22 Nov. An oss run also
@@ -418,14 +446,16 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # It was measured before #4296 made the retired suites run; their skips
         # there had the same reasons and counts as on the internal run, and
         # none of those files imports the private package. They are left out,
-        # and so are the hourly-state file's 2 skips (see HOURLY). What is
+        # and so are the hourly-state file's 2 skips (see HOURLY). What was
         # kept is exactly what #4296's landing merge group measured, file by
-        # file: 274 skips (artifact backend-runtime-skips 14893650282).
-        self.assertEqual(self.MEASURED_OSS["total"], 1818)
+        # file: 274 skips (artifact backend-runtime-skips 14893650282), less
+        # the SIDECAR files' 2 since.
+        self.assertEqual(self.MEASURED_OSS["total"], 1815)
         retired = set(self.RETIRED["files"])
         self.assertEqual(len(retired), 46)
         self.assertNotIn(self.HOURLY, retired)
         retired.add(self.HOURLY)
+        retired.update(self.SIDECAR)
         kept = {
             **self.MEASURED_OSS,
             "pairs": [
@@ -433,7 +463,7 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             ],
         }
         dropped = self.MEASURED_OSS["total"] - sum(p["tests"] for p in kept["pairs"])
-        self.assertEqual(dropped, 1542 + 2)
+        self.assertEqual(dropped, 1542 + 2 + 2)
         error, report, _ = self.report(
             self.measured_rows(kept, runs="oss"),
             files={pair["file"] for pair in kept["pairs"]},
@@ -447,9 +477,38 @@ class RuntimeSkipRulesTest(unittest.TestCase):
     def test_retired_suites_have_no_rule(self):
         # A skip in a file whose suite now runs is unexpected again.
         rules = self.rules()
-        for path in [*self.RETIRED["files"], self.HOURLY]:
+        for path in [*self.RETIRED["files"], self.HOURLY, *self.SIDECAR]:
             with self.subTest(path=path):
                 self.assertFalse(any(path in rule["files"] for rule in rules))
+
+    def test_retired_measured_skips_have_no_rule(self):
+        # Billing V2 (#10222) ships the three modules these TH-13800 skips waited
+        # for, so their 24 tests run. On 17 Dec #12171 and #11921 ship three
+        # more and #11019 drops one import, so 320 more run. On 18 Dec the
+        # round-14 integration ships agentcc.models.managed_tool_price_rate, so 3
+        # more run, and the QA land super-batch ships
+        # agentcc.serializers.managed_models (#12941), so 1 more runs. On 19 Dec
+        # batch r33 ships accounts.services.hard_erase (#12955), so 1 more runs.
+        # The Slice F fixture seeds its Organization (#12733), so 3 more run.
+        # Their files may keep other rules, so the skip itself, by
+        # file and reason, must be unexpected again.
+        retired = self.MEASURED["retired"]["pairs"]
+        self.assertEqual(sum(pair["tests"] for pair in retired), 352)
+        self.assertFalse(
+            {(p["file"], p["reason"]) for p in retired}
+            & {(p["file"], p["reason"]) for p in self.MEASURED["pairs"]}
+        )
+        rules = self.rules()
+        for row in self.measured_rows({"pairs": retired}):
+            with self.subTest(test=row["test"], reason=row["skips"][0]["reason"]):
+                self.assertIsNone(checker.allowing_rule(row, rules))
+        _, report, _ = self.report(
+            self.measured_rows({"pairs": retired}),
+            files={pair["file"] for pair in retired},
+            partial=True,
+        )
+        self.assertEqual(len(report["tests"]), 352)
+        self.assertEqual(report["allowed"], [])
 
     def test_rules_are_exactly_the_measured_files_and_counts(self):
         rules = self.rules()
@@ -477,8 +536,8 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                     },
                 )
         # Only the live ClickHouse opt-in rule is left of TH-10617; chDB is
-        # installed and its suites run.
-        self.assertEqual(sum(rules[0]["files"].values()), 253)
+        # installed and its suites run. #13091 adds 3 live opt-in tests.
+        self.assertEqual(sum(rules[0]["files"].values()), 256)
         self.assertFalse(any("chdb" in rule["reason"] for rule in rules))
 
     def test_no_rule_covers_a_file_or_reason_that_was_not_measured(self):
@@ -2559,6 +2618,45 @@ class PluginProtocolTest(unittest.TestCase):
                         json.loads(terminal.read_text())[:2], [digest, display]
                     )
 
+    def test_a_crashed_xdist_worker_s_test_is_recorded_as_failed(self):
+        # The controller's crash report has no ci_terminal_status and never
+        # reaches teardown: the test still gets a failed row and a retry id.
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            (root / "test_crash.py").write_text(
+                "import os\n\ndef test_ok(): pass\n\ndef test_crash(): os._exit(1)\n"
+            )
+            terminal = root / "terminal.jsonl"
+            terminal.write_text("")
+            failed = root / "failed.txt"
+            result = self.pytest_run(
+                root,
+                "-p",
+                "xdist.plugin",
+                "-n",
+                "1",
+                "--max-worker-restart=0",
+                f"--ci-terminal-ids={terminal}",
+                f"--ci-failed-ids={failed}",
+                "test_crash.py",
+                check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertNotIn("AttributeError", result.stdout + result.stderr)
+            rows = {
+                row[1]: row[2]
+                for row in map(json.loads, terminal.read_text().splitlines())
+            }
+            self.assertIn("test_crash.py::test_crash", rows, rows)
+            self.assertTrue(
+                any(
+                    status == "failed"
+                    for _, status, *_ in rows["test_crash.py::test_crash"]
+                ),
+                rows,
+            )
+            self.assertIn("test_crash.py::test_crash", failed.read_text().splitlines())
+
     def test_runtime_skip_differs_from_a_declared_skip_in_real_reports(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
@@ -3044,6 +3142,7 @@ class WorkflowTest(unittest.TestCase):
             "test",
             "collection",
             "terminal-parity",
+            "attachment-schema-isolated",
             "saml-multiworker",
             "migrated-database",
             "agentic-eval",

@@ -20,13 +20,23 @@ import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { Controller, useForm, useFieldArray, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useAuthContext } from "src/auth/hooks";
+import {
+  BUILD_STEP,
+  ORG_SETUP_STEP,
+  isOrgSetupPending,
+  isWaitlistGated,
+  profilingStepIndex,
+} from "src/auth/waitlist";
+import { useRouter } from "src/routes/hooks";
 import { DEFAULT_ROLES, ROLE_OPTIONS } from "./constants";
 import { organizationSchema } from "./zodSchema";
 import OnboardingProfileForm from "./onboarding-profile-form";
+import OnboardingBuildStep from "./onboarding-build-step";
 import { generateNameFromEmail, redirectAfterOrgSetup } from "./common";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import SvgColor from "src/components/svg-color";
 import { useSearchParams } from "react-router-dom";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
   Alert as SgAlert,
@@ -40,7 +50,6 @@ import {
   Tile,
   Wait,
 } from "src/sections/auth/signal/parts";
-import { safeInAppPath } from "src/utils/safeInAppPath";
 
 // Role choices for the Signal invite rows, Owner listed once.
 const SIGNAL_ROLE_OPTIONS = ROLE_OPTIONS.filter(
@@ -216,11 +225,14 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
       }
     };
     if (!isOwner) {
+      setIsLoading(false);
       return;
     }
 
     fetchOrgDetails();
-  }, [enqueueSnackbar]);
+    // seedPlaceholderMember stays out: it flips once on self-hosted and would refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [enqueueSnackbar, isOwner]);
 
   return { initialData, isLoading };
 };
@@ -235,9 +247,6 @@ const SetupOrganization = ({ getStarted = false }) => {
   const [addedOrgName, setAddedOrgName] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   const activeStep = parseInt(searchParams.get("step") || "0", 10);
-  // Where to land once org setup finishes — honor an internal `returnTo`
-  // persisted in localStorage over the default dashboard page.
-  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
   const setActiveStep = useCallback(
     (newStep) => {
@@ -248,14 +257,38 @@ const SetupOrganization = ({ getStarted = false }) => {
     [searchParams, setSearchParams],
   );
   const { enqueueSnackbar } = useSnackbar();
-  const { user } = useAuthContext();
+  const { user, refreshUser } = useAuthContext();
+  const router = useRouter();
   const isOwner = user?.organization_role === "Owner";
+  const gated = isWaitlistGated(user);
+  const orgPending = isOrgSetupPending(user);
+  const [profileError, setProfileError] = useState("");
+  const [buildError, setBuildError] = useState(null);
+
+  // Gated or org-pending users may only see the steps the server allows;
+  // anything else (including a missing ?step) moves to the server's step.
+  const serverStep = gated ? profilingStepIndex(user) : undefined;
+  let allowedSteps = null;
+  if (!getStarted && gated)
+    allowedSteps = serverStep === BUILD_STEP ? [0, 1, BUILD_STEP] : [0, 1];
+  else if (!getStarted && orgPending) allowedSteps = [ORG_SETUP_STEP];
+  const leaveForWaitlist = !getStarted && gated && serverStep === undefined;
+  const stepTarget = orgPending ? ORG_SETUP_STEP : serverStep;
+  const stepAllowed =
+    !allowedSteps ||
+    (!leaveForWaitlist &&
+      searchParams.has("step") &&
+      allowedSteps.includes(activeStep));
   // Confirmed reads only — a failed deployment-info probe must not hide the
   // invite step from a cloud user.
   const { isOSS: ossMode, isSuccess: modeConfirmed } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
+  // Where to land once org setup finishes — honor an internal `returnTo`
+  // persisted in localStorage over the default dashboard page.
+  const storedReturnTo = localStorage.getItem("redirectUrl");
+  const returnTo = resolvePostLoginTarget(storedReturnTo, { isOSS: ossMode });
   const { initialData, isLoading: isFetchingInitialData } =
-    useOrganizationInitialData(isOwner, !isOSS);
+    useOrganizationInitialData(isOwner && !gated, !isOSS);
 
   const { data: invitesData, refetch: refetchInvites } = useQuery({
     queryKey: ["owner-org-invites"],
@@ -265,7 +298,7 @@ const SetupOrganization = ({ getStarted = false }) => {
       });
       return response;
     },
-    enabled: isOwner,
+    enabled: isOwner && !gated,
     select: (d) => d?.data?.result,
   });
 
@@ -287,6 +320,23 @@ const SetupOrganization = ({ getStarted = false }) => {
     meta: { errorHandled: true },
   });
 
+  useEffect(() => {
+    if (stepAllowed) return;
+    if (leaveForWaitlist) router.replace(paths.auth.jwt.waitlist);
+    else setActiveStep(stepTarget);
+  }, [stepAllowed, leaveForWaitlist, stepTarget, router, setActiveStep]);
+
+  // Gated users only: route from the refreshed server step, never a constant.
+  const routeAfterRefresh = (fresh) => {
+    if (!isWaitlistGated(fresh)) {
+      setActiveStep(ORG_SETUP_STEP);
+      return;
+    }
+    const next = profilingStepIndex(fresh);
+    if (next === undefined) router.replace(paths.auth.jwt.waitlist);
+    else setActiveStep(next);
+  };
+
   const { mutate: saveUserData, isPending: isSavingUserData } = useMutation({
     mutationFn: async (data) => {
       return await axios.post(endpoints.auth.user_onboarding_info, data);
@@ -298,9 +348,18 @@ const SetupOrganization = ({ getStarted = false }) => {
       // An in-flight read must not overwrite the saved profile on a later mount.
       await queryClient.cancelQueries({ queryKey: ["user-role-goals"] });
       const savedProfile = data.data.result.data;
+      // Gated users keep their saved build answers for the step-3 prefill.
+      const previous = gated
+        ? queryClient.getQueryData(["user-role-goals"])?.data?.result
+        : null;
       queryClient.setQueryData(["user-role-goals"], {
         data: {
           result: {
+            ...(previous && {
+              building: previous.building,
+              stage: previous.stage,
+              needed_by: previous.needed_by,
+            }),
             ...savedProfile,
             completed: Boolean(savedProfile.role && savedProfile.goals.length),
           },
@@ -318,6 +377,17 @@ const SetupOrganization = ({ getStarted = false }) => {
         [PropertyName.method]: provider,
       });
       localStorage.removeItem("signupProvider");
+      if (gated) {
+        let fresh;
+        try {
+          fresh = await refreshUser();
+        } catch {
+          setProfileError("Couldn't continue. Try again.");
+          return;
+        }
+        routeAfterRefresh(fresh);
+        return;
+      }
       if (isOwner) {
         setActiveStep(2);
       } else {
@@ -325,8 +395,8 @@ const SetupOrganization = ({ getStarted = false }) => {
         // They're already part of an org, no need for additional onboarding
         if (returnTo) {
           localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
         }
+        localStorage.removeItem("redirectUrl");
         window.location.href = returnTo || paths.dashboard.develop;
       }
     },
@@ -336,6 +406,80 @@ const SetupOrganization = ({ getStarted = false }) => {
       });
     },
   });
+  // Gated role step: a quiet role-only save so the server can resume at goals.
+  // A failure is ignored; save 1 sends the role again.
+  const { mutate: saveRoleOnly } = useMutation({
+    mutationFn: (role) =>
+      axios.post(endpoints.auth.user_onboarding_info, { role }),
+    meta: { errorHandled: true },
+  });
+
+  // Role plus the build answers, never goals: resending goals would re-stamp
+  // onboarding completion.
+  const { mutate: saveBuildData, isPending: isSavingBuildData } = useMutation({
+    mutationFn: (build) =>
+      axios.post(endpoints.auth.user_onboarding_info, {
+        role: userOnboardingData?.role,
+        building: build.building.trim(),
+        stage: build.stage,
+        needed_by: build.needed_by,
+      }),
+    meta: { errorHandled: true },
+    onSuccess: async (_data, build) => {
+      await queryClient.cancelQueries({ queryKey: ["user-role-goals"] });
+      queryClient.setQueryData(["user-role-goals"], (old) =>
+        old
+          ? {
+              ...old,
+              data: {
+                ...old.data,
+                result: {
+                  ...old.data?.result,
+                  building: build.building.trim(),
+                  stage: build.stage,
+                  needed_by: build.needed_by,
+                },
+              },
+            }
+          : old,
+      );
+      let fresh;
+      try {
+        fresh = await refreshUser();
+      } catch {
+        // The waitlist screen re-reads the user itself.
+        router.replace(paths.auth.jwt.waitlist);
+        return;
+      }
+      if (isWaitlistGated(fresh)) router.replace(paths.auth.jwt.waitlist);
+      else setActiveStep(ORG_SETUP_STEP);
+    },
+    onError: async (err) => {
+      // Re-read first: a user released mid-flow goes on to org setup.
+      let fresh = null;
+      try {
+        fresh = await refreshUser();
+      } catch {
+        // Keep the error below.
+      }
+      if (fresh && !isWaitlistGated(fresh)) {
+        setActiveStep(ORG_SETUP_STEP);
+        return;
+      }
+      // Field errors come only from details; the message carries a field prefix.
+      const fields = {};
+      ["building", "stage", "needed_by"].forEach((name) => {
+        const message = err?.details?.[name]?.[0];
+        if (typeof message === "string" && message) fields[name] = message;
+      });
+      setBuildError(
+        Object.keys(fields).length
+          ? { fields }
+          : { message: "Couldn't save your answers. Try again." },
+      );
+    },
+  });
+
   const orgForm = useForm({
     resolver: zodResolver(organizationSchema),
     mode: "onChange",
@@ -376,7 +520,7 @@ const SetupOrganization = ({ getStarted = false }) => {
   // or still carrying the default email-domain name with is_new=true), route
   // directly to step 2 with the current name pre-filled.
   useEffect(() => {
-    if (getStarted || !isOwner) return;
+    if (getStarted || !isOwner || gated) return;
     if (searchParams.has("step")) return;
     if (!userOnboardingData?.completed) return;
     const orgNameBlank =
@@ -386,6 +530,7 @@ const SetupOrganization = ({ getStarted = false }) => {
   }, [
     getStarted,
     isOwner,
+    gated,
     searchParams,
     userOnboardingData?.completed,
     initialData,
@@ -419,8 +564,8 @@ const SetupOrganization = ({ getStarted = false }) => {
   const markSetupDone = () => {
     if (returnTo) {
       localStorage.setItem("initial-render", "done");
-      localStorage.removeItem("redirectUrl");
     }
+    localStorage.removeItem("redirectUrl");
   };
   const continueToDashboard = () => {
     markSetupDone();
@@ -993,17 +1138,41 @@ const SetupOrganization = ({ getStarted = false }) => {
     return body;
   };
 
+  const isBuildStep = gated && activeStep === BUILD_STEP;
   const renderSignalProfile = () => {
-    if (activeStep !== 0 && activeStep !== 1) return null;
+    if (activeStep !== 0 && activeStep !== 1 && !isBuildStep) return null;
     if (userOnboardingData) {
+      if (isBuildStep) {
+        return (
+          <OnboardingBuildStep
+            initialData={userOnboardingData}
+            onSubmit={(values) => {
+              setBuildError(null);
+              saveBuildData(values);
+            }}
+            busy={isSavingBuildData}
+            onBack={() => setActiveStep(1)}
+            serverError={buildError}
+          />
+        );
+      }
       return (
-        <OnboardingProfileForm
-          initialData={userOnboardingData}
-          activeStep={activeStep}
-          setActiveStep={setActiveStep}
-          saveUserData={saveUserData}
-          isSavingUserData={isSavingUserData}
-        />
+        <>
+          {profileError && activeStep === 1 && (
+            <SgAlert>{profileError}</SgAlert>
+          )}
+          <OnboardingProfileForm
+            initialData={userOnboardingData}
+            activeStep={activeStep}
+            setActiveStep={setActiveStep}
+            saveUserData={(data) => {
+              setProfileError("");
+              saveUserData(data);
+            }}
+            isSavingUserData={isSavingUserData}
+            onRoleContinue={gated ? (role) => saveRoleOnly(role) : undefined}
+          />
+        </>
       );
     }
     if (isOnboardingError) {
@@ -1033,8 +1202,14 @@ const SetupOrganization = ({ getStarted = false }) => {
       stepKey={`${activeStep}-${addedMembers ? "added" : ""}-${inviteEmailWarnings.length}`}
     >
       <Dots n={isOwner ? 3 : 2} at={Math.min(activeStep, isOwner ? 2 : 1)} />
-      {renderSignalProfile()}
-      {activeStep >= 2 && renderSignalTeam()}
+      {stepAllowed ? (
+        <>
+          {renderSignalProfile()}
+          {activeStep >= 2 && !gated && renderSignalTeam()}
+        </>
+      ) : (
+        <Wait title="Loading your profile" />
+      )}
     </AuthSignalLayout>
   );
 };

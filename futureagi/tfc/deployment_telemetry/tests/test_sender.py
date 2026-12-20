@@ -21,9 +21,13 @@ from tfc.deployment_telemetry.payloads import (
     build_heartbeat_payload,
 )
 from tfc.deployment_telemetry.sender import (
+    FALLBACK_HEARTBEAT_RETRY_SECONDS,
     _flush_buffer,
+    _reset_fallback_heartbeat_state,
+    attempt_registration,
     compute_previous_utc_window,
     ensure_registration,
+    maybe_trigger_fallback_heartbeat,
     run_telemetry_cycle,
 )
 from tfc.deployment_telemetry.state import get_or_create_telemetry_state
@@ -177,6 +181,7 @@ def test_heartbeat_post_is_hmac_signed():
 
 @pytest.mark.django_db
 def test_enabled_registration_sends_users_and_persists_full_state(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
     monkeypatch.setenv("FUTURE_AGI_VERSION", "1.2.3")
     User.objects.create_user(
@@ -264,6 +269,7 @@ def test_registration_transitions_from_disabled_to_full(monkeypatch, telemetry_p
     assert not DeploymentTelemetryState.objects.exists()
 
     monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     assert ensure_registration()[0] is True
 
     state = DeploymentTelemetryState.objects.get(singleton_key=1)
@@ -605,7 +611,8 @@ def test_disabled_cycle_preserves_buffers_without_state(monkeypatch, telemetry_p
 
 
 @pytest.mark.django_db
-def test_registration_caps_users_at_500():
+def test_registration_caps_users_at_500(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     state = get_or_create_telemetry_state()
     org = Organization.objects.create(name="Example Org")
     users = [
@@ -639,7 +646,8 @@ def test_registration_caps_users_at_500():
 
 
 @pytest.mark.django_db
-def test_user_selection_prefers_recent_login():
+def test_user_selection_prefers_recent_login(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     state = get_or_create_telemetry_state()
     org = Organization.objects.create(name="Example Org")
     older = User.objects.create_user(
@@ -689,7 +697,8 @@ def test_user_selection_prefers_recent_login():
 
 
 @pytest.mark.django_db
-def test_registration_excludes_active_non_admin_users():
+def test_registration_excludes_active_non_admin_users(monkeypatch):
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS", "true")
     state = get_or_create_telemetry_state()
     org = Organization.objects.create(name="Example Org")
     admin = User.objects.create_user(
@@ -817,3 +826,396 @@ def test_corrupt_buffer_window_logs_before_delete(telemetry_buffer_dir):
         call.args and call.args[0] == "deployment_telemetry_buffer_corrupt"
         for call in warning.call_args_list
     )
+
+
+@pytest.mark.django_db
+def test_reregistration_signs_the_posted_body(monkeypatch):
+    from tfc.deployment_telemetry.transport import SIGNATURE_HEADER, compute_signature
+
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
+    User.objects.create_user(
+        email="admin@example.com",
+        name="Admin",
+        password="password",
+    )
+    state = get_or_create_telemetry_state()
+    state.registered_at = timezone.now()
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.MINIMAL_DISABLED
+    state.instance_secret = "synthetic-registration-fixture"
+    state.save()
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch(
+            "tfc.deployment_telemetry.transport.requests.post",
+            return_value=MagicMock(
+                status_code=200,
+                json=MagicMock(return_value={"instance_secret": state.instance_secret}),
+            ),
+        ) as post,
+    ):
+        ensure_registration()
+    post.assert_called_once()
+    assert post.call_args.args[0].endswith("/telemetry/register/")
+    sent = post.call_args.kwargs
+    assert SIGNATURE_HEADER in sent["headers"]
+    assert sent["headers"][SIGNATURE_HEADER] == compute_signature(
+        state.instance_secret, sent["data"]
+    )
+
+
+@pytest.fixture(autouse=True)
+def _drain_telemetry_background_threads():
+    from tfc.deployment_telemetry import events as telemetry_events
+    from tfc.deployment_telemetry.sender import _fallback_heartbeat_state
+
+    def _join_active() -> None:
+        with telemetry_events._flush_thread_lock:
+            flush_thread = telemetry_events._flush_thread
+        if flush_thread is not None and flush_thread.is_alive():
+            flush_thread.join(timeout=10)
+        with _fallback_heartbeat_state.lock:
+            fallback_thread = _fallback_heartbeat_state.thread
+        if fallback_thread is not None and fallback_thread.is_alive():
+            fallback_thread.join(timeout=10)
+        _reset_fallback_heartbeat_state()
+
+    _join_active()
+    yield
+    _join_active()
+
+
+@pytest.mark.parametrize(
+    ("env_updates",),
+    [
+        ({"FUTURE_AGI_TELEMETRY_DISABLED": "true"},),
+        ({"DO_NOT_TRACK": "1"},),
+        ({"FUTURE_AGI_ANALYTICS": "false"},),
+    ],
+)
+def test_fallback_heartbeat_respects_opt_out_flags(monkeypatch, env_updates):
+    _reset_fallback_heartbeat_state()
+    for key, val in env_updates.items():
+        monkeypatch.setenv(key, val)
+
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        assert maybe_trigger_fallback_heartbeat() is False
+
+    thread.assert_not_called()
+
+
+def test_fallback_heartbeat_skips_cloud_deployment():
+    _reset_fallback_heartbeat_state()
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=False,
+        ),
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        assert maybe_trigger_fallback_heartbeat() is False
+
+    thread.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_fallback_heartbeat_triggers_for_registered_install_with_no_heartbeat():
+    _reset_fallback_heartbeat_state()
+    state = get_or_create_telemetry_state()
+    state.registered_at = timezone.now() - timedelta(minutes=10)
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
+    state.instance_secret = "test-secret"
+    state.save()
+
+    now = datetime(2026, 6, 7, 13, 0, tzinfo=UTC)
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender.logger.warning") as warning,
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        assert maybe_trigger_fallback_heartbeat(now=now) is True
+
+    thread.assert_called_once()
+    assert thread.call_args.kwargs["daemon"] is True
+    thread.return_value.start.assert_called_once()
+    state.refresh_from_db()
+    assert state.last_heartbeat_attempt_at == now
+    assert any(
+        call.args
+        and call.args[0] == "deployment_telemetry_heartbeat_fallback_triggered"
+        and call.kwargs.get("reason") == "never_sent"
+        and call.kwargs.get("has_secret") is True
+        for call in warning.call_args_list
+    )
+
+
+@pytest.mark.django_db
+def test_fallback_heartbeat_triggers_when_schedule_overdue():
+    _reset_fallback_heartbeat_state()
+    now = datetime(2026, 6, 7, 13, 0, tzinfo=UTC)
+    state = get_or_create_telemetry_state()
+    state.registered_at = now - timedelta(days=2)
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
+    state.instance_secret = "test-secret"
+    state.last_heartbeat_at = now - timedelta(hours=8)
+    state.last_heartbeat_window_end = datetime(2026, 6, 7, 6, 0, tzinfo=UTC)
+    state.save()
+
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender.logger.warning") as warning,
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        assert maybe_trigger_fallback_heartbeat(now=now) is True
+
+    thread.assert_called_once()
+    assert any(
+        call.args
+        and call.args[0] == "deployment_telemetry_heartbeat_fallback_triggered"
+        and call.kwargs.get("reason") == "schedule_overdue"
+        for call in warning.call_args_list
+    )
+
+
+@pytest.mark.django_db
+def test_fallback_heartbeat_skips_when_current_window_already_sent():
+    _reset_fallback_heartbeat_state()
+    now = datetime(2026, 6, 7, 13, 0, tzinfo=UTC)
+    state = get_or_create_telemetry_state()
+    state.registered_at = now - timedelta(days=1)
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
+    state.instance_secret = "test-secret"
+    state.last_heartbeat_at = now - timedelta(hours=1)
+    state.last_heartbeat_window_end = datetime(2026, 6, 7, 12, 0, tzinfo=UTC)
+    state.save()
+
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        assert maybe_trigger_fallback_heartbeat(now=now) is False
+
+    thread.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_fallback_heartbeat_skips_while_schedule_within_interval_plus_jitter():
+    _reset_fallback_heartbeat_state()
+    now = datetime(2026, 6, 7, 12, 10, tzinfo=UTC)
+    state = get_or_create_telemetry_state()
+    state.registered_at = now - timedelta(days=1)
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
+    state.instance_secret = "test-secret"
+    # Previous heartbeat ran 6h10m ago, still inside 6h + 30m jitter window.
+    state.last_heartbeat_at = now - timedelta(hours=6, minutes=10)
+    state.last_heartbeat_window_end = datetime(2026, 6, 7, 6, 0, tzinfo=UTC)
+    state.save()
+
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        assert maybe_trigger_fallback_heartbeat(now=now) is False
+
+    thread.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_fallback_heartbeat_rate_limited_in_process_and_across_workers():
+    _reset_fallback_heartbeat_state()
+    now = datetime(2026, 6, 7, 17, 50, tzinfo=UTC)
+    state = get_or_create_telemetry_state()
+    state.registered_at = now - timedelta(hours=1)
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
+    state.instance_secret = "test-secret"
+    state.save()
+
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        thread.return_value.is_alive.return_value = False
+        # First attempt in the [06:00, 12:00) window (at 17:50, window_end=12:00).
+        assert maybe_trigger_fallback_heartbeat(now=now) is True
+        # Second call inside in-process cooldown is suppressed immediately.
+        assert maybe_trigger_fallback_heartbeat(now=now + timedelta(minutes=1)) is False
+        # Another worker in the same window is suppressed even if it bypasses in-process cooldown.
+        _reset_fallback_heartbeat_state()
+        assert maybe_trigger_fallback_heartbeat(now=now + timedelta(minutes=5)) is False
+        # Right across the next window boundary (18:00, window_end=18:00), DB retry gap still suppresses.
+        _reset_fallback_heartbeat_state()
+        assert (
+            maybe_trigger_fallback_heartbeat(
+                now=now + timedelta(seconds=FALLBACK_HEARTBEAT_RETRY_SECONDS - 60)
+            )
+            is False
+        )
+        # Once both the next window starts and DB retry gap passes, another worker may run.
+        _reset_fallback_heartbeat_state()
+        assert (
+            maybe_trigger_fallback_heartbeat(
+                now=now + timedelta(seconds=FALLBACK_HEARTBEAT_RETRY_SECONDS + 1)
+            )
+            is True
+        )
+
+    assert thread.call_count == 2
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status_code", [400, 401, 403, 422])
+def test_fallback_heartbeat_does_not_rerun_same_window_after_4xx_or_auth_failure(
+    telemetry_buffer_dir,
+    status_code,
+):
+    _reset_fallback_heartbeat_state()
+    now = datetime(2026, 6, 7, 13, 0, tzinfo=UTC)
+    state = get_or_create_telemetry_state()
+    state.registered_at = now - timedelta(days=2)
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.FULL
+    state.instance_secret = "test-secret"
+    state.last_heartbeat_at = now - timedelta(hours=8)
+    state.last_heartbeat_window_end = datetime(2026, 6, 7, 6, 0, tzinfo=UTC)
+    state.save()
+
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch(
+            "tfc.deployment_telemetry.sender.collect_counts",
+            return_value={"active_users_count": 1},
+        ),
+        patch(
+            "tfc.deployment_telemetry.sender.compute_previous_utc_window",
+            return_value=(
+                datetime(2026, 6, 7, 6, 0, tzinfo=UTC),
+                datetime(2026, 6, 7, 12, 0, tzinfo=UTC),
+            ),
+        ),
+        patch(
+            "tfc.deployment_telemetry.sender.django_timezone.now",
+            return_value=now,
+        ),
+        patch(
+            "tfc.deployment_telemetry.transport.requests.post",
+            return_value=MagicMock(status_code=status_code),
+        ),
+        patch("tfc.deployment_telemetry.transport.time.sleep"),
+    ):
+        result = run_telemetry_cycle()
+
+    assert result["sent"] is False
+    state.refresh_from_db()
+    assert state.last_heartbeat_attempt_at == now
+    assert state.last_heartbeat_window_end == datetime(2026, 6, 7, 6, 0, tzinfo=UTC)
+    if status_code in (400, 422):
+        assert list(telemetry_buffer_dir.glob("*.json")) == []
+    else:
+        assert len(list(telemetry_buffer_dir.glob("*.json"))) == 1
+
+    # Even after FALLBACK_HEARTBEAT_RETRY_SECONDS and across worker processes,
+    # the fallback must not re-run the same [06:00, 12:00) window (window_end=12:00).
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender.threading.Thread") as thread,
+    ):
+        _reset_fallback_heartbeat_state()
+        assert (
+            maybe_trigger_fallback_heartbeat(
+                now=now + timedelta(seconds=FALLBACK_HEARTBEAT_RETRY_SECONDS + 60)
+            )
+            is False
+        )
+        _reset_fallback_heartbeat_state()
+        assert maybe_trigger_fallback_heartbeat(now=now + timedelta(hours=3)) is False
+        thread.assert_not_called()
+
+        # Once the next UTC window opens (18:00 -> window_end=18:00), a new attempt is allowed.
+        _reset_fallback_heartbeat_state()
+        next_window_now = datetime(2026, 6, 7, 19, 0, tzinfo=UTC)
+        assert maybe_trigger_fallback_heartbeat(now=next_window_now) is True
+        thread.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_flush_buffer_logs_unauthorized_warning_on_401(telemetry_buffer_dir):
+    state = get_or_create_telemetry_state()
+    state.instance_secret = "stale-secret"
+    state.save(update_fields=["instance_secret"])
+    window_start = datetime(2026, 6, 7, 0, tzinfo=UTC)
+    window_end = datetime(2026, 6, 7, 6, tzinfo=UTC)
+    payload = build_heartbeat_payload(
+        state.instance_id,
+        window_start,
+        window_end,
+        {"active_users_count": 1},
+    )
+    path = store_window(window_start, window_end, payload)
+
+    with (
+        patch(
+            "tfc.deployment_telemetry.transport.requests.post",
+            return_value=MagicMock(status_code=401),
+        ),
+        patch("tfc.deployment_telemetry.transport.time.sleep"),
+        patch("tfc.deployment_telemetry.sender.logger.warning") as warning,
+    ):
+        sent_count, flush_complete = _flush_buffer()
+
+    assert (sent_count, flush_complete) == (0, False)
+    assert path.exists()
+    assert any(
+        call.args
+        and call.args[0] == "deployment_telemetry_heartbeat_unauthorized"
+        and call.kwargs.get("status_code") == 401
+        for call in warning.call_args_list
+    )
+
+
+def test_attempt_registration_triggers_fallback_heartbeat_when_full():
+    with (
+        patch("tfc.deployment_telemetry.sender.close_old_connections"),
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch("tfc.deployment_telemetry.sender._log_disclosure"),
+        patch(
+            "tfc.deployment_telemetry.sender.ensure_registration",
+            return_value=(True, uuid4()),
+        ),
+        patch(
+            "tfc.deployment_telemetry.sender.maybe_trigger_fallback_heartbeat",
+        ) as fallback,
+    ):
+        assert attempt_registration() is True
+
+    fallback.assert_called_once_with()

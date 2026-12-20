@@ -87,6 +87,7 @@ describe("Experiment api mutations", () => {
     await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(1));
     expect(axios.post).toHaveBeenCalledWith(
       endpoints.develop.experiment.stop("exp-1"),
+      {},
     );
   });
 });

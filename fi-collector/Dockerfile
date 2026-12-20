@@ -46,6 +46,9 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
     -trimpath -ldflags="-s -w" \
     -o /out/fi-observed-catalog-backfill ./cmd/fi-observed-catalog-backfill && \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build \
+    -trimpath -ldflags="-s -w" \
+    -o /out/fi-dead-letter-replay ./cmd/fi-dead-letter-replay && \
     mkdir -p /out/data
 
 # HEALTHCHECK probe: the runtime has no shell, curl or wget. Standard library
@@ -147,6 +150,7 @@ WORKDIR /
 COPY --from=build /out/fi-collector /usr/local/bin/fi-collector
 COPY --from=build /out/fi-property-catalog-consumer /usr/local/bin/fi-property-catalog-consumer
 COPY --from=build /out/fi-observed-catalog-backfill /usr/local/bin/fi-observed-catalog-backfill
+COPY --from=build /out/fi-dead-letter-replay /usr/local/bin/fi-dead-letter-replay
 COPY config/collector.yaml /etc/fi-collector/config.yaml
 COPY --from=build --chown=65532:65532 /out/data /var/lib/fi-collector
 COPY --from=healthcheck /out/healthcheck /usr/local/bin/healthcheck

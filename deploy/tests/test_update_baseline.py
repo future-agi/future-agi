@@ -882,6 +882,106 @@ with baseline.locked():
         self.assertEqual(restarted.stdout.strip(), after_crash.baseline_head)
         self.assertEqual(self.store.read_state(), after_crash)
 
+    def test_four_service_code_executor_pins_both_versions_and_projects_recovery(self):
+        from deploy.update.compatibility import topology_profile
+        from deploy.update.runner import HostRunner
+        layout4 = topology_profile("standalone", (), has_code_executor=True)
+        # Re-enroll a 4-service installation whose product_images include code-executor.
+        temp = tempfile.TemporaryDirectory(prefix="baseline-ce-")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name).resolve()
+        env_bytes = b"FUTURE_AGI_VERSION=v1.51.0\nCODE_EXECUTOR_VERSION=v1.51.0\nSECRET=unchanged\n"
+        (root / ".env").write_bytes(env_bytes)
+        store = RunnerStateStore(root, root / ".env")
+        reg = registration(store)
+        store.register(reg)
+        b_store = BaselineStore(store, verifier=self.verifier, clock=lambda: self.time)
+
+        def make_obs(release, raw_env):
+            base = self.observation(release, raw_env)
+            pimgs = runtime_images(release.manifest["components"], layout4)
+            rt = replace(base.facts.runtime_observation, binding_sha256=installation_binding_hash(reg.binding),
+                         product_images=pimgs)
+            return replace(base, facts=replace(base.facts, runtime_observation=rt, product_images=pimgs,
+                           installation_fingerprint=reg.binding.installation_fingerprint,
+                           binding_sha256=rt.binding_sha256,
+                           config_fingerprint=self.render_config(raw_env)))
+
+        b_manifest = copy.deepcopy(self.b)
+        b_manifest["compatibility"]["predecessors"][0]["active_components"] = list(layout4.active_components)
+        b_proof_doc = json.loads(self.b_proof)
+        b_proof_doc["predecessors"][0]["predecessor"]["active_components"] = list(layout4.active_components)
+        b_proof_raw = bind_proof(b_manifest, b_proof_doc)
+        m = self.keys / "v1.52.0-ce.json"
+        b = self.keys / "v1.52.0-ce.bundle"
+        m.write_bytes(canonical_json(b_manifest))
+        subprocess.run([self.cosign, "sign-blob", "--yes", "--key", str(self.keys / "cosign.key"),
+                        "--use-signing-config=false", "--tlog-upload=false", "--bundle", str(b), str(m)],
+                       cwd=str(self.keys), env=self.sign_env, check=True, capture_output=True, timeout=30)
+        ver = self.verifier.verify(FetchedManifest(str(m), self.keys, m, m.read_bytes(), b_manifest, b))
+        self.assertTrue(ver.verified, ver.error)
+        snap = VerificationSnapshot(True, ver.method, ver.signer, ver.issuer, ver.tool, NOW, ver.public_key_sha256)
+        b_rel = DiscoveredRelease(m.read_bytes(), b.read_bytes(), manifest_hash(b_manifest),
+                                  self.verifier.trust_fingerprint(), snap, b_proof_raw, (),
+                                  "future-agi/future-agi", self.source_hash)
+
+        obs_a = make_obs(self.a, env_bytes)
+        with b_store.locked():
+            head_a = b_store.enroll(self.a, obs_a)
+            attempt = store.reserve_attempt(TargetIdentity(b_rel.version, b_rel.manifest_hash), "always", self.time.replace(microsecond=0))
+            backup_doc = json.loads(canonical_json({"schema_version": 2, "attempt_id": attempt.attempt_id,
+                "installation_fingerprint": reg.binding.installation_fingerprint,
+                "target_manifest_hash": b_rel.manifest_hash, "source_version": head_a.release.version,
+                "backup_id": "synthetic-ce-" + attempt.attempt_id, "started_at": stamp(self.time),
+                "completed_at": stamp(self.time), "snapshot_at": stamp(self.time),
+                "covered_domains": list(layout4.backup_domains), "verification": "passed",
+                "binding_sha256": obs_a.facts.runtime_observation.binding_sha256,
+                "inventory_sha256": "c" * 64, "source_observation_sha256": obs_a.facts.runtime_observation.sha256,
+                "quiescence_evidence_sha256": "f" * 64, "inventory_version": 2,
+                "restore_procedure_id": "standalone-inplace-cold-restore-v1"}))
+            backup_raw = canonical_json(backup_doc)
+            src = obs_a.facts.runtime_observation
+            hold = ColdHold(attempt.attempt_id, attempt.operation_token, attempt.operation_token, src.binding_sha256,
+                            src.sha256, "f" * 64, self.time.replace(microsecond=0), self.time, reg.binding.daemon_identity,
+                            src.storage_sha256, tuple(src.restart_counts), src.restart_counts, src.restart_policies)
+            seal = BackupSeal(attempt.attempt_id, attempt.operation_token, attempt.operation_token, src.binding_sha256,
+                              b_rel.manifest_hash, head_a.release.version, sha(backup_raw), "c" * 64, src.sha256, "f" * 64,
+                              hold.snapshot_at, self.time)
+            b_store.retain_attempt(attempt, run_id=attempt.operation_token, target=b_rel, observation=obs_a)
+            intent = b_store.prepare_success(attempt, expected_head=head_a.identity, run_id=attempt.operation_token,
+                target=b_rel, observation=obs_a, backup_raw=backup_raw, render_config=self.render_config,
+                cold_hold=hold, backup_seal=seal)
+            post_env = render_changes(env_bytes.decode(), {p.name: p.value for p in intent.pins}).encode()
+            (root / ".env").write_bytes(post_env)
+            obs_b = make_obs(b_rel, post_env)
+            rec = {"kind": "apply", "status": "succeeded", "run_id": intent.run_id, "target_version": b_rel.version,
+                   "from_version": head_a.release.version, "manifest_hash": intent.target.manifest_hash,
+                   "project": reg.binding.compose_project, "mode": "standalone", "production": False,
+                   "env_file": ".env", "env_changes": {p.name: p.value for p in intent.pins},
+                   "target_image_ids": {s: v[0].image_id for s, v in obs_b.facts.product_images.items()},
+                   "finished_at": stamp(self.time),
+                   "automation": {"schema_version": 1, "attempt_id": intent.attempt.attempt_id, "run_id": intent.run_id,
+                       "manifest_sha256": intent.target.manifest_sha256, "bundle_sha256": intent.target.bundle_sha256,
+                       "manifest_hash": intent.target.manifest_hash, "installation_fingerprint": head_a.installation_fingerprint,
+                       "config_fingerprint": head_a.config_fingerprint, "profile_fingerprint": head_a.profile_fingerprint,
+                       "trust_fingerprint": intent.target.trust_fingerprint,
+                       "backup_proof": json.loads(b_store.blob(intent.backup_sha256))}}
+            rec_path = b_store.engine_state.write_receipt(rec)
+            b_store.commit(intent, receipt_name=rec_path.name, observation=obs_b)
+        self.assertEqual({p.name: p.value for p in intent.pins},
+                         {"CODE_EXECUTOR_VERSION": "v1.52.0", "FUTURE_AGI_VERSION": "v1.52.0"})
+        # HostRunner._project_recovered_success projects both active components when pinned.
+        fake_runner = HostRunner.__new__(HostRunner)
+        fake_runner.store = store
+        fake_runner.engine_state = b_store.engine_state
+        fake_runner._now = lambda: self.time
+        fake_runner.observation = None
+        fake_runner.last_run = None
+        fake_runner.safety = {}
+        fake_runner._project_recovered_success(rec_path, b_rel.version)
+        self.assertEqual([c["component"] for c in fake_runner.observation.versions["components"]],
+                         ["code_executor", "standalone"])
+
     def test_proof_tamper_predecessor_layout_and_source_refuse(self):
         for target in (replace(self.b_release, release_proof=self.b_proof + b" "),
                        replace(self.b_release, release_proof=b""),

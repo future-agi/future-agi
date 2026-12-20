@@ -340,7 +340,7 @@ describe("EnvironmentsHome", () => {
   it("renders the header and no scratch button", () => {
     renderHome("/dashboard/simulate/environments");
 
-    expect(screen.getByText("Environments")).toBeInTheDocument();
+    expect(screen.getByText("RL Environments")).toBeInTheDocument();
     expect(
       screen.getByText(
         "Build a simulated world for your agent, then run callers against it and read the failures.",

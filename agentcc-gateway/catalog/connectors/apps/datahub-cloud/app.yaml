@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "datahub-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "DataHub Cloud"
 description: "Real-time metadata graph, column lineage, and data contracts via URN entities."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://datahubproject.io/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://datahubproject.io/docs"

@@ -11,6 +11,10 @@ import { useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 import { invalidSelectValue } from "../catalog/form-model";
+import {
+  isCloudFutureAgiBaseUrl,
+  isSelfHostedOrigin,
+} from "../../settings/guardrailChecks";
 
 // Options an async field fetches (today only Future AGI's Protect templates).
 function useAsyncOptions(fetchKey) {
@@ -89,23 +93,6 @@ AsyncMultiSelect.propTypes = {
   onChange: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
 };
-
-function isCloudFutureAgiHost(rawUrl) {
-  if (!rawUrl || typeof rawUrl !== "string") return false;
-  try {
-    const parsed = new URL(rawUrl.trim());
-    const host = parsed.hostname.toLowerCase();
-    return host === "futureagi.com" || host.endsWith(".futureagi.com");
-  } catch {
-    return false;
-  }
-}
-
-function isSelfHostedOrigin() {
-  if (typeof window === "undefined" || !window.location?.hostname) return false;
-  const host = window.location.hostname.toLowerCase();
-  return host !== "futureagi.com" && !host.endsWith(".futureagi.com");
-}
 
 /** One of a check's own settings, by its catalog field type. */
 export default function CheckField({
@@ -263,7 +250,7 @@ export default function CheckField({
         checkName === "futureagi-eval" &&
         field.key === "base_url" &&
         isSelfHostedOrigin() &&
-        isCloudFutureAgiHost(value);
+        isCloudFutureAgiBaseUrl(value);
       return (
         <Stack spacing={1}>
           <TextField

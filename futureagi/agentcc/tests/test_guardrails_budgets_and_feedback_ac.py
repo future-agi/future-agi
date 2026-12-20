@@ -87,6 +87,21 @@ class TestBudgetKeyValidationAndTimeoutClear:
         assert err is not None
         assert "nonexistent-key" in err
 
+        # The gateway matches key budgets only by gateway key id or key name,
+        # so the Django key UUID and the key prefix must be refused at save.
+        for bad_ident in (str(api_key.id), "sk-agentcc-prod"):
+            form_budgets = {
+                "enabled": True,
+                "keys": {bad_ident: {"limit": 10, "period": "daily"}},
+            }
+            form_err = budget_keys_validation_error(organization, form_budgets)
+            assert form_err is not None
+            assert bad_ident in form_err
+            assert (
+                match_budget_keys(organization, form_budgets)[bad_ident]["matched"]
+                is False
+            )
+
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_update_config_allows_null_timeout_ms_to_clear_timeout(
         self, mock_push, auth_client, organization

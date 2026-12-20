@@ -147,7 +147,7 @@ const DevelopExperimentSelect = ({ experiment, maxWidth = 340 }) => {
           </Typography>
         )}
         <Iconify
-          icon="mdi:chevron-down"
+          icon="solar:alt-arrow-down-linear"
           width={18}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />

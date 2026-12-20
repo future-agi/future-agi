@@ -244,7 +244,7 @@ def test_a_simulation_lookup_that_fails_is_that_evaluations_error_and_builds_not
 
     engine.assert_not_called()
     fallback.assert_not_called()
-    assert score == 0.0
+    assert score is None
     assert reason == "evaluation failed"
 
 

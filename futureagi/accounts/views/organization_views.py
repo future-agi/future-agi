@@ -1,7 +1,7 @@
 import structlog
 from django.conf import settings
 from django.core.cache import cache
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -29,6 +29,20 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+def _seed_selfhost_mcp_default(organization):
+    from agentcc.services.config_push import OrgConfigRejected
+    from agentcc.services.org_config_service import seed_selfhost_mcp_default
+
+    try:
+        seed_selfhost_mcp_default(organization)
+    except (DatabaseError, OrgConfigRejected, ValueError):
+        logger.warning(
+            "agentcc_selfhost_mcp_seed_failed",
+            org_id=str(organization.id),
+            exc_info=True,
+        )
 
 
 def _provision_default_subscription(organization):
@@ -137,13 +151,14 @@ class OrganizationCreateAPIView(APIView):
             )
 
         _provision_default_subscription(organization)
+        _seed_selfhost_mcp_default(organization)
 
-        # 8. Trigger post-registration onboarding.
-        # Password is None since the user already has an account — the signup
-        # email portion will be a no-op or gracefully skipped.
+        # 8. Trigger post-registration onboarding. The welcome email goes only
+        # to an account with no usable password, so a user who already signs
+        # in with a password gets none here.
         try:
             process_post_registration(
-                str(user.id), None, organization_id=str(organization.id)
+                str(user.id), organization_id=str(organization.id)
             )
         except Exception:
             logger.exception(
@@ -208,7 +223,7 @@ class OrganizationUpdateAPIView(APIView):
         if display_name is not None:
             org.display_name = display_name.strip()
 
-        org.save()
+        org.save(update_fields=["name", "display_name"])
 
         return self._gm.success_response(
             {
@@ -355,6 +370,7 @@ class CreateAdditionalOrganizationView(APIView):
             )
 
         _provision_default_subscription(organization)
+        _seed_selfhost_mcp_default(organization)
 
         if not is_superuser and rate_limit_per_hour > 0:
             try:

@@ -25,5 +25,12 @@ export default function useAccountPoolPolicy() {
     setPolicy((prev) => ({ ...prev, allow_shared_codex_subscriptions: allowed }));
   }, []);
 
-  return { policy, setCodexSharing };
+  const setStrategy = useCallback(async (strategy) => {
+    await axios.put(apiPath("/agentcc/account-pools/policy/"), {
+      strategy,
+    });
+    setPolicy((prev) => ({ ...prev, strategy }));
+  }, []);
+
+  return { policy, setCodexSharing, setStrategy };
 }

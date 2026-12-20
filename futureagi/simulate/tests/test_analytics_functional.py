@@ -1448,10 +1448,11 @@ class TestRunResultsV3Views:
             {**query, "page": 2},
         )
         assert first.status_code == second.status_code == 200
+        assert first.json()["total_pages"] == 1
+        assert second.json()["groups"] == []
         group = first.json()["groups"][0]
-        assert len(group["result_ids"]) == 1
+        assert len(group["result_ids"]) == 2
         assert group["total"] == 2
-        assert group["aggregates"] == second.json()["groups"][0]["aggregates"]
         assert group["aggregates"] == {
             "csat": 7,
             "turns": 3,
@@ -2659,8 +2660,29 @@ class TestRunResultsV3Views:
         assert evaluations["policy-check"]["passed"] == 1
 
     def test_calls_groups_only_reference_the_requested_page(
-        self, auth_client, test_execution, analytics_call_executions
+        self,
+        auth_client,
+        test_execution,
+        analytics_call_executions,
+        organization,
+        workspace,
     ):
+        other_scenario = Scenarios.objects.create(
+            name="Secondary goal",
+            source="test",
+            scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+            organization=organization,
+            workspace=workspace,
+        )
+        other_call = CallExecution.objects.create(
+            test_execution=test_execution,
+            scenario=other_scenario,
+            phone_number="+9100000099",
+            status="completed",
+            overall_score=0.8,
+            duration_seconds=30,
+        )
+
         response = auth_client.get(
             f"/simulate/v3/test-executions/{test_execution.id}/calls/",
             {"group_by": "goal", "page": 2, "page_size": 1},
@@ -2668,10 +2690,13 @@ class TestRunResultsV3Views:
 
         assert response.status_code == status.HTTP_200_OK
         body = response.json()
-        assert body["count"] == len(analytics_call_executions)
+        assert body["count"] == len(analytics_call_executions) + 1
         assert body["page"] == 2
-        assert len(body["results"]) == 1
-        assert body["groups"][0]["result_ids"] == [body["results"][0]["id"]]
+        assert body["total_pages"] == 2
+        assert [row["id"] for row in body["results"]] == [str(other_call.id)]
+        assert len(body["groups"]) == 1
+        assert body["groups"][0]["total"] == 1
+        assert body["groups"][0]["result_ids"] == [str(other_call.id)]
 
     def test_sub_goal_groups_match_exact_memberships_across_pages(
         self, analytics_call_executions, django_assert_num_queries

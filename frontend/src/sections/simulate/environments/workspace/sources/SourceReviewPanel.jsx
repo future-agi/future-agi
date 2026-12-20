@@ -695,6 +695,8 @@ function SourceReviewEditor({
       .map((source) => ({ id: source.pin.source_id, kind: "table", source })),
   ]);
 
+  const acceptButtonVariant = changingTable ? "outlined" : "contained";
+
   return (
     <Stack spacing={2} sx={{ flex: 1 }}>
       {state === "reading" &&
@@ -967,7 +969,7 @@ function SourceReviewEditor({
             )}
             {!onAcceptable && (state === "ready" || state === "accepting") && (
               <Button
-                variant={changingTable ? "outlined" : "contained"}
+                variant={acceptButtonVariant}
                 size="small"
                 disabled={!editable || !canAccept}
                 onClick={doAccept}
@@ -1061,7 +1063,7 @@ export default function SourceReviewPanel({
           {query.error?.message || "The source review could not be opened."}
         </Alert>
         <Box>
-          <Button onClick={query.refetch}>Retry</Button>
+          <Button variant="outlined" onClick={query.refetch}>Retry</Button>
           {onDismiss && <Button onClick={onDismiss}>Close</Button>}
         </Box>
       </Stack>

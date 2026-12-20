@@ -161,7 +161,10 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 	if err != nil {
 		return billing.SettleResult{}, err
 	}
-	status, acct, err := parseState(reply)
+	if len(reply) < 6 {
+		return billing.SettleResult{}, fmt.Errorf("%w: unexpected script reply %v", billing.ErrUnavailable, reply)
+	}
+	status, acct, err := parseState(reply[:6])
 	if err != nil {
 		return billing.SettleResult{}, err
 	}
@@ -173,6 +176,9 @@ func (s *ManagedCreditStore) finish(ctx context.Context, org, holdID string, rec
 		res.AccountMissing = true
 	case "ok_clamped":
 		res.Clamped = true
+	}
+	if len(reply) >= 7 {
+		res.PlatformLossMicros = asInt(reply[6])
 	}
 	res.Applied = true
 	if err := s.run(ctx, func(ctx context.Context, rdb redis.UniversalClient) error {
@@ -358,6 +364,7 @@ if redis.call('EXISTS', KEYS[6]) == 1 then return redis.error_reply('ownership c
 if redis.call('EXISTS', KEYS[4]) == 1 then return state('duplicate') end
 release(ARGV[1])
 local status = 'ok'
+local loss = 0
 if redis.call('EXISTS', KEYS[1]) == 0 then
   status = 'ok_missing'
 elseif tonumber(ARGV[2]) > 0 then
@@ -368,6 +375,7 @@ elseif tonumber(ARGV[2]) > 0 then
     if room < 0 then room = 0 end
     if spend > room then
       local cut = spend - room
+      loss = cut
       spend = room
       status = 'ok_clamped'
       for i = 5, #ARGV - 1, 2 do
@@ -380,7 +388,9 @@ elseif tonumber(ARGV[2]) > 0 then
 end
 redis.call('XADD', KEYS[5], '*', unpack(ARGV, 5))
 redis.call('SET', KEYS[4], '1', 'EX', ARGV[3])
-return state(status)
+local reply = state(status)
+table.insert(reply, luaInt(loss))
+return reply
 `)
 
 // grantScript is GRANT: apply granted total ARGV[1] at version ARGV[2] only

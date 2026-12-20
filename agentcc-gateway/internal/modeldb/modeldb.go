@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ModelMode defines the type of model (chat, embedding, etc.).
@@ -39,6 +40,14 @@ type ModelInfo struct {
 	DeprecationDate   string          `json:"deprecation_date,omitempty"`
 	Regions           []string        `json:"regions,omitempty"`
 	FallbackProviders []string        `json:"fallback_providers,omitempty"`
+
+	// priceOverride is the config price override merged into Pricing. A
+	// dated row in force replaces the token prices, so the override is laid
+	// over the row again, field by field.
+	priceOverride *PricingOverride
+	// undated is the stored entry a dated copy was made from, whose prices
+	// the bundled extended prices are matched against.
+	undated *ModelInfo
 }
 
 // ModelDB is an immutable, thread-safe model metadata database.
@@ -82,6 +91,9 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 	for id, m := range bundled {
 		cpy := *m
 		cpy.ID = id
+		// Only this build's overrides apply to the entry, never one an input
+		// entry carries from an earlier build.
+		cpy.priceOverride, cpy.undated = nil, nil
 		if len(m.Regions) > 0 {
 			cpy.Regions = make([]string, len(m.Regions))
 			copy(cpy.Regions, m.Regions)
@@ -109,6 +121,8 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 		mergeOverride(existing, ov)
 		if ov.Pricing != nil {
 			priceOverridden[id] = true
+			po := *ov.Pricing
+			existing.priceOverride = &po
 		}
 	}
 
@@ -138,8 +152,25 @@ func newWithZero(bundled map[string]*ModelInfo, overrides map[string]ModelOverri
 
 // Get returns model info by ID. Tries exact match, then strips "provider/"
 // prefix, then falls back to the last path segment (for Bedrock-style
-// "bedrock/arn:…/inference-profile/<model>" identifiers).
+// "bedrock/arn:…/inference-profile/<model>" identifiers). A scheduled id's
+// entry is a copy carrying the prices in force now; the stored entry is
+// never changed.
 func (db *ModelDB) Get(id string) (*ModelInfo, bool) {
+	return db.getAt(id, Now())
+}
+
+// getAt is Get with the prices in force at at.
+func (db *ModelDB) getAt(id string, at time.Time) (*ModelInfo, bool) {
+	m, ok := db.get(id)
+	if !ok {
+		return nil, false
+	}
+	return db.datedInfo(m, at), true
+}
+
+// get is the stored entry Get finds, undated. Code that only checks an
+// entry's presence or id, or must write to it, reads this.
+func (db *ModelDB) get(id string) (*ModelInfo, bool) {
 	if m, ok := db.models[id]; ok {
 		return m, true
 	}
@@ -206,14 +237,20 @@ func (db *ModelDB) statedPrice(model, provider, table string) priceState {
 // table is the name the provider states for itself, which its ID need not
 // match: the table lists new Gemini models only under "gemini/" and
 // "vertex_ai/", and a Gemini provider may be named "vertex_ai_global".
+//
+// The order is: a bare model the config prices explicitly; then the
+// provider's own exactly listed "<provider>/<model>" (or "<table>/<model>");
+// then the model as given. A reseller with its own entry (GitHub Copilot's
+// "github_copilot/gemini-3.7-flash") is priced at it, not at the vendor's
+// bare price, even when the two differ.
 func (db *ModelDB) PriceKey(model, provider, table string) string {
 	if provider == "" || model == "" {
 		return model
 	}
-	if _, ok := db.Get(model); ok && !strings.Contains(model, "/") {
+	if db.priceOverridden[model] && !strings.Contains(model, "/") {
 		return model
 	}
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
@@ -234,7 +271,7 @@ var tableProviderNames = map[string]string{
 // listsExactly says whether the table has an entry under id itself, not
 // under id with its prefix stripped.
 func (db *ModelDB) listsExactly(id string) bool {
-	m, ok := db.Get(id)
+	m, ok := db.get(id)
 	return ok && m.ID == id
 }
 
@@ -244,14 +281,42 @@ var dottedClaudeVersion = regexp.MustCompile(`^((?:.*/)?(?:(?:[a-z0-9-]+\.)?anth
 // path segment is the regional model ("…:inference-profile/us.anthropic.…").
 var bedrockInferenceProfile = regexp.MustCompile(`^(?:bedrock/)?arn:aws[a-z-]*:bedrock:[^/]*:(?:application-)?inference-profile/[^/]+$`)
 
-// GetPricing returns pricing info without making a price alias routable.
+// GetPricing returns pricing info without making a price alias routable,
+// with the prices in force now.
 func (db *ModelDB) GetPricing(id string) (*PricingInfo, bool) {
-	return db.pricingForProvider(id, "", "")
+	return db.GetPricingAt(id, Now())
 }
 
-func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingInfo, bool) {
-	if m, ok := db.Get(db.PriceKey(model, provider, table)); ok {
-		return &m.Pricing, true
+// GetPricingAt is GetPricing with the prices in force at at.
+func (db *ModelDB) GetPricingAt(id string, at time.Time) (*PricingInfo, bool) {
+	return db.pricingForProviderAt(id, "", "", at)
+}
+
+// ProviderPricing returns pricing info for model served by provider (and its
+// optional price table), refusing unsourced cross-vendor fallback entries,
+// with the prices in force now.
+func (db *ModelDB) ProviderPricing(model, provider, table string) (*PricingInfo, bool) {
+	return db.ProviderPricingAt(model, provider, table, Now())
+}
+
+// ProviderPricingAt is ProviderPricing with the prices in force at at.
+func (db *ModelDB) ProviderPricingAt(model, provider, table string, at time.Time) (*PricingInfo, bool) {
+	if db == nil {
+		return nil, false
+	}
+	return db.pricingForProviderAt(model, provider, table, at)
+}
+
+// pricingForProviderAt finds the entry undated and dates only the pricing it
+// returns, so no lookup step reads the clock. An unsourced cross-vendor
+// fallback entry prices nothing.
+func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.Time) (*PricingInfo, bool) {
+	key := db.PriceKey(model, provider, table)
+	if m, ok := db.get(key); ok {
+		if db.isSourcedEntry(m, key, model, provider, table) {
+			return db.pricingOf(m, at), true
+		}
+		return nil, false
 	}
 	if !strings.Contains(model, "claude-") || !strings.Contains(model, ".") {
 		return nil, false
@@ -262,39 +327,46 @@ func (db *ModelDB) pricingForProvider(model, provider, table string) (*PricingIn
 	}
 	// The serving provider's own entry for the alternate spelling wins over a
 	// bare one, as an operator's provider price must.
-	for _, name := range []string{provider, table, tableProviderNames[provider]} {
+	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
 		if name == "" {
 			continue
 		}
-		if m := db.models[name+"/"+dashed]; m != nil {
-			return &m.Pricing, true
+		prefixed := name + "/" + dashed
+		if m := db.models[prefixed]; m != nil {
+			if db.isSourcedEntry(m, prefixed, dashed, provider, table) {
+				return db.pricingOf(m, at), true
+			}
+			return nil, false
 		}
 	}
 	// A Bedrock inference profile prices as its regional model, never as
 	// another provider path's final segment.
 	if bedrockInferenceProfile.MatchString(dashed) {
 		regional := dashed[strings.LastIndexByte(dashed, '/')+1:]
-		if m := db.models[regional]; m != nil && m.Provider == "bedrock" {
-			return &m.Pricing, true
+		if m := db.models[regional]; m != nil && m.Provider == "bedrock" && db.isSourcedEntry(m, regional, regional, provider, table) {
+			return db.pricingOf(m, at), true
 		}
 		return nil, false
 	}
-	key := db.PriceKey(dashed, provider, table)
+	key = db.PriceKey(dashed, provider, table)
 	if m := db.models[key]; m != nil {
-		return &m.Pricing, true
+		if db.isSourcedEntry(m, key, dashed, provider, table) {
+			return db.pricingOf(m, at), true
+		}
+		return nil, false
 	}
 	// Stripping a provider from an alternate spelling must not borrow a rate
 	// from an unrelated provider.
 	prefix, bare, ok := strings.Cut(key, "/")
-	if m := db.models[bare]; ok && m != nil && m.Provider == prefix {
-		return &m.Pricing, true
+	if m := db.models[bare]; ok && m != nil && m.Provider == prefix && db.isSourcedEntry(m, bare, dashed, provider, table) {
+		return db.pricingOf(m, at), true
 	}
 	return nil, false
 }
 
 // GetCapabilities returns capability flags for a model.
 func (db *ModelDB) GetCapabilities(id string) (*CapabilityFlags, bool) {
-	m, ok := db.Get(id)
+	m, ok := db.get(id)
 	if !ok {
 		return nil, false
 	}
@@ -303,34 +375,48 @@ func (db *ModelDB) GetCapabilities(id string) (*CapabilityFlags, bool) {
 
 // GetLimits returns the max input and output tokens for a model.
 func (db *ModelDB) GetLimits(id string) (maxInput, maxOutput int, ok bool) {
-	m, found := db.Get(id)
+	m, found := db.get(id)
 	if !found {
 		return 0, 0, false
 	}
 	return m.MaxInputTokens, m.MaxOutputTokens, true
 }
 
-// List returns all models sorted by ID.
+// List returns all models sorted by ID, scheduled ones with the prices in
+// force now.
 func (db *ModelDB) List() []*ModelInfo {
+	at := Now()
 	result := make([]*ModelInfo, 0, len(db.models))
 	for _, m := range db.models {
-		result = append(result, m)
+		result = append(result, db.datedInfo(m, at))
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result
 }
 
-// ListByProvider returns models for a specific provider.
+// ListByProvider returns models for a specific provider, scheduled ones with
+// the prices in force now. The index itself is never handed out.
 func (db *ModelDB) ListByProvider(provider string) []*ModelInfo {
-	return db.byProvider[provider]
+	stored := db.byProvider[provider]
+	if stored == nil {
+		return nil
+	}
+	at := Now()
+	result := make([]*ModelInfo, len(stored))
+	for i, m := range stored {
+		result[i] = db.datedInfo(m, at)
+	}
+	return result
 }
 
-// ListByMode returns all models with the given mode.
+// ListByMode returns all models with the given mode, scheduled ones with the
+// prices in force now.
 func (db *ModelDB) ListByMode(mode ModelMode) []*ModelInfo {
+	at := Now()
 	var result []*ModelInfo
 	for _, m := range db.models {
 		if m.Mode == mode {
-			result = append(result, m)
+			result = append(result, db.datedInfo(m, at))
 		}
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
@@ -348,9 +434,15 @@ func (db *ModelDB) CalculateCost(modelID string, inputTokens, outputTokens int, 
 	return db.CalculateProviderCost(modelID, "", "", inputTokens, outputTokens, opts)
 }
 
-// CalculateProviderCost retains the provider's price table when retrying a Claude alias.
+// CalculateProviderCost retains the provider's price table when retrying a
+// Claude alias. It prices at the prices in force now.
 func (db *ModelDB) CalculateProviderCost(model, provider, table string, inputTokens, outputTokens int, opts CostOptions) (float64, bool) {
-	price, ok := db.pricingForProvider(model, provider, table)
+	return db.CalculateProviderCostAt(model, provider, table, inputTokens, outputTokens, opts, Now())
+}
+
+// CalculateProviderCostAt is CalculateProviderCost at the prices in force at at.
+func (db *ModelDB) CalculateProviderCostAt(model, provider, table string, inputTokens, outputTokens int, opts CostOptions, at time.Time) (float64, bool) {
+	price, ok := db.pricingForProviderAt(model, provider, table, at)
 	if !ok || price.InputPerToken == 0 {
 		return 0, false
 	}

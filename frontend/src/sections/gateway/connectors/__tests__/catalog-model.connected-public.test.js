@@ -46,17 +46,39 @@ describe("public no-credential catalog connector readiness (OME-1894)", () => {
     const awsKnowledge = makePublicApp({
       id: "aws-knowledge-mcp",
       name: "AWS Knowledge",
-      serverOverrides: { tools: ["search_documentation", "read_documentation"] },
+      serverOverrides: {
+        reachable: true,
+        healthy: true,
+        discovered: true,
+        tool_count: 2,
+        status: "healthy",
+        last_discovered_at: "2026-12-13T12:00:00Z",
+        tools: ["search_documentation", "read_documentation"],
+      },
     });
     const cloudflareDocs = makePublicApp({
       id: "cloudflare-docs-mcp",
       name: "Cloudflare Docs",
-      serverOverrides: { healthy: true, tool_count: 3 },
+      serverOverrides: {
+        reachable: true,
+        healthy: true,
+        discovered: true,
+        tool_count: 3,
+        status: "healthy",
+      },
     });
+    // Static stored tools without live discovery/reachability proof must NOT count as Confirmed.
     const savedUnverified = makePublicApp({
       id: "unverified-public-mcp",
       name: "Unverified Public",
-      serverOverrides: {},
+      serverOverrides: {
+        reachable: null,
+        healthy: null,
+        discovered: false,
+        tool_count: 0,
+        status: "configured",
+        tools: ["saved_include_only_tool"],
+      },
     });
     const apps = [awsKnowledge, cloudflareDocs, savedUnverified];
 

@@ -631,6 +631,22 @@ class TestVerify:
 
         assert _verify(environment, candidate, trials=5).id == first.id
 
+    def test_missing_callback_url_fails_the_verify_job_and_execution(
+        self, environment, temporal, settings, django_capture_on_commit_callbacks
+    ):
+        candidate = _second_agent(environment)
+        settings.HARNESS_PUBLIC_BASE_URL = ""
+        with django_capture_on_commit_callbacks(execute=True):
+            run = _verify(environment, candidate)
+
+        temporal.start.assert_not_called()
+        run.refresh_from_db()
+        assert run.state == HostedHarnessJob.State.FAILED
+        assert run.failure["code"] == "public_base_url_missing"
+        execution = run.test_execution
+        assert execution.status == Execution.ExecutionStatus.FAILED
+        assert execution.error_reason == run.failure["message"]
+
     def test_a_verify_that_could_not_be_scheduled_runs_again(
         self, environment, temporal, django_capture_on_commit_callbacks
     ):
@@ -1758,6 +1774,74 @@ class TestWhatACodingAgentReads:
         assert execution.status == Execution.ExecutionStatus.FAILED
         assert execution.error_reason == raw
 
+    def test_egress_blocked_run_names_validated_hosts_for_both_readers_without_leaking_guest_text(
+        self, api_client, environment, keys
+    ):
+        chosen = ensure_held_back(environment)
+        hidden = chosen.scenario_keys[0]
+        shown = [
+            key for key in _suite_keys(environment) if key not in chosen.scenario_keys
+        ]
+        created = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": shown, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-egress-blocked",
+        )
+        assert created.status_code == 202, created.content
+        failure = {
+            "domain": "agent",
+            "stage": "building_environment",
+            "code": "egress_blocked",
+            "message": f"blocked api.stripe.com during {hidden} (not in allowed egress hosts)",
+            "details": {
+                "blocked_hosts": [
+                    "api.stripe.com",
+                    f"{hidden} invalid",
+                    "not-a-domain",
+                ],
+                "guest_log_tail": f"{hidden} log line",
+            },
+        }
+        run = HostedHarnessJob.no_workspace_objects.get(id=created.json()["job_id"])
+        run.state = HostedHarnessJob.State.FAILED
+        run.failure = failure
+        run.save(update_fields=["state", "failure", "updated_at"])
+        project_terminal_job_onto_run(run, timezone.now())
+
+        job_path = f"/simulate/api/harness-jobs/{run.id}/"
+        coder_job = _as(api_client, keys.coder, "get", job_path)
+        person_job = _as(api_client, keys.user, "get", job_path)
+        assert coder_job.status_code == 200, coder_job.content
+        assert person_job.status_code == 200, person_job.content
+
+        coder_failure = coder_job.json()["status"]["failure"]
+        assert hidden not in json.dumps(coder_job.json())
+        assert coder_failure["code"] == "egress_blocked"
+        assert coder_failure["details"] == {"blocked_hosts": ["api.stripe.com"]}
+        assert "api.stripe.com" in coder_failure["message"]
+        assert (
+            "Additional egress domains (security.allowed_egress_domains)"
+            in coder_failure["message"]
+        )
+        assert "\u2014" not in coder_failure["message"]
+        assert (
+            person_job.json()["status"]["failure"]["person_message"]
+            == coder_failure["message"]
+        )
+        execution = Execution.no_workspace_objects.get(
+            id=created.json()["test_execution_id"]
+        )
+        assert execution.error_reason == coder_failure["message"]
+        call_reasons = set(
+            CallExecution.objects.filter(test_execution_id=execution.id).values_list(
+                "ended_reason", flat=True
+            )
+        )
+        assert call_reasons == {coder_failure["message"]}
+
     def test_its_result_rows_name_each_failure_s_domain_and_code(
         self, api_client, environment, keys
     ):
@@ -2007,6 +2091,35 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
     assert failure_cause({"code": "authoring_runtime_validation_failed"}) is None
     # Every value the cause can take, unknown included, has words.
     assert set(CAUSE_WORDS) == {*FAILURE_CAUSES, "unknown"}
+    egress_cause = coding_agent_failure_message(
+        {**failure, "cause": FailureCause.EGRESS_BLOCKED}
+    )
+    assert egress_cause == (
+        f"{CAUSE_WORDS[FailureCause.EGRESS_BLOCKED]} (cause: egress_blocked)"
+    )
+    assert "Additional egress domains (security.allowed_egress_domains)" in egress_cause
+    assert "\u2014" not in egress_cause
+    multi_host = coding_agent_failure_message(
+        {
+            "domain": "agent",
+            "stage": "validating_environment",
+            "code": "egress_blocked",
+            "message": "raw guest secret",
+            "details": {
+                "blocked_hosts": [
+                    "API.Stripe.com.",
+                    "hooks.slack.com",
+                    "not a host",
+                    "singlelabel",
+                ]
+            },
+        }
+    )
+    assert "api.stripe.com, hooks.slack.com" in multi_host
+    assert "Additional egress domains (security.allowed_egress_domains)" in multi_host
+    assert "raw guest secret" not in multi_host
+    assert "not a host" not in multi_host
+    assert "singlelabel" not in multi_host
 
 
 def test_coding_agent_run_clears_failure_summary():

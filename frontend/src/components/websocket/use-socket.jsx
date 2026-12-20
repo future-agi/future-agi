@@ -9,6 +9,7 @@ import React, {
   useMemo,
 } from "react";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import { isWaitlistGated } from "src/auth/waitlist";
 import logger from "src/utils/logger";
 import {
   AUTH_REJECTED_CLOSE_CODE,
@@ -17,6 +18,7 @@ import {
   refreshRejectedSocketToken,
 } from "./socket-auth";
 import {
+  resetTransientTicketFailures,
   useSocketResume,
   useSocketSessionToken,
   withSocketTicketRetry,
@@ -90,6 +92,8 @@ export const WebSocketProvider = ({ children }) => {
   const sessionToken = useSocketSessionToken(user?.accessToken);
   const organizationId = user?.organization?.id;
   const requiresOrgSetup = Boolean(user?.requires_org_setup);
+  // The server refuses the socket for a waitlisted organization.
+  const waitlistGated = isWaitlistGated(user);
   const refusedCredentialRef = useRef(null);
   const authFailuresRef = useRef(0);
   const socketIdRef = useRef(0);
@@ -289,7 +293,11 @@ export const WebSocketProvider = ({ children }) => {
     } catch (err) {
       if (socketIdRef.current === socketId) {
         if (err?.retryable === false) {
-          refusedCredentialRef.current = { token, organizationId };
+          refusedCredentialRef.current = {
+            token,
+            organizationId,
+            authRefused: Boolean(err?.authRefused),
+          };
           return;
         }
         attemptReconnect();
@@ -391,7 +399,11 @@ export const WebSocketProvider = ({ children }) => {
         AUTHORIZATION_CLOSE_CODES.has(event.code) ||
         event.code === AUTH_REJECTED_CLOSE_CODE
       ) {
-        refusedCredentialRef.current = { token, organizationId };
+        refusedCredentialRef.current = {
+          token,
+          organizationId,
+          authRefused: true,
+        };
         if (reconnectTimeoutRef.current) {
           clearTimeout(reconnectTimeoutRef.current);
           reconnectTimeoutRef.current = null;
@@ -492,6 +504,7 @@ export const WebSocketProvider = ({ children }) => {
       !authenticated ||
       !accessToken.current ||
       requiresOrgSetup ||
+      waitlistGated ||
       pendingRef.current ||
       socketRef.current?.readyState === WebSocket.OPEN
     ) {
@@ -506,7 +519,7 @@ export const WebSocketProvider = ({ children }) => {
 
   // Consolidated authentication state handling
   useEffect(() => {
-    if (authenticated && sessionToken && !requiresOrgSetup) {
+    if (authenticated && sessionToken && !requiresOrgSetup && !waitlistGated) {
       accessToken.current = sessionToken;
       createWebSocketConnection();
     }
@@ -529,6 +542,7 @@ export const WebSocketProvider = ({ children }) => {
     sessionToken,
     organizationId,
     requiresOrgSetup,
+    waitlistGated,
     createWebSocketConnection,
     closeConnection,
   ]);
@@ -539,8 +553,24 @@ export const WebSocketProvider = ({ children }) => {
       logger.debug("Network reconnected");
       if (
         authenticated &&
-        (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN)
+        !requiresOrgSetup &&
+        accessToken.current &&
+        !pendingRef.current &&
+        socketRef.current?.readyState !== WebSocket.OPEN &&
+        socketRef.current?.readyState !== WebSocket.CONNECTING
       ) {
+        resetTransientTicketFailures();
+        if (
+          refusedCredentialRef.current &&
+          !refusedCredentialRef.current.authRefused
+        ) {
+          refusedCredentialRef.current = null;
+        }
+        if (reconnectTimeoutRef.current) {
+          clearTimeout(reconnectTimeoutRef.current);
+          reconnectTimeoutRef.current = null;
+        }
+        reconnectAttempts.current = 0;
         attemptReconnect();
       }
     };
@@ -563,7 +593,7 @@ export const WebSocketProvider = ({ children }) => {
         reconnectTimeoutRef.current = null;
       }
     };
-  }, [attemptReconnect, closeConnection, authenticated]);
+  }, [attemptReconnect, closeConnection, authenticated, requiresOrgSetup]);
 
   useEffect(() => {
     createWebSocketConnectionRef.current = createWebSocketConnection;

@@ -61,7 +61,7 @@ export default function ToolChoiceSelect({ value, tools, onChange, disabled }) {
         color="inherit"
         disabled={disabled}
         onClick={(e) => setAnchor(e.currentTarget)}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         data-testid="tool-choice"
         aria-label={`Tool choice: ${current}`}
         sx={{

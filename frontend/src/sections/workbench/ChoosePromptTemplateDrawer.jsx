@@ -1,7 +1,6 @@
 import {
   Box,
   Divider,
-  Drawer,
   Grid,
   IconButton,
   Menu,
@@ -33,7 +32,7 @@ import EmptyState from "src/components/empty-state";
 import { usePromptStore } from "../workbench-v2/store/usePromptStore";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { PropertyName } from "../../utils/Mixpanel";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const TemplateCard = ({ name, description, createdBy, onClick, onDelete }) => {
   const [menuAnchor, setMenuAnchor] = useState(null);
@@ -346,10 +345,9 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
     setCategory(newCategory);
   };
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="lg"
       PaperProps={{
         sx: {
           height: "100vh",
@@ -357,8 +355,6 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
           overflowY: "hidden",
           overflowX: "hidden",
           zIndex: 1,
-          borderRadius: "0 !important",
-          backgroundColor: "background.paper",
           width: "90%",
         },
       }}
@@ -368,7 +364,6 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
         },
       }}
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={handleClose}
     >
       {/* select template header */}
@@ -706,7 +701,7 @@ export const ChoosePromptTemplateDrawer = ({ open, onClose, importMode }) => {
           </Button>
         }
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

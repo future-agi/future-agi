@@ -97,6 +97,7 @@ export const RANGES = [
   { value: "1h", label: "Last hour", ms: 60 * 60 * 1000 },
   { value: "24h", label: "Last 24 hours", ms: 24 * 60 * 60 * 1000 },
   { value: "7d", label: "Last 7 days", ms: 7 * 24 * 60 * 60 * 1000 },
+  { value: "30d", label: "Last 30 days", ms: 30 * 24 * 60 * 60 * 1000 },
   { value: "all", label: "All time", ms: null },
 ];
 
@@ -111,6 +112,7 @@ export const EMPTY_FILTERS = Object.freeze({
   runId: "",
   agentId: "",
   apiKeyId: "",
+  scope: "",
   userId: "",
   connectorId: "",
   billingMode: "",
@@ -161,6 +163,7 @@ export function toolCallParams(filters, now = new Date()) {
   if (filters.runId) params.run_id = filters.runId;
   if (filters.agentId) params.agent_id = filters.agentId;
   if (filters.apiKeyId) params.api_key_id = filters.apiKeyId;
+  if (filters.scope && filters.scope !== "all") params.scope = filters.scope;
   if (filters.userId) params.user_id = filters.userId;
   if (filters.connectorId) params.connector_id = filters.connectorId;
   if (filters.billingMode) params.billing_mode = filters.billingMode;

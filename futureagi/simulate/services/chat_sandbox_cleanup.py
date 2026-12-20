@@ -34,8 +34,25 @@ def _stop_key(
     return _PREFIX + signer.sign_object([str(conversation_id), provider_ref])
 
 
+def _put_stop_marker(key: str) -> bool:
+    try:
+        put_private_object(key, io.BytesIO(b""), 0, client=get_storage_client())
+        return True
+    except Exception:
+        logger.exception("Could not retain a pending sandbox stop")
+        return False
+
+
+def retain_pending_sandbox_stop(
+    conversation_id: UUID | str,
+    provider_ref: str,
+) -> bool:
+    """Record a signed pending-stop marker for the sweep without dispatching Temporal."""
+    return _put_stop_marker(_stop_key(conversation_id, provider_ref))
+
+
 def stop_detached_sandbox(
-    conversation_id: UUID,
+    conversation_id: UUID | str,
     provider_ref: str,
     *,
     delete_now: Callable[[], bool] | None = None,
@@ -44,14 +61,7 @@ def stop_detached_sandbox(
     from simulate.tasks.harness_nudges import schedule_sandbox_stop
 
     key = _stop_key(conversation_id, provider_ref)
-    recorded = False
-    try:
-        client = get_storage_client()
-        put_private_object(key, io.BytesIO(b""), 0, client=client)
-        recorded = True
-    except Exception:
-        # The provider or scheduler can still take the sandbox off our hands.
-        logger.exception("Could not retain a pending sandbox stop")
+    recorded = _put_stop_marker(key)
 
     if delete_now is not None and delete_now():
         if recorded:
@@ -87,6 +97,7 @@ def retry_pending_sandbox_stops() -> None:
     from simulate.tasks.harness_nudges import schedule_sandbox_stop
 
     signer = Signer(salt=_PREFIX)
+    pending: list[tuple[str, str]] = []
     try:
         for item in list_private_objects(
             _PREFIX, recursive=True, client=get_storage_client()
@@ -100,10 +111,17 @@ def retry_pending_sandbox_stops() -> None:
             except BadSignature:
                 logger.warning("Ignoring an unrecognized pending sandbox stop")
                 continue
-            try:
-                schedule_sandbox_stop(conversation_id, provider_ref)
-            except Exception:
-                logger.exception("Could not redispatch pending sandbox stop")
+            pending.append((str(conversation_id), str(provider_ref)))
     except S3Error as exc:
         if exc.code != "NoSuchBucket":
             raise
+        return
+    for index, (conversation_id, provider_ref) in enumerate(pending):
+        try:
+            schedule_sandbox_stop(conversation_id, provider_ref)
+        except Exception:
+            logger.exception(
+                "Could not redispatch pending sandbox stop skipped=%d",
+                len(pending) - index - 1,
+            )
+            break

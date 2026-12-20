@@ -85,7 +85,7 @@ describe("browser bundle of a project folder", () => {
       Object.entries(fixture.files).map(([p, t]) => [`inner/${p}`, t]),
     );
     await expect(bundleFolder(picked(nested))).rejects.toThrow(
-      /no omega\.studio\.json at its top level/,
+      /no omega\.studio\.json, .* at its top level/,
     );
   });
 
@@ -193,19 +193,19 @@ describe("a LangGraph.js project (root langgraph.json, no omega.studio.json)", (
     }
   });
 
-  it("keeps the refusal for a folder with neither file word for word", async () => {
+  it("names every project file it looks for when a folder has none", async () => {
     await expect(
       bundleFolder(picked({ "src/index.ts": "export {};\n" }, "app")),
     ).rejects.toThrow(
       new BundleError(
-        "This folder has no omega.studio.json at its top level, so it is not an Omega project. Pick the folder that holds it.",
+        "This folder has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its top level, so it is not an Omega project. Pick the folder that holds one.",
       ),
     );
     await expect(
       bundleFolder(
         picked({ "inner/langgraph.json": UPSTREAM_LANGGRAPH_JSON }, "app"),
       ),
-    ).rejects.toThrow(/no omega\.studio\.json at its top level/);
+    ).rejects.toThrow(/no omega\.studio\.json, .* at its top level/);
   });
 
   it("accepts a .tar.gz with langgraph.json at its root, with no name of its own", async () => {
@@ -238,9 +238,85 @@ describe("a LangGraph.js project (root langgraph.json, no omega.studio.json)", (
       readBundleArchive(new File([none], "none.tar.gz")),
     ).rejects.toThrow(
       new BundleError(
-        "This archive has no omega.studio.json at its root, so it is not an Omega project bundle.",
+        "This archive has no omega.studio.json, omega.workflow.json, omega.agent.json or langgraph.json at its root, so it is not an Omega project bundle.",
       ),
     );
+  });
+});
+
+describe("an `omega init` project (no omega.studio.json)", () => {
+  const AGENT_JSON = JSON.stringify({ name: "assistant", model: "m" });
+  const initFiles = {
+    "omega.agent.json": AGENT_JSON,
+    "package.json": '{"name":"starter","private":true}',
+    "README.md": "# starter\n",
+  };
+
+  it("bundles the folder `omega init` writes, with its agent as the entry", async () => {
+    const bundle = await bundleFolder(picked(initFiles, "my-starter"));
+    expect(bundle.manifest).toEqual({
+      file: "omega.agent.json",
+      name: "my-starter",
+      entries: [{ id: "agent", label: null, kind: "agent" }],
+    });
+    expect(bundle.files.map((f) => f.path)).toContain("omega.agent.json");
+    expect(deploymentNameFrom(bundle.manifest.name)).toBe("my-starter");
+  });
+
+  it("lists the workflow before the agent when init wrote both, as `omega dev` does", async () => {
+    const bundle = await bundleFolder(
+      picked({ ...initFiles, "omega.workflow.json": '{"steps":[]}' }, "x"),
+    );
+    expect(bundle.manifest.file).toBe("omega.workflow.json");
+    expect(bundle.manifest.entries).toEqual([
+      { id: "workflow", label: null, kind: "workflow" },
+      { id: "agent", label: null, kind: "agent" },
+    ]);
+  });
+
+  it("reads the init files before langgraph.json and after omega.studio.json", async () => {
+    const withGraph = await bundleFolder(
+      picked({ ...initFiles, "langgraph.json": UPSTREAM_LANGGRAPH_JSON }, "x"),
+    );
+    expect(withGraph.manifest.file).toBe("omega.agent.json");
+    const withManifest = await bundleFolder(
+      picked({
+        ...initFiles,
+        "omega.studio.json": JSON.stringify({
+          name: "studio",
+          entries: [{ id: "router", kind: "workflow" }],
+        }),
+      }),
+    );
+    expect(withManifest.manifest.file).toBe("omega.studio.json");
+    expect(withManifest.manifest.entries.map((e) => e.id)).toEqual(["router"]);
+  });
+
+  it("refuses an init file that is not JSON, naming it", async () => {
+    await expect(
+      bundleFolder(picked({ ...initFiles, "omega.agent.json": "{ nope" })),
+    ).rejects.toThrow(new BundleError("omega.agent.json is not valid JSON."));
+  });
+
+  it("accepts the .tar.gz `omega deploy bundle` writes for it, with no name of its own", async () => {
+    const enc = new TextEncoder();
+    const archive = await gzip(
+      writeTar(
+        Object.entries(initFiles).map(([path, text]) => ({
+          path,
+          data: enc.encode(text),
+          executable: false,
+        })),
+      ),
+    );
+    const bundle = await readBundleArchive(
+      new File([archive], "starter.tar.gz"),
+    );
+    expect(bundle.manifest).toEqual({
+      file: "omega.agent.json",
+      name: null,
+      entries: [{ id: "agent", label: null, kind: "agent" }],
+    });
   });
 });
 

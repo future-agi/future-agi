@@ -1,5 +1,5 @@
 import { Box, LinearProgress, Link, Skeleton, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import React, {
@@ -204,7 +204,8 @@ const SessionGrid = React.forwardRef(
       }
     }, [gridApiRef, resetPagination]);
     useEffect(() => {
-      const refreshRows = () => {
+      const refreshRows = (event) => {
+        if (event?.detail?.passive) return;
         if (page > 1) {
           dispatchObservePageChanged(page);
           return;

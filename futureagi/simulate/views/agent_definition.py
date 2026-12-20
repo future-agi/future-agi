@@ -75,10 +75,12 @@ from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
     connected_payload,
     document_prompt,
+    endpoint_version,
     manual_version,
     store_provider_document,
 )
 from simulate.services.configured_agent import ensure_configured_document
+from simulate.services.connected_agent_config import is_chat_endpoint
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
@@ -90,6 +92,7 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from simulate.services.production_project import (
     ProductionProjectConflict,
     ProductionProjectError,
@@ -108,12 +111,25 @@ from simulate.services.provider_profile import (
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
 
 try:
     from ee.voice.services.vapi_service import VapiService
 except ImportError:
     VapiService = _ee_stub("VapiService")
+try:
+    from ee.voice.exceptions import VapiApiError
+except ImportError:
+
+    class VapiApiError(Exception):  # type: ignore[no-redef]
+        """Placeholder so isinstance checks work when ee/ is absent."""
+
+        def __init__(self, message="", status_code=None, **kwargs):
+            self.status_code = status_code
+            super().__init__(message)
+
+
 from tfc.ee_gating import FeatureUnavailable
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
@@ -133,6 +149,7 @@ from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
 from tracer.services.observability_switch import (
+    PROVIDER_IMPORT_DISABLED,
     ObservabilityProjectError,
     ObservabilityRefused,
     lock_org_project_links,
@@ -165,6 +182,62 @@ def _conflict(exc: HostedHarnessError) -> Response:
     )
 
 
+PROVIDER_FETCH_FAILED_MESSAGE = "Please recheck your API key and assistant ID"
+PROVIDER_TIMEOUT_MESSAGE = (
+    "The provider did not respond in time. Please try again in a moment."
+)
+PROVIDER_UNREACHABLE_MESSAGE = (
+    "Could not reach the provider. Please try again in a moment."
+)
+PROVIDER_UNAVAILABLE_MESSAGE = (
+    "The provider is temporarily unavailable. Please try again in a moment."
+)
+PROVIDER_INVALID_KEY_MESSAGE = (
+    "The provider rejected this API key. Please check the key and try again."
+)
+PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE = (
+    "No assistant with this ID was found for this API key. "
+    "Please check the assistant ID."
+)
+# Typed code on the 502/504 responses below. Their messages are written here,
+# never copied from the provider, so the web client shows them (errorUtils
+# USER_FACING_ERROR_CODES); other 502/504 bodies still collapse to a fallback.
+PROVIDER_FETCH_ERROR_CODE = "assistant_sync_provider_failed"
+
+
+def _provider_fetch_error_response(gm, exc):
+    """Map a provider lookup failure to a response with an accurate message.
+
+    Never returns 401/403: the web client treats those as its own session
+    failing, so a rejected provider key is reported as a 400.
+    """
+    # ConnectTimeout is both a Timeout and a ConnectionError; check Timeout first.
+    if isinstance(exc, requests.exceptions.Timeout):
+        return gm.custom_error_response(
+            status.HTTP_504_GATEWAY_TIMEOUT,
+            PROVIDER_TIMEOUT_MESSAGE,
+            code=PROVIDER_FETCH_ERROR_CODE,
+        )
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return gm.custom_error_response(
+            status.HTTP_502_BAD_GATEWAY,
+            PROVIDER_UNREACHABLE_MESSAGE,
+            code=PROVIDER_FETCH_ERROR_CODE,
+        )
+    if isinstance(exc, VapiApiError):
+        if exc.status_code in (401, 403):
+            return gm.bad_request(PROVIDER_INVALID_KEY_MESSAGE)
+        if exc.status_code == 404:
+            return gm.bad_request(PROVIDER_ASSISTANT_NOT_FOUND_MESSAGE)
+        if exc.status_code == 429 or (exc.status_code or 0) >= 500:
+            return gm.custom_error_response(
+                status.HTTP_502_BAD_GATEWAY,
+                PROVIDER_UNAVAILABLE_MESSAGE,
+                code=PROVIDER_FETCH_ERROR_CODE,
+            )
+    return gm.bad_request(PROVIDER_FETCH_FAILED_MESSAGE)
+
+
 def _refuse_environment_owned(agent, selection) -> None:
     # The environment that made this agent decides its production project; linking or
     # reserving one here would also move its poller's project. A re-connect that keeps
@@ -183,6 +256,10 @@ def _text(value) -> str:
     return str(value or "").strip()
 
 
+def _endpoint_of(agent) -> tuple[str, str, str]:
+    return _text(agent.websocket_url), _text(agent.model), _text(agent.api_key)
+
+
 def _connected_kind(validated) -> str | None:
     provider = _text(validated.get("provider"))
     voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
@@ -190,7 +267,16 @@ def _connected_kind(validated) -> str | None:
         provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
     ):
         return "retell_chat" if provider == "retell" and not voice else provider
-    return configured_connector(validated)
+    connector = configured_connector(validated)
+    if connector:
+        return connector
+    if is_chat_endpoint(
+        validated.get("provider"),
+        validated.get("agent_type"),
+        validated.get("websocket_url"),
+    ):
+        return "http"
+    return None
 
 
 def _provider_key(validated):
@@ -286,6 +372,8 @@ def _connect_secrets(connector: str, validated) -> dict[str, str]:
         }
     elif connector in CONNECTOR_PROVIDERS:
         values = {CONNECTOR_ALIASES[connector][0]: validated.get("api_key")}
+    elif connector == "http":
+        values = {TARGET_API_KEY_ENV: validated.get("api_key")}
     else:
         values = {}
     return {name: _text(value) for name, value in values.items() if _text(value)}
@@ -296,6 +384,8 @@ def _connect_target(connector: str, validated) -> str:
         return _text(validated.get("livekit_agent_name"))
     if connector == "phone":
         return _text(validated.get("contact_number"))
+    if connector == "http":
+        return _text(validated.get("websocket_url"))
     return _text(validated.get("assistant_id"))
 
 
@@ -320,6 +410,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
             speaks_first=validated.get("target_speaks_first"),
             prompt=description,
             livekit_url=_text(validated.get("livekit_url")),
+            model=_text(validated.get("model")),
         ),
         secret_values=_connect_secrets(connector, validated) or None,
         trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
@@ -330,7 +421,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
         # call preparation reads it from the version's snapshot.
         label = (
             creds_input.provider
-            if connector == "livekit"
+            if connector in ("livekit", "http")
             else CONNECTOR_PROVIDERS.get(connector, connector)
         )
         sync_provider_credentials(
@@ -417,30 +508,32 @@ class AgentDefinitionView(APIView):
                     | models.Q(assistant_id__regex=pattern)
                 )
 
-            # If required_agent_id is provided, fetch it separately to place it first
-            required_agent = None
+            # Order any eligible pinned agent first before paginating so
+            # pinning changes ordering without dropping rows across pages.
             if required_agent_id:
-                required_agent_id_str = str(required_agent_id)
-                try:
-                    required_agent = agents.get(id=required_agent_id_str, deleted=False)
-                except AgentDefinition.DoesNotExist:
-                    pass
-
-            page = int(request.query_params.get("page", 1))
-            if required_agent and page == 1:
-                agents = agents.exclude(id=required_agent.id).order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
-                paginator.page.paginator.count += 1
-                result_page = [required_agent] + (result_page or [])[
-                    : paginator.get_page_size(request) - 1
-                ]
+                agents = agents.annotate(
+                    _pin_order=models.Case(
+                        models.When(
+                            id=required_agent_id,
+                            deleted=False,
+                            then=models.Value(0),
+                        ),
+                        default=models.Value(1),
+                        output_field=models.IntegerField(),
+                    )
+                ).order_by("_pin_order", "-updated_at", "-created_at", "-id")
             else:
-                if required_agent:
-                    agents = agents.exclude(id=required_agent.id)
-                agents = agents.order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
+                agents = agents.order_by("-updated_at", "-created_at", "-id")
+
+            # The order is total (the last use, then creation, then id), so two
+            # requests at the same moment never repeat or drop a row. Paging is
+            # by page number because clients ask for a page by number (the
+            # agents grid sends ?page=N); an agent used between two page
+            # requests moves up to page 1 and can show twice or be skipped on
+            # the next page. That is inherent to a recency order and lasts until
+            # the next load; a cursor would change the contract those clients use.
+            paginator = ExtendedPageNumberPagination()
+            result_page = paginator.paginate_queryset(agents, request)
 
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
@@ -453,9 +546,7 @@ class AgentDefinitionView(APIView):
         except NotFound:
             raise
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definitions: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.LIST_AGENTS, e)
 
     @viewer_denied("delete agents")
     @validated_request(
@@ -613,6 +704,14 @@ class CreateAgentDefinitionView(APIView):
                         raise _ChecksOnly()
                 except _ChecksOnly:
                     pass
+                except ObservabilityRefused as error:
+                    # Validate the provider assistant/key via connect_document before
+                    # refusing on deployment-wide provider-import disablement so an
+                    # unknown assistant or rejected key still surfaces its 422 error;
+                    # the real create() below enforces PROVIDER_IMPORT_DISABLED on
+                    # valid connects.
+                    if error.missing != (PROVIDER_IMPORT_DISABLED,):
+                        raise
                 document = connect_document(
                     provider or "",
                     assistant_id=assistant_id or "",
@@ -910,9 +1009,7 @@ class AgentDefinitionDetailView(APIView):
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definition: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.GET_AGENT, e)
 
 
 class AgentRunsView(APIView):
@@ -1191,19 +1288,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
                 error_type=type(e).__name__,
                 provider_status=provider_status,
             )
-            if provider_status == status.HTTP_429_TOO_MANY_REQUESTS:
-                return self._gm.too_many_requests(
-                    "The provider is limiting requests. Please try again shortly."
-                )
-            if (isinstance(provider_status, int) and provider_status >= 500) or (
-                provider_status is None and isinstance(e, requests.RequestException)
-            ):
-                return self._gm.custom_error_response(
-                    status.HTTP_502_BAD_GATEWAY,
-                    "The provider could not be reached. Please try again later.",
-                    code="provider_unavailable",
-                )
-            return self._gm.bad_request("Please recheck your API key and assistant ID")
+            return _provider_fetch_error_response(self._gm, e)
 
 
 class EditAgentDefinitionView(APIView):
@@ -1267,6 +1352,7 @@ class EditAgentDefinitionView(APIView):
                         agent.websocket_headers,
                     )
                 )
+                endpoint = _endpoint_of(agent)
                 with edit_binding(
                     agent,
                     validated,
@@ -1305,6 +1391,8 @@ class EditAgentDefinitionView(APIView):
                         agent.save(update_fields=[*changed_fields, "updated_at"])
                     elif constraints_updated:
                         agent.save(update_fields=["updated_at"])
+                if _endpoint_of(agent) != endpoint:
+                    endpoint_version(agent, user=request.user)
                 if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,

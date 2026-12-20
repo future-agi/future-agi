@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "radar-geo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Radar"
 description: "Power mobile geofencing, curbside arrival trips, autocomplete, and geo-compliance with Radar."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://radar.com/documentation/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://radar.com/documentation/api"

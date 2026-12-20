@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "flowroute"
-version: "1.0.0"
+version: "1.0.1"
 name: "Flowroute"
 description: "Direct-to-carrier SIP trunking, E911, and programmable MMS/SMS messaging API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.flowroute.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.flowroute.com/"

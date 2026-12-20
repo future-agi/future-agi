@@ -4,7 +4,7 @@ import { Helmet } from "react-helmet-async";
 import { useSearchParams } from "react-router-dom";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 
-import { Alert, Box, Button, Typography, useTheme } from "@mui/material";
+import { Box, Button, Typography, useTheme } from "@mui/material";
 import React from "react";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import { useQuery } from "@tanstack/react-query";
@@ -24,7 +24,6 @@ import {
   normalizeProviderStatus,
   providerMatchesSearch,
   emptyStateContent,
-  DIRECT_PROVIDER_CALL_NOTICE,
 } from "src/components/custom-model-dropdown/KeysHelper";
 import EmptyLayout from "src/components/EmptyLayout/EmptyLayout";
 import EmptyState from "src/components/empty-state";
@@ -279,9 +278,6 @@ const ConfigureProviders = () => {
         <Box sx={outerBoxStyles}>
           {/* Unsearched list: a search or ?provider= link can't hide it */}
           <ProviderKeyAuthBanner providers={data} />
-          <Alert severity="info" role="note" sx={{ mb: 2, flexShrink: 0 }}>
-            {DIRECT_PROVIDER_CALL_NOTICE}
-          </Alert>
 
           <Box sx={headingSectionStyles}>
             <Box sx={filtersRowStyles}>

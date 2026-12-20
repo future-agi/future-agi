@@ -113,7 +113,7 @@ var keyIdentityMetadata = []string{"auth_key_name", "auth_key_owner", "key_role"
 func (h *Handlers) withKeyIdentity(rc *models.RequestContext, fn func()) {
 	want := map[string]string{}
 	if key := h.lookupRequestKey(rc); key != nil {
-		want["auth_key_name"], want["auth_key_owner"] = key.Name, key.Owner
+		want["auth_key_id"], want["auth_key_name"], want["auth_key_owner"] = key.ID, key.Name, key.Owner
 		for _, name := range []string{"role", "team"} {
 			if v, ok := key.Metadata[name]; ok {
 				want["key_"+name] = v

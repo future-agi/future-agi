@@ -4,6 +4,7 @@
 // configured path.
 import { describe, expect, it, vi } from "vitest";
 
+import { QUICKSTART_PROMPT } from "src/components/empty-state/quickstarts";
 import { FI_BASE_URL, apiBaseOf } from "../apiBase";
 import { fiRequest, requestSnippets } from "../requestSnippets";
 
@@ -27,6 +28,12 @@ describe("a path-only HOST_API (single-origin self-host)", () => {
     expect(requestSnippets(request).curl).toContain(
       `"${ORIGIN}/api/model-hub/datasets/imports/"`,
     );
+  });
+
+  it("reaches the prompt quickstart's FI_BASE_URL", () => {
+    const code = QUICKSTART_PROMPT.snippets[0].code;
+    expect(code).toContain(`os.environ["FI_BASE_URL"] = "${ORIGIN}/api"`);
+    expect(code).not.toContain('"/api"');
   });
 });
 

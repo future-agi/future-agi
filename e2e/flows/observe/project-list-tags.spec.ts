@@ -1,4 +1,4 @@
-import { request } from '@playwright/test';
+import { request, type Locator } from '@playwright/test';
 import { test, expect } from '../../lib/fixtures';
 import { sendTrace } from '../../lib/otlp';
 import { POLL } from '../../lib/state-probe';
@@ -8,8 +8,10 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // Pinned off the running app: the per-row TagEditor (sections/project/TagEditor.jsx)
 // PATCHes the full tag array to /tracer/project/{id}/tags/ (ProjectView.update_tags),
 // which stores tags as a JSONB list on tracer_project.tags. The Tags DataGrid
-// column has field "tags" (ObserveListView.jsx id:"tags"); the empty cell is a
-// clickable box, and the popover's new-tag input placeholder is exact.
+// column has field "tags" (ObserveListView.jsx id:"tags"). The list cell's
+// TagPicker (variant "list") opens a read-only "Tags (n)" dialog first; its
+// "Add tags" / "Edit tags" button switches to the editor, whose new-tag input
+// placeholder is exact.
 const PROJECT_LIST_PATH = '/tracer/project/list_projects/';
 const TAGS_PATH_FRAGMENT = '/tags/';
 const NEW_TAG_PLACEHOLDER = 'Type new tag and press Enter';
@@ -54,7 +56,7 @@ test('OBS-E2E-024: tagging a project persists the tag and makes it filterable', 
     return rows[0].id;
   });
 
-  const openTagEditor = async () => {
+  const openTagView = async () => {
     await page.getByPlaceholder('Search').fill(project);
     await expect(page.getByText(project)).toBeVisible({ timeout: UI_READY });
     await page
@@ -62,12 +64,19 @@ test('OBS-E2E-024: tagging a project persists the tag and makes it filterable', 
       .filter({ hasText: project })
       .locator('[role="button"][aria-haspopup="dialog"]')
       .click();
+    const view = page.getByRole('dialog', { name: /^Tags \(\d+\)$/ });
+    await expect(view).toBeVisible({ timeout: UI_READY });
+    return view;
+  };
+
+  const openTagEditor = async (view: Locator) => {
+    await view.getByRole('button', { name: /^(Add|Edit) tags$/ }).click();
     await expect(page.getByPlaceholder(NEW_TAG_PLACEHOLDER)).toBeVisible({ timeout: UI_READY });
   };
 
   await test.step('UI: add a new tag through the tag editor; PG holds it', async () => {
     await page.goto('/dashboard/observe', { waitUntil: 'domcontentloaded' });
-    await openTagEditor();
+    await openTagEditor(await openTagView());
     const patched = page.waitForResponse(
       (r) => r.url().includes(TAGS_PATH_FRAGMENT) && r.request().method() === 'PATCH' && r.ok(),
       { timeout: UI_READY });
@@ -84,7 +93,9 @@ test('OBS-E2E-024: tagging a project persists the tag and makes it filterable', 
 
   await test.step('UI: the tag survives a reload (persisted)', async () => {
     await page.goto('/dashboard/observe', { waitUntil: 'domcontentloaded' });
-    await openTagEditor();
+    const view = await openTagView();
+    await expect(view.getByRole('listitem').filter({ hasText: tag })).toBeVisible({ timeout: UI_READY });
+    await openTagEditor(view);
     await expect(page.getByText(tag).first()).toBeVisible({ timeout: UI_READY });
   });
 

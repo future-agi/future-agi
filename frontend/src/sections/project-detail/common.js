@@ -25,7 +25,7 @@ export const getRunListColumnDefs = (col) => {
     colSpan: (params) => {
       if (
         params?.node?.rowPinned === "bottom" &&
-        params?.colDef?.col?.name === "Score"
+        (params?.colDef?.context?.col ?? params?.colDef?.col)?.name === "Score"
       ) {
         return 4;
       }

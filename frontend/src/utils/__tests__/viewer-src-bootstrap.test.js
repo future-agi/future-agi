@@ -8,6 +8,7 @@ import * as embedGuard from "src/sections/omega/embed/telemetry/guard";
 import * as embedGuards from "src/sections/omega/embed/telemetry/sdk-guards";
 import { guardSentryTransport } from "src/sections/omega/embed/telemetry/sentry-replay-transport";
 import * as linkEvents from "../replay-link-events";
+import * as sentryPrivacy from "../sentry-privacy";
 
 const main = readFileSync("src/main.jsx", "utf8");
 const start = main.indexOf("Sentry.init({");
@@ -28,6 +29,7 @@ function sentryOptions(hooks = {}) {
     ...embedGuards,
     guardSentryTransport,
     ...linkEvents,
+    ...sentryPrivacy,
     ...hooks,
     Sentry: {
       init(value) {

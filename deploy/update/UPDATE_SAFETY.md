@@ -160,6 +160,12 @@ It constructs the editor without entering it or executing database operations.
 Help text, form/relation metadata and a database comment alone do not recreate the
 FK and remain declaration-free. Tests pin this behavior to the locked Django
 version and collect PostgreSQL DDL without a live database.
+**Dropping a foreign key needs `constraint` for its parent table**: when
+`RemoveField` or `DeleteModel` drops an installed foreign key, PostgreSQL locks the
+referenced table to remove the constraint. The gate reports one `constraint` row
+per existing registered parent, even when the child table is not registered;
+declare `constraint` for each one. Foreign keys added or dropped by name in
+`RunSQL` are followed through renames and state-only changes.
 A Python `default=0` is not `db_default=0`. Unmanaged/proxy aliases of a physical
 registered table do not certify it as empty. Prefer **add a nullable column,
 backfill in batches, add the index in its own migration**.

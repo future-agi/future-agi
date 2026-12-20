@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -38,6 +39,7 @@ import useReaderScroll from "./useReaderScroll";
 import usePrefersReducedMotion from "../../components/usePrefersReducedMotion";
 import { JumpToLatestBar, StopOrbit } from "./BuilderProgress";
 import { Turn } from "./ConsoleTurn";
+import { mergeActivityTurns } from "./stepGroups";
 // Voice input is temporarily disabled (Web Speech is blocked in Brave); re-enable
 // with a server-side transcription path. Kept for that follow-up.
 // import VoiceInput from "./VoiceInput";
@@ -180,6 +182,9 @@ export default function BuilderConsole({
   emptyMessage,
   frozen = false,
   frozenReason,
+  unavailable = false,
+  initialDraft = "",
+  onDraftChange,
   answerWithOptions = false,
   canAttach = false,
   attachHold,
@@ -190,9 +195,17 @@ export default function BuilderConsole({
   scrollRef,
   active = true,
 }) {
-  const [state, dispatch] = useReducer(composerReducer, INITIAL);
+  const [state, dispatch] = useReducer(composerReducer, INITIAL, (initial) => ({
+    ...initial,
+    draft: initialDraft || "",
+  }));
   const { canEdit } = useSimulationAccess();
   const { draft, scaffolds, files, knowledge } = state;
+  const draftChangeRef = useRef(onDraftChange);
+  draftChangeRef.current = onDraftChange;
+  useEffect(() => {
+    draftChangeRef.current?.(draft);
+  }, [draft]);
   const fileRef = useRef(null);
   const [menuAnchor, setMenuAnchor] = useState(null);
   const [kbOpen, setKbOpen] = useState(false);
@@ -207,6 +220,7 @@ export default function BuilderConsole({
   }, [sourceMenu?.openRef]);
   const theme = useTheme();
   const listRef = useRef(null);
+  const displayTurns = useMemo(() => mergeActivityTurns(turns), [turns]);
   // Where the held messages and steps start.
   const starts = (turns || []).filter((turn) => turn.role === "history");
   // Messages and steps load one at a time, the one that starts lower first, so
@@ -366,7 +380,7 @@ export default function BuilderConsole({
   // Keep typing enabled while building so users can draft messages; block send
   // with an inline note without clearing the draft.
   const locked = frozen || !canEdit;
-  const hardLocked = !canEdit || answerWithOptions;
+  const hardLocked = !canEdit || answerWithOptions || unavailable;
   const buildingBlocked = !hardLocked && (frozen || running);
   // An open question that takes only its options holds the composer too, saying so.
   const blocked = hardLocked || buildingBlocked;
@@ -550,7 +564,7 @@ export default function BuilderConsole({
                 </Typography>
               </Stack>
             ) : (
-              (turns || []).map((turn) =>
+              displayTurns.map((turn) =>
                 turn.role === "history" ? (
                   <Fragment key={turn.id}>
                     {turn.withoutSteps && <WithoutSteps aboveBar={showJump} />}
@@ -1004,6 +1018,9 @@ BuilderConsole.propTypes = {
   preComposer: PropTypes.node,
   frozen: PropTypes.bool,
   frozenReason: PropTypes.string,
+  unavailable: PropTypes.bool,
+  initialDraft: PropTypes.string,
+  onDraftChange: PropTypes.func,
   // The open question takes only one of its options; free text is held.
   answerWithOptions: PropTypes.bool,
   // Shows the paperclip; `onSend` then gets `(text, files)`.

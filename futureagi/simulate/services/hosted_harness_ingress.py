@@ -25,11 +25,12 @@ from simulate.models import HostedHarnessAttempt
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.sandbox_relay import (
     HOP_BY_HOP_HEADERS,
+    INBOUND_CREDENTIAL_HEADERS,
     MAX_REQUEST_BYTES,
     MAX_RESPONSE_BYTES,
-    RESPONSE_HEADERS_TO_SKIP,
     RelayDeadlineExceededError,
     RelayResponseTooLargeError,
+    apply_relayed_response_headers,
     read_bounded_response,
     relay_deadline_guard,
     sandbox_preview,
@@ -176,7 +177,7 @@ def _simulator_model_configured() -> bool:
         return str(os.environ.get(name) or getattr(settings, name, "") or "").strip()
 
     gateway_url = _val("ALK_HOSTED_AGENTCC_BASE_URL") or _val("AGENTCC_BASE_URL")
-    gateway_key = _val("AGENTCC_HARNESS_API_KEY") or _val("AGENTCC_INTERNAL_API_KEY")
+    gateway_key = _val("AGENTCC_HARNESS_API_KEY")
     if gateway_url and gateway_key:
         return True
 
@@ -359,6 +360,7 @@ def _request_headers(request, provider_headers) -> dict[str, str]:
         name: value
         for name, value in request.headers.items()
         if name.lower() not in HOP_BY_HOP_HEADERS
+        and name.lower() not in INBOUND_CREDENTIAL_HEADERS
         and name.lower() not in {"host", "content-length", "accept-encoding"}
     }
     headers["Accept-Encoding"] = "identity"
@@ -481,7 +483,5 @@ def proxy_ingress_request(request, token: str, target_path: str = "") -> HttpRes
             upstream.close()
 
     response = HttpResponse(content, status=status_code)
-    for name, value in upstream_headers.items():
-        if name.lower() not in RESPONSE_HEADERS_TO_SKIP:
-            response[name] = value
+    apply_relayed_response_headers(response, upstream_headers)
     return response

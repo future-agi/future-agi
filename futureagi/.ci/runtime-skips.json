@@ -17,13 +17,14 @@
       "tracer/tests/test_metric_filter_family.py": 18,
       "tracer/tests/test_metric_progress_closeout_clickhouse.py": 3,
       "tracer/tests/test_metric_schema_contract.py": 21,
+      "tracer/tests/test_observe_io_content_filter_ch25.py": 3,
       "tracer/tests/test_session_annotation_graph_ch25.py": 15,
       "tracer/tests/test_session_annotation_membership_ch25.py": 28,
       "tracer/tests/test_session_rollup_projection_ch25.py": 22,
       "tracer/tests/test_span_long_text_population_equality_ch25.py": 2
     },
     "reason": "^(?:Skipped:\\ explicit\\ isolated\\ native\\ engine\\ required|Skipped:\\ isolated\\ native\\ fixture\\ engine\\ required|Skipped:\\ live\\ ClickHouse\\ tests\\ are\\ opt\\-in:\\ set\\ FI_LIVE_CH_TESTS=1|Skipped:\\ optional\\ isolated\\ ClickHouse\\ engine|Skipped:\\ optional\\ isolated\\ ClickHouse\\ execution\\ engine|Skipped:\\ owned\\ ClickHouse\\ change\\-discovery\\ sidecar\\ not\\ requested|Skipped:\\ owned\\ ClickHouse\\ sidecar\\ not\\ requested|Skipped:\\ refusing\\ to\\ run\\ outside\\ the\\ ch_rehearsal\\ harness\\ \\(CH25_DATABASE='test_tfc'\\);\\ set\\ CH25_DATABASE=ch_rehearsal|Skipped:\\ requires\\ explicit\\ owned\\ B20\\ native\\ ClickHouse\\ runtime|Skipped:\\ requires\\ the\\ owned\\ isolated\\ session\\-annotation\\ ClickHouse\\ fixture)$",
-    "why": "Opt-in by design: live ClickHouse (owned, isolated or live, or the ch_rehearsal harness). No CI job provides one; TH-10617 runs these. 253 tests in 20 files: 251 on 22 Nov (Backend CI run 45072697969), plus 2 live change-discovery tests added since.",
+    "why": "Opt-in by design: live ClickHouse (owned, isolated or live, or the ch_rehearsal harness). No CI job provides one; TH-10617 runs these. 256 tests in 21 files: 251 on 22 Nov (Backend CI run 45072697969), plus 2 live change-discovery tests and 3 live Output/Input content-filter tests added since.",
     "issue": "TH-10617",
     "owner": "model_hub and tracer",
     "expires": "2027-01-06"
@@ -56,26 +57,6 @@
     "why": "Optional by design: compares with the harness package where it is installed; CI does not install it. 1 test.",
     "issue": "TH-10618",
     "owner": "simulate",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "tracer/tests/test_span_attribute_null_target_grain.py": 1
-    },
-    "reason": "^Skipped: local ClickHouse is unavailable",
-    "why": "The test connects to a hard-coded local ClickHouse port. 1 test.",
-    "issue": "TH-10618",
-    "owner": "tracer",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "tracer/tests/test_exact_attribute_detail.py": 1
-    },
-    "reason": "^Skipped: local ClickHouse is unavailable",
-    "why": "The test connects to a hard-coded local ClickHouse port. 1 test.",
-    "issue": "TH-10618",
-    "owner": "tracer",
     "expires": "2027-01-06"
   },
   {
@@ -136,6 +117,17 @@
   },
   {
     "files": {
+      "tracer/tests/test_trajectory_retention_contract.py": 2
+    },
+    "reason": "^Skipped: the Cloud retention scheduler ships in the private ee/cloud tree$",
+    "why": "Not applicable by design on an oss run: the private package is not checked out. 2 tests; internal runs execute them.",
+    "issue": "TH-10706",
+    "owner": "tracer",
+    "expires": "2027-01-06",
+    "runs": "oss"
+  },
+  {
+    "files": {
       "tfc/tests/test_temporal_billing_imports.py": 1
     },
     "reason": "^Skipped: could not import 'ee\\.cloud\\.billing\\.dunning': No module named 'ee\\.cloud\\.billing\\.dunning'$",
@@ -152,16 +144,6 @@
     "reason": "^Skipped: (?:Dataset tables not in test schema: .*Unknown table expression identifier 'model_hub_cell' |Simulation tables not in test schema: .*Unknown table expression identifier 'simulate_call_execution' ).*\\(UNKNOWN_TABLE\\)",
     "why": "The test ClickHouse schema lacks the simulation and dataset tables. 3 tests.",
     "issue": "TH-10618",
-    "owner": "tracer",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "tracer/tests/test_ch25_session_bulkselect_and_scorecol_sliceF.py": 3
-    },
-    "reason": "^Skipped: no Organization in pg-test for the Site-2 fixture$",
-    "why": "The fixture expects an Organization row the test database does not have. 3 tests.",
-    "issue": "TH-10619",
     "owner": "tracer",
     "expires": "2027-01-06"
   },
@@ -230,74 +212,10 @@
   },
   {
     "files": {
-      "ee/usage/tests/test_managed_credit_models.py": 1
+      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 2
     },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'accounts\\.services\\.hard_erase':\\ No\\ module\\ named\\ 'accounts\\.services\\.hard_erase'$",
-    "why": "Deferred account erasure slice: accounts.services.hard_erase has not landed yet on release/2026-12-11. 1 test measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_ledger_wallet.py": 10
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.auto_reload_consent':\\ No\\ module\\ named\\ 'agentcc\\.models\\.auto_reload_consent'$",
-    "why": "Deferred managed-credits slice: agentcc.models.auto_reload_consent has not landed yet on release/2026-12-11. 10 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 3
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.managed_tool_price_rate':\\ No\\ module\\ named\\ 'agentcc\\.models\\.managed_tool_price_rate'$",
-    "why": "Deferred managed-credits slice: agentcc.models.managed_tool_price_rate has not landed yet on release/2026-12-11. 3 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 1
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.models\\.mcp_tool_call':\\ No\\ module\\ named\\ 'agentcc\\.models\\.mcp_tool_call'$",
-    "why": "Deferred managed-credits slice: agentcc.models.mcp_tool_call has not landed yet on release/2026-12-11. 1 test measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_ledger_openapi_contract.py": 1,
-      "ee/usage/tests/test_managed_credit_freeze.py": 1
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.serializers\\.managed_credits':\\ No\\ module\\ named\\ 'agentcc\\.serializers\\.managed_credits'$",
-    "why": "Deferred managed-credits slice: agentcc.serializers.managed_credits has not landed yet on release/2026-12-11. 2 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_auto_topup_consent_lock.py": 1,
-      "ee/usage/tests/test_ledger_concurrency.py": 1,
-      "ee/usage/tests/test_ledger_replayed_day.py": 1,
-      "ee/usage/tests/test_managed_credit_freeze.py": 8
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.services\\.auto_reload_consent':\\ No\\ module\\ named\\ 'agentcc\\.services\\.auto_reload_consent'$",
-    "why": "Deferred managed-credits slice: agentcc.services.auto_reload_consent has not landed yet on release/2026-12-11. 11 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_billing_and_managed_tool_fixes.py": 3
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'agentcc\\.services\\.managed_tool_pricing':\\ No\\ module\\ named\\ 'agentcc\\.services\\.managed_tool_pricing'$",
-    "why": "Deferred managed-credits slice: agentcc.services.managed_tool_pricing has not landed yet on release/2026-12-11. 3 tests measured in Backend CI job 150775349404.",
+    "reason": "^Skipped:\\ this\\ build\\ serves\\ price\\ cards\\ from\\ code;\\ no\\ URL\\ or\\ file\\ loader$",
+    "why": "By design on this build: agentcc.services.managed_tool_pricing serves the verified managed-tool price cards from code (OME-1596) and has no URL or file loader, so the loader's SSRF and feed-size tests have nothing to exercise; they run again if a loader lands. 2 tests measured in Backend CI job 152810362579.",
     "issue": "TH-13800",
     "owner": "ee usage",
     "expires": "2027-01-06"
@@ -324,23 +242,10 @@
   },
   {
     "files": {
-      "ee/usage/tests/test_cloud_managed_routing.py": 55,
-      "ee/usage/tests/test_managed_routing_default_on.py": 1,
-      "ee/usage/tests/test_managed_routing_hosted_marker.py": 1,
       "ee/usage/tests/test_managed_transport_lifecycle.py": 216
     },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'model_hub\\.services\\.credit_ledger_port':\\ No\\ module\\ named\\ 'model_hub\\.services\\.credit_ledger_port'$",
-    "why": "Deferred managed-routing slice: model_hub.services.credit_ledger_port has not landed yet on release/2026-12-11. 273 tests measured in Backend CI job 150775349404.",
-    "issue": "TH-13800",
-    "owner": "ee usage",
-    "expires": "2027-01-06"
-  },
-  {
-    "files": {
-      "ee/usage/tests/test_managed_routing_org_claim.py": 45
-    },
-    "reason": "^Skipped:\\ could\\ not\\ import\\ 'model_hub\\.services\\.model_route':\\ No\\ module\\ named\\ 'model_hub\\.services\\.model_route'$",
-    "why": "Deferred managed-routing slice: model_hub.services.model_route has not landed yet on release/2026-12-11. 45 tests measured in Backend CI job 150775349404.",
+    "reason": "^Skipped:\\ could\\ not\\ import\\ 'model_hub\\.tests\\.test_model_route_support':\\ No\\ module\\ named\\ 'model_hub\\.tests\\.test_model_route_support'$",
+    "why": "Deferred managed-routing test support: model_route and credit_ledger_port landed on dev with #12171, but model_hub.tests.test_model_route_support, the fake gateway these tests drive, has not. 216 tests measured in Backend CI job 154136566579.",
     "issue": "TH-13800",
     "owner": "ee usage",
     "expires": "2027-01-06"

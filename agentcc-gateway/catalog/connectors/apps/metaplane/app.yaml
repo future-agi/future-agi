@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "metaplane"
-version: "1.0.0"
+version: "1.0.1"
 name: "Metaplane"
 description: "Data observability monitoring freshness, volume, and schema drift in warehouses."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.metaplane.dev"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.metaplane.dev"

@@ -477,6 +477,34 @@ def resolve_stored_api_key(
     return key
 
 
+def has_vapi_public_key(creds) -> bool:
+    """True when a Vapi credentials row holds a saved public key.
+
+    Answers only whether a key is saved; the key itself is never returned.
+    """
+    return bool(
+        creds is not None
+        and getattr(creds, "provider_type", "") == "vapi"
+        and getattr(creds, "api_secret", "")
+    )
+
+
+def resolve_vapi_public_key_for_version(version):
+    """Read a version's saved Vapi public key, decrypted, or None.
+
+    Used to inspect or carry a version's Vapi public key.
+    """
+    if version is None:
+        return None
+    try:
+        creds = version.credentials
+    except AgentVersion.credentials.RelatedObjectDoesNotExist:
+        return None
+    if creds is None or creds.provider_type != "vapi":
+        return None
+    return creds.get_api_secret() or None
+
+
 def _soft_delete(ids: list[UUID]) -> tuple[int, int]:
     now = timezone.now()
     agents_deleted = AgentDefinition.objects.filter(id__in=ids).update(

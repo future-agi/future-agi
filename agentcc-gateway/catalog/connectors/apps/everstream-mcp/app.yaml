@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "everstream-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Everstream Risk MCP"
 description: "Monitor port strikes, factory disruptions, and sub-tier supplier risks via Everstream MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.everstream.ai/platform/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.everstream.ai/platform/"

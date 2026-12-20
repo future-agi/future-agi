@@ -35,8 +35,12 @@ from tracer.utils.create_otel_span import (
     redact_span_id,
     rejected_id_groups,
 )
-from tracer.utils.pii_scrubber import PIIScrubError, scrub_pii_in_value
-from tracer.utils.pii_settings import get_pii_settings_for_projects
+from tracer.utils.pii_scrubber import (
+    PIIScrubError,
+    scrub_pii_in_metadata,
+    scrub_pii_in_value,
+)
+from tracer.utils.pii_settings import get_pii_settings_for_projects, project_workspace
 
 logger = structlog.get_logger(__name__)
 
@@ -104,9 +108,10 @@ def parse_langfuse_timestamp(ts):
 def langfuse_pii_redaction_enabled(project) -> bool:
     """Whether traces ingested into *project* are redacted before they are stored.
 
-    Uses the lookup the batch ingest path uses: the project's name, trace type,
-    organization and workspace. The project's own flag also turns it on, and a
-    lookup that fails, including its cache, redacts.
+    Uses the lookup the batch ingest path uses: the project's name, organization
+    and workspace (the projects without one when it has none), across trace
+    types. The project's own flag also turns it on, and a lookup that fails,
+    including its cache, redacts.
     """
     metadata = project.metadata
     if metadata is not None and not isinstance(metadata, dict):
@@ -118,7 +123,7 @@ def langfuse_pii_redaction_enabled(project) -> bool:
         settings = get_pii_settings_for_projects(
             {(name, project.trace_type)},
             str(project.organization_id),
-            project.workspace_id,
+            project_workspace(project),
         )
     except Exception as exc:  # noqa: BLE001 - any lookup failure redacts
         logger.warning(
@@ -150,7 +155,11 @@ def _redacted_fields(body: dict, fields: tuple[str, ...]) -> dict:
     for field in fields:
         value: object = redacted.get(field)
         if value is not None:
-            scrubbed: object = scrub_pii_in_value(value, strict=True)
+            scrubbed: object
+            if field == "metadata":
+                scrubbed = scrub_pii_in_metadata(value, strict=True)
+            else:
+                scrubbed = scrub_pii_in_value(value, strict=True)
             redacted[field] = _cut_to_columns(field, value, scrubbed)
     return redacted
 
@@ -384,7 +393,8 @@ def _carry_legacy_columns(legacy: ObservationSpan, new_id: str, project_id) -> b
             # row holds a value for it.
             updates[name] = old
     if updates:
-        rows.filter(id=new_id).update(**updates)
+        # updated_at versions the ClickHouse copy of the carried row.
+        rows.filter(id=new_id).update(**updates, updated_at=timezone.now())
     return True
 
 
@@ -452,6 +462,8 @@ def _migrate_legacy_observation_span(
     new_id: str,
     project_id,
     trace: Trace,
+    *,
+    mirrored_ids: frozenset[str] = frozenset(),
 ) -> bool:
     """Replace a pre-redaction observation row of *project_id* and *trace* with
     the row *new_id*, without losing its data.
@@ -459,8 +471,13 @@ def _migrate_legacy_observation_span(
     The row's columns go to *new_id* (``_carry_legacy_columns``), its children
     and every row that references it are moved (``_repoint_related_rows``),
     and only then is the pre-redaction row, which holds the raw id, deleted.
+    With span dual-write on (span_writer), one insert after commit carries
+    the changed rows of *new_id* and its children, and a deleted copy of the
+    pre-redaction row. Spans in ``mirrored_ids`` are left to the caller.
     Returns whether a row was migrated.
     """
+    from tracer.services.clickhouse.v2 import span_writer
+
     legacy = (
         ObservationSpan.no_workspace_objects.using("default")
         .filter(id=legacy_id, project_id=project_id, trace=trace)
@@ -468,17 +485,50 @@ def _migrate_legacy_observation_span(
     )
     if legacy is None:
         return False
-    if not _carry_legacy_columns(legacy, new_id, project_id):
-        return False
-    ObservationSpan.no_workspace_objects.using("default").filter(
+    children = ObservationSpan.no_workspace_objects.using("default").filter(
         project_id=project_id,
         trace=trace,
         parent_span_id=legacy_id,
-    ).update(parent_span_id=new_id)
+    )
+    mirror = span_writer.span_dual_write_enabled()
+    moved_ids: list[str] = []
+    previous: list = []
+    if mirror:
+        moved_ids = [
+            str(span_id)
+            for span_id in [new_id, *children.values_list("id", flat=True)]
+            if str(span_id) not in mirrored_ids
+        ]
+        # The rows before the move retire an old ClickHouse key.
+        previous = span_writer.stored_span_rows(moved_ids, project_id=project_id)
+    if not _carry_legacy_columns(legacy, new_id, project_id):
+        return False
+    children.update(parent_span_id=new_id, updated_at=timezone.now())
     _repoint_related_rows(legacy_id, new_id)
+    retired = (
+        span_writer.stored_span_rows([legacy_id], project_id=project_id)
+        if mirror
+        else []
+    )
     ObservationSpan.no_workspace_objects.using("default").filter(
         id=legacy_id, project_id=project_id
     ).delete()
+    if mirror:
+        moved = span_writer.stored_span_rows(moved_ids, project_id=project_id)
+        rows: list[dict] = []
+        # A read that failed sends nothing: half of the move would leave the
+        # span in ClickHouse twice, or not at all.
+        if previous is not None and retired is not None and moved is not None:
+            rows = [
+                *span_writer.deleted_span_rows(retired),
+                *span_writer.changed_span_rows(moved, previous),
+            ]
+        if rows:
+            transaction.on_commit(
+                lambda: span_writer.mirror_spans_to_clickhouse(
+                    rows, previous_spans=previous
+                )
+            )
     return True
 
 
@@ -689,6 +739,9 @@ def upsert_langfuse_trace(
         # False, no PG row needed); the curated row goes to CH only.
         session_id = assembled_trace.get("sessionId")
         ch_session = None
+        # Each span takes its session from the trace, so a new session changes
+        # the ClickHouse row of every span this upsert writes.
+        previous_session_id = trace.session_id
         if session_id:
             session_uuid = deterministic_trace_session_id(project_id, session_id)
             if trace.session_id != session_uuid:
@@ -751,6 +804,22 @@ def upsert_langfuse_trace(
                 if not obs_data.get("parent_span_id"):
                     obs_data["parent_span_id"] = root_span_id
 
+        # CH25: the spans this upsert writes are mirrored to CH `spans` after
+        # commit (span_writer replaces the PG span CDC chain). Their stored rows
+        # before it retire an old ClickHouse key: the synthetic root's start
+        # hour moves as later batches arrive.
+        from tracer.services.clickhouse.v2 import span_writer
+
+        mirror_span_ids = [str(obs["id"]) for obs in obs_dicts]
+        if write_root_span:
+            mirror_span_ids.append(root_span_id)
+        mirror_spans = span_writer.span_dual_write_enabled()
+        previous_span_rows = (
+            span_writer.stored_span_rows(mirror_span_ids, project_id=project_id)
+            if mirror_spans
+            else []
+        )
+
         # Upsert observation spans first so timing query covers all of them.
         spans_count = 0
         for obs_data in obs_dicts:
@@ -773,7 +842,11 @@ def upsert_langfuse_trace(
             legacy_id = legacy_obs_ids.get(str(obs_id))
             if legacy_id is not None and legacy_id != str(obs_id):
                 _migrate_legacy_observation_span(
-                    legacy_id, str(obs_id), project_id, trace
+                    legacy_id,
+                    str(obs_id),
+                    project_id,
+                    trace,
+                    mirrored_ids=frozenset(mirror_span_ids),
                 )
             ObservationSpan.no_workspace_objects.update_or_create(
                 id=obs_id,
@@ -851,6 +924,25 @@ def upsert_langfuse_trace(
             )
             if end_user_dropped:
                 log_end_user_dropped(project_id)
+
+        # The pre-images were read after the session stamp, so a new session
+        # sends every span written here. Spans of the trace that this payload
+        # does not carry keep their stored version and are not sent again.
+        written_span_rows = (
+            span_writer.stored_span_rows(mirror_span_ids, project_id=project_id)
+            if mirror_spans
+            else []
+        )
+        if written_span_rows is None or previous_span_rows is None:
+            # A read that failed sends nothing: without its pre-image a moved
+            # root would keep its old key (stored_span_rows logged it).
+            span_rows: list[dict] = []
+        elif trace.session_id != previous_session_id:
+            span_rows = written_span_rows
+        else:
+            span_rows = span_writer.changed_span_rows(
+                written_span_rows, previous_span_rows
+            )
 
         # Scores
         score_dicts = transformer.transform_scores(assembled_trace, trace_id)
@@ -946,6 +1038,12 @@ def upsert_langfuse_trace(
     )
 
     transaction.on_commit(lambda tid=str(trace.id): mirror_traces_to_clickhouse([tid]))
+    if span_rows:
+        transaction.on_commit(
+            lambda: span_writer.mirror_spans_to_clickhouse(
+                span_rows, previous_spans=previous_span_rows
+            )
+        )
 
     # CH25 (P3b flip): mirror the curated EndUser / TraceSession into CH
     # `end_users` / `trace_sessions`, keyed by the DETERMINISTIC ids stamped above.

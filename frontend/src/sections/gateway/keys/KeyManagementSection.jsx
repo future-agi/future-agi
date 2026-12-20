@@ -18,6 +18,7 @@ import {
   Menu,
   MenuItem,
   Stack,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import {
@@ -46,6 +47,7 @@ import {
 } from "../components/frame";
 import ConfirmDialog from "../components/ConfirmDialog";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import { GATEWAY_VIEWER_KEY_REASON as VIEWER_KEY_REASON } from "../constants/gatewayAdmin";
 import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -78,6 +80,7 @@ import {
   KEY_TIME_COLUMN_MIN_WIDTH,
   accessCount,
   accessLabel,
+  effectiveKeyStatus,
   keyCountSummary,
   keyDisplayName,
   keyPrefixLabel,
@@ -162,13 +165,17 @@ NameCell.propTypes = {
 };
 
 function StatusCell({ data }) {
-  const status = KEY_STATUS[data.status];
+  const effectiveStatus = effectiveKeyStatus(data);
+  const status = KEY_STATUS[effectiveStatus];
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       {status ? (
         <GatewayStatusChip tone={status.tone} label={status.label} />
-      ) : data.status ? (
-        <GatewayStatusChip tone="neutral" label={sentenceCase(data.status)} />
+      ) : effectiveStatus && effectiveStatus !== "unknown" ? (
+        <GatewayStatusChip
+          tone="neutral"
+          label={sentenceCase(effectiveStatus)}
+        />
       ) : null}
     </Box>
   );
@@ -224,7 +231,12 @@ function GuardrailPoliciesCell({ value }) {
     );
   }
   return (
-    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ height: "100%" }}>
+    <Stack
+      direction="row"
+      spacing={0.5}
+      alignItems="center"
+      sx={{ height: "100%" }}
+    >
       {list.slice(0, 2).map((policy) => (
         <Chip
           key={policy.id}
@@ -240,9 +252,7 @@ function GuardrailPoliciesCell({ value }) {
               ? `${policy.name} · not running`
               : policy.name
           }
-          title={
-            isDormantPolicy(policy) ? DORMANT_POLICY_LABEL : policy.name
-          }
+          title={isDormantPolicy(policy) ? DORMANT_POLICY_LABEL : policy.name}
         />
       ))}
       {list.length > 2 && (
@@ -307,7 +317,8 @@ DetailsOnlyActions.propTypes = {
 // Edit remains administrative; Rotate additionally requires personal ownership.
 function ActionsCell({ data, context }) {
   const [anchor, setAnchor] = useState(null);
-  if (!["active", "pending", "failed"].includes(data.status)) {
+  const effectiveStatus = effectiveKeyStatus(data);
+  if (!["active", "pending", "failed"].includes(effectiveStatus)) {
     return <DetailsOnlyActions data={data} context={context} />;
   }
   const canRevoke = context.canRevoke(data);
@@ -349,7 +360,7 @@ function ActionsCell({ data, context }) {
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
       >
-        {data.status === "active" && (
+        {effectiveStatus === "active" && (
           <MenuItem
             disabled={!context.canWrite}
             onClick={run(context.canWrite, context.onEdit)}
@@ -440,22 +451,26 @@ function rotationFeedback(result) {
   return { rotationStatus, notes };
 }
 
+// The server refuses a gateway key write below the organization Member level
+// (CanManageGatewayAPIKeys, agentcc/permissions.py), so a Viewer's Create key
+// is disabled and the page says why, with a key list or without one.
+const KEY_CREATE_LEVEL = 3;
+
 // Providers & keys > Gateway keys: the keys apps use to call the gateway, on the
-// gateway page frame. Personal creation belongs to every active org member,
-// including Viewers. Configuration controls retain their admin gate;
-// the server checks live membership and authenticated session provenance.
+// gateway page frame. Personal creation belongs to every active org Member or
+// above; Viewers are read-only. Configuration controls retain their admin
+// gate; the server checks live membership and authenticated session provenance.
 export default function KeyManagementSection() {
   const { canEdit: canWrite } = useGatewayAdmin();
   const { canRevoke, userId, organizationId } = useKeyRevocation();
   const { orgLevel, currentOrganizationId, isReady } = useOrganization();
   const parsedOrgLevel =
     orgLevel != null && orgLevel !== "" ? Number(orgLevel) : NaN;
-  const canCreate = Boolean(
-    isReady &&
-      currentOrganizationId &&
-      Number.isFinite(parsedOrgLevel) &&
-      parsedOrgLevel >= 1,
+  const membershipLoaded = Boolean(
+    isReady && currentOrganizationId && Number.isFinite(parsedOrgLevel),
   );
+  const canCreate = membershipLoaded && parsedOrgLevel >= KEY_CREATE_LEVEL;
+  const viewerOnly = membershipLoaded && parsedOrgLevel < KEY_CREATE_LEVEL;
   const {
     gatewayId,
     gateway,
@@ -516,9 +531,46 @@ export default function KeyManagementSection() {
   useEffect(() => {
     if (isReady && !canCreate) closeCreate();
   }, [canCreate, closeCreate, isReady]);
+  const prevScopeRef = useRef({
+    gatewayId,
+    organizationId: currentOrganizationId,
+  });
   useEffect(() => {
+    const prev = prevScopeRef.current;
+    if (
+      prev.gatewayId === gatewayId &&
+      prev.organizationId === currentOrganizationId
+    ) {
+      return;
+    }
+    prevScopeRef.current = { gatewayId, organizationId: currentOrganizationId };
     setCreateOpen(false);
-  }, [currentOrganizationId]);
+    setReveal(null);
+    rotateMutation.reset?.();
+    // rotateMutation.reset is stable; only clear when scope actually changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gatewayId, currentOrganizationId]);
+
+  // A sign-in or sign-out in another tab invalidates the session that issued
+  // the one-time secret; drop any revealed key immediately.
+  useEffect(() => {
+    const handleStorage = (event) => {
+      if (event.key !== null && event.key !== "accessToken") return;
+      setReveal(null);
+      setCreateOpen(false);
+      rotateMutation.reset?.();
+    };
+    window.addEventListener("storage", handleStorage);
+    return () => window.removeEventListener("storage", handleStorage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const scopedReveal =
+    reveal &&
+    reveal.issuedScope?.gatewayId === gatewayId &&
+    reveal.issuedScope?.organizationId === currentOrganizationId
+      ? reveal
+      : null;
 
   const keys = keysQuery.data;
   const rows = useMemo(() => {
@@ -526,7 +578,7 @@ export default function KeyManagementSection() {
     return liveKeysFirst(
       keys.filter(
         (key) =>
-          (!statusFilter || key.status === statusFilter) &&
+          (!statusFilter || effectiveKeyStatus(key) === statusFilter) &&
           matchesKeySearch(key, search),
       ),
     );
@@ -660,6 +712,7 @@ export default function KeyManagementSection() {
             requestedProviders,
           requestedModels,
           requestedProviders,
+          issuedScope: { gatewayId, organizationId: currentOrganizationId },
           ...rotationFeedback(result),
         });
       },
@@ -957,6 +1010,19 @@ export default function KeyManagementSection() {
     );
   }
 
+  const createKeyButton = (
+    <Button
+      ref={createButtonRef}
+      variant="contained"
+      color="primary"
+      startIcon={<FaIcon name="add" />}
+      onClick={() => canCreate && setCreateOpen(true)}
+      disabled={!canCreate}
+    >
+      Create key
+    </Button>
+  );
+
   return (
     <GatewayPageFrame
       title="Gateway keys"
@@ -980,21 +1046,31 @@ export default function KeyManagementSection() {
               {syncMutation.isPending ? "Syncing..." : "Sync from gateway"}
             </Button>
           </GatewayAdminOnly>
-          {!noKeys && (
-            <Button
-              ref={createButtonRef}
-              variant="contained"
-              color="primary"
-              startIcon={<FaIcon name="add" />}
-              onClick={() => canCreate && setCreateOpen(true)}
-              disabled={!canCreate}
-            >
-              Create key
-            </Button>
-          )}
+          {!noKeys &&
+            (viewerOnly ? (
+              // A disabled button fires no events: the tooltip sits on a span.
+              <Tooltip title={VIEWER_KEY_REASON}>
+                <span style={{ display: "inline-flex" }}>
+                  {createKeyButton}
+                </span>
+              </Tooltip>
+            ) : (
+              createKeyButton
+            ))}
         </>
       }
     >
+      {viewerOnly && (
+        <Typography
+          component="p"
+          typography="s2"
+          color="text.secondary"
+          data-testid="gateway-keys-viewer-reason"
+          sx={{ mb: 1.5 }}
+        >
+          {VIEWER_KEY_REASON}
+        </Typography>
+      )}
       {body}
 
       <KeyDetailDrawer
@@ -1017,7 +1093,13 @@ export default function KeyManagementSection() {
       <CreateKeyDialog
         open={createShown}
         onClose={closeCreate}
-        onCreated={(created) => setReveal({ ...created, notes: [] })}
+        onCreated={(created) =>
+          setReveal({
+            ...created,
+            notes: [],
+            issuedScope: { gatewayId, organizationId: currentOrganizationId },
+          })
+        }
         gatewayId={gatewayId}
         organizationId={currentOrganizationId}
       />
@@ -1068,7 +1150,7 @@ export default function KeyManagementSection() {
       />
 
       <OneTimeKeyReveal
-        reveal={reveal}
+        reveal={scopedReveal}
         // The confirmed public address, or the marked placeholder: never a
         // loopback, in-cluster or unconfirmed address as the base URL.
         baseUrl={requestEndpoint.url}

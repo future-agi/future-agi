@@ -199,6 +199,69 @@ def sweep_stranded_agent_optimiser_runs(
     return counts
 
 
+def _execution_metadata(execution: Any) -> dict[str, Any]:
+    meta = getattr(execution, "execution_metadata", None)
+    if isinstance(meta, dict):
+        return meta
+    fallback = getattr(execution, "metadata", None)
+    return fallback if isinstance(fallback, dict) else {}
+
+
+def is_sdk_owned_test_execution(execution: Any) -> bool:
+    """Return True when an SDK caller drives this TestExecution without Temporal."""
+    metadata = _execution_metadata(execution)
+    sink = metadata.get("result_sink")
+    if sink == "sdk":
+        return True
+    if sink in ("hosted_harness", "hosted_runner", "native_temporal"):
+        return False
+    if not hasattr(execution, "_meta"):
+        return False
+    from simulate.services.alk_simulate_ingestion import is_sdk_owned_execution
+
+    return bool(is_sdk_owned_execution(execution))
+
+
+def _hosted_harness_job_ids(execution: Any, metadata: dict[str, Any]) -> list[str]:
+    job_ids: list[str] = []
+    harness_job_id = metadata.get("harness_job_id")
+    if harness_job_id is not None and str(harness_job_id).strip():
+        job_ids.append(str(harness_job_id).strip())
+    if hasattr(execution, "_meta"):
+        from simulate.models.hosted_harness import HostedHarnessJob
+
+        for related_id in HostedHarnessJob.no_workspace_objects.filter(
+            test_execution_id=execution.id
+        ).values_list("id", flat=True):
+            sid = str(related_id)
+            if sid not in job_ids:
+                job_ids.append(sid)
+    return job_ids
+
+
+def _test_execution_latest_start(execution: Any, metadata: dict[str, Any]) -> datetime:
+    candidates: list[datetime] = [execution.created_at]
+    started_at = getattr(execution, "started_at", None)
+    if isinstance(started_at, datetime):
+        candidates.append(started_at)
+    if metadata.get("active_rerun_workflow_id") and isinstance(
+        getattr(execution, "updated_at", None), datetime
+    ):
+        candidates.append(execution.updated_at)
+    return max(candidates)
+
+
+def _test_execution_workflow_running(execution: Any, metadata: dict[str, Any]) -> bool:
+    active_wf = metadata.get("active_rerun_workflow_id")
+    if isinstance(active_wf, str) and active_wf.strip():
+        if workflow_running_by_id(active_wf.strip()):
+            return True
+    for job_id in _hosted_harness_job_ids(execution, metadata):
+        if workflow_running_by_id(f"hosted-harness-{job_id}"):
+            return True
+    return test_execution_workflow_running(str(execution.id))
+
+
 def sweep_stranded_test_executions(
     now: datetime | None = None,
 ) -> dict[str, int]:
@@ -209,21 +272,37 @@ def sweep_stranded_test_executions(
         model.ExecutionStatus.PENDING,
         model.ExecutionStatus.RUNNING,
     ]
-    executions = model.no_workspace_objects.filter(
-        status__in=active_statuses,
-        picked_up_by_executor=True,
-        created_at__lte=current - START_GRACE,
-    ).order_by("created_at")[:_BATCH_LIMIT]
+    if hasattr(model, "_meta"):
+        from django.db.models import Q
+
+        executions = model.no_workspace_objects.filter(
+            Q(picked_up_by_executor=True)
+            | Q(execution_metadata__contains={"result_sink": "native_temporal"}),
+            status__in=active_statuses,
+            created_at__lte=current - START_GRACE,
+        ).order_by("created_at")[:_BATCH_LIMIT]
+    else:
+        executions = model.no_workspace_objects.filter(
+            status__in=active_statuses,
+            picked_up_by_executor=True,
+            created_at__lte=current - START_GRACE,
+        ).order_by("created_at")[:_BATCH_LIMIT]
 
     counts = {"checked": 0, "failed": 0, "errors": 0}
     for execution in executions:
         counts["checked"] += 1
         try:
-            overdue = (current - execution.created_at) >= TEST_EXECUTION_MAX_RUNTIME
+            if is_sdk_owned_test_execution(execution):
+                continue
+            metadata = _execution_metadata(execution)
+            latest_start = _test_execution_latest_start(execution, metadata)
+            if (current - latest_start) < START_GRACE:
+                continue
+            overdue = (current - latest_start) >= TEST_EXECUTION_MAX_RUNTIME
             if overdue:
                 reason = REASON_TEST_EXEC_TIMEOUT
             else:
-                if test_execution_workflow_running(str(execution.id)):
+                if _test_execution_workflow_running(execution, metadata):
                     continue
                 reason = (
                     REASON_TEST_EXEC_NOT_SCHEDULED
@@ -235,6 +314,7 @@ def sweep_stranded_test_executions(
                 status__in=active_statuses,
             ).update(
                 status=model.ExecutionStatus.FAILED,
+                picked_up_by_executor=False,
                 error_reason=reason,
                 completed_at=current,
                 updated_at=current,
@@ -330,7 +410,16 @@ def sweep_orphaned_execution_reservations(
 
         # Verify scheduler state outside any DB row lock; fail safe on any error.
         try:
+            if is_sdk_owned_test_execution(execution):
+                counts["skipped_active"] += 1
+                continue
             if observed_active_wf and workflow_running_by_id(str(observed_active_wf)):
+                counts["skipped_active"] += 1
+                continue
+            if any(
+                workflow_running_by_id(f"hosted-harness-{job_id}")
+                for job_id in _hosted_harness_job_ids(execution, observed_meta)
+            ):
                 counts["skipped_active"] += 1
                 continue
             if test_execution_workflow_running(str(execution.id)):

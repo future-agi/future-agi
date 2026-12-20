@@ -156,6 +156,21 @@ def start_gate(policy: AutomationPolicy, now: datetime, *, consumed: Optional[st
     return None
 
 
+CRON_GRID_SECONDS = 300
+
+
+def cron_tick_start(
+    now: datetime, *, grid_seconds: int = CRON_GRID_SECONDS
+) -> datetime:
+    """Floor a UTC timestamp to the start of its fixed cron grid tick (default 5m)."""
+    if type(grid_seconds) is not int or grid_seconds <= 0:
+        raise ContractError()
+    ts = utc(now)
+    epoch = int(ts.timestamp())
+    floored = epoch - (epoch % grid_seconds)
+    return datetime.fromtimestamp(floored, tz=timezone.utc)
+
+
 def jitter_seconds(seed: str, label: str, seconds: int) -> int:
     """Stable positive-only 0..10% jitter; persist the resulting UTC deadline."""
     if type(seed) is not str or not seed or type(seconds) is not int or seconds < 0:

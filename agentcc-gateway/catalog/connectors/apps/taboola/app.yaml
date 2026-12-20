@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "taboola"
-version: "1.0.0"
+version: "1.0.1"
 name: "Taboola"
 description: "Open-web native advertising platform managing Backstage campaigns, content items, and CPC bids."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.taboola.com/backstage-api/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.taboola.com/backstage-api/reference"

@@ -1,0 +1,130 @@
+name: Future AGI eval gate
+description: >-
+  Run Future AGI evaluations for a version of your app and fail the job when
+  the verdict against your thresholds is a fail.
+author: Future AGI
+
+inputs:
+  api-key:
+    description: Future AGI API key. Pass it from a secret.
+    required: true
+  secret-key:
+    description: Future AGI secret key. Pass it from a secret.
+    required: true
+  base-url:
+    description: >-
+      Future AGI API URL. Set it for a self-hosted install. The API key and
+      secret key are sent to this URL only: redirects are refused, and it must
+      use https unless `allow-insecure-http` is "true".
+    required: false
+    default: https://api.futureagi.com
+  allow-insecure-http:
+    description: >-
+      Set "true" to allow an http:// `base-url`, which sends the keys
+      unencrypted. Only for a self-hosted install on a network you trust.
+    required: false
+    default: "false"
+  project-name:
+    description: Name of the Future AGI observe project that owns the runs.
+    required: true
+  version:
+    description: >-
+      Version label for this run, unique within the project. Build it from
+      the commit SHA and the run attempt (github.sha and github.run_attempt)
+      so a re-run submits a new run instead of failing.
+    required: true
+  eval-data-file:
+    description: >-
+      Path to a JSON file holding the `eval_data` list to evaluate. Leave it
+      empty to wait for, and check, a run another step already submitted for
+      `version` with thresholds.
+    required: false
+    default: ""
+  thresholds:
+    description: >-
+      JSON list of thresholds, for example
+      `[{"eval_template": "toxicity", "min_pass_rate": 95}]`. Values use the
+      0-100 scale of `results_summary`. Needs `eval-data-file`.
+    required: false
+    default: ""
+  thresholds-file:
+    description: Path to a JSON file holding the thresholds list instead.
+    required: false
+    default: ""
+  baseline-version:
+    description: >-
+      Version of an earlier run in the same project to diff against, and to
+      measure `max_regression` from. Needs `eval-data-file`.
+    required: false
+    default: ""
+  timeout-seconds:
+    description: How long to wait for the evaluations to finish.
+    required: false
+    default: "900"
+  poll-interval-seconds:
+    description: >-
+      Seconds between status checks, at least 5. When the API answers 429 the
+      action waits for its Retry-After before checking again.
+    required: false
+    default: "15"
+  fail-on-verdict:
+    description: Fail the job when the verdict is `fail`. Set "false" to report only.
+    required: false
+    default: "true"
+  comment-on-pr:
+    description: >-
+      Post or update a summary comment on the pull request. Needs
+      `pull-requests: write` on the token; a failed comment only warns.
+    required: false
+    default: "false"
+  github-token:
+    description: Token used for the pull request comment.
+    required: false
+    default: ${{ github.token }}
+  comment-author:
+    description: >-
+      Login of the account `github-token` posts as. Only a comment by this
+      account is updated; change it when `github-token` is not the default
+      token.
+    required: false
+    default: "github-actions[bot]"
+
+outputs:
+  verdict:
+    description: "`pass`, `fail` or `neutral` (a baseline diff with no thresholds)."
+    value: ${{ steps.gate.outputs.verdict }}
+  passed:
+    description: "`true` unless the verdict is `fail`."
+    value: ${{ steps.gate.outputs.passed }}
+  evaluation-run-id:
+    description: ID of the evaluation run that was checked.
+    value: ${{ steps.gate.outputs.evaluation-run-id }}
+  report-file:
+    description: Path to the Markdown report.
+    value: ${{ steps.gate.outputs.report-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run evaluations and check the verdict
+      id: gate
+      shell: bash
+      env:
+        FI_API_KEY: ${{ inputs.api-key }}
+        FI_SECRET_KEY: ${{ inputs.secret-key }}
+        FI_BASE_URL: ${{ inputs.base-url }}
+        GATE_ALLOW_INSECURE_HTTP: ${{ inputs.allow-insecure-http }}
+        GATE_PROJECT_NAME: ${{ inputs.project-name }}
+        GATE_VERSION: ${{ inputs.version }}
+        GATE_EVAL_DATA_FILE: ${{ inputs.eval-data-file }}
+        GATE_THRESHOLDS: ${{ inputs.thresholds }}
+        GATE_THRESHOLDS_FILE: ${{ inputs.thresholds-file }}
+        GATE_BASELINE_VERSION: ${{ inputs.baseline-version }}
+        GATE_TIMEOUT_SECONDS: ${{ inputs.timeout-seconds }}
+        GATE_POLL_INTERVAL_SECONDS: ${{ inputs.poll-interval-seconds }}
+        GATE_FAIL_ON_VERDICT: ${{ inputs.fail-on-verdict }}
+        GATE_COMMENT_ON_PR: ${{ inputs.comment-on-pr }}
+        GATE_GITHUB_TOKEN: ${{ inputs.github-token }}
+        GATE_COMMENT_AUTHOR: ${{ inputs.comment-author }}
+        GATE_ACTION_PATH: ${{ github.action_path }}
+      run: python3 -I "$GATE_ACTION_PATH/eval_gate.py"

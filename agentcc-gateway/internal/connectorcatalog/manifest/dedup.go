@@ -40,7 +40,6 @@ var SharedMCPURLAllowlist = map[[2]string]string{
 // catalog test fails on an entry whose apps no longer share an endpoint.
 // Pair keys are sorted alphabetically.
 var SharedMCPURLPendingConsolidation = map[[2]string]string{
-	{"docket-alarm", "docket-alarm-mcp"}:   "https://mcp.docketalarm.com/mcp",
 	{"expo", "expo-eas-mcp"}:               "https://mcp.expo.dev/mcp",
 	{"hcp-terraform", "hcp-terraform-mcp"}: "https://mcp.terraform.io/mcp",
 	{"honeybadger", "honeybadger-mcp"}:     "https://mcp.honeybadger.io/mcp",
@@ -56,7 +55,6 @@ var SharedMCPURLPendingConsolidation = map[[2]string]string{
 	{"render", "render-mcp"}:               "https://mcp.render.com/mcp",
 	{"rootly", "rootly-mcp"}:               "https://mcp.rootly.com/mcp",
 	{"sentry", "sentry-mcp"}:               "https://mcp.sentry.dev/mcp",
-	{"simplelegal", "simplelegal-mcp"}:     "https://mcp.simplelegal.com/mcp",
 	{"supabase", "supabase-mcp"}:           "https://mcp.supabase.com/mcp",
 	{"trulioo", "trulioo-mcp"}:             "https://mcp.trulioo.com/mcp",
 	{"upstash", "upstash-mcp"}:             "https://mcp.upstash.com/mcp",

@@ -238,6 +238,11 @@ class SdkUrlsSerializer(serializers.Serializer):
     traces_url = serializers.CharField(allow_blank=True)
 
 
+class OAuthProvidersSerializer(serializers.Serializer):
+    google = serializers.BooleanField()
+    github = serializers.BooleanField()
+
+
 class DeploymentInfoResultSerializer(serializers.Serializer):
     mode = serializers.ChoiceField(choices=("oss", "ee", "cloud"))
     total_spend_budgets_enforced = serializers.BooleanField()
@@ -247,6 +252,7 @@ class DeploymentInfoResultSerializer(serializers.Serializer):
     sdk_urls = SdkUrlsSerializer(allow_null=True)
     public_signup_open = serializers.BooleanField(required=False, allow_null=True)
     account_exists = serializers.BooleanField(required=False, allow_null=True)
+    oauth_providers = OAuthProvidersSerializer(required=False)
 
 
 class DeploymentInfoResponseSerializer(serializers.Serializer):
@@ -298,6 +304,7 @@ class LangfuseTracesResponseSerializer(serializers.Serializer):
 class LangfuseProjectItemSerializer(serializers.Serializer):
     id = serializers.CharField()
     name = serializers.CharField()
+    metadata = serializers.DictField(required=False, default=dict)
 
 
 class LangfuseProjectsResponseSerializer(serializers.Serializer):

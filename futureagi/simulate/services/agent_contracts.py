@@ -22,8 +22,9 @@ from tfc.utils.storage_client import get_storage_client
 logger = structlog.get_logger(__name__)
 
 _STORAGE_ERRORS = (S3Error, HTTPError)
-_CONTRACT_MAX_BYTES = 5 * 1_048_576
-SEED_MAX_BYTES = _CONTRACT_MAX_BYTES
+CONTRACT_MAX_BYTES = 5 * 1_048_576
+_CONTRACT_MAX_BYTES = CONTRACT_MAX_BYTES
+SEED_MAX_BYTES = CONTRACT_MAX_BYTES
 _READING_INPUTS_KEY = "reading_inputs"
 
 
@@ -55,6 +56,15 @@ def store_version_contract(
 
     if not contract:
         return False
+    body = contract_bytes(contract)
+    if len(body) > _CONTRACT_MAX_BYTES:
+        logger.warning(
+            "agent_contract_too_large",
+            agent_version_id=str(agent_version_id),
+            size_bytes=len(body),
+            max_bytes=_CONTRACT_MAX_BYTES,
+        )
+        return False
     ensure_configured_document(agent_version_id)
     rows = AgentVersionSetup.no_workspace_objects.filter(
         agent_version_id=agent_version_id
@@ -79,7 +89,6 @@ def store_version_contract(
         return False
     agent_definition_id, previous_key = current
     key = contract_object_key(organization_id, agent_definition_id, agent_version_id)
-    body = contract_bytes(contract)
     client = get_storage_client()
     try:
         put_private_object(
@@ -139,7 +148,15 @@ def read_contract(key: str) -> dict[str, Any] | None:
     response = None
     try:
         response = get_private_object(key, client=get_storage_client())
-        contract = json.loads(response.read())
+        body: bytes = response.read(_CONTRACT_MAX_BYTES + 1)
+        if len(body) > _CONTRACT_MAX_BYTES:
+            logger.warning(
+                "agent_contract_too_large",
+                object_key=key,
+                max_bytes=_CONTRACT_MAX_BYTES,
+            )
+            return None
+        contract = json.loads(body)
     except _STORAGE_ERRORS:
         logger.warning("agent_contract_unreadable", object_key=key, exc_info=True)
         return None
@@ -194,6 +211,14 @@ def store_environment_contract(
         f"environment-contracts/{organization_id}/{environment_id}/{uuid.uuid4()}.json"
     )
     body = contract_bytes(contract)
+    if len(body) > _CONTRACT_MAX_BYTES:
+        logger.warning(
+            "environment_contract_too_large",
+            environment_id=str(environment_id),
+            size_bytes=len(body),
+            max_bytes=_CONTRACT_MAX_BYTES,
+        )
+        return None
     client = get_storage_client()
     try:
         put_private_object(

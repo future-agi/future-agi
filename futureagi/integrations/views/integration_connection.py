@@ -12,10 +12,11 @@ from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from integrations.models import (
     ACTION_ONLY_PLATFORMS,
     EXPORT_PLATFORMS,
@@ -349,6 +350,13 @@ class IntegrationConnectionViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
             "resume",
         }
     )
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permission_classes.append(RefusesSupportSession)
+        return [permission() for permission in permission_classes]
 
     def get_queryset(self):
         request = getattr(self, "request", None)

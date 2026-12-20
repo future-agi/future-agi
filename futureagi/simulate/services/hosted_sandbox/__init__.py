@@ -3,6 +3,7 @@ from .base import (
     SandboxCapacityError,
     SandboxCommand,
     SandboxCommandLogs,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
@@ -16,9 +17,11 @@ from .base import (
     SandboxProviderError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
+    SandboxSnapshotInfo,
+    SandboxSummary,
 )
 from .daytona import DaytonaSandboxRuntimeProvider
-from .e2b import E2BSandboxRuntimeProvider
+from .e2b import E2BSandboxRuntimeProvider, effective_e2b_lease_ttl
 from .factory import (
     get_sandbox_provider,
     sandbox_egress_domain_limit,
@@ -32,6 +35,10 @@ from .guest_files import (
     read_event_window,
     read_file_head,
 )
+from .orphan_reconciler import (
+    reconcile_orphaned_sandboxes,
+    renew_active_sandbox_lease,
+)
 
 __all__ = [
     "DaytonaSandboxRuntimeProvider",
@@ -40,6 +47,7 @@ __all__ = [
     "SandboxCapacityError",
     "SandboxCommand",
     "SandboxCommandLogs",
+    "SandboxCommandNotSentError",
     "SandboxCommandRequest",
     "SandboxCommandStep",
     "SandboxExecResult",
@@ -53,6 +61,11 @@ __all__ = [
     "SandboxProviderConfigurationError",
     "SandboxProviderUnavailableError",
     "SandboxRuntimeProvider",
+    "SandboxSnapshotInfo",
+    "SandboxSummary",
+    "effective_e2b_lease_ttl",
+    "reconcile_orphaned_sandboxes",
+    "renew_active_sandbox_lease",
     "get_sandbox_provider",
     "read_event_window",
     "read_file_head",

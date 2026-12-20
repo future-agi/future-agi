@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "dhl-express"
-version: "1.0.0"
+version: "1.0.1"
 name: "DHL Express"
 description: "Ship cross-border express parcels, estimate landed duties, and book courier pickups via MyDHL API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.dhl.com/api-reference/dhl-express-mydhl-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.dhl.com/api-reference/dhl-express-mydhl-api"

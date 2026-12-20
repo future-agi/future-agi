@@ -81,7 +81,7 @@ export default function FixChangesTab({ fix, candidateId }) {
     <Box>
       <Stack direction="row" justifyContent="flex-end" sx={{ mb: 1.5 }}>
         {patch && (
-          <Button
+          <Button variant="outlined"
             size="small"
             startIcon={<Iconify icon="solar:download-linear" width={16} />}
             onClick={() =>

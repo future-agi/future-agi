@@ -11,6 +11,7 @@ import {
   deploymentKeys,
   newIdempotencyKey,
   retryIdempotent,
+  useCredentials,
 } from "../api/queries";
 import { activeNames, canManageSecretsFor } from "../lib/secretForm";
 
@@ -128,4 +129,11 @@ export const useRevokeSecret = () =>
 export function useCanManageSecrets() {
   const { role } = useSafeAuthContext();
   return canManageSecretsFor(role);
+}
+
+/** Workspace vault credentials query paired with the set of active secret names. */
+export function useSecrets(enabled = true) {
+  const credentials = useCredentials(enabled);
+  const vaultNames = activeNames(credentials.data ?? []);
+  return { ...credentials, activeNames: vaultNames };
 }

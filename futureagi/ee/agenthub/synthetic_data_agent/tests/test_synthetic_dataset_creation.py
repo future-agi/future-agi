@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from accounts.models.organization import Organization
+from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Column, Dataset, KnowledgeBaseFile, Row
 from rest_framework import status
 
@@ -146,6 +147,7 @@ def test_create_synthetic_dataset_refuses_kb_from_another_organization(
         name="Other Organization KB",
         organization=other_organization,
         created_by="Other User",
+        status=StatusType.COMPLETED.value,
     )
 
     response, usage_calls, queued_tasks = _post_with_kb(
@@ -169,6 +171,7 @@ def test_create_synthetic_dataset_keeps_workspace_kb(
         organization=organization,
         workspace=workspace,
         created_by="Test User",
+        status=StatusType.COMPLETED.value,
     )
 
     response, _, queued_tasks = _post_with_kb(

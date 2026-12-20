@@ -1,7 +1,9 @@
 package ratelimit
 
 import (
+	"context"
 	"math"
+	"strconv"
 	"sync"
 	"time"
 
@@ -41,6 +43,7 @@ const (
 type windowState struct {
 	count       int64
 	windowStart time.Time
+	duration    time.Duration
 }
 
 // RateLimiter enforces per-key requests-per-minute limits using fixed windows.
@@ -84,32 +87,62 @@ func (r *RateLimiter) evictStale() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for key, w := range r.windows {
-		if now.Sub(w.windowStart) > staleThreshold {
+		threshold := staleThreshold
+		if d := 2 * w.duration; d > threshold {
+			threshold = d
+		}
+		if now.Sub(w.windowStart) > threshold {
 			delete(r.windows, key)
+		}
+	}
+	for key, held := range r.leases {
+		for lease, expires := range held {
+			if !expires.After(now) {
+				delete(held, lease)
+			}
+		}
+		if len(held) == 0 {
+			delete(r.leases, key)
 		}
 	}
 }
 
-// window returns the key's current window, starting a new one when the last
-// has run out. Callers hold r.mu.
+// window returns the key's current 60-second window, starting a new one when
+// the last has run out. Callers hold r.mu.
 func (r *RateLimiter) window(key string, now time.Time) (w *windowState, resetSeconds int) {
-	w, ok := r.windows[key]
+	return r.windowFor(key, windowDuration, now)
+}
+
+func localWindowKey(key string, dur time.Duration) string {
+	if dur <= 0 || dur == windowDuration {
+		return key
+	}
+	return key + ":w" + strconv.FormatInt(int64(dur/time.Second), 10)
+}
+
+func (r *RateLimiter) windowFor(key string, dur time.Duration, now time.Time) (w *windowState, resetSeconds int) {
+	if dur <= 0 {
+		dur = windowDuration
+	}
+	mapKey := localWindowKey(key, dur)
+	w, ok := r.windows[mapKey]
 	if !ok {
-		w = &windowState{windowStart: now}
-		r.windows[key] = w
+		w = &windowState{windowStart: now, duration: dur}
+		r.windows[mapKey] = w
 	}
 
 	elapsed := now.Sub(w.windowStart)
-	if elapsed >= windowDuration {
+	if w.duration != dur || elapsed >= dur {
 		w.count = 0
 		w.windowStart = now
+		w.duration = dur
 		elapsed = 0
 	}
 
 	// Rounded up: a client that waits this long, as Retry-After tells it to,
 	// must land in the next window. Truncating sent it back a fraction of a
 	// second before the reset, to be refused again.
-	resetSeconds = int(math.Ceil((windowDuration - elapsed).Seconds()))
+	resetSeconds = int(math.Ceil((dur - elapsed).Seconds()))
 	if resetSeconds < 1 {
 		resetSeconds = 1
 	}
@@ -169,26 +202,36 @@ func (r *RateLimiter) AddTokens(key string, tokens int) {
 	w.count += int64(tokens)
 }
 
-// AllowN admits a request only when every check fits under its limit, and
-// then adds each check's cost (redisstate.MultiLimiter). A refused request
-// adds nothing. Window is the decision's time, which Settle reads back to
-// leave a counter whose window has rolled since alone.
+// AllowN admits a request only when every check fits under its limit (strict:
+// count < limit and count + cost <= limit), and then adds each check's cost
+// (redisstate.MultiLimiter). A refused request adds nothing. Window is the
+// decision's time, which Settle reads back to leave a counter whose window has
+// rolled since alone.
 func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDecision {
 	now := time.Now()
+	if len(checks) == 0 {
+		return redisstate.LimitDecision{Allowed: true, Refused: -1, Window: now.UnixNano()}
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	for i := range checks {
-		w, reset := r.window(checks[i].Key, now)
+		dur := time.Duration(checks[i].EffectiveWindowSeconds()) * time.Second
+		w, reset := r.windowFor(checks[i].Key, dur, now)
 		checks[i].ResetSeconds = reset
-		if w.count >= checks[i].Limit {
-			checks[i].Remaining = 0
+		if w.count >= checks[i].Limit || (checks[i].Strict && checks[i].Cost > 0 && w.count+checks[i].Cost > checks[i].Limit) {
+			rem := checks[i].Limit - w.count
+			if rem < 0 {
+				rem = 0
+			}
+			checks[i].Remaining = rem
 			return redisstate.LimitDecision{Refused: i, Window: now.UnixNano()}
 		}
 	}
 	for i := range checks {
-		w := r.windows[checks[i].Key]
+		dur := time.Duration(checks[i].EffectiveWindowSeconds()) * time.Second
+		w := r.windows[localWindowKey(checks[i].Key, dur)]
 		w.count += checks[i].Cost
 		checks[i].Remaining = checks[i].Limit - w.count
 		if checks[i].Remaining < 0 {
@@ -196,6 +239,34 @@ func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDec
 		}
 	}
 	return redisstate.LimitDecision{Allowed: true, Refused: -1, Window: now.UnixNano()}
+}
+
+// ReadCounters returns the current count for each query without mutating any
+// window state (redisstate.UsageReader).
+func (r *RateLimiter) ReadCounters(_ context.Context, queries []redisstate.CounterQuery) ([]int64, error) {
+	if len(queries) == 0 {
+		return nil, nil
+	}
+	now := time.Now()
+	out := make([]int64, len(queries))
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for i, q := range queries {
+		dur := windowDuration
+		if q.WindowSeconds > 0 {
+			dur = time.Duration(q.WindowSeconds) * time.Second
+		}
+		w, ok := r.windows[localWindowKey(q.Key, dur)]
+		if !ok {
+			continue
+		}
+		if now.Sub(w.windowStart) < dur {
+			out[i] = w.count
+		}
+	}
+	return out, nil
 }
 
 // Settle adds delta to each key's counter, never below 0, when the key's

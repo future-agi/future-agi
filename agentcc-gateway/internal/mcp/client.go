@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
+
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/contentpolicy"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/ratelimit"
@@ -26,6 +28,46 @@ var errClientClosed = errors.New("client closed")
 // the connection's lifecycle, then the protocol on it (era detection, the
 // legacy session or the stateless 2026 era, every list page, list refreshes)
 // and the calls, raw for pass-through.
+// rpcFailureError records a JSON-RPC error returned by an upstream MCP server.
+type rpcFailureError struct {
+	method  string
+	code    int
+	message string
+}
+
+func (e *rpcFailureError) Error() string {
+	return fmt.Sprintf("%s error: %s", e.method, e.message)
+}
+
+// upstreamLogAttrs formats an upstream MCP failure for operator logs: HTTP
+// status failures log class and status rather than whole upstream bodies, and
+// any logged error text passes through full RedactSecrets.
+func upstreamLogAttrs(err error) []any {
+	if err == nil {
+		return nil
+	}
+	var statusErr *HTTPStatusError
+	if errors.As(err, &statusErr) {
+		return []any{
+			"error_class", "http_status",
+			"status", statusErr.Status,
+			"error", fmt.Sprintf("http %d", statusErr.Status),
+		}
+	}
+	var rpcErr *rpcFailureError
+	if errors.As(err, &rpcErr) {
+		return []any{
+			"error_class", "rpc_error",
+			"rpc_code", rpcErr.code,
+			"error", models.RedactSecrets(rpcErr.Error()),
+		}
+	}
+	return []any{
+		"error_class", "transport",
+		"error", models.RedactSecrets(err.Error()),
+	}
+}
+
 type Client struct {
 	serverID  string
 	transport Transport                  // read with currentTransport; tests set it before use
@@ -243,9 +285,9 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 	var tools []Tool
 	toolsOK := false
 	if raw, err := c.listAll(ctx, t, MethodToolsList, "tools"); err != nil {
-		slog.Warn("tool discovery failed", "server", c.serverID, "error", err)
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	} else if decoded, err := decodeList[Tool](raw); err != nil {
-		slog.Warn("tool discovery failed", "server", c.serverID, "error", fmt.Errorf("decode tools/list: %w", err))
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(fmt.Errorf("decode tools/list: %w", err))...)...)
 	} else {
 		tools, toolsOK = decoded, true
 	}
@@ -253,9 +295,9 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 	var resources []Resource
 	resourcesOK := false
 	if raw, err := c.listAll(ctx, t, MethodResourcesList, "resources"); err != nil {
-		slog.Debug("resource discovery failed (may not be supported)", "server", c.serverID, "error", err)
+		slog.Debug("resource discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	} else if decoded, err := decodeList[Resource](raw); err != nil {
-		slog.Debug("resource discovery failed (may not be supported)", "server", c.serverID, "error", fmt.Errorf("decode resources/list: %w", err))
+		slog.Debug("resource discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(fmt.Errorf("decode resources/list: %w", err))...)...)
 	} else {
 		resources, resourcesOK = decoded, true
 	}
@@ -263,9 +305,9 @@ func (c *Client) handshake(ctx context.Context, t Transport) error {
 	var prompts []Prompt
 	promptsOK := false
 	if raw, err := c.listAll(ctx, t, MethodPromptsList, "prompts"); err != nil {
-		slog.Debug("prompt discovery failed (may not be supported)", "server", c.serverID, "error", err)
+		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	} else if decoded, err := decodeList[Prompt](raw); err != nil {
-		slog.Debug("prompt discovery failed (may not be supported)", "server", c.serverID, "error", fmt.Errorf("decode prompts/list: %w", err))
+		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(fmt.Errorf("decode prompts/list: %w", err))...)...)
 	} else {
 		prompts, promptsOK = decoded, true
 	}
@@ -558,7 +600,7 @@ func (c *Client) transportStopped(t Transport, cause error) {
 		return
 	}
 	c.healthy.Store(false)
-	slog.Warn("mcp upstream stopped; reconnecting", "server", c.serverID, "error", cause)
+	slog.Warn("mcp upstream stopped; reconnecting", append([]any{"server", c.serverID}, upstreamLogAttrs(cause)...)...)
 	c.startReconnect()
 }
 
@@ -593,7 +635,7 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 			continue
 		}
 		failures++
-		slog.Warn("mcp ping failed", "server", c.serverID, "failures", failures, "error", err)
+		slog.Warn("mcp ping failed", append([]any{"server", c.serverID, "failures", failures}, upstreamLogAttrs(err)...)...)
 		if failures >= 3 {
 			c.healthy.Store(false)
 			slog.Error("mcp server marked unhealthy", "server", c.serverID)
@@ -666,7 +708,7 @@ func (c *Client) redial() bool {
 	defer cancel()
 	t, err := c.dial(ctx)
 	if err != nil {
-		slog.Warn("mcp reconnect failed", "server", c.serverID, "error", err)
+		slog.Warn("mcp reconnect failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 		return false
 	}
 	// Cleared before install, so a transport dead on arrival reconnects again.
@@ -821,7 +863,7 @@ func (c *Client) initialize(ctx context.Context, t Transport, version string) er
 		return fmt.Errorf("initialize: %w", err)
 	}
 	if resp.Error != nil {
-		return fmt.Errorf("initialize error: %s", resp.Error.Message)
+		return &rpcFailureError{method: "initialize", code: resp.Error.Code, message: resp.Error.Message}
 	}
 	var result InitializeResult
 	_ = json.Unmarshal(resp.Result, &result)
@@ -834,7 +876,7 @@ func (c *Client) initialize(ctx context.Context, t Transport, version string) er
 	}
 	c.useEra(t, negotiated)
 	if _, err := c.send(ctx, t, &Message{JSONRPC: "2.0", Method: MethodInitialized}, sendOptions{}); err != nil {
-		slog.Warn("failed to send initialized notification", "server", c.serverID, "error", err)
+		slog.Warn("failed to send initialized notification", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 	return nil
 }
@@ -1049,7 +1091,7 @@ func (c *Client) listAll(ctx context.Context, t Transport, method, key string) (
 			return nil, "", fmt.Errorf("%s: %w", method, err)
 		}
 		if resp.Error != nil {
-			return nil, "", fmt.Errorf("%s error: %s", method, resp.Error.Message)
+			return nil, "", &rpcFailureError{method: method, code: resp.Error.Code, message: resp.Error.Message}
 		}
 		return decodeContentListPage(resp.Result, key)
 	}, limit)
@@ -1075,13 +1117,13 @@ func (c *Client) refreshLists(ctx context.Context, t Transport) {
 	c.listMu.Lock()
 	defer c.listMu.Unlock()
 	if err := c.discoverTools(ctx, t); err != nil {
-		slog.Warn("tool discovery failed", "server", c.serverID, "error", err)
+		slog.Warn("tool discovery failed", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 	if err := c.discoverResources(ctx, t); err != nil {
-		slog.Debug("resource discovery failed (may not be supported)", "server", c.serverID, "error", err)
+		slog.Debug("resource discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 	if err := c.discoverPrompts(ctx, t); err != nil {
-		slog.Debug("prompt discovery failed (may not be supported)", "server", c.serverID, "error", err)
+		slog.Debug("prompt discovery failed (may not be supported)", append([]any{"server", c.serverID}, upstreamLogAttrs(err)...)...)
 	}
 }
 
@@ -1405,4 +1447,12 @@ func progressTokenJSON(s string) json.RawMessage {
 		}
 	}
 	return mustJSON(s)
+}
+
+// LogSecrets returns the credentials configured on this MCP client for log redaction.
+func (c *Client) LogSecrets() []string {
+	if c == nil {
+		return nil
+	}
+	return c.cfg.Auth.Secrets()
 }

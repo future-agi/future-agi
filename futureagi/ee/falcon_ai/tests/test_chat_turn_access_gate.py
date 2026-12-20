@@ -102,7 +102,7 @@ def test_chat_turn_checks_live_access_before_effects(
             {
                 "conversation_id": str(conversation.pk),
                 "message": "/private-skill hello",
-                "file_ids": ["test-file"],
+                "file_ids": ["00000000-0000-0000-0000-000000000001"],
             }
         )
         if consumer._agent_task is not None:

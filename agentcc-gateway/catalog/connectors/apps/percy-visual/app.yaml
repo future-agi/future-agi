@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "percy-visual"
-version: "1.0.0"
+version: "1.0.1"
 name: "BrowserStack Percy"
 description: "Review BrowserStack Percy visual testing projects, builds, snapshots, and snapshot comparisons."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://www.browserstack.com/docs/percy/api/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.browserstack.com/docs/percy/api/overview"

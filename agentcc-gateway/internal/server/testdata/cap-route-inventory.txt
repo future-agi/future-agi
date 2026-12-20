@@ -54,8 +54,10 @@ admin GET /-/orgs/{org_id}/catalog/access
 admin GET /-/orgs/{org_id}/config
 admin GET /-/orgs/{org_id}/credits
 admin GET /-/orgs/{org_id}/decisions/models
+admin GET /-/orgs/{org_id}/models
 admin GET /-/orgs/{org_id}/runs/{run_id}/guard
 admin GET /-/shadow/stats
+admin GET /-/telemetry-drops
 public GET /.well-known/agent.json
 unsupported GET /cap-mcp
 unsupported GET /cap-mcp/approvals/{approval_id}
@@ -120,11 +122,14 @@ admin POST /-/keys/{key_id}/credits
 admin POST /-/mcp/approvals/{approval_id}/decision
 admin POST /-/mcp/credentials/purge
 admin-execution POST /-/mcp/probe
+admin-execution POST /-/mcp/prompts/get
+admin-execution POST /-/mcp/resources/read
 admin-execution POST /-/mcp/test
 admin POST /-/modeldb/refresh
 admin POST /-/orgs/configs/bulk
 admin POST /-/orgs/{orgId}/agents/{agentId}/triggers
 admin-execution POST /-/orgs/{orgId}/agents/{agentId}/triggers/{id}/test
+admin-execution POST /-/orgs/{org_id}/alerting/channels/test
 admin POST /-/orgs/{org_id}/credits
 admin POST /-/orgs/{org_id}/managed/eligibility
 admin POST /-/orgs/{org_id}/runs/{run_id}/resume
@@ -198,6 +203,7 @@ admin PATCH /-/account-pools/{id}
 admin POST /-/account-pools
 admin POST /-/account-pools/models/refresh
 admin POST /-/account-pools/oauth/client-config
+admin PUT /-/account-pools/oauth/client-config
 admin POST /-/account-pools/oauth/exchange
 admin POST /-/account-pools/oauth/start
 admin POST /-/account-pools/policy
@@ -214,6 +220,7 @@ unsupported PATCH /agentcc/account-pools/{id}
 unsupported POST /agentcc/account-pools
 unsupported POST /agentcc/account-pools/models/refresh
 unsupported POST /agentcc/account-pools/oauth/client-config
+unsupported PUT /agentcc/account-pools/oauth/client-config
 unsupported POST /agentcc/account-pools/oauth/exchange
 unsupported POST /agentcc/account-pools/oauth/start
 unsupported POST /agentcc/account-pools/policy
@@ -230,6 +237,7 @@ unsupported PATCH /v1/account-pools/{id}
 unsupported POST /v1/account-pools
 unsupported POST /v1/account-pools/models/refresh
 unsupported POST /v1/account-pools/oauth/client-config
+unsupported PUT /v1/account-pools/oauth/client-config
 unsupported POST /v1/account-pools/oauth/exchange
 unsupported POST /v1/account-pools/oauth/start
 unsupported POST /v1/account-pools/policy

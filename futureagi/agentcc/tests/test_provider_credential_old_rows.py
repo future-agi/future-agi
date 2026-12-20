@@ -24,7 +24,11 @@ from agentcc.serializers.provider_credential import (
     MASKED_PLACEHOLDER,
     normalized_api_path_prefix,
 )
-from agentcc.services.config_push import _assemble_providers
+from agentcc.services.config_push import (
+    _assemble_providers,
+    clear_last_bulk_sync,
+    remember_last_bulk_sync,
+)
 from integrations.services.credentials import CredentialManager
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
@@ -200,11 +204,17 @@ def dns(provider_dns):
 
 
 @pytest.fixture(autouse=True)
-def gateway():
+def gateway(organization):
     """The gateway client config_push sends to, recording every push."""
     client = MagicMock()
-    with patch("agentcc.services.config_push.get_gateway_client", return_value=client):
-        yield client
+    remember_last_bulk_sync([organization.id])
+    try:
+        with patch(
+            "agentcc.services.config_push.get_gateway_client", return_value=client
+        ):
+            yield client
+    finally:
+        clear_last_bulk_sync()
 
 
 @pytest.fixture(autouse=True)
