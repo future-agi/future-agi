@@ -9,6 +9,7 @@ import {
   crossesLenses,
   errorFeedRange,
   featureRequest,
+  filterRefusal,
   liveCsv,
   lensCatalog,
   lensOptions,
@@ -304,6 +305,8 @@ describe("live Topics", () => {
       action: { id: "copy_request", label: "Open topic" },
       tooltip: unmet.tooltip,
       filteredNote: "Worked out on every session",
+      // A note with a before keeps the change.
+      noBefore: false,
       // Not a drop: no goal, series or headline of its own.
       goal: null,
       daily: [],
@@ -323,6 +326,26 @@ describe("live Topics", () => {
       kind: "regression",
       action: null,
       filteredNote: null,
+      noBefore: false,
+    });
+  });
+
+  // The server clears a card's before when the filters keep only the
+  // release; the card then draws no change (overview.js dChip).
+  it("marks a card whose filters keep only the release as having no before", () => {
+    const only = {
+      id: "c9",
+      kind: "regression",
+      chip: "got_worse",
+      topic_id: "a",
+      filtered_note: "Filtered to v2.4 only, so there is no before",
+      value: { now: 0.48, before: null, delta: null, unit: "pct" },
+      series: [],
+    };
+    const [a] = liveRows(overview, { hero_id: "c9", cards: [only] });
+    expect(a).toMatchObject({
+      filteredNote: only.filtered_note,
+      noBefore: true,
     });
   });
 
@@ -1091,5 +1114,30 @@ describe("errorFeedRange", () => {
     expect(errorFeedRange(30)).toBe("30");
     expect(errorFeedRange(31)).toBe("90");
     expect(errorFeedRange(180)).toBe("");
+  });
+});
+
+// A filtered read the server refused showed only the generic "Could not
+// read live topics", never why.
+describe("filterRefusal", () => {
+  it("gives the server's reason for filters it refused", () => {
+    const slow =
+      "These filters took too long to read. Narrow them and try again.";
+    expect(
+      filterRefusal({
+        statusCode: 400,
+        code: "filters_unreadable",
+        message: slow,
+      }),
+    ).toBe(slow);
+    expect(
+      filterRefusal({ code: "filters_unavailable", detail: ` ${slow} ` }),
+    ).toBe(slow);
+  });
+
+  it("keeps the plain title for any other failure", () => {
+    expect(filterRefusal({ statusCode: 500, message: "boom" })).toBeNull();
+    expect(filterRefusal(null)).toBeNull();
+    expect(filterRefusal({ code: "filters_unreadable" })).toBeNull();
   });
 });

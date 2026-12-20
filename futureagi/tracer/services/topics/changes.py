@@ -263,7 +263,8 @@ def _series_ids(project, unit, filters, span):
             "topics_changes_series_scope_unreadable", project_id=str(project.id)
         )
         return set()
-    return None if found is None else set(found)
+    # A set as it came (scope.AllUnits stays one).
+    return None if found is None else found if isinstance(found, set) else set(found)
 
 
 def _attributed_marker(project, lens, topic_id, window, measure_id):

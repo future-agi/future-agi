@@ -89,8 +89,18 @@ def reads(monkeypatch):
         )
         return [(row_id, index) for index, row_id in enumerate(state["ids"])]
 
+    class TotalsBuilder:
+        """A Sessions grid builder whose filters need the sessions' totals,
+        so every match is read through pick_rows."""
+
+        def has_having_filters(self):
+            return True
+
     monkeypatch.setattr(rows_service, "_frozen_filters", frozen)
     monkeypatch.setattr(rows_service, "pick_rows", pick)
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *args, **kwargs: (TotalsBuilder(), "id")
+    )
     return state
 
 
@@ -159,11 +169,122 @@ def test_a_second_identical_read_is_served_from_the_cache(reads):
     assert len(reads["picks"]) == 1
 
 
-def test_a_large_answer_is_not_cached(reads):
+# Answers over CACHE_MAX_IDS were read again on every request (a filter
+# keeping 68,000 sessions took 12 s on each warm read); now they are kept
+# compressed.
+def test_a_large_answer_is_kept_compressed(reads):
+    reads["ids"] = [f"t-{i}" for i in range(scope.CACHE_MAX_IDS + 1)]
+    first = scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    again = scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert first == again == set(reads["ids"])
+    assert len(reads["picks"]) == 1
+
+
+def test_an_answer_too_big_to_keep_is_read_again(reads, monkeypatch):
+    monkeypatch.setattr(scope, "CACHE_MAX_BYTES", 16)
     reads["ids"] = [f"t-{i}" for i in range(scope.CACHE_MAX_IDS + 1)]
     scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
     scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
     assert len(reads["picks"]) == 2
+
+
+# The filtered population was a fixed sample of 50,000 ids, so a filter
+# keeping 68,000 sessions counted 49,994.
+def test_every_matching_unit_is_read(reads):
+    reads["ids"] = [f"t-{i}" for i in range(60000)]
+    found = scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert len(found) == 60000
+    [pick] = reads["picks"]
+    assert pick["n"] == scope.MAX_MATCHED + 1
+
+
+def test_more_matches_than_a_read_keeps_are_refused_not_sampled(reads, monkeypatch):
+    monkeypatch.setattr(scope, "MAX_MATCHED", 3)
+    reads["ids"] = ["t-1", "t-2", "t-3", "t-4"]
+    with pytest.raises(scope.ScopeUnavailable) as raised:
+        scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
+    assert str(raised.value) == scope.TOO_MANY
+
+
+class CountBuilder:
+    """A Sessions grid builder with the grid's count statement."""
+
+    def __init__(self, sql, having=False):
+        self.sql, self.having, self.built = sql, having, False
+
+    def has_having_filters(self):
+        return self.having
+
+    def build(self):
+        self.built = True
+
+    def build_count_query(self):
+        assert self.built, "the page binds the window the count reads"
+        return self.sql, {"project_id": "p1"}
+
+
+COUNT_SQL = (
+    "\n  SELECT count(DISTINCT trace_session_id) AS total\n"
+    "  FROM roots WHERE x = 1\n  SETTINGS max_threads = 4"
+)
+
+
+def test_session_ids_are_read_with_the_grids_count_statement():
+    sql, params = scope._session_ids_sql(CountBuilder(COUNT_SQL))
+    assert sql == (
+        "SELECT DISTINCT toString(trace_session_id) AS rid\n"
+        "  FROM roots WHERE x = 1\n  SETTINGS max_threads = 4"
+    )
+    assert params == {"project_id": "p1"}
+    # Filters on the sessions' totals, or a count of another shape: the
+    # list's own id statement is read instead.
+    assert scope._session_ids_sql(CountBuilder(COUNT_SQL, having=True)) is None
+    assert scope._session_ids_sql(CountBuilder("SELECT count() AS n FROM x")) is None
+
+
+def test_sessions_are_read_lean_and_every_one_kept(reads, monkeypatch):
+    asked = []
+
+    def ch(sql, params):
+        asked.append((sql, params))
+        if sql.startswith("SELECT count() AS n"):
+            return [{"n": 5}]
+        return [{"rid": f"r-{i}"} for i in range(3)]
+
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *a, **k: (CountBuilder(COUNT_SQL), "id")
+    )
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    found = scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
+    assert found == {"r-0", "r-1", "r-2"}
+    assert not isinstance(found, scope.AllUnits)
+    [(sql, params)] = asked
+    assert sql.startswith("SELECT rid FROM (SELECT DISTINCT toString(")
+    assert sql.endswith("LIMIT %(scope_cap)s")
+    assert params["scope_cap"] == scope.MAX_MATCHED + 1
+    assert reads["picks"] == []
+
+
+def test_filters_keeping_every_session_are_marked_as_all(reads, monkeypatch):
+    monkeypatch.setattr(scope, "CACHE_MAX_IDS", 2)
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *a, **k: (CountBuilder(COUNT_SQL), "id")
+    )
+
+    def ch(sql, params):
+        if sql.startswith("SELECT count() AS n"):
+            return [{"n": 3}]
+        return [{"rid": f"r-{i}"} for i in range(3)]
+
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    found = scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
+    assert isinstance(found, scope.AllUnits)
+    assert found == {"r-0", "r-1", "r-2"}
+    start, end = found.window
+    assert start <= WINDOW[0] and WINDOW[1] <= end
+    # Kept as it was read.
+    again = scope.matching_unit_ids("p1", "sessions", [MODEL], WINDOW)
+    assert isinstance(again, scope.AllUnits) and again.window == found.window
 
 
 def test_filters_the_server_cannot_read_are_unavailable(monkeypatch):
@@ -335,3 +456,41 @@ def test_no_rows_or_no_projects_give_no_fields(org_rows):
     assert scope.org_filter_fields([], WINDOW) == []
     # No projects: nothing is read.
     assert len(org_rows["asked"]) == 1
+
+
+# Folding every span of every project to its latest version first took ~8 s
+# on 180,000 sessions a week, past the cap, so the panel listed no fields
+# (503 every time). The statement now counts traces over the rows as stored.
+def test_the_org_values_read_is_one_capped_statement_without_a_fold(monkeypatch):
+    from tracer.services.clickhouse.v2 import query_service
+
+    asked = []
+
+    class Result:
+        data = [value_row("a", "model", "m", 2)]
+
+    class Service:
+        def execute_ch_query(self, sql, params, **kwargs):
+            asked.append((sql, params, kwargs))
+            return Result()
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    rows = scope._read_org_system_values(["a", "b"], WINDOW)
+    assert rows == [value_row("a", "model", "m", 2)]
+    [(sql, params, kwargs)] = asked
+    assert "argMax" not in sql and "GROUP BY project_id, trace_id" not in sql
+    assert "uniqExact(trace_id)" in sql and "LIMIT 50 BY project_id, field" in sql
+    assert params["project_ids"] == ("a", "b")
+    assert kwargs["server_execution_cap_ms"] == scope.ORG_READ_CAP_MS
+
+
+def test_an_org_values_read_out_of_time_is_unavailable(monkeypatch):
+    from tracer.services.clickhouse.v2 import query_service
+
+    class Service:
+        def execute_ch_query(self, sql, params, **kwargs):
+            raise TimeoutError("statement cap")
+
+    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    with pytest.raises(scope.ScopeUnavailable):
+        scope._read_org_system_values(["a"], WINDOW)

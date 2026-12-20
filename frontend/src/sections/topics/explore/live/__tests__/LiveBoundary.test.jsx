@@ -363,8 +363,14 @@ describe("Live Topics workspace", () => {
             },
           ],
         });
+      // The read counts the same week the coverage sorted; the status line
+      // reads the read's own total.
       if (path.endsWith("/overview/"))
-        return ok({ topics: [row], measure, totals: { sessions: 508 } });
+        return ok({
+          topics: [row],
+          measure,
+          totals: { sessions: state.config.coverage?.sessions_sorted ?? 508 },
+        });
       if (path.endsWith("/changes/")) return ok({ cards: [] });
       if (path.endsWith("/config/")) return ok(state.config);
       if (path.endsWith("/review/")) return ok({ items: [] });

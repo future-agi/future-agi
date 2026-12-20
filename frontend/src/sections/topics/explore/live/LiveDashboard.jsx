@@ -80,6 +80,7 @@ import {
   mapGroupings,
   opensSavedWhy,
   opensUnfilteredWhy,
+  filterRefusal,
   lensOptions,
   viewMenu,
   measureMenu,
@@ -282,22 +283,24 @@ function panelCount(filtered, pending, totals, words) {
   };
 }
 
-// What the status counts. On the default scope, the sessions sorted in the
-// last 7 days ("184k sessions"). Another period counts that period's
-// sessions, and filters count how many of them match ("Filtered · 0 of 184k
-// sessions"), once the page has read them; until then the 7-day count says
-// that it is one.
+// What the status counts: the sessions of the period the page read, the
+// same total its table counts ("182k sessions"; before that read, the
+// sessions sorted in the last 7 days). Filters count how many of them match
+// ("Filtered · 0 of 184k sessions") once the page has read them, and say
+// they are being counted until then. Another period still unread says the
+// 7-day count is one.
 function countText(config, view) {
   const words = unitWords(config);
   const units = (n) => `${compactCount(n)} ${n === 1 ? words.one : words.many}`;
   const { sessions_sorted: sorted } = config.coverage ?? {};
   const week = Number.isFinite(sorted) ? units(sorted) : null;
-  if (defaultScope(view)) return week;
-  const { all, matched } = view;
+  const { all, matched } = view ?? {};
+  if (defaultScope(view)) return Number.isFinite(all) ? units(all) : week;
   // Both counts compact ("Filtered · 1.3k of 184k sessions"), as the
   // design's count line reads; the filters in words sit in the tooltip.
   if (view.filtered && Number.isFinite(matched) && Number.isFinite(all))
     return `Filtered · ${compactCount(matched)} of ${units(all)}`;
+  if (view.filtered && view.pending) return "Filtered · Counting…";
   if (!view.filtered && Number.isFinite(all)) return units(all);
   return week && `${week} · last 7 days`;
 }
@@ -1660,6 +1663,7 @@ function ReadyDashboard({
     body = (
       <ErrorState
         title="Could not read live topics"
+        detail={filterRefusal(overview.error)}
         onRetry={overview.refetch}
       />
     );
@@ -1812,6 +1816,9 @@ function ReadyDashboard({
     all: map ? mapCounts?.all : source?.totals?.sessions,
     matched: map ? mapCounts?.matched : source?.totals?.matched_sessions,
     note: (!map && source?.filters_note) || undefined,
+    // The filtered read is on its way (it can take a while): the status
+    // says the matches are being counted, not the unfiltered week.
+    pending: !map && !source && !overview.isError,
   };
   // One toolbar row of selects, then a quiet row with the status, Sort and
   // Find. The ⋯ goes to the hub's tab row where there is one.

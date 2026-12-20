@@ -539,6 +539,20 @@ export function opensUnfilteredWhy(topic, filtered) {
   return Boolean(topic?.why?.explanation_id) && Boolean(filtered);
 }
 
+const FILTER_REFUSALS = new Set(["filters_unreadable", "filters_unavailable"]);
+
+// Why the server refused the page's filters, in its own words ("These
+// filters took too long to read. Narrow them and try again."), for the
+// error state under "Could not read live topics"; null for any other
+// failure, which keeps the plain title.
+export function filterRefusal(error) {
+  if (!FILTER_REFUSALS.has(error?.code)) return null;
+  const said = [error.detail, error.message].find(
+    (text) => typeof text === "string" && text.trim(),
+  );
+  return said ? said.trim() : null;
+}
+
 // Join by server identifiers, never by rank. A filtered table can be
 // reordered independently of its highlights, breakdown and daily series.
 export function liveRows(overview, changes, split, basic = false, days = 14) {
@@ -606,6 +620,13 @@ export function liveRows(overview, changes, split, basic = false, days = 14) {
       action: card?.action ?? null,
       tooltip: card?.tooltip || null,
       filteredNote: card?.filtered_note || null,
+      // The filters keep only the release's units: the card has no before,
+      // so no change is drawn beside its number (overview.js dChip).
+      noBefore:
+        Boolean(card?.filtered_note) &&
+        card?.value != null &&
+        Object.hasOwn(card.value, "before") &&
+        card.value.before === null,
       sparkline: (topic.sparkline ?? []).slice(-days),
       // The period's length, for words such as "this week".
       periodDays: days,

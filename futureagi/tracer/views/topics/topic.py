@@ -99,7 +99,10 @@ class _TopicReadView(TopicsLicenseRequired, APIView):
             found = filtered_unit_ids(request, project, unit, filters, window)
         except TopicFilterError as exc:
             raise _Refused(exc.response(self._gm)) from exc
-        return None if found is None else set(found)
+        # A set as it came (scope.AllUnits stays one).
+        if found is None or isinstance(found, set):
+            return found
+        return set(found)
 
 
 class TopicDetailView(_TopicReadView):
