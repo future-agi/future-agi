@@ -30,10 +30,10 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 UNSUPPORTED_FILTER = {
     "column_id": "nonexistent_custom_column",
     "filter_config": {
-        "col_type": "NORMAL",
-        "filter_type": "text",
-        "filter_op": "unsupported_operator",
-        "filter_value": "boom",
+        "col_type": "ANNOTATION",
+        "filter_type": "annotator",
+        "filter_op": "equals",
+        "filter_value": "not-a-valid-uuid",
     },
 }
 
