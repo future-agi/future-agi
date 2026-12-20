@@ -1426,6 +1426,19 @@ def get_or_create_project(
                     user_id=user_id,
                     source=source,
                 )
+                if project_type == "experiment":
+                    from tracer.services import project_deletion
+
+                    project_ids = [str(project.id)]
+                    org_id = str(organization.id)
+                    ws_id = str(workspace.id) if workspace else None
+                    transaction.on_commit(
+                        lambda: project_deletion.publish_project_invalidation(
+                            project_ids,
+                            organization_id=org_id,
+                            workspace_id=ws_id,
+                        )
+                    )
                 return project
         except IntegrityError:
             # Another worker created it first — just fetch it
