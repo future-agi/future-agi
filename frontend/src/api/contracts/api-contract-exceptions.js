@@ -60,7 +60,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
       "RFC 8414 metadata of the AI Gateway MCP OAuth authorization server (agentcc/urls_mcp_oauth.py), a public discovery document outside the Management API.",
     next: "Keep outside apiPath(): discovery documents are not part of the generated Management API contract; switch to apiPath() only if the backend adds it to swagger.json.",
   }),
-  "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
