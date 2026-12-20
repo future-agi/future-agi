@@ -28,7 +28,9 @@ def _fake_reader(rows_for_ids):
                 result_rows=rows_for_ids(parameters["ids"], sql, settings)
             )
 
-    reader = CHSpanReader(_Client())
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = _Client()
+    reader._traj_state = lambda: SimpleNamespace(projects_pointers=False)
     reader._hydrate_chspans = lambda spans, **_: spans
     reader._hydrate_dict_rows = lambda dicts, **_: dicts
     return reader, calls
