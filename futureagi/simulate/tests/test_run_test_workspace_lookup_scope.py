@@ -64,9 +64,7 @@ def test_run_test_detail_delete_passes_workspace_filter_and_returns_404() -> Non
     assert seen == [(RunTest, ws_q)]
 
 
-def test_run_test_bulk_delete_and_delete_pass_workspace_filter_and_return_404() -> (
-    None
-):
+def test_run_test_bulk_delete_and_delete_pass_workspace_filter_and_return_404() -> None:
     ws_q = Q(workspace_id=uuid4())
     seen: list[tuple[object, ...]] = []
 
