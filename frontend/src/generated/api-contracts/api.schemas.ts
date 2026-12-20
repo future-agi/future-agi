@@ -2816,10 +2816,6 @@ export interface NodeTemplateDetailApi {
   readonly config_schema?: NodeTemplateDetailApiConfigSchema;
 }
 
-export type AccountPoolsListResponseApiOauthProvidersItem = {
-  [key: string]: string;
-};
-
 export interface AccountPoolItemApi {
   id?: string;
   provider?: string;
@@ -2846,9 +2842,6 @@ export interface AccountPoolItemApi {
 
 export interface AccountPoolsListResponseApi {
   accounts?: AccountPoolItemApi[];
-  oauth_providers?: AccountPoolsListResponseApiOauthProvidersItem[];
-  codex_subscription_enabled?: boolean;
-  codex_oauth_configured?: boolean;
   rehydrated?: boolean;
   source?: string;
 }
@@ -3051,7 +3044,6 @@ export interface AccountPoolOAuthExchangeRequestApi {
   code?: string;
   state?: string;
   provider?: string;
-  oauth_provider?: string;
   label?: string;
   scope?: string;
   redirect_uri?: string;
@@ -3059,7 +3051,6 @@ export interface AccountPoolOAuthExchangeRequestApi {
 
 export interface AccountPoolOAuthStartRequestApi {
   provider?: string;
-  oauth_provider?: string;
   label?: string;
   scope?: string;
   redirect_uri?: string;
@@ -3081,6 +3072,7 @@ export interface AccountPoolPolicyResponseApi {
   require_admin_approval?: boolean;
   fallback_to_byok?: boolean;
   fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
   source?: string;
 }
 
@@ -3091,6 +3083,7 @@ export interface AccountPoolPolicyRequestApi {
   require_admin_approval?: boolean;
   fallback_to_byok?: boolean;
   fallback_to_credits?: boolean;
+  allow_shared_codex_subscriptions?: boolean;
 }
 
 export interface AccountPoolTestRequestApi {

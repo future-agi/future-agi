@@ -4243,9 +4243,6 @@ export const AgentccAccountPoolsListResponse = zod.object({
         .default(agentccAccountPoolsListResponseAccountsItemDefault),
     )
     .default(agentccAccountPoolsListResponseAccountsDefault),
-  oauth_providers: zod.array(zod.record(zod.string(), zod.string())).optional(),
-  codex_subscription_enabled: zod.boolean().optional(),
-  codex_oauth_configured: zod.boolean().optional(),
   rehydrated: zod.boolean().optional(),
   source: zod.string().optional(),
 });
@@ -4865,7 +4862,6 @@ export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
   code: zod.string().optional(),
   state: zod.string().optional(),
   provider: zod.string().optional(),
-  oauth_provider: zod.string().optional(),
   label: zod.string().optional(),
   scope: zod
     .string()
@@ -4939,7 +4935,6 @@ export const agentccAccountPoolsOauthStartCreateBodyScopeDefault = `personal`;
 
 export const AgentccAccountPoolsOauthStartCreateBody = zod.object({
   provider: zod.string().optional(),
-  oauth_provider: zod.string().optional(),
   label: zod.string().optional(),
   scope: zod
     .string()
@@ -4963,6 +4958,7 @@ export const AgentccAccountPoolsPolicyListResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -4973,6 +4969,7 @@ export const AgentccAccountPoolsPolicyCreateBody = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
@@ -4982,6 +4979,7 @@ export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
@@ -4992,6 +4990,7 @@ export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
 });
 
 export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
@@ -5001,6 +5000,7 @@ export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   require_admin_approval: zod.boolean().optional(),
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
+  allow_shared_codex_subscriptions: zod.boolean().optional(),
   source: zod.string().optional(),
 });
 
