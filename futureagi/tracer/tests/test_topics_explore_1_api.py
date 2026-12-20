@@ -622,9 +622,7 @@ def test_the_reads_ahead_read_each_groupings_rows_and_cards(
     assert {lens for _, lens, _ in asked} >= {"want", "short"}
 
 
-def test_the_reads_ahead_read_the_feel_pictures_requests(
-    observe_project, monkeypatch
-):
+def test_the_reads_ahead_read_the_feel_pictures_requests(observe_project, monkeypatch):
     """How users feel draws the requests by frustrated share; its first open
     read them on request (4 s on the demo), so the sweep reads them too,
     even when that grouping's cards fail."""
