@@ -66,6 +66,30 @@ describe("buildBindingSavePayload judge model params", () => {
     expect(payload.config.run_config?.model_params).toBeUndefined();
   });
 
+  it("sends an edited temperature over the saved model_params", () => {
+    const base = { ...selection, model: "gpt-4o-mini" };
+    const initial = buildBindingSavePayload({
+      ...base,
+      model_params: { temperature: 0, max_tokens: 256 },
+    });
+    const draft = buildBindingSavePayload({
+      ...base,
+      model_params: { temperature: 0.5, max_tokens: 256 },
+    });
+    const { payload, changed } = reconcileBindingSave(
+      initial,
+      initial,
+      draft,
+      true,
+      {},
+    );
+    expect(changed).toBe(true);
+    expect(payload.config.run_config.model_params).toEqual({
+      temperature: 0.5,
+      max_tokens: 256,
+    });
+  });
+
   it("sends an edit that clears saved model_params as an empty override", () => {
     const base = { ...selection, model: "gpt-4o-mini" };
     const initial = buildBindingSavePayload({

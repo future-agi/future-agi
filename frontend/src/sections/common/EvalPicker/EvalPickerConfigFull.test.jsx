@@ -1113,8 +1113,9 @@ describe("EvalPickerConfigFull — judge model params", () => {
     await act(async () =>
       capturedProps.tracing.onReadyChange(true, { input: "output" }),
     );
+    // Reopening a saved eval labels the button "Update Evaluation".
     await userEvent.click(
-      screen.getByRole("button", { name: "Add Evaluation" }),
+      screen.getByRole("button", { name: /^(Add|Update) Evaluation$/ }),
     );
   };
 

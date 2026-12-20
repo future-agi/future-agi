@@ -438,10 +438,10 @@ const EvalPickerConfigFull = ({
   const [knowledgeBaseIds, setKnowledgeBaseIds] = useState([]);
   const [contextOptions, setContextOptions] = useState(["variables_only"]);
   const [errorLocalizerEnabled, setErrorLocalizerEnabled] = useState(false);
-  // Judge model generation parameters (temperature, max_tokens, top_p, …)
-  // in backend snake_case, or null when the user has set none. Null must
-  // never reach the save payload — partial/undefined values would land in
-  // run_config and override provider defaults with garbage.
+  // Judge model generation parameters (temperature, max_tokens) in backend
+  // snake_case, or null when the user has set none. Null must never reach
+  // the save payload — partial/undefined values would land in run_config
+  // and override the judge's defaults.
   const [modelParams, setModelParams] = useState(null);
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
