@@ -113,9 +113,7 @@ def judge_model_params(raw) -> dict:
         isinstance(temperature, (int, float))
         and not isinstance(temperature, bool)
         and math.isfinite(temperature)
-        and _JUDGE_TEMPERATURE_RANGE[0]
-        <= temperature
-        <= _JUDGE_TEMPERATURE_RANGE[1]
+        and _JUDGE_TEMPERATURE_RANGE[0] <= temperature <= _JUDGE_TEMPERATURE_RANGE[1]
     ):
         params["temperature"] = float(temperature)
     max_tokens = raw.get("max_tokens")
