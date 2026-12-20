@@ -272,6 +272,8 @@ export interface HarnessEnvironmentSeed {
   callIds?: Record<string, string>;
   /** With `chatEval`: the run's live eval config. */
   evalConfigId?: string;
+  /** With `harnessManagedEval`: the harness-managed result column bound via `_get_or_create_harness_eval_config`. */
+  harnessManagedEvalConfigId?: string;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
   /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
@@ -371,6 +373,8 @@ export interface HarnessEnvironmentSeedOptions {
   useCases?: Record<string, string>;
   /** Opt-in: catalog eval names the build suggests, read back as the detail's evaluations.suggested. */
   suggestedEvals?: string[];
+  /** Opt-in: bind one harness-managed result column through `_get_or_create_harness_eval_config`. */
+  harnessManagedEval?: { name: string };
 }
 
 export function buildHarnessEnvironmentSeedOptions(
@@ -411,6 +415,7 @@ export function buildHarnessEnvironmentSeedOptions(
     must_pass_keys: opts.mustPassKeys ?? null,
     use_cases: opts.useCases ?? null,
     suggested_evals: opts.suggestedEvals ?? null,
+    harness_managed_eval: opts.harnessManagedEval ?? null,
   };
 }
 

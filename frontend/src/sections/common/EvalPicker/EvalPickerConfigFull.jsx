@@ -82,6 +82,7 @@ import {
 import TypedEvalBindingConfig from "src/sections/common/EvalTypes/TypedEvalBindingConfig";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import CompositeChildParams from "./CompositeChildParams";
+import CodeParamField from "./CodeParamField";
 import {
   applyCompositeWeightChange,
   commitCompositeWeightBlur,
@@ -108,7 +109,8 @@ import {
   buildCompositeSourceModeProps,
   buildDataInjection,
   contextOptionsForRowType,
-  extractCodeEvaluateParams,
+  mergeCodeFunctionParamsSchema,
+  splitCodeEvaluateParams,
   getSourceModeVariables,
   hasNonEmptyPromptMessage,
   hostContextDefaults,
@@ -608,7 +610,8 @@ const EvalPickerConfigFull = ({
     return out;
   }, [sourceMapping, datasetColumns]);
 
-  const functionParamsSchema = getEvalFunctionParamsSchema(normalizedFullEval);
+  const storedFunctionParamsSchema =
+    getEvalFunctionParamsSchema(normalizedFullEval);
   const configParamsDesc = getEvalConfigParamsDesc(normalizedFullEval);
 
   const handleCodeParamChange = useCallback((key, value) => {
@@ -621,6 +624,17 @@ const EvalPickerConfigFull = ({
   // The evaluator the template runs. Empty when unknown.
   const evalTypeId = normalizedFullEval?.config?.evalTypeId || "";
   const isSystemEval = normalizedFullEval?.owner === "system";
+  // User code evals: static params come from the live signature (what the
+  // backend stores on save), so a renamed or removed param updates at once.
+  const functionParamsSchema = useMemo(() => {
+    if (evalType === "code" && !isSystemEval) {
+      const split = splitCodeEvaluateParams(code, codeLanguage);
+      if (split.parsed) {
+        return mergeCodeFunctionParamsSchema(split, storedFunctionParamsSchema);
+      }
+    }
+    return storedFunctionParamsSchema;
+  }, [evalType, isSystemEval, code, codeLanguage, storedFunctionParamsSchema]);
   const isComposite =
     (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
     "composite";
@@ -930,9 +944,18 @@ const EvalPickerConfigFull = ({
       // so adding / renaming a param immediately surfaces a mapping row.
       // Fall back to saved mapping + template required_keys when the code
       // can't be parsed (non-python language, no `def evaluate`).
-      const liveParams = extractCodeEvaluateParams(code, codeLanguage);
-      if (liveParams.length > 0) {
-        return [...new Set([...liveParams, ...requiredKeys])];
+      // Static params (a literal default such as `max_words=100`) are set in
+      // Parameters; every other named param is a mapping row.
+      const { mappingVars, configParams } = splitCodeEvaluateParams(
+        code,
+        codeLanguage,
+      );
+      const rowKeys = requiredKeys.filter((k) => !configParams.includes(k));
+      if (mappingVars.length > 0) {
+        return [...new Set([...mappingVars, ...rowKeys])];
+      }
+      if (configParams.length > 0) {
+        return [...new Set(rowKeys)];
       }
       return [...new Set([...savedStdvars, ...requiredKeys])];
     }
@@ -999,6 +1022,16 @@ const EvalPickerConfigFull = ({
       ([key]) => !variableSet.has(key),
     );
   }, [functionParamsSchema, variables]);
+
+  // Send only params the schema still declares: a value left from a renamed
+  // or removed param would fail the backend's unknown-params check.
+  const sendableCodeParams = useMemo(() => {
+    const declared = Object.keys(functionParamsSchema || {});
+    if (declared.length === 0) return codeParams;
+    return Object.fromEntries(
+      Object.entries(codeParams || {}).filter(([k]) => declared.includes(k)),
+    );
+  }, [codeParams, functionParamsSchema]);
 
   const compositeSourceModeProps = useMemo(
     () =>
@@ -1777,7 +1810,7 @@ const EvalPickerConfigFull = ({
       // UserEvalMetric.config.params and future runs can read them via
       // kwargs. Empty object is fine — backend treats it the same as
       // "no static params" (eval body then reads kwargs.get(...) → None).
-      params: evalType === "code" ? codeParams : {},
+      params: evalType === "code" ? sendableCodeParams : {},
       // Runtime overrides — these become config.run_config on the backend.
       agent_mode: agentMode,
       check_internet: useInternet,
@@ -1817,7 +1850,7 @@ const EvalPickerConfigFull = ({
     allowNa,
     isSystemEval,
     versions,
-    codeParams,
+    sendableCodeParams,
     agentMode,
     useInternet,
     summaryType,
@@ -3403,7 +3436,7 @@ const EvalPickerConfigFull = ({
                     // shared-edit(F68): include structured jury inputs in dataset mappings.
                     variables={datasetModeVariables}
                     model={evalType === "code" ? "" : model}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3427,7 +3460,7 @@ const EvalPickerConfigFull = ({
                     templateId={templateId}
                     model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3448,7 +3481,7 @@ const EvalPickerConfigFull = ({
                     templateId={templateId}
                     model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3480,7 +3513,7 @@ const EvalPickerConfigFull = ({
                     templateId={templateId}
                     model={evalType === "code" ? "" : model}
                     variables={sourceModeVariables}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3513,7 +3546,7 @@ const EvalPickerConfigFull = ({
                     templateId={templateId}
                     variables={variables}
                     model={evalType === "code" ? "" : model}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onTestResult={handleTestResult}
                     onClearResult={handleClearTestResult}
@@ -3549,7 +3582,7 @@ const EvalPickerConfigFull = ({
                     model={model}
                     functionParamsSchema={functionParamsSchema}
                     configParamsDesc={configParamsDesc}
-                    codeParams={codeParams}
+                    codeParams={sendableCodeParams}
                     runConfig={decisionRunConfig}
                     onCodeParamsChange={setCodeParams}
                   />
@@ -3562,40 +3595,15 @@ const EvalPickerConfigFull = ({
                         Parameters
                       </Typography>
                       {visibleCodeParamEntries.map(([key, schema]) => (
-                        <TextField
+                        <CodeParamField
                           key={key}
-                          fullWidth
-                          size="small"
-                          type={
-                            schema?.type === "integer" ||
-                            schema?.type === "number"
-                              ? "number"
-                              : "text"
-                          }
-                          label={key}
-                          value={codeParams[key] ?? ""}
-                          onChange={(e) => {
-                            // BE's `type: number` schema rejects strings; coerce here.
-                            const raw = e.target.value;
-                            const isNumeric =
-                              schema?.type === "integer" ||
-                              schema?.type === "number";
-                            let next = raw;
-                            if (isNumeric && raw !== "") {
-                              const n = Number(raw);
-                              if (!Number.isNaN(n)) next = n;
-                            }
-                            handleCodeParamChange(key, next);
-                          }}
+                          name={key}
+                          schema={schema}
+                          value={codeParams[key]}
                           helperText={
                             configParamsDesc?.[key] || schema?.description || ""
                           }
-                          placeholder={
-                            schema?.nullable
-                              ? "optional"
-                              : String(schema?.default ?? "")
-                          }
-                          sx={{ mb: 1 }}
+                          onChange={handleCodeParamChange}
                         />
                       ))}
                     </Box>
