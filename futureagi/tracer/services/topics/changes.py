@@ -428,6 +428,33 @@ def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     return _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost)
 
 
+_VERSION_COLUMNS = ("prompt_version", "service_version")
+
+
+def _pinned_versions(filters) -> set[str]:
+    """The one prompt or service version each such filter holds the units to
+    ("Prompt version is v2.4"); a column held to several keeps none."""
+    from tracer.services.topics.scope import pinned_values
+
+    pinned = pinned_values(filters or [])
+    held = set()
+    for column in _VERSION_COLUMNS:
+        values = pinned.get(column) or []
+        if len(values) == 1 and values[0]:
+            held.add(str(values[0]))
+    return held
+
+
+def _release_kept(marker, versions: set[str]) -> bool:
+    """Whether ``versions`` (``_pinned_versions``) name the release
+    ``marker``, by its name ("v2.4") or the version it names ("Prompt v2.4"
+    names "v2.4")."""
+    if not marker or not versions:
+        return False
+    named = str(marker.get("version") or "")
+    return marker.get("name") in versions or bool(named and named in versions)
+
+
 def _filtered_note(
     project,
     unit,
@@ -885,6 +912,7 @@ def _cards_body(
             for p in points
         ]
 
+    pinned_versions = _pinned_versions(filters) if unit_ids is not None else set()
     # Regressions: rates by points (a count on falls short).
     for tid, row in by_id.items():
         n, n0 = n_of(tid), n_of(tid, prev)
@@ -918,10 +946,28 @@ def _cards_body(
             continue
         # Filters can leave no units before (a filter on the release keeps
         # only units after it): the drop is then found on every unit before,
-        # and the card says there is no before (F123).
+        # and the card says there is no before (F123). A filter holding the
+        # version to the topic's release keeps, in the week before, only the
+        # units after the release (a release late in that week leaves it
+        # hundreds): none of them is a before either.
         before_group = prev.get(tid) or {}
         fallback = False
-        if n0 < MIN_N and unit_ids is not None and compared["start"] is not None:
+        if (
+            unit_ids is not None
+            and compared["start"] is not None
+            and (
+                n0 < MIN_N
+                or (
+                    bool(pinned_versions)
+                    and _release_kept(
+                        _attributed_marker(
+                            project, lens, tid, release_span, measure_id
+                        ),
+                        pinned_versions,
+                    )
+                )
+            )
+        ):
             before_group = prev_all().get(tid) or {}
             fallback = True
         if int(before_group.get("n") or 0) < MIN_N:
