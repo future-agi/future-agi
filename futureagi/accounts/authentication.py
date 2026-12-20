@@ -85,6 +85,10 @@ from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
 security_logger = structlog.get_logger("saml2_auth.security")
+# Cache-outage warnings of the auth rate limiter. They fire inside sign-up and
+# password-reset requests, so this logger is one of the auth-flow loggers whose
+# events drop the request identity (tfc.logging.processors.AUTH_FLOW_LOGGERS).
+rate_limit_logger = structlog.get_logger("accounts.auth_rate_limit")
 
 # Postgres or Redis being slow or down says nothing about a credential.
 INFRASTRUCTURE_ERRORS = (
@@ -1471,7 +1475,7 @@ class AuthMonitoringMiddleware:
                 "/accounts/signup/",
                 "/accounts/password-reset-initiate/",
             )
-            logger.warning(
+            rate_limit_logger.warning(
                 "auth_rate_limit_cache_unavailable",
                 component="auth_rate_limit",
                 fallback="service_unavailable" if limit_required else "not_throttled",
@@ -1497,7 +1501,7 @@ class AuthMonitoringMiddleware:
             except _CACHE_UNAVAILABLE_ERRORS as exc:
                 if _cache_transport_category(exc) is None:
                     raise
-                logger.warning(
+                rate_limit_logger.warning(
                     "auth_rate_limit_cache_unavailable",
                     component="auth_rate_limit",
                     fallback="not_refunded",

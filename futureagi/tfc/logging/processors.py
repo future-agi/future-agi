@@ -127,11 +127,13 @@ def scrub_saml_event(logger, method_name: str, event_dict: dict) -> dict:
     return scrubbed
 
 
-# Loggers of the sign-up and auth-monitoring flows. Their events must not carry
+# Loggers of the sign-up and auth-monitoring flows, and the auth rate limiter
+# that runs inside them. Their events must not carry
 # request-identity context because these flows handle anonymous visitors and
 # refused or throttled requests.
 AUTH_FLOW_LOGGERS = frozenset(
     {
+        "accounts.auth_rate_limit",
         "accounts.views.signup",
         "tfc.middleware.auth_monitoring",
     }

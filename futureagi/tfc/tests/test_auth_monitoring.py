@@ -1,12 +1,15 @@
 from contextvars import copy_context
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 import structlog
 from django.http import HttpResponse
+from redis.exceptions import ConnectionError as RedisConnectionError
 from structlog.contextvars import merge_contextvars
 from structlog.testing import capture_logs
 
+from accounts import authentication
 from accounts.models import User
 from tfc.logging.config import get_logging_config, get_processors
 from tfc.logging.middleware import CallbackRequestMiddleware
@@ -79,3 +82,74 @@ def test_request_identity_scrub_runs_after_context_merge(tmp_path):
         scrub = chain.index(scrub_auth_flow_request_identity)
         assert chain.index(structlog.contextvars.merge_contextvars) < scrub
         assert chain.index(structlog.stdlib.add_logger_name) < scrub
+
+
+# Synthetic request identity, bound the way the request middlewares bind it.
+_BOUND_IDENTITY = {
+    "client_ip": "192.0.2.41",
+    "ip": "192.0.2.42",
+    "user_email": "bound-context-person@example.test",
+    "http_path": "/accounts/bound-context-path-marker/",
+}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("fallback", ["not_throttled", "not_refunded"])
+def test_rate_limit_cache_warning_omits_request_identity(rf, fallback):
+    """The auth rate limiter's cache-outage warnings run inside sign-up and
+    password-reset requests: the configured chain drops the bound request
+    identity from them, while another logger in the same request keeps it."""
+    request = rf.post("/admin/login/")
+    middleware = authentication.AuthMonitoringMiddleware(
+        lambda _: HttpResponse(status=200)
+    )
+    if fallback == "not_throttled":
+        throttle = {"side_effect": RedisConnectionError("unreachable")}
+    else:
+
+        def reserve(req):
+            req._sign_in_reservation = ("synthetic-reservation",)
+            return None
+
+        throttle = {"side_effect": reserve}
+    chain = [p for p in get_processors() if p is not structlog.stdlib.filter_by_level]
+
+    def run():
+        structlog.contextvars.bind_contextvars(**_BOUND_IDENTITY)
+        response = middleware(request)
+        structlog.get_logger("tfc.tests.request_identity_control").info("control")
+        return response
+
+    with (
+        patch.object(authentication, "is_oss", return_value=False),
+        patch.object(authentication, "admission_route", return_value=None),
+        patch.object(
+            authentication.AuthMonitoringMiddleware, "_refuse_throttled", **throttle
+        ),
+        patch.object(
+            authentication.AuthMonitoringMiddleware,
+            "_sign_in_failed",
+            return_value=False,
+        ),
+        patch.object(
+            authentication.AuthMonitoringMiddleware,
+            "_refund",
+            side_effect=RedisConnectionError("unreachable"),
+        ),
+        capture_logs(processors=chain) as logs,
+    ):
+        response = copy_context().run(run)
+
+    assert response.status_code == 200
+    (record,) = [e for e in logs if e["event"] == "auth_rate_limit_cache_unavailable"]
+    assert record["logger"] == "accounts.auth_rate_limit"
+    assert record["fallback"] == fallback
+    for key in REQUEST_IDENTITY_KEYS:
+        assert key not in record
+    for value in _BOUND_IDENTITY.values():
+        assert value not in str(record)
+    # Positive control: the context was bound and the scrub is scoped. The
+    # chain drops user_email from every logger, so it is not checked here.
+    (control,) = [e for e in logs if e["event"] == "control"]
+    for key in ("client_ip", "ip", "http_path"):
+        assert control[key] == _BOUND_IDENTITY[key]
