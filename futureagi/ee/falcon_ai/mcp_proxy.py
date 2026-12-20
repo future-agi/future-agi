@@ -10,10 +10,10 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
-from opentelemetry.trace import Status, StatusCode
 import structlog
 from django.conf import settings
 from django.utils import timezone
+from opentelemetry.trace import Status, StatusCode
 
 from agentcc.services.credential_manager import decrypt_token  # noqa: F401
 from ee.falcon_ai import outbound
@@ -31,7 +31,6 @@ from ee.falcon_ai.models import CONNECTOR_CHANGED, ConnectorChanged
 from ee.falcon_ai.oauth_registration import save_connector
 from ee.falcon_ai.url_fetcher import _names_a_public_host
 from tfc.ee_loader import is_cloud_env
-
 from tfc.telemetry import get_tracer, get_tracer_provider
 from tfc.telemetry.llm_spans import create_tool_span
 
