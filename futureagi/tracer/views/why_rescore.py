@@ -176,6 +176,24 @@ class WhyRescoreSplitSerializer(serializers.Serializer):
         swagger_schema_fields = {"x-nullable": True}
 
 
+class WhyRescoreFlipsSerializer(serializers.Serializer):
+    """``rescore_results._flips``: rows the new version scored worse,
+    better or the same as the old one, on the same rows."""
+
+    worse = serializers.IntegerField()
+    better = serializers.IntegerField()
+    same = serializers.IntegerField()
+    matched_on = serializers.CharField()
+
+
+class WhyRescoreOddsSerializer(serializers.Serializer):
+    """``rescore_results.sign_odds``: the sign test on the flips."""
+
+    p = serializers.FloatField()
+    bucket = serializers.CharField()
+    range = serializers.FloatField()
+
+
 class WhyRescoreStateSerializer(serializers.Serializer):
     """``rescore_results.read``: the re-score's state and what it found so
     far."""
@@ -194,6 +212,9 @@ class WhyRescoreStateSerializer(serializers.Serializer):
     days = WhyRescoreDaySerializer(many=True)
     # Null until both versions scored the rows on both sides.
     split = WhyRescoreSplitSerializer(allow_null=True)
+    # Null until rows are scored by both versions.
+    flips = WhyRescoreFlipsSerializer(allow_null=True)
+    odds = WhyRescoreOddsSerializer(allow_null=True)
 
 
 class WhyRescoreResponseSerializer(serializers.Serializer):
