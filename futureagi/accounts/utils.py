@@ -15,7 +15,7 @@ import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.db import close_old_connections, transaction
+from django.db import DatabaseError, close_old_connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
 from django.utils import timezone
@@ -30,6 +30,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
+from accounts.models.waitlist import WaitlistEntry
 from accounts.serializers.user import UserSignupSerializer
 from accounts.services.invite_grants import (
     INVITE_RESEND,
@@ -40,6 +41,7 @@ from accounts.services.invite_identity import (
     InviteAddressRefused,
     resolve_invite_account,
 )
+from accounts.waitlist.gate import signup_is_gated, waitlist_env_enabled
 from analytics.utils import (
     MixpanelEvents,
     get_mixpanel_properties,
@@ -59,6 +61,7 @@ from tfc.constants.email import is_disposable_email_domain as is_disposable_emai
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
+from tfc.routers import force_primary
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_delivery_configured, email_helper
 from tfc.utils.email_fields import InternationalizedEmailValidator
@@ -437,7 +440,21 @@ def is_work_email(email: str) -> bool:
 
 
 @transaction.atomic
-def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True):
+def first_signup(
+    data,
+    mode=None,
+    telemetry_source="web",
+    *,
+    seed_demo_data: bool = True,
+    self_serve: bool = False,
+    email_verified: bool = False,
+):
+    """Create a user who owns a new organization.
+
+    ``self_serve``: a public signup (email, Google, GitHub, Microsoft); only these
+    can join the launch waitlist. ``email_verified``: the provider or flow proved
+    the address; an unverified one never gets the allow-list exemption.
+    """
     if not data.get("email"):
         raise Exception("Email not provided")
 
@@ -460,14 +477,19 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
     allow_any_email = (
         os.getenv("ALLOW_ANY_EMAIL", "false" if is_cloud else "true").lower() == "true"
     )
-    if not allow_any_email and not is_work_email(data.get("email")):
-        raise WorkEmailRequired()
+    work_email: bool | None = None  # None: not checked
+    if not allow_any_email:
+        work_email = is_work_email(data.get("email"))
+        if not work_email:
+            raise WorkEmailRequired()
+
+    gated = self_serve and signup_is_gated(data["email"], email_verified=email_verified)
 
     serializer = UserSignupSerializer(data=data)
     if serializer.is_valid():
         user = serializer.save()
         organization = Organization.objects.create(
-            name=data["company_name"], region=settings.REGION
+            name=data["company_name"], region=settings.REGION, waitlist_gated=gated
         )
         user.organization = organization
         user.organization_role = "Owner"
@@ -478,6 +500,17 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             seed_selfhost_defaults()
         except Exception:  # noqa: BLE001 - rollout seeding must not block signup
             logger.warning("omega_rollout_signup_seed_failed", exc_info=True)
+        from agentcc.services.config_push import OrgConfigRejected
+        from agentcc.services.org_config_service import seed_selfhost_mcp_default
+
+        try:
+            seed_selfhost_mcp_default(organization)
+        except (DatabaseError, OrgConfigRejected, ValueError):
+            logger.warning(
+                "agentcc_selfhost_mcp_seed_failed",
+                org_id=str(organization.id),
+                exc_info=True,
+            )
         user.save()
 
         # Create OrganizationMembership for RBAC (1-user-1-org invariant)
@@ -493,6 +526,19 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
                 "is_active": True,
             },
         )
+        from accounts.models.workspace import WorkspaceMembership
+        from accounts.services.default_workspace import get_or_create_default_workspace
+
+        default_ws, _ = get_or_create_default_workspace(organization, created_by=user)
+        WorkspaceMembership.no_workspace_objects.get_or_create(
+            user=user,
+            workspace=default_ws,
+            defaults={
+                "role": "workspace_admin",
+                "level": Level.WORKSPACE_ADMIN,
+                "is_active": True,
+            },
+        )
 
         # Create billing subscription (Free plan default).
         # Skip when ee is absent — no subscription model.
@@ -504,6 +550,11 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
             create_organization_subscription_if_not_exists(organization)
         except ImportError:
             pass
+
+        if gated:
+            WaitlistEntry.objects.create(
+                user=user, organization=organization, work_email=bool(work_email)
+            )
     else:
         raise DRFValidationError(serializer.errors)
 
@@ -526,8 +577,9 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
         track_mixpanel_event(event_name, properties)
 
         if len(apiKeys) == 0:
+            # A waitlisted org's only system key stays disabled until the grant.
             system_key = OrgApiKey.no_workspace_objects.create(
-                organization=organization, type="system"
+                organization=organization, type="system", enabled=not gated
             )
             transaction.on_commit(
                 lambda key_id=system_key.id, org_id=organization.id: (
@@ -537,9 +589,7 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
         # The intent and account commit together. Only the E2E image's explicit
         # clean-actor endpoint opts out; public signup always uses the default.
         if seed_demo_data:
-            from accounts.models.demo_seed import DemoSeedRequest
-
-            DemoSeedRequest.objects.create(user=user, organization=organization)
+            ensure_demo_seed_intent(organization.id, user.id, dispatch=False)
             transaction.on_commit(
                 lambda user_id=user.id: process_post_registration(user_id),
                 robust=True,
@@ -1304,6 +1354,31 @@ def _dispatch_demo_seeding(organization_id):
         )
 
 
+def ensure_demo_seed_intent(organization_id, user_id, *, dispatch: bool) -> bool:
+    """Create the durable seed intent unless the org is on the waitlist; optionally dispatch.
+
+    Reads the org's flag, not the gate, so a waitlisted org is seeded only through
+    its grant, even while the runtime switch is off.
+    """
+    from accounts.models.demo_seed import DemoSeedRequest
+
+    if waitlist_env_enabled():
+        with force_primary():
+            if Organization.objects.filter(
+                pk=organization_id, waitlist_gated=True
+            ).exists():
+                return False
+    DemoSeedRequest.objects.get_or_create(
+        organization_id=organization_id, defaults={"user_id": user_id}
+    )
+    if dispatch:
+        if transaction.get_connection().in_atomic_block:
+            transaction.on_commit(lambda: _dispatch_demo_seeding(organization_id))
+        else:
+            _dispatch_demo_seeding(organization_id)
+    return True
+
+
 def _run_post_registration(
     user_id,
     organization_id=None,
@@ -1331,13 +1406,8 @@ def _run_post_registration(
         org_id = organization_id or (org.id if org else None)
         if org_id is None:
             return
-        from accounts.models.demo_seed import DemoSeedRequest
-
         # Also accept workflows dispatched by older app versions.
-        DemoSeedRequest.objects.get_or_create(
-            organization_id=org_id, defaults={"user": user}
-        )
-        _dispatch_demo_seeding(org_id)
+        ensure_demo_seed_intent(org_id, user.id, dispatch=True)
 
 
 def existing_member_access_will_change(
@@ -1628,7 +1698,6 @@ def process_post_registration(user_id, organization_id=None):
 
     # Import the activity to register it
     import tfc.temporal.background_tasks.activities  # noqa: F401
-    from accounts.models.demo_seed import DemoSeedRequest
     from tfc.temporal.drop_in import start_activity
 
     if organization_id is None:
@@ -1636,9 +1705,7 @@ def process_post_registration(user_id, organization_id=None):
         organization_id = organization.id if organization else None
     # Marketplace / additional-org onboarding also needs a durable intent.
     if organization_id is not None:
-        DemoSeedRequest.objects.get_or_create(
-            organization_id=organization_id, defaults={"user_id": user_id}
-        )
+        ensure_demo_seed_intent(organization_id, user_id, dispatch=False)
     # For one release the second argument is a None placeholder. A worker
     # still on the previous release takes (user_id, generated_password) and
     # would fail on one argument; with None it runs and skips its email. New

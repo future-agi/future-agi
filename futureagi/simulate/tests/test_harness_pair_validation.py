@@ -639,6 +639,41 @@ class TestTerminalPaths:
         )
         assert validation.finish_validation(job.id) is None
 
+    def test_egress_blocked_check_fails_pairing_instead_of_retrying(
+        self, user, workspace, storage
+    ):
+        from simulate.tests.test_harness_versioning_runs import _run
+
+        environment = _built(_pending(user, workspace, storage, "pv-egress"))
+        job = _start(environment).job
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            state=HostedHarnessJob.State.FAILED,
+            failure={
+                "domain": "agent",
+                "stage": "validating_environment",
+                "code": "egress_blocked",
+                "message": "Outbound call to api.stripe.com blocked",
+                "details": {"blocked_hosts": ["api.stripe.com"]},
+            },
+        )
+
+        assert validation.finish_validation(job.id) == "failed"
+
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.FAILED
+        assert row.error["code"] == "egress_blocked"
+        assert row.error["blocked_hosts"] == ["api.stripe.com"]
+        with pytest.raises(HostedHarnessError) as refused:
+            _run(environment, key="after-egress-fail")
+        body = refused.value.as_dict()
+        assert body["error"] == "pair_failed"
+        assert body["reason_code"] == "egress_blocked"
+        assert "api.stripe.com" in body["reason"]
+        assert (
+            "Additional egress domains (security.allowed_egress_domains)"
+            in body["reason"]
+        )
+
 
 class TestRunGate:
     def test_only_validation_failures_gate_runs(self, user, workspace, storage):

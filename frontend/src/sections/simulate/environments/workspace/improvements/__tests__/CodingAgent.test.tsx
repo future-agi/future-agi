@@ -283,10 +283,10 @@ describe("An attempt from a person's coding agent on its Epoch page", () => {
       "not-run",
     ]);
     expect(rows[2]).toHaveTextContent(
-      "Held-back scenariosDid not pass on cases your agent wasn't given.",
+      "Tests it never sawDid not pass on cases your agent wasn't given.",
     );
     expect(rows[4]).toHaveTextContent(
-      "Not run: an earlier check failed (Held-back scenarios)",
+      "Not run: an earlier check failed (Tests it never saw)",
     );
     // Nothing of the engine's own words, and no held-back case, reaches the page.
     const text = panel.textContent;
@@ -979,7 +979,12 @@ describe("An attempt's running stages and ending", () => {
 describe("Which attempts the Epochs list marks as not counted", () => {
   it("is the one the platform says does not count, whatever its state and candidates", () => {
     const fix = attemptFix();
-    for (const state of ["out_of_budget", "out_of_time", "stopped", "failed"] as const) {
+    for (const state of [
+      "out_of_budget",
+      "out_of_time",
+      "stopped",
+      "failed",
+    ] as const) {
       expect(
         isUncountedAttempt({ ...fix, state, candidates: [], counted: false }),
       ).toBe(true);

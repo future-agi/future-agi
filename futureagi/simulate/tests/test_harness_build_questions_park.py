@@ -41,6 +41,9 @@ from simulate.services.hosted_harness_gateway import (
 
 pytestmark = pytest.mark.django_db
 
+RUNNING = "simulate.temporal.client.hosted_harness_gateway_workflow_running"
+START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+
 
 def _authoring_tarball() -> bytes:
     buf = io.BytesIO()
@@ -234,9 +237,15 @@ def test_exit_76_with_open_question_packs_stores_deletes_and_parks(
     assert conv.blocking_input["expires_at"] == parked_meta["expires_at"]
 
     # Answering while parked resumes with resume_point="checks" and build_inputs in job.json.
-    with patch(
-        "simulate.temporal.client.start_hosted_harness_gateway_workflow"
-    ) as start_wf:
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start_wf,
+    ):
         answer_build_question(
             conv,
             question_id="q_0123456789abcdef",
@@ -319,12 +328,23 @@ def test_resume_blocked_while_parked_attempt_stopping(organization, workspace):
     }
     job.save(update_fields=["state", "current_stage", "payload", "updated_at"])
 
-    # cleanup_verified_at is still None -> resume MUST be refused with 409.
+    # cleanup_verified_at is still None -> resume MUST be refused with 409, even once
+    # the gateway workflow has returned.
     assert attempt.cleanup_verified_at is None
-    with pytest.raises(HostedHarnessError) as exc_info:
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start,
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
         resume_parked_build(job, base_url="https://api.futureagi.test")
     assert exc_info.value.code == "build_still_stopping"
     assert exc_info.value.status_code == 409
+    start.assert_not_called()
 
 
 def test_expire_parked_builds_fails_with_question_unanswered(
@@ -503,9 +523,15 @@ def test_failed_resume_restores_parked_state_and_blocking_input(
         },
     )
 
-    with patch(
-        "simulate.temporal.client.start_hosted_harness_gateway_workflow",
-        side_effect=RuntimeError("temporal down"),
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow",
+            side_effect=RuntimeError("temporal down"),
+        ),
     ):
         with pytest.raises(HostedHarnessError) as exc_info:
             answer_build_question(
@@ -525,6 +551,173 @@ def test_failed_resume_restores_parked_state_and_blocking_input(
         job.payload["metadata"].get("build_inputs") or {}
     )
     assert conv.blocking_input is not None
+    assert conv.blocking_input["question_id"] == "q_0123456789abcdef"
+
+
+def _parked_build_with_open_question(organization, workspace):
+    """A build parked on an open question, its attempt's sandbox cleanup verified."""
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.save(update_fields=["cleanup_verified_at"])
+    job.state = HostedHarnessJob.State.PARKED
+    job.current_stage = HostedHarnessJob.State.PARKED
+    job.payload["metadata"]["authoring_object_key"] = "harness-authoring/k.tar.gz"
+    job.payload["metadata"]["build_questions"] = {
+        "q_0123456789abcdef": {
+            "question_id": "q_0123456789abcdef",
+            "type": "choose_entrypoint",
+            "subject": "entrypoint",
+            "secret": False,
+            "multi": False,
+            "options": ["agent/a.py", "agent/b.py"],
+            "options_only": True,
+        }
+    }
+    job.payload["metadata"]["build_parked"] = {
+        "question_id": "q_0123456789abcdef",
+        "parked_at": timezone.now().isoformat(),
+        "expires_at": (timezone.now() + timedelta(days=7)).isoformat(),
+        "attempt_number": 1,
+    }
+    job.save(update_fields=["state", "current_stage", "payload"])
+    conv = HostedHarnessConversation.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        workspace=workspace,
+        state=HostedHarnessConversation.State.WAITING_FOR_USER,
+        blocking_input={
+            "schema_version": 2,
+            "source": "build",
+            "kind": "build_question",
+            "question_id": "q_0123456789abcdef",
+            "parked": True,
+        },
+    )
+    return job, attempt, conv
+
+
+@pytest.mark.parametrize(
+    ("lookup", "status", "code"),
+    [
+        ({"return_value": True}, 409, "build_still_stopping"),
+        (
+            {"side_effect": RuntimeError("temporal down")},
+            503,
+            "scheduler_unavailable",
+        ),
+        ({"return_value": False}, None, None),
+    ],
+)
+def test_parked_answer_waits_for_previous_gateway_workflow(
+    organization, workspace, user, lookup, status, code
+):
+    # The parked attempt's cleanup is verified, but its gateway workflow may still
+    # be returning: starting the same workflow id then would attach to that run and
+    # launch nothing.
+    job, _attempt, conv = _parked_build_with_open_question(organization, workspace)
+    messages_before = conv.messages.count()
+    sequence_before = conv.next_message_sequence
+    attempts_before = HostedHarnessAttempt.objects.filter(job=job).count()
+
+    with patch(RUNNING, **lookup) as running, patch(START) as start:
+        if code is None:
+            answer_build_question(
+                conv,
+                question_id="q_0123456789abcdef",
+                value="agent/b.py",
+                user=user,
+                base_url="https://api.futureagi.test",
+            )
+        else:
+            with pytest.raises(HostedHarnessError) as exc_info:
+                answer_build_question(
+                    conv,
+                    question_id="q_0123456789abcdef",
+                    value="agent/b.py",
+                    user=user,
+                    base_url="https://api.futureagi.test",
+                )
+
+    running.assert_called_with(str(job.id))
+    job.refresh_from_db()
+    conv.refresh_from_db()
+    assert HostedHarnessAttempt.objects.filter(job=job).count() == attempts_before
+    if code is None:
+        # The workflow has returned: the answer is kept and the build resumes.
+        start.assert_called_once()
+        assert start.call_args.args[0] == str(job.id)
+        assert job.state == HostedHarnessJob.State.QUEUED
+        assert "build_parked" not in job.payload["metadata"]
+        assert job.payload["metadata"]["resume_point"] == "checks"
+        assert (
+            job.payload["metadata"]["build_inputs"]["q_0123456789abcdef"]["value"]
+            == "agent/b.py"
+        )
+        assert conv.blocking_input is None
+        return
+
+    # Refused before anything is written: the build stays parked on its open question.
+    assert exc_info.value.code == code
+    assert exc_info.value.status_code == status
+    if status == 503:
+        assert exc_info.value.retryable is True
+    running.assert_called_once_with(str(job.id))
+    start.assert_not_called()
+    assert job.state == HostedHarnessJob.State.PARKED
+    assert job.current_stage == HostedHarnessJob.State.PARKED
+    assert (
+        job.payload["metadata"]["build_parked"]["question_id"] == "q_0123456789abcdef"
+    )
+    assert "resume_point" not in job.payload["metadata"]
+    assert "q_0123456789abcdef" not in (
+        job.payload["metadata"].get("build_inputs") or {}
+    )
+    assert conv.messages.count() == messages_before
+    assert conv.next_message_sequence == sequence_before
+    assert conv.state == HostedHarnessConversation.State.WAITING_FOR_USER
+    assert conv.blocking_input["question_id"] == "q_0123456789abcdef"
+
+
+@pytest.mark.parametrize(
+    ("lookup", "status", "code"),
+    [
+        ({"return_value": True}, 409, "build_still_stopping"),
+        (
+            {"side_effect": RuntimeError("temporal down")},
+            503,
+            "scheduler_unavailable",
+        ),
+    ],
+)
+def test_resume_parked_build_refuses_while_previous_gateway_workflow_returns(
+    organization, workspace, lookup, status, code
+):
+    job, _attempt, conv = _parked_build_with_open_question(organization, workspace)
+    attempts_before = HostedHarnessAttempt.objects.filter(job=job).count()
+
+    with (
+        patch(RUNNING, **lookup) as running,
+        patch(START) as start,
+        pytest.raises(HostedHarnessError) as exc_info,
+    ):
+        resume_parked_build(job, base_url="https://api.futureagi.test")
+
+    assert exc_info.value.code == code
+    assert exc_info.value.status_code == status
+    if status == 503:
+        assert exc_info.value.retryable is True
+    running.assert_called_once_with(str(job.id))
+    start.assert_not_called()
+    job.refresh_from_db()
+    conv.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.PARKED
+    assert job.current_stage == HostedHarnessJob.State.PARKED
+    assert (
+        job.payload["metadata"]["build_parked"]["question_id"] == "q_0123456789abcdef"
+    )
+    assert "resume_point" not in job.payload["metadata"]
+    assert HostedHarnessAttempt.objects.filter(job=job).count() == attempts_before
+    assert conv.state == HostedHarnessConversation.State.WAITING_FOR_USER
     assert conv.blocking_input["question_id"] == "q_0123456789abcdef"
 
 
@@ -712,9 +905,15 @@ def test_failed_exit_76_auto_resume_clears_stale_answer_so_user_can_retry(
     assert conv.blocking_input is not None
 
     # User can now cleanly retry answering the parked question.
-    with patch(
-        "simulate.temporal.client.start_hosted_harness_gateway_workflow"
-    ) as start_wf:
+    with (
+        patch(
+            "simulate.temporal.client.hosted_harness_gateway_workflow_running",
+            return_value=False,
+        ),
+        patch(
+            "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+        ) as start_wf,
+    ):
         answer_build_question(
             conv,
             question_id="q_0123456789abcdef",
@@ -725,6 +924,83 @@ def test_failed_exit_76_auto_resume_clears_stale_answer_so_user_can_retry(
         assert start_wf.called
     result_job.refresh_from_db()
     assert result_job.state == HostedHarnessJob.State.QUEUED
+
+
+def test_exit_76_auto_resume_from_its_own_workflow_never_asks_temporal(
+    organization, workspace, settings, monkeypatch
+):
+    # The poll activity resumes from inside the build's own gateway workflow, which is
+    # the one running, so it never asks whether that workflow has returned.
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://api.futureagi.test"
+    job, attempt = _make_running_job_and_attempt(organization, workspace)
+    sandbox = _FakeParkSandbox(_authoring_tarball())
+    client = _FakeParkClient(sandbox)
+    _open_sample_question(job, attempt, sandbox, client)
+
+    # An answer that landed right before exit 76.
+    meta = dict(job.payload["metadata"])
+    meta["build_inputs"] = {
+        "q_0123456789abcdef": {
+            "type": "choose_entrypoint",
+            "subject": "entrypoint",
+            "value": "agent/a.py",
+            "secret_ref_alias": None,
+        }
+    }
+    job.payload = {**job.payload, "metadata": meta}
+    job.save(update_fields=["payload"])
+
+    def _store(target_job, body, *, advance_lifecycle=True):
+        m = dict(target_job.payload.get("metadata") or {})
+        m["authoring_object_key"] = "harness-authoring/test/own.tar.gz"
+        target_job.payload = {**target_job.payload, "metadata": m}
+        target_job.save(update_fields=["payload", "updated_at"])
+        return m["authoring_object_key"]
+
+    gateway = HostedHarnessGateway(require_provider=False)
+    gateway.client = client
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _attempt: {"exit_code": 76, "logs": "", "process_logs": ""},
+    )
+    monkeypatch.setattr(gateway, "_capture_diagnostics", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        _store,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_spend",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._read_harness_usage",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "simulate.tasks.hosted_harness_usage.schedule_usage_seal",
+        lambda _id: True,
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring",
+        lambda _org: None,
+    )
+
+    # Were it asked, the running workflow would refuse the resume and drop the answer.
+    with patch(RUNNING, return_value=True) as running, patch(START) as start:
+        result_job = gateway.reconcile_completed(attempt)
+
+    running.assert_not_called()
+    start.assert_called_once()
+    assert start.call_args.args[0] == str(job.id)
+    result_job.refresh_from_db()
+    assert result_job.state == HostedHarnessJob.State.QUEUED
+    assert "build_parked" not in result_job.payload["metadata"]
+    assert (
+        result_job.payload["metadata"]["build_inputs"]["q_0123456789abcdef"]["value"]
+        == "agent/a.py"
+    )
 
 
 class _LaunchFakeFS:
@@ -1695,7 +1971,7 @@ def test_parked_non_secret_env_var_answer_mints_child_version_and_keeps_build_in
         organization, workspace, user, settings
     )
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -1742,7 +2018,7 @@ def test_chained_non_secret_env_var_answers_preserve_both_values_on_child_versio
         organization, workspace, user, settings
     )
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -1761,7 +2037,7 @@ def test_chained_non_secret_env_var_answers_preserve_both_values_on_child_versio
         subject="AGENT_VERSION",
         secret=False,
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000002",
@@ -1800,7 +2076,7 @@ def test_chained_secret_answers_preserve_both_values_on_child_version(
         secret=True,
     )
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_secret(
             job,
             question_id="q_a1b2c3d4e5f60001",
@@ -1819,7 +2095,7 @@ def test_chained_secret_answers_preserve_both_values_on_child_version(
         subject="TAVILY_API_KEY",
         secret=True,
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_secret(
             job,
             question_id="q_a1b2c3d4e5f60002",
@@ -1862,7 +2138,7 @@ def test_non_secret_env_var_answer_reaches_run_with_certify_off(
         organization, workspace, user, settings
     )
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -1976,7 +2252,7 @@ def test_choose_build_override_answer_creates_no_agent_version(
     )
     before_versions = AgentVersion.no_workspace_objects.count()
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_override00000001",
@@ -2018,7 +2294,7 @@ def test_non_secret_env_var_answer_versioning_off_or_unpinned_mints_ref_without_
         organization=organization
     ).count()
 
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -2055,9 +2331,12 @@ def test_parked_non_secret_env_var_rollback_deletes_minted_secret_and_restores_p
         organization=organization
     ).count()
 
-    with patch(
-        "simulate.services.harness_build_retry.resume_parked_build",
-        side_effect=RuntimeError("temporal unavailable"),
+    with (
+        patch(RUNNING, return_value=False),
+        patch(
+            "simulate.services.harness_build_retry.resume_parked_build",
+            side_effect=RuntimeError("temporal unavailable"),
+        ),
     ):
         with pytest.raises(RuntimeError, match="temporal unavailable"):
             answer_build_question(
@@ -2091,7 +2370,7 @@ def test_exit_76_auto_resume_failure_restores_previous_pending_agent_version_in_
     job, conv, _parent = _make_versioned_parked_env_job(
         organization, workspace, user, settings
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv,
             question_id="q_envvar0000000001",
@@ -2291,7 +2570,7 @@ def test_exit_76_auto_resume_failure_clears_only_version_and_orders_multi_remain
         question_id="q_ffffffff00000001",
         subject="FIRST_VAR",
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv3,
             question_id="q_ffffffff00000001",
@@ -2309,7 +2588,7 @@ def test_exit_76_auto_resume_failure_clears_only_version_and_orders_multi_remain
         subject="SECOND_VAR",
         secret=False,
     )
-    with patch("simulate.temporal.client.start_hosted_harness_gateway_workflow"):
+    with patch(RUNNING, return_value=False), patch(START):
         answer_build_question(
             conv3,
             question_id="q_0000000000000002",
@@ -2401,9 +2680,12 @@ def test_non_secret_env_var_store_failure_uses_non_secret_copy_and_preserves_pol
     ).count()
 
     # Transient backend failure -> non-secret error code & copy, minted secret cleaned up.
-    with patch(
-        "simulate.services.harness_agent_versions.change_credentials",
-        side_effect=RuntimeError("db write failed"),
+    with (
+        patch(RUNNING, return_value=False),
+        patch(
+            "simulate.services.harness_agent_versions.change_credentials",
+            side_effect=RuntimeError("db write failed"),
+        ),
     ):
         with pytest.raises(HostedHarnessError) as exc_info:
             answer_build_question(
@@ -2423,12 +2705,15 @@ def test_non_secret_env_var_store_failure_uses_non_secret_copy_and_preserves_pol
     )
 
     # Deterministic policy HostedHarnessError -> preserved directly, minted secret cleaned up.
-    with patch(
-        "simulate.services.harness_agent_versions.change_credentials",
-        side_effect=HostedHarnessError(
-            "value_made_by_environment",
-            "APP_URL is managed by the environment.",
-            status_code=422,
+    with (
+        patch(RUNNING, return_value=False),
+        patch(
+            "simulate.services.harness_agent_versions.change_credentials",
+            side_effect=HostedHarnessError(
+                "value_made_by_environment",
+                "APP_URL is managed by the environment.",
+                status_code=422,
+            ),
         ),
     ):
         with pytest.raises(HostedHarnessError) as policy_exc:

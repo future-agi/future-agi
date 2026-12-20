@@ -38,7 +38,7 @@ func (db *ModelDB) ForProvider(providerID, model string) (*ModelInfo, bool) {
 		}
 		if prefix := DBPrefix(providerID); prefix != providerID {
 			if info, ok := db.models[prefix+"/"+model]; ok {
-				return info, true
+				return db.datedInfo(info, Now()), true
 			}
 		}
 	}

@@ -44,6 +44,7 @@ SPAN_METRICS = [
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
 ]
 
 # (eval_output_type, threshold_metric_value)
@@ -72,6 +73,7 @@ EXPECTED_VALUE: dict[str, Any] = {
     "token_usage": 350,
     "daily_tokens_spent": 350,
     "monthly_tokens_spent": 350,
+    "daily_cost": pytest.approx(0.75),
 }
 EXPECTED_EVAL_VALUE = {
     "SCORE": pytest.approx(0.75),
@@ -125,6 +127,7 @@ def _span(
     total_tokens: int,
     provider: str,
     trace_session_id: str | None,
+    cost: float = 0.0,
 ) -> dict[str, Any]:
     return {
         "id": span_id,
@@ -140,6 +143,7 @@ def _span(
         "created_at": start_time,
         "latency_ms": latency_ms,
         "total_tokens": total_tokens,
+        "cost": cost,
         "provider": provider,
         "trace_session_id": trace_session_id,
     }
@@ -216,6 +220,7 @@ def seeded(request):
             total_tokens=100,
             provider="openai",
             trace_session_id=sess_a,
+            cost=0.25,
         ),
         _span(
             s2,
@@ -236,6 +241,7 @@ def seeded(request):
             total_tokens=200,
             provider="anthropic",
             trace_session_id=strad_old,
+            cost=0.5,
         ),
         _span(
             s4,
@@ -432,7 +438,9 @@ class TestMonitorMetricsExecutionSmoke:
         value = _execute(sql, params).data[0]["value"]
         assert value == pytest.approx(0.5)
 
-    @pytest.mark.parametrize("metric_type", ["token_usage", "span_response_time"])
+    @pytest.mark.parametrize(
+        "metric_type", ["token_usage", "span_response_time", "daily_cost"]
+    )
     def test_empty_window_value_is_null(self, seeded, metric_type: str):
         """No data must read as NULL (never 0, never NaN) — a 0/NaN would
         falsely fire LESS_THAN monitors."""

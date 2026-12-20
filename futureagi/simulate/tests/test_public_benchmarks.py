@@ -52,6 +52,7 @@ from simulate.services.harness_releases import (
 )
 from simulate.services.harness_scenario_actions import (
     archive_scenario,
+    archive_scenarios,
     restore_scenario,
 )
 from simulate.services.hosted_harness import (
@@ -1194,6 +1195,45 @@ class TestE2BJobFailureAndReconciliation:
 
 
 class TestImmutabilitySpoofingAndTestOnlyRL:
+    def test_locked_benchmark_refuses_bulk_scenario_archive(
+        self, auth_client, user, dispatch_spy, tmp_path
+    ):
+        locked = _import_and_lock_via_e2b(
+            auth_client,
+            tmp_path,
+            benchmark_id="tau-bench-airline",
+            upstream_revision="14bf0ef",
+            task_selection_mode="subset",
+            selected_task_ids=["airline-1", "airline-2"],
+        )
+        env_id = locked["environment_id"]
+        env_job = HostedHarnessJob.no_workspace_objects.get(id=env_id)
+        rows = list(
+            HostedHarnessScenario.no_workspace_objects.filter(job=env_job).order_by(
+                "scenario_key"
+            )
+        )
+        keys = [row.scenario_key for row in rows]
+        assert len(keys) == 2
+        assert all(row.archived_at is None for row in rows)
+
+        with pytest.raises(HostedHarnessError) as exc_bulk:
+            archive_scenarios(env_job, keys, reason="bulk archive test", user=user)
+        assert exc_bulk.value.status_code == 409
+        assert exc_bulk.value.code == "benchmark_release_immutable"
+
+        resp = auth_client.post(
+            f"{ENVIRONMENTS_URL}{env_id}/scenarios/archive/",
+            {"scenario_keys": keys, "reason": "bulk archive test"},
+            format="json",
+        )
+        assert resp.status_code == 409, resp.content
+        assert resp.json().get("error") == "benchmark_release_immutable"
+
+        for row in rows:
+            row.refresh_from_db()
+            assert row.archived_at is None
+
     def test_immutability_reserved_metadata_and_test_only_rl_gate(
         self, auth_client, user, dispatch_spy, tmp_path
     ):
@@ -3063,3 +3103,175 @@ class TestMultiArchetypeBenchmarkSuite:
         assert missing_kind_score["score"] is None
         assert missing_kind_score["grading_status"] == "ungraded"
         assert missing_kind_score["ungraded_trials"] == 1
+
+
+@pytest.mark.django_db
+def test_serialize_benchmark_import_exposes_adaptation_notices(
+    organization, workspace, user
+) -> None:
+    from simulate.serializers.harness_benchmark import HarnessBenchmarkImportSerializer
+    from simulate.services.public_benchmarks import (
+        create_benchmark_import,
+        serialize_benchmark_import,
+    )
+
+    imp = create_benchmark_import(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        benchmark_id="gsm8k",
+        name="GSM8K Notice Test",
+        task_selection_mode="subset",
+        subset_size=5,
+    )
+    baseline = serialize_benchmark_import(imp)
+    assert baseline["unadapted_tasks"] == []
+    assert baseline["grader_substitutions"] == []
+
+    imp.parity_report = {
+        "benchmark_id": "gsm8k",
+        "upstream_revision": imp.upstream_revision,
+        "matched": 4,
+        "total": 5,
+        "is_matched": False,
+        "known_failures": 0,
+        "known_failure_task": "gsm8k-0",
+        "known_failure_matched": True,
+        "reference_agent": "oracle",
+        "verification_mode": "reference_agent",
+        "fixture_digest": "sha256:test",
+        "rows": [],
+        "mismatch": None,
+        "determinism": "deterministic",
+        "deterministic_checks": ["numeric_exact"],
+        "llm_judged_checks": [],
+        "determinism_note": "",
+        "non_deterministic_pinning": None,
+        "unadapted_tasks": [
+            {"task": "gsm8k-3", "reason": "Requires unavailable external tool."}
+        ],
+        "grader_substitutions": [
+            {
+                "original": "numeric_exact",
+                "used": "regex_exact",
+                "reason": "Matched final numeric line using regex.",
+            }
+        ],
+    }
+    imp.save(update_fields=["parity_report"])
+
+    serialized = serialize_benchmark_import(imp)
+    assert serialized["unadapted_tasks"] == [
+        {"task": "gsm8k-3", "reason": "Requires unavailable external tool."}
+    ]
+    assert serialized["grader_substitutions"] == [
+        {
+            "original": "numeric_exact",
+            "used": "regex_exact",
+            "reason": "Matched final numeric line using regex.",
+        }
+    ]
+    check = HarnessBenchmarkImportSerializer(data=serialized)
+    assert check.is_valid(), check.errors
+
+
+@pytest.mark.django_db
+def test_validate_parity_result_accepts_tolerant_notice_shapes_and_survives_serialize(
+    organization, workspace, user
+) -> None:
+    from simulate.serializers.harness_benchmark import HarnessBenchmarkImportSerializer
+    from simulate.services.public_benchmark_runtime.e2b_jobs import (
+        _validate_parity_result,
+    )
+    from simulate.services.public_benchmarks import (
+        create_benchmark_import,
+        serialize_benchmark_import,
+    )
+
+    imp = create_benchmark_import(
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        benchmark_id="gsm8k",
+        name="GSM8K Producer Path Notice Test",
+        task_selection_mode="subset",
+        subset_size=5,
+    )
+    meta = {
+        "benchmark_id": imp.benchmark_id,
+        "upstream_revision": imp.upstream_revision,
+    }
+    worker_result = {
+        "parity_report": {
+            "benchmark_id": imp.benchmark_id,
+            "upstream_revision": imp.upstream_revision,
+            "matched": 2,
+            "total": 5,
+            "is_matched": False,
+            "known_failures": 0,
+            "known_failure_task": "gsm8k-0",
+            "known_failure_matched": True,
+            "reference_agent": "oracle",
+            "verification_mode": "reference_agent",
+            "fixture_digest": "sha256:test-producer",
+            "rows": [],
+            "mismatch": None,
+            "determinism": "deterministic",
+            "deterministic_checks": ["numeric_exact"],
+            "llm_judged_checks": [],
+            "determinism_note": "",
+            "non_deterministic_pinning": None,
+            "unadapted_tasks": [
+                "gsm8k-bare",
+                {
+                    "task_id": "gsm8k-alias",
+                    "message": "E2B sandboxes could not mount e2b_template.",
+                },
+                {"id": "gsm8k-blank", "reason": ""},
+            ],
+            "grader_substitutions": [
+                {
+                    "original_grader": "numeric_exact",
+                    "used_grader": "regex_exact",
+                    "detail": "Daytona workspace ran regex fallback.",
+                }
+            ],
+        }
+    }
+
+    report, _, _ = _validate_parity_result(meta, worker_result)
+    imp.parity_report = report
+    imp.save(update_fields=["parity_report"])
+
+    serialized = serialize_benchmark_import(imp)
+    expected_unadapted = [
+        {
+            "task": "gsm8k-bare",
+            "reason": "Task could not be adapted for this runtime.",
+        },
+        {
+            "task": "gsm8k-alias",
+            "reason": "sandboxes could not mount sandbox_template.",
+        },
+        {
+            "task": "gsm8k-blank",
+            "reason": "Task could not be adapted for this runtime.",
+        },
+    ]
+    expected_subs = [
+        {
+            "original": "numeric_exact",
+            "used": "regex_exact",
+            "reason": "sandbox workspace ran regex fallback.",
+        }
+    ]
+    assert serialized["unadapted_tasks"] == expected_unadapted
+    assert serialized["grader_substitutions"] == expected_subs
+    assert serialized["parity"]["unadapted_tasks"] == expected_unadapted
+    assert serialized["parity"]["grader_substitutions"] == expected_subs
+    parity_json = json.dumps(serialized["parity"]).lower()
+    assert "e2b" not in parity_json
+    assert "daytona" not in parity_json
+
+    check = HarnessBenchmarkImportSerializer(data=serialized)
+    assert check.is_valid(), check.errors

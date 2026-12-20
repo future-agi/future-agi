@@ -422,7 +422,6 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "anthropic-oauth",
     oauthCta: "Sign in with Claude",
     continueLabel: "Continue to Claude Sign-In ↗",
-    cliCommand: "omega login claude",
     models: ["claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514"],
   },
   {
@@ -626,8 +625,11 @@ export function providerBrandAccent(brand, modeOrTheme = "light") {
 
 // Omega OSS 1.0 CLI `omega login` supported vendors and flags
 // (omega packages/cli/src/auth-command.ts + connect/vendor-metadata.ts).
-// Only Anthropic (Claude Pro / Max) has a CLI subscription handoff today, so
-// every other provider omits `cliCommand` until a real handoff ships.
+// No `omega login` command prints a subscription token for the account pool:
+// `omega login claude` stores an Anthropic Console API key, and
+// `omega login claude-code` uses the local Claude Code sign-in without
+// printing a token. So OAUTH_SUBSCRIPTION_PROVIDERS omit `cliCommand`, and the
+// "Connect via Terminal / CLI" section stays hidden until a real handoff ships.
 export const OMEGA_CLI_SUPPORTED_VENDORS = Object.freeze([
   "openai",
   "codex",

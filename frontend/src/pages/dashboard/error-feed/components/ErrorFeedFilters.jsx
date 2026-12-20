@@ -258,7 +258,7 @@ function ProjectMultiSelect({ selectedValues, onChange, options }) {
             }
             sx={{
               height: 30,
-              fontSize: "12.5px",
+              fontSize: "12px",
               borderRadius: "6px",
               "& .MuiOutlinedInput-notchedOutline": { borderColor: "divider" },
             }}
@@ -493,7 +493,7 @@ function BulkActionMenu({ count, selected, onClear }) {
             node: (
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 color="inherit"
                 endIcon={
                   <Iconify icon="solar:alt-arrow-down-linear" width={16} />

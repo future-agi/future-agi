@@ -1,6 +1,7 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -11,6 +12,7 @@ import EvalCreatePage from "../EvalCreatePage";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
+  notify: vi.fn(),
   axiosGet: vi.fn(),
   axiosPost: vi.fn(),
   useParams: vi.fn(() => ({ draftId: "draft-1" })),
@@ -33,7 +35,7 @@ vi.mock("react-router", async (importActual) => {
 });
 
 vi.mock("notistack", () => ({
-  useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
+  useSnackbar: () => ({ enqueueSnackbar: mocks.notify }),
 }));
 
 vi.mock("src/auth/hooks", () => ({
@@ -261,7 +263,7 @@ describe("EvalCreatePage permissions", () => {
   });
 });
 
-describe("Unit: EvalCreatePage custom tags", () => {
+describe("Unit: EvalCreatePage name and custom tags", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.useAuthContext.mockReturnValue({ role: "Owner" });
@@ -277,6 +279,135 @@ describe("Unit: EvalCreatePage custom tags", () => {
         },
       },
     });
+  });
+
+  async function enterCodeEval(value) {
+    render(<EvalCreatePage />);
+    const input = screen.getByPlaceholderText("Eg: Hallucination detector");
+    await userEvent.setup().click(screen.getByRole("tab", { name: "Code" }));
+    fireEvent.change(input, { target: { value } });
+    return {
+      input,
+      save: screen.getByRole("button", { name: "Save Evaluation" }),
+    };
+  }
+
+  it.each([
+    [" !", "Name is required."],
+    ["-bad", "Start and end the name with a letter or number."],
+    ["bad_", "Start and end the name with a letter or number."],
+    ["a_-b", "Separate _ and - with a letter or number."],
+    ["a-_b", "Separate _ and - with a letter or number."],
+    ["x".repeat(256), "Use at most 255 characters."],
+  ])(
+    "explains invalid name case %# and allows correction",
+    async (value, message) => {
+      const { input, save } = await enterCodeEval(value);
+      expect(input).toHaveAccessibleDescription(message);
+      expect(input).toHaveAttribute("aria-invalid", "true");
+      expect(save).toBeDisabled();
+      expect(mocks.updateMutateAsync).not.toHaveBeenCalled();
+      fireEvent.change(input, { target: { value: "A--B__2 !" } });
+      expect(input).toHaveValue("a--b__2");
+      expect(input).toHaveAttribute("aria-invalid", "false");
+      expect(save).toBeEnabled();
+    },
+  );
+
+  it.each(["1", "a".repeat(255)])(
+    "publishes legal boundary case %#",
+    async (name) => {
+      const { save } = await enterCodeEval(name);
+      await userEvent.setup().click(save);
+      expect(mocks.updateMutateAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ name, publish: true }),
+      );
+    },
+  );
+
+  const duplicate = "An evaluation with this name already exists.";
+  it.each([
+    { statusCode: 400, result: duplicate },
+    { statusCode: 400, details: { name: [duplicate] } },
+    { response: { status: 422, data: { name: [duplicate] } } },
+  ])(
+    "shows a name refusal inline and retries after editing (%#)",
+    async (error) => {
+      mocks.updateMutateAsync.mockRejectedValueOnce(error);
+      const { input, save } = await enterCodeEval("taken");
+      const user = userEvent.setup();
+      await user.click(save);
+      await waitFor(() => expect(input).toHaveAccessibleDescription(duplicate));
+      expect(input).toHaveFocus();
+      expect(mocks.notify).not.toHaveBeenCalled();
+      await user.type(input, "2");
+      expect(input).toHaveAccessibleDescription("Enter unique evaluation name");
+      await user.click(save);
+      expect(mocks.updateMutateAsync).toHaveBeenLastCalledWith(
+        expect.objectContaining({ name: "taken2", publish: true }),
+      );
+      expect(mocks.navigate).toHaveBeenCalledWith(
+        "/dashboard/evaluations/draft-1",
+      );
+    },
+  );
+
+  it.each([
+    [{ transportCode: "ERR_NETWORK" }, "Failed to save evaluation"],
+    [{ statusCode: 403, result: duplicate }, "Failed to save evaluation"],
+    [{ statusCode: 500, name: [duplicate] }, "Failed to save evaluation"],
+    [{ statusCode: 400, result: "Tag already exists." }, "Tag already exists."],
+    [
+      { statusCode: 400, name: "AxiosError", result: "Select a model." },
+      "Select a model.",
+    ],
+    [
+      {
+        statusCode: 400,
+        attr: "description",
+        result: "Ensure this field has no more than 255 characters.",
+      },
+      "Ensure this field has no more than 255 characters.",
+    ],
+  ])(
+    "keeps unrelated save failure %# out of the name field",
+    async (error, message) => {
+      mocks.updateMutateAsync.mockRejectedValueOnce(error);
+      const { input, save } = await enterCodeEval("valid");
+      await userEvent.setup().click(save);
+      expect(mocks.notify).toHaveBeenCalledWith(message, { variant: "error" });
+      expect(input).toHaveAccessibleDescription("Enter unique evaluation name");
+    },
+  );
+
+  it("ignores a late refusal for a name that has changed", async () => {
+    let rejectSave;
+    mocks.updateMutateAsync.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectSave = reject;
+      }),
+    );
+    const { input, save } = await enterCodeEval("taken");
+    await userEvent.setup().click(save);
+    expect(mocks.updateMutateAsync).toHaveBeenCalledTimes(1);
+    fireEvent.change(input, { target: { value: "available" } });
+    await act(async () => rejectSave({ statusCode: 400, result: duplicate }));
+    expect(input).toHaveAccessibleDescription("Enter unique evaluation name");
+    expect(save).toBeEnabled();
+    expect(mocks.notify).not.toHaveBeenCalled();
+  });
+
+  it("uses safe guidance for an unknown name field error", async () => {
+    mocks.updateMutateAsync.mockRejectedValueOnce({
+      statusCode: 400,
+      details: { name: ["IntegrityError: private constraint"] },
+    });
+    const { input, save } = await enterCodeEval("valid");
+    await userEvent.setup().click(save);
+    expect(input).toHaveAccessibleDescription(
+      "Choose a different evaluation name.",
+    );
+    expect(mocks.notify).not.toHaveBeenCalled();
   });
 
   it("adds a trimmed custom tag when Enter is pressed", async () => {
@@ -486,6 +617,25 @@ describe("Unit: EvalCreatePage save before the draft exists", () => {
     mocks.axiosGet.mockResolvedValue({ data: {} });
     mocks.axiosPost.mockResolvedValue({ data: { result: { id: "new-1" } } });
     mocks.publishNewMutateAsync.mockReset().mockResolvedValue({});
+  });
+
+  it("shows the publish refusal when Save creates the draft", async () => {
+    const user = userEvent.setup();
+    const message = "An evaluation with this name already exists.";
+    mocks.publishNewMutateAsync.mockRejectedValueOnce({
+      statusCode: 400,
+      result: message,
+    });
+    render(<EvalCreatePage />);
+    const input = screen.getByPlaceholderText("Eg: Hallucination detector");
+    await user.click(screen.getByRole("tab", { name: "Code" }));
+    fireEvent.change(input, { target: { value: "taken" } });
+    await user.click(screen.getByRole("button", { name: "Save Evaluation" }));
+    await waitFor(() => expect(input).toHaveAccessibleDescription(message));
+    expect(mocks.publishNewMutateAsync).toHaveBeenCalledTimes(1);
+    expect(mocks.navigate).not.toHaveBeenCalledWith(
+      "/dashboard/evaluations/new-1",
+    );
   });
 
   it("publishes a code eval saved before the 800 ms draft autosave through the eval update hook", async () => {

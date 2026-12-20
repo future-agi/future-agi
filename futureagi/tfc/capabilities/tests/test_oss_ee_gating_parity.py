@@ -114,6 +114,8 @@ EXPECTED_ENTERPRISE_LOCKED = frozenset(
         "protect",
         "instant_eval",
         "insights",
+        # Granted with Insights, so Enterprise-only like it.
+        "topics",
         "fix_my_agent",
         "audit_logs",
         "scim",

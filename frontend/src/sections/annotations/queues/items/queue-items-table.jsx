@@ -37,6 +37,8 @@ import ItemStatusBadge from "./item-status-badge";
 import { fToNow } from "src/utils/format-time";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import "src/styles/clean-data-table.css";
 
 const CHIP_ROLE = {
@@ -88,6 +90,21 @@ function getPreviewText(preview) {
   }
 }
 
+// A trace's input_preview is the preview text only when the trace has no
+// name. When the live preview marks that input unavailable, the text is a
+// shortened preview of content that could not be read, so it needs a marker.
+function shownPreviewIsUnavailable(preview) {
+  return Boolean(
+    preview &&
+      preview.type === "trace" &&
+      !preview.deleted &&
+      !preview.error &&
+      !preview.name &&
+      preview.input_preview &&
+      isSideUnavailable(preview, "input"),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Cell renderers
 // ---------------------------------------------------------------------------
@@ -108,10 +125,15 @@ function PreviewCellRenderer({ data }) {
   if (!data) return null;
   const preview = data.source_preview;
   return (
-    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+    <Box
+      sx={{ display: "flex", alignItems: "center", gap: 0.5, height: "100%" }}
+    >
       <Typography variant="body2" noWrap sx={{ maxWidth: 400 }}>
         {getPreviewText(preview)}
       </Typography>
+      {shownPreviewIsUnavailable(preview) && (
+        <ContentUnavailableChip sides={["input"]} subject="trace" compact />
+      )}
     </Box>
   );
 }

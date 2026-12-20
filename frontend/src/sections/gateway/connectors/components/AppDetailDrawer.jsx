@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import Alert from "@mui/material/Alert";
 import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
@@ -17,7 +18,7 @@ import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { alpha } from "@mui/material/styles";
 
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { LEVELS } from "src/pages/dashboard/settings/UserManagementV2/constant";
 
@@ -70,7 +71,11 @@ import {
 } from "./connection-cleanup";
 import { connectorHref, CUSTOM_SERVER_HREF } from "../links";
 import { noticeRole, noticeSeverity } from "../notify";
-import { formatManagedPrice, resolveManagedPricing } from "../managed-pricing";
+import {
+  formatManagedPrice,
+  MANAGED_PRICE_UNAVAILABLE_LABEL,
+  resolveManagedPricing,
+} from "../managed-pricing";
 import {
   markSaidAtDisconnect,
   markSignInResume,
@@ -260,10 +265,13 @@ function Details({
   const serverUrl = docs?.endpoint ? docs.url : null;
   const serverAddress = serverUrl || provider?.url_template;
   const reference = server?.catalog_ref || provider?.catalog_ref;
-  const managedPricing = isManagedInstantApp(app)
+  const managedInstant = isManagedInstantApp(app);
+  const managedPricing = managedInstant
     ? resolveManagedPricing(app, provider)
     : null;
-  const managedPriceLabel = formatManagedPrice(managedPricing);
+  const managedPriceLabel = managedInstant
+    ? formatManagedPrice(managedPricing) || MANAGED_PRICE_UNAVAILABLE_LABEL
+    : null;
   return (
     <DetailSection title="Details">
       <Box>
@@ -694,7 +702,7 @@ function matchingSetup(setup, { appId, orgId, server, provider }) {
 function hasSharedStartRoute(serverId) {
   try {
     return Boolean(
-      uncontractedApiPath("/agentcc/mcp/connect/{server_id}/start/", {
+      apiPath("/agentcc/mcp/connect/{server_id}/start/", {
         server_id: serverId,
       }),
     );
@@ -2124,7 +2132,9 @@ export default function AppDetailDrawer({
                   ))}
                 </Box>
               )}
-            {(overviewStatus === APP_STATUS.CONNECTED || isAppConnected(app)) &&
+            {!isGatewayControlHidden("connectorConnection") &&
+              (overviewStatus === APP_STATUS.CONNECTED ||
+                isAppConnected(app)) &&
               canManage && (
                 <Box
                   data-testid="drawer-connection-scope-panel"

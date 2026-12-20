@@ -163,6 +163,7 @@ describe("Scaling & Concurrency + Observe Tracing model", () => {
     expect(req.json.scale).toEqual({ min: 1, max: 10 });
     expect(req.json.scaling).toBeUndefined();
     expect(req.json.tracing).toBeUndefined();
+    expect(req.json.observe).toEqual({ enabled: true, captureContent: true });
     expect(req.json.env).toEqual({
       FI_TRACING_ENABLED: "true",
       FI_SAMPLE_RATE: "0.01",
@@ -412,7 +413,10 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
       })),
     });
 
-    renderDeployments(<DeploymentEnvSecretsPane deployment={dep} />, { api });
+    renderDeployments(
+      <DeploymentEnvSecretsPane deployment={dep} plan="business" />,
+      { api },
+    );
 
     expect(screen.getByTestId("settings-scaling-card")).toBeInTheDocument();
     expect(screen.getByTestId("settings-tracing-card")).toBeInTheDocument();
@@ -421,7 +425,7 @@ describe("Deployment Detail — Traces & Runs + Overview + Settings", () => {
     expect(screen.queryByTestId("scaling-concurrency")).toBeNull();
     expect(screen.queryByTestId("scaling-idle-seconds")).toBeNull();
 
-    // Edit maxReplicas -> 12 and save
+    // Business tier allows up to 50 replicas: edit maxReplicas -> 12 and save
     fireEvent.change(screen.getByTestId("scaling-max-replicas"), {
       target: { value: "12" },
     });

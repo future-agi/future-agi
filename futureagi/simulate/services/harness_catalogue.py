@@ -23,7 +23,12 @@ from simulate.models import (
     HarnessCatalogueInterest,
     HarnessEnvironmentRelease,
 )
-from simulate.services.harness_releases import list_releases
+from simulate.services.harness_releases import (
+    base_suite_of as _base_suite_of,
+)
+from simulate.services.harness_releases import (
+    list_releases,
+)
 from simulate.services.hosted_harness import HostedHarnessError
 
 SOURCE_LABELS: dict[str, str] = {
@@ -388,21 +393,6 @@ def _interest_summary_by_key(organization, user) -> dict[str, tuple[int, bool]]:
     return {row["entry_key"]: (int(row["interest_count"]), False) for row in anon_rows}
 
 
-def _base_suite_of(suites: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """Select the release's primary base suite, matching `readyEnvironments.js`."""
-    if not suites:
-        return None
-    for suite in suites:
-        if str(suite.get("name") or "").endswith("_base"):
-            return suite
-    for suite in suites:
-        scenario_count = int(suite.get("scenario_count") or 0)
-        origins = suite.get("origins") or {}
-        if origins.get("base") == scenario_count:
-            return suite
-    return suites[0]
-
-
 def _release_source_kind(release: dict[str, Any], manifest: dict[str, Any]) -> str:
     catalogue = release.get("catalogue") or {}
     metadata = manifest.get("metadata") or {}
@@ -693,7 +683,7 @@ def _serialize_external_entry(
 
 
 def _visible_entries(organization, workspace, user) -> list[dict[str, Any]]:
-    releases = list_releases(organization)
+    releases = list_releases(organization, workspace)
     release_ids = [item["id"] for item in releases]
     release_meta: dict[str, tuple[datetime | None, dict[str, Any]]] = {}
     if release_ids:
@@ -736,7 +726,7 @@ def _entry_exists_for_org(organization, workspace, entry_key: str) -> bool:
             .filter(entry_key=entry_key)
             .exists()
         )
-    releases = list_releases(organization)
+    releases = list_releases(organization, workspace)
     if not releases:
         return False
     manifests = {

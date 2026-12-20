@@ -1284,3 +1284,174 @@ func (s *RedisStore) SweepExpiredPending(now time.Time) int {
 	}
 	return int(n)
 }
+
+func (s *RedisStore) quotaDayKey(accountID, dayKey string) string {
+	return s.prefix + "quota:day:" + accountID + ":" + dayKey
+}
+
+func (s *RedisStore) quotaMonthKey(accountID, monthKey string) string {
+	return s.prefix + "quota:month:" + accountID + ":" + monthKey
+}
+
+// IncrementQuotaUsage atomically increments daily token and monthly USD usage in Redis
+// so caps are enforced consistently across all gateway replicas and restarts.
+func (s *RedisStore) IncrementQuotaUsage(accountID, dayKey, monthKey string, tokens int64, usd float64) (int64, float64, bool) {
+	if accountID == "" {
+		return 0, 0, false
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+
+	var daily int64
+	if dayKey != "" {
+		k := s.quotaDayKey(accountID, dayKey)
+		var err error
+		if tokens > 0 {
+			daily, err = s.rdb.IncrBy(ctx, k, tokens).Result()
+			if err == nil {
+				_ = s.rdb.Expire(ctx, k, 48*time.Hour).Err()
+			}
+		} else {
+			daily, err = s.rdb.Get(ctx, k).Int64()
+			if errors.Is(err, redis.Nil) {
+				err = nil
+			}
+		}
+		if err != nil {
+			return 0, 0, false
+		}
+	}
+
+	var monthly float64
+	if monthKey != "" {
+		k := s.quotaMonthKey(accountID, monthKey)
+		var err error
+		if usd > 0 {
+			monthly, err = s.rdb.IncrByFloat(ctx, k, usd).Result()
+			if err == nil {
+				_ = s.rdb.Expire(ctx, k, 35*24*time.Hour).Err()
+			}
+		} else {
+			monthly, err = s.rdb.Get(ctx, k).Float64()
+			if errors.Is(err, redis.Nil) {
+				err = nil
+			}
+		}
+		if err != nil {
+			return 0, 0, false
+		}
+	}
+	return daily, monthly, true
+}
+
+// GetQuotaUsage reads the shared daily token and monthly USD usage counters from Redis.
+func (s *RedisStore) GetQuotaUsage(accountID, dayKey, monthKey string) (int64, float64, bool) {
+	if accountID == "" {
+		return 0, 0, false
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+
+	var daily int64
+	if dayKey != "" {
+		v, err := s.rdb.Get(ctx, s.quotaDayKey(accountID, dayKey)).Int64()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return 0, 0, false
+		}
+		daily = v
+	}
+	var monthly float64
+	if monthKey != "" {
+		v, err := s.rdb.Get(ctx, s.quotaMonthKey(accountID, monthKey)).Float64()
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return 0, 0, false
+		}
+		monthly = v
+	}
+	return daily, monthly, true
+}
+
+// DeleteQuotaUsage cleans up current-window quota keys for a deleted account.
+func (s *RedisStore) DeleteQuotaUsage(accountID string) {
+	if accountID == "" {
+		return
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	now := time.Now().UTC()
+	_ = s.rdb.Del(ctx,
+		s.quotaDayKey(accountID, now.Format("2006-01-02")),
+		s.quotaMonthKey(accountID, now.Format("2006-01")),
+		s.quotaReservationKey(accountID),
+	).Err()
+}
+
+func (s *RedisStore) quotaReservationKey(accountID string) string {
+	return s.prefix + "quota:resv:" + accountID
+}
+
+// reserveQuotaScript checks used + outstanding reservations against each cap and, while there is
+// headroom, records the reservation, all in one atomic step. Expired reservations are
+// dropped as the hash is read. KEYS: day usage, month usage, reservation hash. ARGV: id, tokens,
+// usd, token cap, usd cap, now (ms), ttl (ms).
+var reserveQuotaScript = redis.NewScript(`
+local used_t = tonumber(redis.call('GET', KEYS[1]) or '0') or 0
+local used_u = tonumber(redis.call('GET', KEYS[2]) or '0') or 0
+local now = tonumber(ARGV[6])
+local ttl = tonumber(ARGV[7])
+local res_t, res_u = 0, 0
+local all = redis.call('HGETALL', KEYS[3])
+for i = 1, #all, 2 do
+  local t, u, exp = string.match(all[i + 1], '^(%S+) (%S+) (%S+)$')
+  if (not exp) or tonumber(exp) <= now then
+    redis.call('HDEL', KEYS[3], all[i])
+  else
+    res_t = res_t + (tonumber(t) or 0)
+    res_u = res_u + (tonumber(u) or 0)
+  end
+end
+local tcap = tonumber(ARGV[4])
+local ucap = tonumber(ARGV[5])
+if tcap > 0 and used_t + res_t >= tcap then return 0 end
+if ucap > 0 and used_u + res_u >= ucap then return 0 end
+redis.call('HSET', KEYS[3], ARGV[1], ARGV[2] .. ' ' .. ARGV[3] .. ' ' .. tostring(now + ttl))
+redis.call('PEXPIRE', KEYS[3], ttl * 2)
+return 1
+`)
+
+// ReserveQuota atomically reserves cap headroom for one request across every replica sharing this
+// Redis. handled is false when Redis could not be reached (the tracker then reserves locally).
+func (s *RedisStore) ReserveQuota(accountID, dayKey, monthKey, reservationID string, tokens int64, usd float64, tokenCap int64, usdCap float64, now time.Time, ttl time.Duration) (bool, bool) {
+	if accountID == "" || reservationID == "" {
+		return false, false
+	}
+	if ttl <= 0 {
+		ttl = DefaultQuotaReservationTTL
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	res, err := reserveQuotaScript.Run(ctx, s.rdb,
+		[]string{s.quotaDayKey(accountID, dayKey), s.quotaMonthKey(accountID, monthKey), s.quotaReservationKey(accountID)},
+		reservationID,
+		strconv.FormatInt(tokens, 10),
+		strconv.FormatFloat(usd, 'f', -1, 64),
+		strconv.FormatInt(tokenCap, 10),
+		strconv.FormatFloat(usdCap, 'f', -1, 64),
+		strconv.FormatInt(now.UnixMilli(), 10),
+		strconv.FormatInt(ttl.Milliseconds(), 10),
+	).Int64()
+	if err != nil {
+		return false, false
+	}
+	return res == 1, true
+}
+
+// ReleaseQuota removes a reservation (after its usage was recorded, or when the request failed).
+func (s *RedisStore) ReleaseQuota(accountID, reservationID string) {
+	if accountID == "" || reservationID == "" {
+		return
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	_ = s.rdb.HDel(ctx, s.quotaReservationKey(accountID), reservationID).Err()
+}

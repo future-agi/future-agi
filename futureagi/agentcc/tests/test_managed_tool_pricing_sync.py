@@ -99,18 +99,61 @@ def test_managed_tool_pricing_schedule_and_sync_activity():
     assert "agentcc-managed-tool-pricing-sync" in schedule_ids
     assert len(MANAGED_TOOL_PRICING_SCHEDULES) == 1
 
-    stored = {}
-
-    class _FakeCache:
-        def set(self, k, v, timeout=None):
-            stored[k] = (v, timeout)
-
-    res = sync_managed_tool_price_cards(cache_backend=_FakeCache())
+    res = sync_managed_tool_price_cards()
     assert res["status"] == "synced"
     assert res["card_count"] == 26
     assert res["default_markup_bps"] == 0
-    assert "agentcc:managed_tool_price_cards:v1" in stored
     payload = get_managed_tool_price_cards_payload()
+    assert payload["schema"] == "tool-price-card-v1"
+    assert payload["count"] == 26
     assert len(payload["cards"]) == 26
+    for card in payload["cards"]:
+        assert "usd_per_unit" in card
+        assert "vendor_pricing_url" in card
+        assert card["vendor_pricing_url"].startswith("https://")
     activity_res = sync_managed_tool_price_cards_activity()
     assert activity_res["card_count"] == 26
+
+
+def test_internal_price_cards_view_accepts_mcp_internal_header_and_fails_closed(
+    monkeypatch,
+):
+    from rest_framework.test import APIClient
+
+    client = APIClient()
+    url = "/agentcc/internal/mcp/tool-price-cards/"
+
+    # Fail closed when secret is unset
+    monkeypatch.delenv("AGENTCC_MCP_DJANGO_SECRET", raising=False)
+    monkeypatch.delenv("AGENTCC_ADMIN_TOKEN", raising=False)
+    resp = client.get(url, HTTP_X_AGENTCC_MCP_INTERNAL="any-secret")
+    assert resp.status_code in (401, 403)
+
+    # Configured secret: wrong header refused, exact Go header succeeds with aligned feed
+    secret = "mcp-django-shared-secret-32-bytes-minimum-ok"
+    monkeypatch.setenv("AGENTCC_MCP_DJANGO_SECRET", secret)
+
+    refused = client.get(url, HTTP_X_AGENTCC_MCP_INTERNAL="wrong-secret")
+    assert refused.status_code in (401, 403)
+
+    ok = client.get(url, HTTP_X_AGENTCC_MCP_INTERNAL=secret)
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["schema"] == "tool-price-card-v1"
+    assert body["count"] == 26
+    assert body["default_markup_bps"] == 0
+    exa = next(c for c in body["cards"] if c["app_id"] == "exa")
+    assert exa["usd_per_unit"] == 0.004
+    assert exa["upstream_micros_per_unit"] == 4000
+    assert exa["billed_micros_per_unit"] == 4000
+    assert exa["markup_bps"] == 0
+    assert exa["vendor_pricing_url"] == "https://exa.ai/pricing"
+
+    # Cross-service Exa verification: feed card settles 4000 micros at 0 bps + managed execution fee
+    rated = rate_managed_tool_call(
+        exa["app_id"], is_managed=True, vendor_units=1, free_allowance_exhausted=True
+    )
+    assert rated["dimension"] == "mcp_managed_calls"
+    assert rated["upstream_cost_micros"] == exa["billed_micros_per_unit"] == 4000
+    assert rated["execution_fee_micros"] == MANAGED_EXECUTION_FEE_MICROS == 1500
+    assert rated["total_billed_micros"] == 5500

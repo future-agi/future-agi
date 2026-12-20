@@ -26,6 +26,8 @@ import {
   extractLatencies,
 } from "src/components/CallLogsDetailDrawer/utils";
 import { getSpanAttributes } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import AttributesTable from "./AttributesTable";
 import MessagesView from "./MessagesView";
 import CallDetailsBar from "./CallDetailsBar";
@@ -86,6 +88,18 @@ const VoiceRightPanel = ({
       spans[0]
     );
   }, [data?.observation_span]);
+  // Sides of the call the backend could only serve as a stored preview. Only
+  // the root span's marker counts (child markers are not aggregated); the
+  // call-level marker is read too for older payloads. Informational only.
+  const unavailableSides = useMemo(
+    () => [
+      ...new Set([
+        ...knownUnavailableSides(observationSpan?.content_unavailable),
+        ...knownUnavailableSides(data?.content_unavailable),
+      ]),
+    ],
+    [observationSpan, data?.content_unavailable],
+  );
   // Voice detail can receive the trace-detail tree directly or its legacy
   // flattened root span. Prefer the additive rollup whenever either shape
   // supplies it; scalar eval outputs remain the compatibility fallback.
@@ -373,6 +387,12 @@ const VoiceRightPanel = ({
         onAction={onAction}
         hiddenActionIds={hiddenActionIds}
       />
+
+      {unavailableSides.length > 0 && (
+        <Box sx={{ flexShrink: 0, px: 1.25, pb: 0.5 }}>
+          <ContentUnavailableChip sides={unavailableSides} subject="call" />
+        </Box>
+      )}
 
       <Stack
         direction="row"

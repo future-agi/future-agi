@@ -179,11 +179,19 @@ describe("Billing & Pricing customer-facing safety", () => {
       "audit-log export",
       "PII masking",
       "custom roles",
-      "IP allow-listing",
       "ZDR attestation",
       "SIEM/data-lake export",
     ];
     expect(securityPackFeatureLabels(undefined, undefined)).toEqual(all);
+    expect(securityPackFeatureLabels(undefined, undefined)).not.toContain(
+      "IP allow-listing",
+    );
+    expect(
+      securityPackFeatureLabels(
+        { features: { included_features: ["saml_sso", "ip_allowlist"] } },
+        undefined,
+      ),
+    ).toEqual(["SAML SSO", "IP allow-listing"]);
     expect(
       securityPackFeatureLabels(
         { features: { included_features: ["saml_sso", "hipaa_baa"] } },

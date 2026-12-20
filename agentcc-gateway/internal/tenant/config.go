@@ -642,17 +642,228 @@ type EdgeCacheConfig struct {
 	RequireOptIn    bool     `json:"require_opt_in,omitempty"`
 }
 
+// Rate-limit scope identifiers shared across config resolution and enforcement.
+const (
+	RateLimitScopeOrg      = "org"
+	RateLimitScopeTeam     = "team"
+	RateLimitScopeKey      = "key"
+	RateLimitScopeUser     = "user"
+	RateLimitScopeModel    = "model"
+	RateLimitScopeProvider = "provider"
+
+	// DefaultTPMOutputCap caps the output-token estimate reserved before a
+	// provider answers when the caller omits max_tokens/max_completion_tokens.
+	DefaultTPMOutputCap = 4096
+	// FallbackTPMOutputTokens is the output-token estimate used when both the
+	// caller and the model database omit an output ceiling.
+	FallbackTPMOutputTokens = 1024
+)
+
+// RateLimitBucket holds the four rate-limit dimensions for one scope or entity.
+// Zero or omitted values mean unlimited (or inherit the scope default when set
+// on a per-entity override).
+type RateLimitBucket struct {
+	RPM           int `json:"rpm,omitempty"`
+	TPM           int `json:"tpm,omitempty"`
+	RPS           int `json:"rps,omitempty"`
+	MaxConcurrent int `json:"max_concurrent,omitempty"`
+}
+
+// IsZero reports whether every limit dimension in the bucket is unset.
+func (b RateLimitBucket) IsZero() bool {
+	return b.RPM <= 0 && b.TPM <= 0 && b.RPS <= 0 && b.MaxConcurrent <= 0
+}
+
+// RateLimitDefaults holds org-wide default buckets applied to every entity in a
+// scope unless a per-entity override specifies a stricter or looser value.
+type RateLimitDefaults struct {
+	Team     *RateLimitBucket `json:"team,omitempty"`
+	Key      *RateLimitBucket `json:"key,omitempty"`
+	User     *RateLimitBucket `json:"user,omitempty"`
+	Model    *RateLimitBucket `json:"model,omitempty"`
+	Provider *RateLimitBucket `json:"provider,omitempty"`
+}
+
 // RateLimitConfig holds per-org rate limiting settings.
 type RateLimitConfig struct {
-	Enabled     bool `json:"enabled"`
-	GlobalRPM   int  `json:"global_rpm,omitempty"`
-	GlobalTPM   int  `json:"global_tpm,omitempty"`
-	PerKeyRPM   int  `json:"per_key_rpm,omitempty"`
-	PerKeyTPM   int  `json:"per_key_tpm,omitempty"`
-	PerModelRPM int  `json:"per_model_rpm,omitempty"`
-	PerUserRPM  int  `json:"per_user_rpm,omitempty"`
+	Enabled             bool `json:"enabled"`
+	GlobalRPM           int  `json:"global_rpm,omitempty"`
+	GlobalTPM           int  `json:"global_tpm,omitempty"`
+	GlobalRPS           int  `json:"global_rps,omitempty"`
+	GlobalMaxConcurrent int  `json:"global_max_concurrent,omitempty"`
+	DefaultOutputTokens int  `json:"default_output_tokens,omitempty"`
+	PerKeyRPM           int  `json:"per_key_rpm,omitempty"`
+	PerKeyTPM           int  `json:"per_key_tpm,omitempty"`
+	PerModelRPM         int  `json:"per_model_rpm,omitempty"`
+	PerUserRPM          int  `json:"per_user_rpm,omitempty"`
 
 	PerKeyMaxParallel int `json:"per_key_max_parallel,omitempty"`
+
+	Defaults  *RateLimitDefaults          `json:"defaults,omitempty"`
+	Teams     map[string]*RateLimitBucket `json:"teams,omitempty"`
+	Keys      map[string]*RateLimitBucket `json:"keys,omitempty"`
+	Users     map[string]*RateLimitBucket `json:"users,omitempty"`
+	Models    map[string]*RateLimitBucket `json:"models,omitempty"`
+	Providers map[string]*RateLimitBucket `json:"providers,omitempty"`
+}
+
+func positiveInt(n int) int {
+	if n > 0 {
+		return n
+	}
+	return 0
+}
+
+func normalizedBucket(b *RateLimitBucket) RateLimitBucket {
+	if b == nil {
+		return RateLimitBucket{}
+	}
+	return RateLimitBucket{
+		RPM:           positiveInt(b.RPM),
+		TPM:           positiveInt(b.TPM),
+		RPS:           positiveInt(b.RPS),
+		MaxConcurrent: positiveInt(b.MaxConcurrent),
+	}
+}
+
+func overlayBucket(base RateLimitBucket, override *RateLimitBucket) RateLimitBucket {
+	if override == nil {
+		return base
+	}
+	if override.RPM > 0 {
+		base.RPM = override.RPM
+	}
+	if override.TPM > 0 {
+		base.TPM = override.TPM
+	}
+	if override.RPS > 0 {
+		base.RPS = override.RPS
+	}
+	if override.MaxConcurrent > 0 {
+		base.MaxConcurrent = override.MaxConcurrent
+	}
+	return base
+}
+
+// EffectiveOrgBucket returns the organization-wide limits across all four dimensions.
+func (c *RateLimitConfig) EffectiveOrgBucket() RateLimitBucket {
+	if c == nil || !c.Enabled {
+		return RateLimitBucket{}
+	}
+	return RateLimitBucket{
+		RPM:           positiveInt(c.GlobalRPM),
+		TPM:           positiveInt(c.GlobalTPM),
+		RPS:           positiveInt(c.GlobalRPS),
+		MaxConcurrent: positiveInt(c.GlobalMaxConcurrent),
+	}
+}
+
+// EffectiveDefaultBucket returns the default bucket for scope, falling back to
+// legacy flat fields (per_key_*, per_model_rpm, per_user_rpm) where defaults is unset.
+func (c *RateLimitConfig) EffectiveDefaultBucket(scope string) RateLimitBucket {
+	if c == nil || !c.Enabled {
+		return RateLimitBucket{}
+	}
+	var base RateLimitBucket
+	switch scope {
+	case RateLimitScopeKey:
+		base = RateLimitBucket{
+			RPM:           positiveInt(c.PerKeyRPM),
+			TPM:           positiveInt(c.PerKeyTPM),
+			MaxConcurrent: positiveInt(c.PerKeyMaxParallel),
+		}
+		if c.Defaults != nil {
+			base = overlayBucket(base, c.Defaults.Key)
+		}
+	case RateLimitScopeModel:
+		base = RateLimitBucket{RPM: positiveInt(c.PerModelRPM)}
+		if c.Defaults != nil {
+			base = overlayBucket(base, c.Defaults.Model)
+		}
+	case RateLimitScopeUser:
+		base = RateLimitBucket{RPM: positiveInt(c.PerUserRPM)}
+		if c.Defaults != nil {
+			base = overlayBucket(base, c.Defaults.User)
+		}
+	case RateLimitScopeTeam:
+		if c.Defaults != nil {
+			base = normalizedBucket(c.Defaults.Team)
+		}
+	case RateLimitScopeProvider:
+		if c.Defaults != nil {
+			base = normalizedBucket(c.Defaults.Provider)
+		}
+	}
+	return base
+}
+
+// ResolveBucket returns the effective bucket for an entity in scope by overlaying
+// the first matching per-entity override on top of EffectiveDefaultBucket(scope).
+func (c *RateLimitConfig) ResolveBucket(scope string, lookupKeys ...string) RateLimitBucket {
+	if c == nil || !c.Enabled {
+		return RateLimitBucket{}
+	}
+	base := c.EffectiveDefaultBucket(scope)
+	var overrides map[string]*RateLimitBucket
+	switch scope {
+	case RateLimitScopeTeam:
+		overrides = c.Teams
+	case RateLimitScopeKey:
+		overrides = c.Keys
+	case RateLimitScopeUser:
+		overrides = c.Users
+	case RateLimitScopeModel:
+		overrides = c.Models
+	case RateLimitScopeProvider:
+		overrides = c.Providers
+	}
+	for _, k := range lookupKeys {
+		if k == "" {
+			continue
+		}
+		if entry, ok := overrides[k]; ok && entry != nil {
+			return overlayBucket(base, entry)
+		}
+	}
+	return base
+}
+
+// EffectiveDefaultOutputTokens returns the org's configured default output-token
+// reservation cap, or DefaultTPMOutputCap (4096) when unset.
+func (c *RateLimitConfig) EffectiveDefaultOutputTokens() int {
+	if c != nil && c.DefaultOutputTokens > 0 {
+		return c.DefaultOutputTokens
+	}
+	return DefaultTPMOutputCap
+}
+
+// HasAnyLimits reports whether the org has rate limiting enabled with at least
+// one positive limit configured across any scope or entity.
+func (c *RateLimitConfig) HasAnyLimits() bool {
+	if c == nil || !c.Enabled {
+		return false
+	}
+	if !c.EffectiveOrgBucket().IsZero() {
+		return true
+	}
+	for _, scope := range []string{
+		RateLimitScopeTeam, RateLimitScopeKey, RateLimitScopeUser,
+		RateLimitScopeModel, RateLimitScopeProvider,
+	} {
+		if !c.EffectiveDefaultBucket(scope).IsZero() {
+			return true
+		}
+	}
+	for _, m := range []map[string]*RateLimitBucket{
+		c.Teams, c.Keys, c.Users, c.Models, c.Providers,
+	} {
+		for _, entry := range m {
+			if entry != nil && !normalizedBucket(entry).IsZero() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // BudgetsConfig holds per-org spend budget settings with hierarchical levels.
@@ -785,6 +996,18 @@ type AlertRuleConfig struct {
 	Cooldown  string   `json:"cooldown,omitempty"` // duration string e.g. "15m"; read through AlertCooldown (default 15m)
 	Channels  []string `json:"channels,omitempty"` // channel names to notify
 	Severity  string   `json:"severity,omitempty"` // info, warning or critical; read through AlertSeverity (default warning)
+	// Filters narrows the requests the rule counts by key, metadata and
+	// status class. nil counts every request of the org.
+	Filters *AlertRuleFilter `json:"filters,omitempty"`
+}
+
+// AlertRuleFilter narrows the requests an alert rule counts. An empty part
+// matches every request; a request must match each part that is set, and any
+// one value within a part.
+type AlertRuleFilter struct {
+	APIKeys       []string            `json:"api_keys,omitempty"`       // gateway key ids or key names
+	Metadata      map[string][]string `json:"metadata,omitempty"`       // metadata key (application, service, ...) -> values
+	StatusClasses []string            `json:"status_classes,omitempty"` // 4xx, 5xx or provider; a request that did not fail has none
 }
 
 // AlertChannelConfig configures an alert notification channel.

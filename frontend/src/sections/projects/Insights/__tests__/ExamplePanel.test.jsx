@@ -1,9 +1,16 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import ExamplePanel from "../ExamplePanel";
 import { ReportProvider } from "../reportContext";
 import { useCitedImage, useRunUnit } from "../insightsApi";
@@ -52,13 +59,25 @@ const unit = (overrides = {}) => ({
   ...overrides,
 });
 
-const renderPanel = (data, context = report) => {
+const HUB = { inHub: true, projectId: "project-1", setProject: () => {} };
+
+// `hub`: opened inside the Insights hub.
+const renderPanel = (data, context = report, { hub = false } = {}) => {
   useRunUnit.mockReturnValue({ data, isLoading: false, isError: false });
+  const panel = (
+    <ReportProvider value={context}>
+      <ExamplePanel open unitId={data.unit_id} onClose={() => {}} />
+    </ReportProvider>
+  );
   return render(
     <ThemeProvider theme={theme}>
-      <ReportProvider value={context}>
-        <ExamplePanel open unitId={data.unit_id} onClose={() => {}} />
-      </ReportProvider>
+      {hub ? (
+        <InsightsHubContext.Provider value={HUB}>
+          {panel}
+        </InsightsHubContext.Provider>
+      ) : (
+        panel
+      )}
     </ThemeProvider>,
   );
 };
@@ -215,6 +234,168 @@ describe("ExamplePanel", () => {
     expect(dates.dateFilter.map((value) => new Date(value).getTime())).toEqual(
       window.map((value) => new Date(value).getTime()),
     );
+  });
+
+  describe("the content's heading in the hub", () => {
+    const heading = (name) => screen.queryByRole("heading", { name });
+    const hub = { hub: true };
+    // One of the session's 30 turns.
+    const oneTurn =
+      "[Turn 1] User: Checkout fails.\nAssistant: Clear your cache.";
+
+    it("calls content with fewer turns than the session an excerpt", () => {
+      renderPanel(unit({ content: oneTurn }), report, hub);
+      expect(heading("Excerpt")).toBeInTheDocument();
+      expect(heading("Conversation")).toBeNull();
+    });
+
+    it("calls every turn of the session the conversation", () => {
+      renderPanel(unit(), report, hub);
+      expect(heading("Conversation")).toBeInTheDocument();
+      expect(heading("Excerpt")).toBeNull();
+    });
+
+    it("counts a speaker's lines when the content has no turn markers", () => {
+      const content =
+        "User: Checkout fails.\nAssistant: Clear your cache.\nUser: Still failing.\nAssistant: Try another card.";
+      renderPanel(unit({ content, metrics: { turns: 2 } }), report, hub);
+      expect(heading("Conversation")).toBeInTheDocument();
+      cleanup();
+      renderPanel(unit({ content, metrics: { turns: 5 } }), report, hub);
+      expect(heading("Excerpt")).toBeInTheDocument();
+    });
+
+    it("keeps calling content with no turns it can count the conversation", () => {
+      const content = "The customer asked for a refund and was sent a form.";
+      renderPanel(unit({ content, metrics: { turns: 3 } }), report, hub);
+      expect(heading("Conversation")).toBeInTheDocument();
+      expect(heading("Excerpt")).toBeNull();
+    });
+
+    it("leaves the Observe panel's heading as it was", () => {
+      renderPanel(unit({ content: oneTurn }));
+      expect(heading("Conversation")).toBeInTheDocument();
+      expect(heading("Excerpt")).toBeNull();
+    });
+  });
+
+  describe("in the Insights hub", () => {
+    const cited = () => ({
+      ...report,
+      openExample: vi.fn(),
+      categoriesById: new Map([
+        ["cat-a", { id: "cat-a", name: "Claims success", level: 1 }],
+        [
+          "cat-a1",
+          { id: "cat-a1", name: "Export", level: 2, parent_id: "cat-a" },
+        ],
+      ]),
+      refIndex: new Map([
+        [3, { unitId: "sess_028_029", categoryId: "cat-a1" }],
+        [4, { unitId: "sess_b", categoryId: "cat-a" }],
+        [5, { unitId: "sess_c", categoryId: "cat-z" }],
+        [6, { unitId: "sess_d", categoryId: "cat-a1" }],
+      ]),
+      previews: new Map([
+        ["sess_028_029", { reason: "Said it was running after it failed." }],
+        ["sess_b", { title: "Refund claimed, tool declined" }],
+      ]),
+    });
+
+    const renderInHub = (data, context) => {
+      useRunUnit.mockReturnValue({ data, isLoading: false, isError: false });
+      return render(
+        <ThemeProvider theme={theme}>
+          <InsightsHubContext.Provider
+            value={{
+              inHub: true,
+              projectId: "project-1",
+              setProject: () => {},
+            }}
+          >
+            <ReportProvider value={context}>
+              <ExamplePanel open unitId={data.unit_id} onClose={() => {}} />
+            </ReportProvider>
+          </InsightsHubContext.Provider>
+        </ThemeProvider>,
+      );
+    };
+
+    const categorised = () =>
+      unit({ category_id: "cat-a", sub_category_id: "cat-a1" });
+
+    it("titles a cited example by its number and says why it was picked", () => {
+      renderInHub(categorised(), cited());
+      expect(screen.getByText("Example #3")).toBeInTheDocument();
+      expect(screen.queryByText("Example session")).toBeNull();
+      expect(screen.getByText("Why it was picked")).toBeInTheDocument();
+      expect(
+        screen.getByText("Said it was running after it failed."),
+      ).toBeInTheDocument();
+    });
+
+    it("lists more cited examples from its category, each opening", () => {
+      const context = cited();
+      renderInHub(categorised(), context);
+      const more = screen.getByRole("navigation", {
+        name: "More from this category",
+      });
+      const links = within(more).getAllByRole("button");
+      expect(links.map((link) => link.textContent)).toEqual([
+        "#4Refund claimed, tool declined",
+        "#6sess_d",
+      ]);
+      fireEvent.click(links[0]);
+      expect(context.openExample).toHaveBeenCalledWith("sess_b");
+    });
+
+    it("shows the example's id under a label named for the unit", () => {
+      renderInHub(categorised(), cited());
+      expect(screen.getByText("Session ID")).toBeInTheDocument();
+      expect(screen.getByTestId("example-unit-id")).toHaveTextContent(
+        "sess_028_029",
+      );
+    });
+
+    it("keeps 'Example <unit>' for an example the report does not cite", () => {
+      renderInHub(unit({ unit_id: "sess_uncited" }), cited());
+      expect(screen.getByText("Example session")).toBeInTheDocument();
+      expect(screen.queryByText("Why it was picked")).toBeNull();
+      expect(
+        screen.queryByRole("navigation", { name: "More from this category" }),
+      ).toBeNull();
+    });
+  });
+
+  it("adds no number, reason, id or related list outside the hub", () => {
+    // Cited, with another cited example in the same category: in the hub
+    // this would list it.
+    const context = {
+      ...report,
+      categoriesById: new Map([
+        ["cat-a", { id: "cat-a", name: "Claims success", level: 1 }],
+        [
+          "cat-a1",
+          { id: "cat-a1", name: "Export", level: 2, parent_id: "cat-a" },
+        ],
+      ]),
+      refIndex: new Map([
+        [3, { unitId: "sess_028_029", categoryId: "cat-a1" }],
+        [4, { unitId: "sess_b", categoryId: "cat-a" }],
+      ]),
+      previews: new Map([["sess_028_029", { reason: "Picked for this." }]]),
+    };
+    renderPanel(
+      unit({ category_id: "cat-a", sub_category_id: "cat-a1" }),
+      context,
+    );
+    expect(screen.getByText("Example session")).toBeInTheDocument();
+    expect(screen.queryByText("Example #3")).toBeNull();
+    expect(screen.queryByText("Picked for this.")).toBeNull();
+    expect(screen.queryByTestId("example-unit-id")).toBeNull();
+    expect(
+      screen.queryByRole("navigation", { name: "More from this category" }),
+    ).toBeNull();
   });
 
   it("says plainly when the image can't be shown", () => {

@@ -71,6 +71,9 @@ export default function NavList({ data, depth, slotProps }) {
         info={data.info}
         roles={data.roles}
         caption={data.caption}
+        // The collapsed rail shows no `info` mark on a top-level row, so what
+        // it says (e.g. "Opens AI Gateway") rides on the row's tooltip.
+        tooltip={data.tooltip || data.infoDescription}
         disabled={data.disabled}
         disabledTooltip={data.disabledTooltip}
         //

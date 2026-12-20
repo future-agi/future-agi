@@ -30,6 +30,7 @@ SYSTEM_METRIC_TYPES = [
     MonitorMetricTypeChoices.TOKEN_USAGE.value,
     MonitorMetricTypeChoices.DAILY_TOKENS_SPENT.value,
     MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT.value,
+    MonitorMetricTypeChoices.DAILY_COST.value,
 ]
 
 
@@ -156,3 +157,42 @@ def test_monitor_bulk_mute_unmute_and_select_all_exclude_delete(
     beta.refresh_from_db()
     assert alpha.deleted is True
     assert beta.deleted is False
+
+
+def test_daily_cost_monitor_builds_clickhouse_cost_queries_and_daily_window():
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from tracer.services.clickhouse.query_builders.monitor_metrics import (
+        MonitorMetricsQueryBuilder,
+    )
+    from tracer.utils.monitor import get_interval_kind
+
+    builder = MonitorMetricsQueryBuilder(project_id=str(uuid.uuid4()))
+    now = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+    start = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+
+    val_sql, _ = builder.build_metric_value_query(
+        MonitorMetricTypeChoices.DAILY_COST, start, now
+    )
+    assert "SELECT NULL AS value" not in val_sql
+    assert "sum(toFloat64(cost))" in val_sql
+    assert "countIf(cost != 0)" in val_sql
+
+    stats_sql, _ = builder.build_historical_stats_query(
+        MonitorMetricTypeChoices.DAILY_COST, start, now, interval_kind="day"
+    )
+    assert "SELECT NULL AS mean" not in stats_sql
+    assert "sum(toFloat64(cost))" in stats_sql
+
+    ts_sql, _ = builder.build_time_series_query(
+        MonitorMetricTypeChoices.DAILY_COST, start, now, 3600
+    )
+    assert "WHERE 1 = 0" not in ts_sql
+    assert "sum(toFloat64(cost))" in ts_sql
+
+    fake_monitor = SimpleNamespace(
+        metric_type=MonitorMetricTypeChoices.DAILY_COST,
+        alert_frequency=5,
+    )
+    assert get_interval_kind(fake_monitor) == "day"

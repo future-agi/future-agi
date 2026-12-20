@@ -47,6 +47,10 @@ class GatewaySummaryResultSerializer(serializers.Serializer):
     )
     provider_count = serializers.IntegerField(required=False)
     model_count = serializers.IntegerField(required=False)
+    delegated_batch_available = serializers.BooleanField(
+        required=False,
+        help_text="Whether this console can submit a batch job through the gateway.",
+    )
 
 
 class GatewayDetailResponseSerializer(serializers.Serializer):
@@ -158,6 +162,14 @@ class GatewayStatusSerializer(serializers.Serializer):
     triggers_enabled = serializers.BooleanField(required=False)
 
 
+class GatewayConfigLoggingSerializer(serializers.Serializer):
+    request_logging = serializers.BooleanField()
+    storage_mode = serializers.CharField()
+    level = serializers.CharField(required=False, allow_blank=True)
+    include_bodies = serializers.BooleanField(required=False)
+    content_mode = serializers.CharField(required=False, allow_blank=True)
+
+
 class GatewayConfigResultSerializer(serializers.Serializer):
     id = serializers.UUIDField(required=False)
     organization = serializers.UUIDField(required=False)
@@ -185,6 +197,7 @@ class GatewayConfigResultSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField(required=False)
     updated_at = serializers.DateTimeField(required=False)
     providers = serializers.DictField(child=GatewayConfigProviderSerializer())
+    logging = GatewayConfigLoggingSerializer(required=False)
     gateway = GatewayStatusSerializer()
 
 
@@ -267,6 +280,19 @@ class GatewayProvidersResponseSerializer(serializers.Serializer):
     result = GatewayProvidersResultSerializer()
 
 
+class GatewayMCPFeaturesSerializer(serializers.Serializer):
+    approvals = serializers.BooleanField(required=False)
+    virtual_servers = serializers.BooleanField(
+        help_text=(
+            "Whether this deployment saves and serves Virtual MCP servers "
+            "(the switch the virtual-bundle save checks)."
+        )
+    )
+    catalog = serializers.BooleanField(required=False)
+    credential_vault = serializers.BooleanField(required=False)
+    client_oauth = serializers.BooleanField(required=False)
+
+
 class GatewayMCPStatusResultSerializer(serializers.Serializer):
     enabled = serializers.BooleanField(
         help_text="The organization MCP configuration flag, not connection health."
@@ -289,6 +315,7 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
     gateway_mcp_enabled = serializers.BooleanField(required=False)
     gateway_tools_enabled = serializers.BooleanField(required=False)
     gateway_triggers_enabled = serializers.BooleanField(required=False)
+    features = GatewayMCPFeaturesSerializer(required=False)
 
 
 class GatewayMCPStatusResponseSerializer(serializers.Serializer):
@@ -475,6 +502,52 @@ class GatewayNameRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
 
 
+class GatewayAlertChannelFieldsSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    type = serializers.ChoiceField(choices=("webhook", "slack", "log"))
+    url = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
+    headers = serializers.DictField(
+        child=serializers.CharField(allow_blank=True, trim_whitespace=False),
+        required=False,
+    )
+
+
+class GatewayAlertChannelUpdateRequestSerializer(serializers.Serializer):
+    name = serializers.CharField(
+        help_text="The channel's current name, as rules refer to it."
+    )
+    channel = GatewayAlertChannelFieldsSerializer(
+        help_text=(
+            "The channel's new fields. A URL or header value sent back as a "
+            "read shows it keeps the stored value while the type and URL stay "
+            "as stored."
+        )
+    )
+
+
+class GatewayAlertChannelTestRequestSerializer(serializers.Serializer):
+    name = serializers.CharField()
+
+
+class GatewayAlertChannelTestResultSerializer(serializers.Serializer):
+    channel = serializers.CharField()
+    type = serializers.CharField(allow_blank=True)
+    delivered = serializers.BooleanField()
+    status_code = serializers.IntegerField(
+        help_text="HTTP status the destination answered; 0 when none came."
+    )
+    refused = serializers.BooleanField(
+        help_text="The gateway's egress guard refused the destination's address."
+    )
+    error = serializers.CharField(allow_blank=True)
+    response_body = serializers.CharField(allow_blank=True)
+
+
+class GatewayAlertChannelTestResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = GatewayAlertChannelTestResultSerializer()
+
+
 class GatewayToggleGuardrailRequestSerializer(serializers.Serializer):
     name = serializers.CharField()
     enabled = serializers.BooleanField()
@@ -489,6 +562,9 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     prompt = serializers.CharField(trim_whitespace=False)
     model = serializers.CharField(required=False, allow_blank=True)
     system_prompt = serializers.CharField(required=False, allow_blank=True)
+    temperature = serializers.FloatField(required=False, min_value=0.0, max_value=2.0)
+    max_tokens = serializers.IntegerField(required=False, min_value=1)
+    top_p = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
     tools = serializers.ListField(
         child=serializers.DictField(child=JsonValueField()),
         required=False,

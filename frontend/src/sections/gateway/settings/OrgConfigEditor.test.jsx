@@ -587,6 +587,50 @@ describe("OrgConfigEditor", () => {
   });
 });
 
+describe("OrgConfigEditor gateway cache state", () => {
+  it.each([
+    [
+      {
+        cache: { enabled: false },
+        gateway: { status: "healthy", cache_enabled: true },
+      },
+      "true",
+    ],
+    [
+      {
+        cache: { enabled: false },
+        gateway: { status: "healthy", cache_enabled: false },
+      },
+      "false",
+    ],
+    [
+      { cache: { enabled: false }, gateway: { status: "unreachable" } },
+      "undefined",
+    ],
+  ])(
+    "gives the Cache tab the gateway's own cache report when no prop is passed: %j",
+    (gatewayConfig, shown) => {
+      client.setQueryData([GATEWAY_CONFIG_QUERY_KEY, "gw-1"], gatewayConfig);
+      render(
+        withQueryClient(
+          <OrgConfigEditor
+            open
+            onClose={vi.fn()}
+            onSave={vi.fn()}
+            initialConfig={{ cache: { enabled: false } }}
+            isSaving={false}
+            defaultTab={3}
+          />,
+        ),
+      );
+      expect(screen.getByTestId("cache-config-tab-mock")).toHaveAttribute(
+        "data-gateway-cache-enabled",
+        shown,
+      );
+    },
+  );
+});
+
 describe("stored and applied config receipts", () => {
   function editor(props = {}) {
     return withQueryClient(

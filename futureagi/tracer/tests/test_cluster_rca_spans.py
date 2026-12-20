@@ -29,6 +29,10 @@ from tracer.services.clickhouse.cluster_rca_spans import (
     search_trace_ids,
 )
 from tracer.services.clickhouse.v2.span_reader import CHSpan
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryReadState,
+    pinned_read_state,
+)
 
 
 def _sample_span() -> CHSpan:
@@ -161,11 +165,7 @@ def test_search_spans_returns_uniq_exact_counts_over_same_predicate():
             "tracer.services.clickhouse.cluster_rca_spans._execute_read",
             side_effect=_fake_read,
         ),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=False,
-        ),
+        pinned_read_state(TrajectoryReadState.NOT_READY),
     ):
         rows, counts = search_spans_in_traces(
             "proj-1", ["tr-1", "tr-2", "tr-3"], "429", limit=2
@@ -199,11 +199,7 @@ def test_search_spans_maps_empty_count_read_to_none_not_zero():
             "tracer.services.clickhouse.cluster_rca_spans._execute_read",
             side_effect=responses,
         ),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=False,
-        ),
+        pinned_read_state(TrajectoryReadState.NOT_READY),
     ):
         rows, counts = search_spans_in_traces("proj-1", ["tr-1", "tr-2"], "429")
 
@@ -220,11 +216,7 @@ def test_search_spans_preserves_legitimate_zero_match_row():
                 _query_result(list(_AGENT_SPAN_KEYS), []),
             ],
         ) as mock_exec,
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=False,
-        ),
+        pinned_read_state(TrajectoryReadState.NOT_READY),
     ):
         rows, counts = search_spans_in_traces("proj-1", ["tr-1"], "absent")
 
@@ -341,11 +333,7 @@ def test_failed_page_read_returns_none_even_when_count_would_succeed():
                 _query_result(["s", "t"], [{"s": 10, "t": 5}]),
             ],
         ),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=False,
-        ),
+        pinned_read_state(TrajectoryReadState.NOT_READY),
     ):
         assert search_spans_in_traces("proj-1", ["tr-1"], "429") == (None, None)
 
@@ -388,11 +376,7 @@ def test_search_count_queries_pin_project_id_scope():
             "tracer.services.clickhouse.cluster_rca_spans._execute_read",
             side_effect=_fake_read,
         ),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=False,
-        ),
+        pinned_read_state(TrajectoryReadState.NOT_READY),
     ):
         search_spans_in_traces("proj-1", ["tr-1"], "429")
         search_trace_ids("proj-1", ["tr-1"], "429")
@@ -444,11 +428,7 @@ def test_search_spans_traces_and_sessions_share_status_message_predicate():
             "tracer.services.clickhouse.cluster_rca_spans._execute_read",
             side_effect=_eval_sql,
         ),
-        patch(
-            "tracer.services.clickhouse.v2.trajectory_hydration."
-            "is_trajectory_store_read_enabled",
-            return_value=False,
-        ),
+        pinned_read_state(TrajectoryReadState.NOT_READY),
     ):
         _, span_counts = search_spans_in_traces("proj-1", ["tr-1"], "QuotaExceeded")
         _, trace_total = search_trace_ids("proj-1", ["tr-1"], "QuotaExceeded")

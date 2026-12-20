@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
+  Chip,
   Link,
   Stack,
   Switch,
@@ -19,6 +20,18 @@ import ContentSkeleton from "src/components/content-skeleton";
 
 const ORG_2FA_GRACE_PERIOD_MAX_DAYS = 30;
 
+const MACHINE_KEY_TYPE_LABELS = {
+  system: "System",
+  coding_agent: "Coding agent",
+  rl_trainer: "RL trainer",
+};
+
+const MACHINE_KEY_REASON_LABELS = {
+  minted_without_2fa: "Minted without 2FA",
+  read_without_2fa: "Read without 2FA",
+  untraced_history: "Past reads cannot be traced",
+};
+
 const OrgTwoFactorPolicySection = ({ onStatusChange }) => {
   const theme = useTheme();
   const queryClient = useQueryClient();
@@ -27,6 +40,7 @@ const OrgTwoFactorPolicySection = ({ onStatusChange }) => {
   const [require2fa, setRequire2fa] = useState(false);
   const [gracePeriodDays, setGracePeriodDays] = useState(7);
   const [hasChanges, setHasChanges] = useState(false);
+  const [rotatedKey, setRotatedKey] = useState(null);
 
   const { data: policy, isLoading: isLoadingPolicy } = useQuery({
     queryKey: ["org-2fa-policy"],
@@ -42,6 +56,16 @@ const OrgTwoFactorPolicySection = ({ onStatusChange }) => {
       const res = await axios.get(endpoints.twoFactor.status);
       return res.data;
     },
+  });
+
+  const { data: affectedKeys } = useQuery({
+    queryKey: ["org-2fa-affected-keys"],
+    queryFn: async () => {
+      const res = await axios.get(endpoints.orgPolicy.affectedKeys);
+      return res.data;
+    },
+    enabled: Boolean(policy?.require_2fa),
+    retry: false,
   });
 
   const my2faEnabled = myStatus?.two_factor_enabled || false;
@@ -68,6 +92,7 @@ const OrgTwoFactorPolicySection = ({ onStatusChange }) => {
       });
       setHasChanges(false);
       queryClient.invalidateQueries({ queryKey: ["org-2fa-policy"] });
+      queryClient.invalidateQueries({ queryKey: ["org-2fa-affected-keys"] });
       onStatusChange();
     },
     onError: (error) => {
@@ -75,6 +100,29 @@ const OrgTwoFactorPolicySection = ({ onStatusChange }) => {
         error?.response?.data?.error ||
           error?.message ||
           "Failed to update organization policy",
+        { variant: "error" },
+      );
+    },
+  });
+
+  const { mutate: rotateSystemKey, isPending: isRotating } = useMutation({
+    mutationFn: async () => {
+      const response = await axios.post(endpoints.keys.keys, {});
+      return response.data;
+    },
+    onSuccess: (payload) => {
+      setRotatedKey(payload?.data || null);
+      enqueueSnackbar("System API key rotated and previous key revoked", {
+        variant: "success",
+      });
+      queryClient.invalidateQueries({ queryKey: ["org-2fa-affected-keys"] });
+    },
+    onError: (error) => {
+      enqueueSnackbar(
+        error?.response?.data?.detail ||
+          error?.response?.data?.error ||
+          error?.message ||
+          "Failed to rotate system API key",
         { variant: "error" },
       );
     },
@@ -98,6 +146,17 @@ const OrgTwoFactorPolicySection = ({ onStatusChange }) => {
   const handleSave = () => {
     updatePolicy({ require2fa, gracePeriodDays });
   };
+
+  const isEnforced = affectedKeys?.status === "enforced";
+  const machineKeys = affectedKeys?.machine_keys || [];
+  const systemKeyReads = affectedKeys?.system_key_reads || [];
+  const hasActiveSystemKey = Boolean(affectedKeys?.has_active_system_key);
+  const showMachineKeyReview =
+    isEnforced &&
+    (machineKeys.length > 0 ||
+      systemKeyReads.length > 0 ||
+      hasActiveSystemKey ||
+      Boolean(rotatedKey));
 
   if (isLoadingPolicy) {
     return (
@@ -295,6 +354,265 @@ const OrgTwoFactorPolicySection = ({ onStatusChange }) => {
             Members will have this many days to set up 2FA before being locked
             out.
           </Typography>
+        </Box>
+      )}
+
+      {/* Enforcement review: machine keys created without 2FA and system-key rotation */}
+      {showMachineKeyReview && (
+        <Box
+          sx={{
+            marginTop: theme.spacing(2),
+            paddingTop: theme.spacing(2),
+            borderTop: "1px solid",
+            borderColor: "divider",
+          }}
+        >
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="flex-start"
+            gap={2}
+            flexWrap="wrap"
+          >
+            <Box>
+              <Typography
+                variant="s1"
+                component="div"
+                sx={{
+                  color: "text.primary",
+                  fontWeight: "fontWeightMedium",
+                }}
+              >
+                Machine keys &amp; system key rotation
+              </Typography>
+              <Typography
+                variant="s2"
+                component="div"
+                sx={{
+                  color: "text.secondary",
+                  fontWeight: "fontWeightRegular",
+                  marginTop: theme.spacing(0.5),
+                }}
+              >
+                Machine keys are not checked against member 2FA on use. Past
+                reads of the organization system key cannot be traced; rotating
+                the system key revokes the previous key.
+              </Typography>
+            </Box>
+            {hasActiveSystemKey && (
+              <LoadingButton
+                loading={isRotating}
+                onClick={() => rotateSystemKey()}
+                variant="outlined"
+                color="warning"
+                size="small"
+              >
+                Rotate system key
+              </LoadingButton>
+            )}
+          </Stack>
+
+          {rotatedKey && (
+            <Box
+              sx={{
+                mt: 2,
+                p: 1.5,
+                borderRadius: 1,
+                border: "1px solid",
+                borderColor: "status.success.border",
+                backgroundColor: "status.success.bg",
+              }}
+            >
+              <Stack
+                direction="row"
+                justifyContent="space-between"
+                alignItems="center"
+                gap={1}
+              >
+                <Typography
+                  variant="s2"
+                  component="div"
+                  sx={{
+                    color: "status.success.fg",
+                    fontWeight: "fontWeightSemiBold",
+                  }}
+                >
+                  New system API key generated (previous key revoked)
+                </Typography>
+                <Link
+                  component="button"
+                  onClick={() => setRotatedKey(null)}
+                  sx={{
+                    fontWeight: "fontWeightMedium",
+                    color: "status.success.fg",
+                    textDecoration: "underline",
+                    cursor: "pointer",
+                    border: "none",
+                    background: "none",
+                    padding: 0,
+                  }}
+                >
+                  Dismiss
+                </Link>
+              </Stack>
+              <Typography
+                variant="s2"
+                component="div"
+                sx={{
+                  color: "status.success.fg",
+                  mt: 0.75,
+                  fontFamily: "monospace",
+                  wordBreak: "break-all",
+                }}
+              >
+                API key: {rotatedKey.api_key}
+              </Typography>
+              <Typography
+                variant="s2"
+                component="div"
+                sx={{
+                  color: "status.success.fg",
+                  mt: 0.5,
+                  fontFamily: "monospace",
+                  wordBreak: "break-all",
+                }}
+              >
+                Secret key: {rotatedKey.secret_key}
+              </Typography>
+            </Box>
+          )}
+
+          {machineKeys.length > 0 && (
+            <Stack spacing={1} sx={{ mt: 2 }}>
+              <Typography
+                variant="s2"
+                component="div"
+                sx={{
+                  color: "text.primary",
+                  fontWeight: "fontWeightSemiBold",
+                }}
+              >
+                Machine keys minted or read without 2FA
+              </Typography>
+              {machineKeys.map((key) => (
+                <Stack
+                  key={key.id}
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  gap={1.5}
+                  flexWrap="wrap"
+                  sx={{
+                    p: 1.25,
+                    borderRadius: 1,
+                    border: "1px solid",
+                    borderColor: "divider",
+                    backgroundColor: "background.default",
+                  }}
+                >
+                  <Box>
+                    <Stack direction="row" alignItems="center" gap={1}>
+                      <Typography
+                        variant="s2"
+                        component="span"
+                        sx={{
+                          color: "text.primary",
+                          fontWeight: "fontWeightMedium",
+                        }}
+                      >
+                        {key.name || key.api_key}
+                      </Typography>
+                      <Chip
+                        size="small"
+                        label={MACHINE_KEY_TYPE_LABELS[key.type] || key.type}
+                      />
+                    </Stack>
+                    <Typography
+                      variant="s2"
+                      component="div"
+                      sx={{
+                        color: "text.secondary",
+                        mt: 0.25,
+                      }}
+                    >
+                      {key.api_key}
+                      {" · "}
+                      {key.minted_by_email ||
+                        key.minted_by_name ||
+                        "Unknown creator"}
+                    </Typography>
+                  </Box>
+                  <Typography
+                    variant="s2"
+                    component="span"
+                    sx={{
+                      color: "status.warning.fg",
+                      fontWeight: "fontWeightMedium",
+                    }}
+                  >
+                    {MACHINE_KEY_REASON_LABELS[key.reason] || key.reason}
+                  </Typography>
+                </Stack>
+              ))}
+            </Stack>
+          )}
+
+          {systemKeyReads.length > 0 && (
+            <Stack spacing={1} sx={{ mt: 2 }}>
+              <Typography
+                variant="s2"
+                component="div"
+                sx={{
+                  color: "text.primary",
+                  fontWeight: "fontWeightSemiBold",
+                }}
+              >
+                Recorded system key reads without 2FA
+              </Typography>
+              {systemKeyReads.map((read) => (
+                <Stack
+                  key={read.id}
+                  direction="row"
+                  justifyContent="space-between"
+                  alignItems="center"
+                  gap={1.5}
+                  flexWrap="wrap"
+                  sx={{
+                    p: 1.25,
+                    borderRadius: 1,
+                    border: "1px solid",
+                    borderColor: "status.warning.border",
+                    backgroundColor: "status.warning.bg",
+                  }}
+                >
+                  <Typography
+                    variant="s2"
+                    component="span"
+                    sx={{
+                      color: "status.warning.fg",
+                      fontWeight: "fontWeightMedium",
+                    }}
+                  >
+                    {read.user_name || read.user_email || "Unknown user"}
+                    {read.user_email && read.user_name
+                      ? ` (${read.user_email})`
+                      : ""}
+                    {" · "}
+                    {read.api_key}
+                  </Typography>
+                  <Typography
+                    variant="s2"
+                    component="span"
+                    sx={{
+                      color: "status.warning.fg",
+                    }}
+                  >
+                    {read.read_at}
+                  </Typography>
+                </Stack>
+              ))}
+            </Stack>
+          )}
         </Box>
       )}
 

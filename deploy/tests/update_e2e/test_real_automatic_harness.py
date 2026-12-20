@@ -29,6 +29,7 @@ def model(project="fagi-upd-e2e-real-unit"):
     services["app"]["environment"] = {
         "FUTURE_AGI_TELEMETRY_DISABLED": "true",
         "FUTURE_AGI_TELEMETRY_URL": "http://127.0.0.1:9",
+        "SIGNUP_MODE": "open",
     }
     return {
         "services": services,

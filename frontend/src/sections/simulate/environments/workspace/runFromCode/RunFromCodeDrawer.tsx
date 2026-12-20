@@ -384,7 +384,21 @@ function TabBody({
   const withUrls: RunFromCodeInput = { ...input, sdkUrls };
   switch (tab.kind) {
     case "blocks":
-      return <Blocks blocks={tab.blocks(withUrls)} />;
+      return (
+        <Stack spacing={1.5}>
+          {tab.intro && (
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
+              {tab.intro}
+            </Typography>
+          )}
+          {tab.id === "ci" && (
+            <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
+              {COPY.ciSecrets}
+            </Typography>
+          )}
+          <Blocks blocks={tab.blocks(withUrls)} />
+        </Stack>
+      );
     case "steps":
       return (
         <Stack spacing={1.5}>
@@ -425,8 +439,8 @@ function PolicyBackedMaxCredits({
 }
 
 // Run from code (opened from Run simulation ▾): the same run as Run here, from
-// the CLI, SDKs, or a coding agent over MCP. Tabs whose client is not there
-// yet (CI, Environment release) are left out.
+// the CLI, SDKs, a scheduled CI job over the REST API, or a coding agent over
+// MCP. Tabs whose client is not there yet (Environment release) are left out.
 export default function RunFromCodeDrawer({
   open,
   onClose,

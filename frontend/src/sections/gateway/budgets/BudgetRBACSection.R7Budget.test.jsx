@@ -251,6 +251,8 @@ describe("BudgetRBACSection (R7-BUDGET)", () => {
     await user.click(screen.getByRole("button", { name: "Set budget" }));
     await user.click(screen.getByLabelText(/Budget level(?!s)/));
     await user.click(screen.getByRole("option", { name: "Hard limit" }));
+    await user.click(screen.getByLabelText(/When limit is exceeded/));
+    await user.click(screen.getByRole("option", { name: /^Warn/ }));
     await user.type(screen.getByLabelText(/Limit \(\$\)/), "25");
     expect(
       screen.getByText(/replaces the Organization budget.*Block/i),

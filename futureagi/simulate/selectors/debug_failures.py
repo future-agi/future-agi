@@ -5,8 +5,13 @@ from typing import Any
 
 from django.db.models import Count, Q
 
+from simulate.models.agent_optimiser import AgentOptimiser
 from simulate.models.agent_optimiser_run import AgentOptimiserRun
-from simulate.models.test_execution import CallExecution, TestExecution
+from simulate.models.test_execution import (
+    CallExecution,
+    CallExecutionSnapshot,
+    TestExecution,
+)
 from simulate.services.run_results_v3_queries import GRADED_FAILURE, run_calls_queryset
 
 _TEXT = CallExecution.SimulationCallType.TEXT
@@ -39,13 +44,34 @@ def failing_call_count(execution: TestExecution) -> int:
     return run_calls_queryset(execution).filter(GRADED_FAILURE).count()
 
 
+def calls_replaced_since(execution_id, prepared_at) -> bool:
+    return CallExecutionSnapshot.objects.filter(
+        call_execution__test_execution_id=execution_id,
+        rerun_type=CallExecutionSnapshot.RerunType.CALL_AND_EVAL,
+        snapshot_timestamp__gt=prepared_at,
+    ).exists()
+
+
 def has_debug_failures_analysis(execution: TestExecution) -> bool:
-    """Whether the analysis read returns an analysis the run already has: any run of its
-    optimiser, in any status. An optimiser can have no run (a refresh that could not
-    prepare its input commits one), and that is no analysis."""
-    return (
-        execution.agent_optimiser_id is not None
-        and AgentOptimiserRun.objects.filter(
+    """Check freshness without loading the analysis input and result on every KPI read.
+
+    Only a full rerun replaces an attempt. A late worker changes updated_at,
+    never the time the analysis was prepared.
+    """
+    if execution.agent_optimiser_id is None:
+        return False
+    prepared_at = (
+        AgentOptimiserRun.objects.filter(
             agent_optimiser_id=execution.agent_optimiser_id
-        ).exists()
+        )
+        .order_by("-created_at")
+        .values_list("created_at", flat=True)
+        .first()
     )
+    return prepared_at is not None and not calls_replaced_since(
+        execution.pk, prepared_at
+    )
+
+
+def current_optimiser(execution: TestExecution) -> AgentOptimiser | None:
+    return execution.agent_optimiser if has_debug_failures_analysis(execution) else None

@@ -587,6 +587,20 @@ _GUARDRAIL_ENCRYPTED_SENTINEL = "__encrypted__"
 _GUARDRAIL_SENSITIVE_KEYS = frozenset(
     {"api_key", "secret_key", "access_key", "password"}
 )
+# Every key the policy serializer encrypts into its blob and a push fills
+# back (agentcc.services.outbound_settings.SENSITIVE_KEYS, kept equal by a
+# test). A top-level placeholder under one of these is restored from the blob.
+_GUARDRAIL_BLOB_KEYS = frozenset(
+    {
+        "api_key",
+        "secret_key",
+        "access_key",
+        "password",
+        "token",
+        "client_id",
+        "client_secret",
+    }
+)
 _GUARDRAIL_SECRET_NAME_PARTS = (
     "secret",
     "password",
@@ -887,7 +901,7 @@ def _restore_config(
                 config[key] = stored_value
             elif not (
                 top
-                and key in _GUARDRAIL_SENSITIVE_KEYS
+                and key in _GUARDRAIL_BLOB_KEYS
                 and (blob_restores or stored_value == _GUARDRAIL_ENCRYPTED_SENTINEL)
             ):
                 unresolved.append(child)

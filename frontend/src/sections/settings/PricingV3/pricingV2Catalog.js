@@ -78,3 +78,112 @@ export function securityPackFeatureLabels(addon, pricingV2) {
     .filter((key) => typeof key === "string" && key)
     .map((key) => SECURITY_PACK_FEATURE_LABELS[key] || key.replace(/_/g, " "));
 }
+
+const DEFAULT_CREDIT_SCOPE_LABEL =
+  "Observe, Evals, Sandboxes, Deployments, Memory, AI Gateway, and RL Environments";
+
+// Single quote source for a plan on either billing interval so cards, summaries,
+// comparison headers, and spend-cap basis labels always stay in sync.
+export function resolvePlanIntervalQuote(
+  plan,
+  interval = "monthly",
+  { fallbackMonthlyUsd = 0 } = {},
+) {
+  const requestedAnnual = interval === "annual" || interval === true;
+  const rawMonthly =
+    plan?.monthly_usd ?? plan?.monthlyMinUsd ?? fallbackMonthlyUsd;
+  const monthlyMinUsd =
+    Number.isFinite(Number(rawMonthly)) && Number(rawMonthly) > 0
+      ? Number(rawMonthly)
+      : 0;
+  const rawAnnual = plan?.annual_usd ?? plan?.annualTotalUsd;
+  const annualTotalUsd =
+    Number.isFinite(Number(rawAnnual)) && Number(rawAnnual) > 0
+      ? Number(rawAnnual)
+      : 0;
+  const rawAnnualEquiv =
+    plan?.annual_monthly_equivalent_usd ?? plan?.annualMonthlyEquivUsd;
+  const annualMonthlyEquivUsd =
+    Number.isFinite(Number(rawAnnualEquiv)) && Number(rawAnnualEquiv) > 0
+      ? Number(rawAnnualEquiv)
+      : annualTotalUsd > 0
+        ? annualTotalUsd / 12
+        : 0;
+  const isAnnual = requestedAnnual && annualTotalUsd > 0;
+  const effectiveMonthlyMinUsd = isAnnual
+    ? annualMonthlyEquivUsd
+    : monthlyMinUsd;
+
+  const rawHardCap = plan?.default_hard_cap_usd ?? plan?.defaultHardCapUsd;
+  const defaultHardCapUsd =
+    Number.isFinite(Number(rawHardCap)) && Number(rawHardCap) > 0
+      ? Number(rawHardCap)
+      : 0;
+  const capMultiplier =
+    defaultHardCapUsd > 0 && monthlyMinUsd > 0
+      ? Math.round((defaultHardCapUsd / monthlyMinUsd) * 10) / 10
+      : null;
+
+  return {
+    interval: isAnnual ? "annual" : "monthly",
+    isAnnual,
+    monthlyMinUsd,
+    annualTotalUsd,
+    annualMonthlyEquivUsd,
+    effectiveMonthlyMinUsd,
+    defaultHardCapUsd,
+    capMultiplier,
+  };
+}
+
+// Canonical one-time onboarding credit terms read from pricing_v2.one_time_credits
+// with billing-catalog defaults ($10 sign-up + $10 card verification, all platform
+// usage, non-recurring, no expiration date unless the catalog specifies expiry days).
+export function resolveOneTimeCreditTerms(pricingV2) {
+  const otc =
+    pricingV2?.one_time_credits &&
+    typeof pricingV2.one_time_credits === "object"
+      ? pricingV2.one_time_credits
+      : {};
+  const signupUsd =
+    Number.isFinite(Number(otc.signup_usd)) && Number(otc.signup_usd) >= 0
+      ? Number(otc.signup_usd)
+      : 10;
+  const cardVerifiedUsd =
+    Number.isFinite(Number(otc.card_verified_usd)) &&
+    Number(otc.card_verified_usd) >= 0
+      ? Number(otc.card_verified_usd)
+      : 10;
+  const recurring = otc.recurring === true;
+  const appliesTo =
+    typeof otc.applies_to === "string" && otc.applies_to.trim()
+      ? otc.applies_to.trim()
+      : "all_platform_usage";
+  const rawExpiryDays =
+    otc.expires_in_days ?? otc.expiry_days ?? otc.valid_days ?? null;
+  const expiryDays =
+    rawExpiryDays != null &&
+    Number.isFinite(Number(rawExpiryDays)) &&
+    Number(rawExpiryDays) > 0
+      ? Math.round(Number(rawExpiryDays))
+      : null;
+
+  const productScopeLabel =
+    appliesTo === "all_platform_usage"
+      ? DEFAULT_CREDIT_SCOPE_LABEL
+      : appliesTo.replace(/_/g, " ");
+  const expiryLabel =
+    expiryDays != null
+      ? `One-time credits expire ${expiryDays} days after grant${recurring ? "." : " with no monthly reset."}`
+      : `One-time credits with no expiration date${recurring ? "." : " and no monthly reset."}`;
+
+  return {
+    signupUsd,
+    cardVerifiedUsd,
+    recurring,
+    appliesTo,
+    expiryDays,
+    productScopeLabel,
+    expiryLabel,
+  };
+}

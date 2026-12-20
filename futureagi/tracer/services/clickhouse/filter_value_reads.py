@@ -36,7 +36,16 @@ from tracer.services.clickhouse.v2.id_remap_sql import (
     resolved_id_expr,
 )
 from tracer.services.clickhouse.v2.query_builders.filters import (
+    ENVIRONMENT_READ_SQL,
+    RELEASE_READ_SQL,
     rewrite_v1_sql_to_v2,
+)
+from tracer.services.clickhouse.v2.saved_tags_flag import (
+    saved_tags_enabled,
+    saved_tags_joinable,
+)
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    latest_saved_tags_select,
 )
 from tracer.services.clickhouse.value_recording_gate import (
     DEFAULT_URL_SOURCE_TRACES,
@@ -106,8 +115,16 @@ _VOICE_SYSTEM_VALUE_EXPRESSIONS = {
     "call_type": rewrite_v1_sql_to_v2(VOICE_CALL_TYPE_FILTER_EXPRESSION),
     "ended_reason": rewrite_v1_sql_to_v2(VOICE_ENDED_REASON_FILTER_EXPRESSION),
 }
+_ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS = {
+    "environment": ENVIRONMENT_READ_SQL,
+    "release": RELEASE_READ_SQL,
+}
 SYSTEM_FILTER_VALUE_METRICS = frozenset(
-    {*_SYSTEM_VALUE_SOURCE_COLUMNS, *_VOICE_SYSTEM_VALUE_EXPRESSIONS}
+    {
+        *_SYSTEM_VALUE_SOURCE_COLUMNS,
+        *_VOICE_SYSTEM_VALUE_EXPRESSIONS,
+        *_ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS,
+    }
 )
 
 
@@ -227,7 +244,95 @@ def _value_digest(value: str) -> str:
     return blake2b(value.encode("utf-8"), digest_size=16).hexdigest()
 
 
+def _latest_tag_value_cte() -> str:
+    """One ``latest_spans`` row per span or trace carrying tags to suggest.
+
+    Span tags, trace tags and saved tags share the lookback window. A saved row
+    replaces the ingested tags of its entity (an explicit empty list included),
+    so a removed tag drops out once nothing carries it. Saved rows of entities
+    with no ingested row in the window count when they were written in it.
+    Used only while ``saved_tags_joinable()`` (flag on, table present).
+    """
+
+    saved_span_tags = latest_saved_tags_select(
+        "project_id IN %(project_ids)s AND entity_type = 'span'"
+    )
+    saved_trace_tags = latest_saved_tags_select(
+        "project_id IN %(project_ids)s AND entity_type = 'trace'"
+    )
+    return f"""
+        span_tag_rows AS (
+            SELECT
+                project_id,
+                id AS entity_id,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(tags), _version).1 AS raw_value
+            FROM spans
+            PREWHERE project_id IN %(project_ids)s
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            GROUP BY project_id, trace_id, id, start_time
+        ),
+        trace_tag_rows AS (
+            SELECT
+                project_id,
+                toString(id) AS entity_id,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(tags), _version).1 AS raw_value
+            FROM traces
+            PREWHERE project_id IN %(project_ids)s
+              AND created_at >= %(window_start)s
+              AND created_at < %(window_end)s
+            GROUP BY project_id, id
+        ),
+        saved_span_tags AS ({saved_span_tags}),
+        saved_trace_tags AS ({saved_trace_tags}),
+        latest_spans AS (
+            SELECT latest_is_deleted, raw_value
+            FROM (
+                SELECT
+                    ingested.latest_is_deleted AS latest_is_deleted,
+                    if(
+                        saved.entity_id != '', saved.latest_tags, ingested.raw_value
+                    ) AS raw_value
+                FROM span_tag_rows AS ingested
+                LEFT JOIN saved_span_tags AS saved
+                    ON saved.project_id = ingested.project_id
+                    AND saved.entity_id = ingested.entity_id
+                UNION ALL
+                SELECT
+                    ingested.latest_is_deleted AS latest_is_deleted,
+                    if(
+                        saved.entity_id != '', saved.latest_tags, ingested.raw_value
+                    ) AS raw_value
+                FROM trace_tag_rows AS ingested
+                LEFT JOIN saved_trace_tags AS saved
+                    ON saved.project_id = ingested.project_id
+                    AND saved.entity_id = ingested.entity_id
+                UNION ALL
+                SELECT 0 AS latest_is_deleted, latest_tags AS raw_value
+                FROM saved_span_tags
+                WHERE latest_version >= %(window_start)s
+                  AND latest_version < %(window_end)s
+                  AND (project_id, entity_id) NOT IN (
+                      SELECT project_id, entity_id FROM span_tag_rows
+                  )
+                UNION ALL
+                SELECT 0 AS latest_is_deleted, latest_tags AS raw_value
+                FROM saved_trace_tags
+                WHERE latest_version >= %(window_start)s
+                  AND latest_version < %(window_end)s
+                  AND (project_id, entity_id) NOT IN (
+                      SELECT project_id, entity_id FROM trace_tag_rows
+                  )
+            )
+        )
+    """
+
+
 def _latest_span_value_cte(source_column: str) -> str:
+    if source_column == "tags" and saved_tags_joinable():
+        return _latest_tag_value_cte()
     return f"""
         latest_spans AS (
             SELECT
@@ -286,8 +391,15 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
         value = resolved_id_expr("latest_spans.raw_value", "filter_value_session_remap")
         return value, join
     if metric_name == "tag":
+        if not saved_tags_enabled():
+            return "arrayJoin(JSONExtract(latest_spans.raw_value, 'Array(String)'))", ""
+        # A saved tag is a string or a ``{"name", "color"}`` object; suggest
+        # the name either way, never the colour.
         return (
-            "arrayJoin(JSONExtract(latest_spans.raw_value, 'Array(String)'))",
+            "arrayJoin(arrayFilter(tag_name -> tag_name != '', arrayMap("
+            "tag_item -> if(toString(JSONType(tag_item)) = 'Object', "
+            "JSONExtractString(tag_item, 'name'), JSONExtractString(tag_item)), "
+            "JSONExtractArrayRaw(latest_spans.raw_value))))",
             "",
         )
     if metric_name == "prompt_name":
@@ -300,6 +412,27 @@ def _system_value_expression(metric_name: str) -> tuple[str, str]:
     if metric_name == "prompt_label":
         return "dictGet('prompt_label_dict', 'name', latest_spans.raw_value)", ""
     return "latest_spans.raw_value", ""
+
+
+def _system_metric_value_source(metric_name: str) -> tuple[str, str, str]:
+    """Return ``(latest_value_cte, value_expression, join)`` for a system metric."""
+
+    voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
+    if voice_expression is not None:
+        return _latest_voice_value_cte(), voice_expression, ""
+    env_rel_expression = _ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS.get(metric_name)
+    if env_rel_expression is not None:
+        return (
+            _latest_span_value_cte(env_rel_expression),
+            "latest_spans.raw_value",
+            "",
+        )
+    try:
+        source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
+    except KeyError as exc:
+        raise ValueError("unsupported system filter-value metric") from exc
+    value_expression, join = _system_value_expression(metric_name)
+    return _latest_span_value_cte(source_column), value_expression, join
 
 
 def system_metric_url_source_spec(
@@ -364,6 +497,9 @@ def system_metric_url_source_spec(
             f"end_user_id IS NOT NULL AND end_user_id != toUUID('{NIL_UUID}')",
             False,
         )
+    env_rel_expression = _ENVIRONMENT_RELEASE_VALUE_EXPRESSIONS.get(metric_name)
+    if env_rel_expression is not None:
+        return env_rel_expression, f"{env_rel_expression} != ''", False
     source_column = _SYSTEM_VALUE_SOURCE_COLUMNS.get(metric_name)
     if source_column is None:
         return None
@@ -612,23 +748,11 @@ def read_span_system_filter_values(
             f"filter-value limit must be between 1 and {FILTER_VALUE_LEGACY_MAX}"
         )
     voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
-    if voice_expression is None:
-        try:
-            source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
-        except KeyError as exc:
-            raise ValueError("unsupported system filter-value metric") from exc
-        latest_value_cte = _latest_span_value_cte(source_column)
-    else:
-        latest_value_cte = _latest_voice_value_cte()
+    latest_value_cte, value_expression, join = _system_metric_value_source(metric_name)
     window_start, window_end = _window(lookback_days=lookback_days, now=now)
     project_scope = tuple(dict.fromkeys(str(value) for value in project_ids if value))
     if not project_scope:
         return FilterValueRead((), True, None, window_start, window_end)
-
-    if voice_expression is None:
-        value_expression, join = _system_value_expression(metric_name)
-    else:
-        value_expression, join = voice_expression, ""
     if voice_expression is not None:
         root_clause = (
             "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '') "
@@ -1059,16 +1183,7 @@ def read_span_system_filter_value_cursor_page(
         )
 
     voice_expression = _VOICE_SYSTEM_VALUE_EXPRESSIONS.get(metric_name)
-    if voice_expression is None:
-        try:
-            source_column = _SYSTEM_VALUE_SOURCE_COLUMNS[metric_name]
-        except KeyError as exc:
-            raise ValueError("unsupported system filter-value metric") from exc
-        latest_value_cte = _latest_span_value_cte(source_column)
-        value_expression, join = _system_value_expression(metric_name)
-    else:
-        latest_value_cte = _latest_voice_value_cte()
-        value_expression, join = voice_expression, ""
+    latest_value_cte, value_expression, join = _system_metric_value_source(metric_name)
     if voice_expression is not None:
         root_clause = (
             "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '') "
@@ -1352,44 +1467,33 @@ def read_session_message_filter_values(
         if search
         else ""
     )
-    query = f"""
-        WITH latest_roots AS (
-            SELECT
-                project_id,
-                trace_id,
-                id,
-                start_time,
-                argMax(is_deleted, _version) AS latest_is_deleted,
-                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
-                argMax(tuple(trace_session_id), _version).1
-                    AS latest_trace_session_id,
-                argMax(tuple(input), _version).1 AS latest_input
-            FROM spans
-            PREWHERE project_id = toUUID(%(project_id)s)
-              AND start_time >= %(window_start)s
-              AND start_time < %(window_end)s
-            GROUP BY project_id, trace_id, id, start_time
-        ),
-        session_messages AS (
-            SELECT
-                {resolved_session} AS resolved_trace_session_id,
-                {aggregate}(latest_input, start_time) AS val
-            FROM latest_roots
-            {session_join}
-            WHERE latest_is_deleted = 0
-              AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
-              AND latest_trace_session_id IS NOT NULL
-              AND latest_trace_session_id != toUUID('{NIL_UUID}')
-            GROUP BY resolved_trace_session_id
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    state = trajectory_sql.trajectory_read_state()
+    if trajectory_sql.require_logical_reads_for(project_id, state):
+        query = _logical_session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
         )
-        SELECT DISTINCT toString(val) AS val
-        FROM session_messages
-        WHERE val IS NOT NULL
-          AND toString(val) != ''
-          {search_clause}
-        ORDER BY val
-        LIMIT %(result_limit)s OFFSET %(result_offset)s
-    """
+    elif state.projects_pointers:
+        # The scope has no item: the stored input is the content, but a
+        # compacted message the gate could not see fails the read (503)
+        # instead of listing its preview.
+        query = _guarded_session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
+        )
+    else:
+        query = _session_message_values_sql(
+            aggregate=aggregate,
+            session_join=session_join,
+            resolved_session=resolved_session,
+            search_clause=search_clause,
+        )
     params: dict[str, Any] = {
         "project_id": str(project_id),
         "window_start": window_start,
@@ -1399,15 +1503,24 @@ def read_session_message_filter_values(
     }
     if search:
         params["filter_value_search"] = search
-    result = analytics.execute_ch_query(
-        query,
-        params,
-        timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
-        settings={
-            **FILTER_VALUE_READ_SETTINGS,
-            "max_result_rows": int(page_size) + 1,
-        },
-    )
+    try:
+        result = analytics.execute_ch_query(
+            query,
+            params,
+            timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
+            settings={
+                **FILTER_VALUE_READ_SETTINGS,
+                "max_result_rows": int(page_size) + 1,
+            },
+        )
+    except Exception as exc:
+        typed = trajectory_sql.logical_content_error(exc)
+        if typed is None:
+            raise
+        trajectory_sql.report_logical_content_failure(
+            typed, params, surface="session_message_filter_values"
+        )
+        raise typed from exc
     rows = tuple(str(row["val"]) for row in (result.data or []))
     has_more = len(rows) > int(page_size)
     candidate_values = rows[: int(page_size)]
@@ -1463,6 +1576,180 @@ def read_session_message_filter_values(
         window_end,
         has_more=has_more,
     )
+
+
+def _session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The dev statement: each session's first/last root input as stored."""
+    return f"""
+        WITH latest_roots AS (
+            SELECT
+                project_id,
+                trace_id,
+                id,
+                start_time,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
+                argMax(tuple(trace_session_id), _version).1
+                    AS latest_trace_session_id,
+                argMax(tuple(input), _version).1 AS latest_input
+            FROM spans
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            GROUP BY project_id, trace_id, id, start_time
+        ),
+        session_messages AS (
+            SELECT
+                {resolved_session} AS resolved_trace_session_id,
+                {aggregate}(latest_input, start_time) AS val
+            FROM latest_roots
+            {session_join}
+            WHERE latest_is_deleted = 0
+              AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+              AND latest_trace_session_id IS NOT NULL
+              AND latest_trace_session_id != toUUID('{NIL_UUID}')
+            GROUP BY resolved_trace_session_id
+        )
+        SELECT DISTINCT toString(val) AS val
+        FROM session_messages
+        WHERE val IS NOT NULL
+          AND toString(val) != ''
+          {search_clause}
+        ORDER BY val
+        LIMIT %(result_limit)s OFFSET %(result_offset)s
+    """
+
+
+def _logical_session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The same statement over each message's logical text.
+
+    The session's first/last latest live root is chosen exactly as in the
+    dev statement (the input, its encoding and envelope travel as one value
+    through the same ``argMin``/``argMax``); its text is then the stored
+    input on an inline side and the rebuilt text on a compacted one
+    (``trajectory_sql.logical_text_join_sql``), so DISTINCT, the search and
+    the order see what an inline row holds. A compacted message whose
+    content did not rebuild fails the read (503), never a preview.
+    """
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    join, text = trajectory_sql.logical_text_join_sql(
+        trajectory_sql.INPUT_SIDE,
+        project_sql="project_id = toUUID(%(project_id)s)",
+        alias="session_message_rows",
+    )
+    return _pointer_session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+        text=text,
+        join=join,
+    )
+
+
+def _guarded_session_message_values_sql(
+    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
+) -> str:
+    """The dev statement for a scope the item gate found without items, while
+    the pointer columns exist (READY or KILLED).
+
+    Each session's message is chosen as in the logical statement and its
+    value is the stored input, as in the dev statement; a chosen message
+    that is compacted all the same fails the read instead of listing its
+    preview (``trajectory_sql.inline_scope_guard_text_sql``, over the
+    message's own write time): with ``LOGICAL_CONTENT_NOT_YET_VISIBLE``
+    (retried) when it was written within the fresh window and its items can
+    still be on their way to this replica, else with
+    ``LOGICAL_CONTENT_UNAVAILABLE``. A root that is no session's first/last
+    message is not read, so it cannot fail the read.
+    """
+    from tracer.services.clickhouse.v2 import trajectory_sql
+
+    return _pointer_session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+        text=trajectory_sql.inline_scope_guard_text_sql(
+            trajectory_sql.INPUT_SIDE, "session_message_rows"
+        ),
+        join="",
+    )
+
+
+def _pointer_session_message_values_sql(
+    *,
+    aggregate: str,
+    session_join: str,
+    resolved_session: str,
+    search_clause: str,
+    text: str,
+    join: str,
+) -> str:
+    """The message statement over rows that carry the pointer columns and the
+    span's write time: ``text`` (over ``session_message_rows``, with
+    ``join``) is the value of each session's chosen message."""
+    return f"""
+        WITH latest_roots AS (
+            SELECT
+                project_id,
+                trace_id,
+                id,
+                start_time,
+                argMax(is_deleted, _version) AS latest_is_deleted,
+                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
+                argMax(tuple(trace_session_id), _version).1
+                    AS latest_trace_session_id,
+                argMax(
+                    tuple(input, payload_encoding, payload_envelope, created_at),
+                    _version
+                ) AS latest_message
+            FROM spans
+            PREWHERE project_id = toUUID(%(project_id)s)
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            GROUP BY project_id, trace_id, id, start_time
+        ),
+        session_messages AS (
+            SELECT
+                {resolved_session} AS resolved_trace_session_id,
+                {aggregate}(tuple(latest_message, latest_roots.project_id), start_time)
+                    AS session_message
+            FROM latest_roots
+            {session_join}
+            WHERE latest_is_deleted = 0
+              AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
+              AND latest_trace_session_id IS NOT NULL
+              AND latest_trace_session_id != toUUID('{NIL_UUID}')
+            GROUP BY resolved_trace_session_id
+        ),
+        session_message_rows AS (
+            SELECT
+                tupleElement(session_message, 2) AS project_id,
+                tupleElement(tupleElement(session_message, 1), 1) AS input,
+                tupleElement(tupleElement(session_message, 1), 2) AS payload_encoding,
+                tupleElement(tupleElement(session_message, 1), 3) AS payload_envelope,
+                tupleElement(tupleElement(session_message, 1), 4) AS created_at
+            FROM session_messages
+        ),
+        session_message_texts AS (
+            SELECT {text} AS val
+            FROM session_message_rows
+            {join}
+        )
+        SELECT DISTINCT toString(val) AS val
+        FROM session_message_texts
+        WHERE val IS NOT NULL
+          AND toString(val) != ''
+          {search_clause}
+        ORDER BY val
+        LIMIT %(result_limit)s OFFSET %(result_offset)s
+    """
 
 
 __all__ = [

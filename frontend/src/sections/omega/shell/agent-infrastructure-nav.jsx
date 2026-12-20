@@ -1,4 +1,7 @@
+import Box from "@mui/material/Box";
+
 import { paths } from "src/routes/paths";
+import { dsRadius } from "src/theme/ds-tokens";
 import { omegaNavIcon } from "./icons";
 import { OMEGA_PRODUCT } from "./rollout";
 
@@ -13,6 +16,34 @@ const BUILD_SUBHEADER = "BUILD";
 // The one label for a built product this deployment withholds, never a
 // promise about when it arrives.
 export const NOT_AVAILABLE_IN_DEPLOYMENT = "Not available in this deployment";
+
+// Compact label for a self-hosted product that is admitted but still needs
+// host-side setup (e.g. Deployments with no deployment engine or Sandboxes
+// with no sandbox host configured).
+export const SETUP_REQUIRED_LABEL = "Set up";
+
+function setupNavBadge() {
+  return (
+    <Box
+      component="span"
+      data-testid="nav-setup-badge"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        px: 0.5,
+        borderRadius: `${dsRadius.sm}px`,
+        bgcolor: "action.hover",
+        color: "text.secondary",
+        fontSize: 11,
+        fontWeight: 500,
+        lineHeight: "18px",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {SETUP_REQUIRED_LABEL}
+    </Box>
+  );
+}
 
 // An informational sidebar row for a withheld product. Deliberate allowlist:
 // no path, child route, or action survives. `info` is one plain line of text,
@@ -57,12 +88,16 @@ const ITEMS = [
 // informational rows for explicitly hosted-withheld Sandboxes/Deployments.
 export function agentInfrastructureGroup(
   listed = () => true,
-  { hostedWithheld = () => false } = {},
+  { hostedWithheld = () => false, needsSetup = () => false } = {},
 ) {
   return {
     subheader: AGENT_INFRASTRUCTURE_SUBHEADER,
     items: ITEMS.flatMap(({ product, ...item }) => {
-      if (listed(product)) return [item];
+      if (listed(product)) {
+        return [
+          needsSetup(product) ? { ...item, info: setupNavBadge() } : item,
+        ];
+      }
       if (
         (product === OMEGA_PRODUCT.SANDBOXES ||
           product === OMEGA_PRODUCT.DEPLOYMENTS) &&

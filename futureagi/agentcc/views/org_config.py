@@ -57,6 +57,7 @@ from agentcc.services.guardrail_sync import (
     UI_GUARDRAILS_POLICY_NAME,
     ActiveVersionConflictError,
     SecretRotation,
+    encrypt_rule_secrets_into_ui_policy,
     has_encrypted_guardrail_sentinel,
     has_plaintext_guardrail_secret,
     lock_active_org_config,
@@ -67,6 +68,9 @@ from agentcc.services.guardrail_sync import (
     push_active_org_config,
     seed_preserved_secrets_for_rotation,
     strip_internal_check_keys,
+)
+from agentcc.services.managed_connector_catalog import (
+    mcp_managed_servers_write_error,
 )
 from agentcc.services.org_config_secrets import (
     MASKED_SECTIONS,
@@ -300,6 +304,13 @@ class AgentccOrgConfigViewSet(
                     has_plaintext_guardrail_secret(item) for item in checks_list_input
                 )
             )
+            # Rules saved beside a checks list keep their credentials in the
+            # UI policy, as rules saved on their own do.
+            rules_beside_list_have_secrets = bool(
+                checks_list_input
+                and isinstance(raw_rules, list)
+                and any(has_plaintext_guardrail_secret(rule) for rule in raw_rules)
+            )
 
             with transaction.atomic():
                 lock_org_payload(org.id)
@@ -312,6 +323,7 @@ class AgentccOrgConfigViewSet(
                         and raw_rules
                     )
                     or list_has_secrets
+                    or rules_beside_list_have_secrets
                 ):
                     # Keep the same lock order as policy saves: policy, then config.
                     policy, _ = (
@@ -348,6 +360,12 @@ class AgentccOrgConfigViewSet(
                     restore_mcp_secrets(data.get("mcp", {}), saved_mcp), saved_mcp
                 )
                 if reason := mcp_server_id_error(mcp, stored_mcp=saved_mcp):
+                    raise SettingsRefused(reason)
+                if reason := mcp_managed_servers_write_error(
+                    data.get("mcp", {}),
+                    stored_mcp=saved_mcp,
+                    allow_unchanged_saved=True,
+                ):
                     raise SettingsRefused(reason)
                 # Likewise for the A2A, cache, alerting and audit sections: a
                 # placeholder sent back keeps the active version's value. One
@@ -510,6 +528,10 @@ class AgentccOrgConfigViewSet(
                             ui_policy=policy,
                         ),
                     }
+                    if rules_beside_list_have_secrets and policy is not None:
+                        data["guardrails"]["rules"] = (
+                            encrypt_rule_secrets_into_ui_policy(raw_rules, policy)
+                        )
 
                 # Compute next version number
                 max_version = versions.aggregate(Max("version"))["version__max"] or 0
@@ -539,6 +561,12 @@ class AgentccOrgConfigViewSet(
                     audit=data.get("audit", {}),
                     model_database=data.get("model_database", {}),
                     model_map=data.get("model_map", {}),
+                    # Not taken from the request: a new version keeps the
+                    # active one's, credentials included, as every other
+                    # config write does.
+                    managed_models=active.managed_models if active else {},
+                    tools=active.tools if active else {},
+                    identity=active.identity if active else {},
                     is_active=True,
                     created_by=request.user,
                     change_description=data.get("change_description", ""),

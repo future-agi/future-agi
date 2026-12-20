@@ -268,6 +268,12 @@ func TestAccessRulesKeyAgentUser(t *testing.T) {
 		{tenant.MCPVirtualServerAccess{Agents: []string{"a"}}, Principal{KeyID: "k", AgentID: "a"}, true},
 		{tenant.MCPVirtualServerAccess{Users: []string{"u"}}, Principal{KeyID: "k", UserID: "u"}, true},
 		{tenant.MCPVirtualServerAccess{Keys: []string{"k1"}, DefaultForOrg: &yes}, Principal{KeyID: "k2"}, true},
+		{tenant.MCPVirtualServerAccess{Users: []string{"group:ws-eng"}}, Principal{KeyID: "k2", UserID: "u-alice", Groups: []string{"ws-eng"}}, true},
+		{tenant.MCPVirtualServerAccess{Users: []string{"group:ws-eng"}}, Principal{KeyID: "k2", UserID: "u-alice", Groups: []string{"group:ws-eng"}}, true},
+		{tenant.MCPVirtualServerAccess{Users: []string{"group:ws-eng"}}, Principal{KeyID: "k2", UserID: "u-bob", Groups: []string{"ws-marketing"}}, false},
+		{tenant.MCPVirtualServerAccess{Users: []string{"group:ws-eng"}}, Principal{KeyID: "k2", UserID: "group:ws-eng"}, false},
+		{tenant.MCPVirtualServerAccess{Users: []string{"group:ws-eng", "u-alice"}}, Principal{KeyID: "k2", UserID: "u-alice"}, true},
+		{tenant.MCPVirtualServerAccess{Users: []string{"group:ws-eng", "u-alice"}}, Principal{KeyID: "k2", UserID: "u-bob"}, false},
 	} {
 		if got := Usable(tc.a, tc.p); got != tc.want {
 			t.Errorf("Usable(%+v, %+v) = %v, want %v", tc.a, tc.p, got, tc.want)

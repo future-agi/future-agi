@@ -19,6 +19,16 @@ _SYSTEM = (
 )
 
 
+def _readable_units(loaded: dict) -> dict:
+    """The units whose content could be read: one whose full content is
+    unavailable is never shown to a model as an example."""
+    return {
+        key: text
+        for key, text in loaded.items()
+        if not getattr(text, "content_unavailable", False)
+    }
+
+
 def draft_config(
     *,
     project_id: str,
@@ -29,7 +39,7 @@ def draft_config(
     sample_ids: list[str],
 ) -> dict:
     lens = lens_for(lens_key)
-    loaded = load_units(unit, project_id, sample_ids[:5])
+    loaded = _readable_units(load_units(unit, project_id, sample_ids[:5]))
     examples = "\n\n---\n\n".join(t.content[:2500] for t in list(loaded.values())[:4])
     spend = Spend()
     prompt = (
@@ -88,14 +98,17 @@ def preview(
 ) -> list[dict]:
     """``engine`` is the engine the preview runs on (the server's choice for a
     simulation run); without it, the agent when one is configured. A unit that
-    could not be read is not previewed."""
-    loaded = load_units(
-        unit,
-        project_id,
-        unit_ids[:3],
-        since=since,
-        until=until,
-        **(read_options or {}),
+    could not be read, or whose full content is unavailable, is not
+    previewed."""
+    loaded = _readable_units(
+        load_units(
+            unit,
+            project_id,
+            unit_ids[:3],
+            since=since,
+            until=until,
+            **(read_options or {}),
+        )
     )
     loaded = {
         key: text

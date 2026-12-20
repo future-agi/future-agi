@@ -64,7 +64,7 @@ func newFuzzyGateway(t *testing.T) *fuzzyGateway {
 	cp := cacheplugin.NewFromStore(cache.NewStore(100), time.Minute)
 	cp.SetSemanticStoreFromConcrete(g.fuzzy)
 	tenants := tenant.NewStore()
-	tenants.Set("org-g24", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true}})
+	tenants.Set("org-g24", &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}})
 	var db atomic.Pointer[modeldb.ModelDB]
 	db.Store(modeldb.New(modeldb.BundledModels, nil))
 	srv := server.New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keyStore, true), cp), keyStore, nil, nil, nil, &db, tenants, nil)

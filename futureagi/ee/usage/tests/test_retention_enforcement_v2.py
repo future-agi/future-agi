@@ -64,8 +64,13 @@ def test_unstubbed_retention_deletion_worker_probe_and_admin_guard(monkeypatch):
 
     import ee.usage.tasks as _usage_tasks
 
-    monkeypatch.delitem(sys.modules, "ee.usage.tasks.retention", raising=False)
-    monkeypatch.delattr(_usage_tasks, "retention", raising=False)
+    # setitem/setattr first record what was there (or that nothing was), so the
+    # OSS fallback module this probe imports is undone afterwards instead of
+    # leaking into later tests that run the real Cloud retention alias.
+    monkeypatch.setitem(sys.modules, "ee.usage.tasks.retention", None)
+    monkeypatch.delitem(sys.modules, "ee.usage.tasks.retention")
+    monkeypatch.setattr(_usage_tasks, "retention", None, raising=False)
+    monkeypatch.delattr(_usage_tasks, "retention")
     monkeypatch.setitem(sys.modules, "ee.cloud.tasks.retention", None)
     # An earlier test in this process may have imported the cloud module: then
     # `from ee.cloud.tasks import retention` reads the package attribute and never

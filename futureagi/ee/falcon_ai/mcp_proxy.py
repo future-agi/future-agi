@@ -2150,7 +2150,7 @@ class MCPConnectorProxy:
     def _save_discovery(self, connector, tools):
         """Save discovered tools to the connector model."""
         tools = self._validate_discovered_tools_catalog(tools)
-        save_connector(
+        return save_connector(
             connector,
             {
                 "discovered_tools": tools,

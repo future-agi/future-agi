@@ -30,6 +30,7 @@ from django.utils.dateparse import parse_datetime
 
 from simulate.credential_validation import (
     choice_label,
+    filter_user_environment_names,
     is_reserved_environment_name,
     user_env_choices,
 )
@@ -265,7 +266,9 @@ def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[s
     if runtime is None or runtime.required_variable_names is None:
         return []
     held = set(version_credential_names(runtime))
-    return sorted({str(name) for name in runtime.required_variable_names or []} - held)
+    return sorted(
+        set(filter_user_environment_names(runtime.required_variable_names or [])) - held
+    )
 
 
 def missing_required_choices(
@@ -317,7 +320,9 @@ def values_to_warn_of(
         return []
     names = set(missing_required_names(runtime))
     if production is not None and own_credential_set(production):
-        names |= set(version_credential_names(production))
+        names |= set(
+            filter_user_environment_names(version_credential_names(production))
+        )
     missing = sorted(names - set(version_credential_names(runtime))) + [
         choice_label(choice) for choice in missing_required_choices(runtime)
     ]
@@ -874,6 +879,17 @@ def version_runtime(
     return cast(
         HarnessAgentVersionRuntime | None,
         _side_row(version_id, lock=lock, blob=blob, job=job),
+    )
+
+
+def _touch_agent(definition_id: Any) -> None:
+    """Mark the agent as just used: the Agents list orders by ``updated_at``.
+
+    A queryset update, so no stale copy of the row is written back while the
+    caller holds its lock.
+    """
+    AgentDefinition.no_workspace_objects.filter(id=definition_id).update(
+        updated_at=timezone.now()
     )
 
 
@@ -1456,7 +1472,8 @@ def _match(
 ) -> HarnessAgentVersionRuntime | None:
     """The live version that stands for ``runtime``'s content: production where it has
     it, else the newest one. A ``values`` change takes only what an earlier click made:
-    from today's production, never production itself and asked for by no environment.
+    from the version it was made from, never production itself and asked for by no
+    environment.
     Where none is taken ``runtime`` is left with an identity of its own."""
     # Locked, so a check finishing meanwhile waits and then sees this request.
     live = (
@@ -1473,6 +1490,15 @@ def _match(
     today = own.filter(agent_version=production or parent).first()
     if not force_new and today is not None and _runtime_hash(today) == runtime.hash:
         return today
+    made_from = (
+        getattr(today, "id", None)
+        if parent is None or getattr(today, "agent_version_id", None) == parent.id
+        else HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=parent
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
     every = (
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
             agent_definition_id=runtime.agent_definition_id
@@ -1497,7 +1523,7 @@ def _match(
         if not force_new and (
             not values
             or (
-                match.parent_id == getattr(today, "id", None)
+                match.parent_id == made_from
                 and match.agent_version.status == AgentVersion.StatusChoices.DRAFT
                 and not stored.get("requested_by_environments")
                 and not stored.get("created_for_environment")
@@ -1583,6 +1609,10 @@ def create_agent_version(
         definition = AgentDefinition.no_workspace_objects.select_for_update().get(
             id=definition.id
         )
+        # Every route that makes or reuses a version of an agent comes through
+        # here, and the Agents list orders by this. Rolled back with the rest if
+        # the version is refused.
+        _touch_agent(definition.id)
         organization = definition.organization
         if parent is not None and parent.agent_definition_id != definition.id:
             raise HostedHarnessError(
@@ -2121,9 +2151,16 @@ def staged_credential_files(
         from simulate.services.harness_credentials import decode_credential_file
 
         secret_file = decode_credential_file(secret_value)
+        alias = secret_file[0] if secret_file else TARGET_GOOGLE_ADC_ALIAS
+        if is_reserved_environment_name(alias):
+            raise HostedHarnessError(
+                "credential_file_invalid",
+                f"runner-reserved environment-variable alias: {alias!r}",
+                status_code=422,
+            )
         secret_files.append(
             CredentialFile(
-                alias=secret_file[0] if secret_file else TARGET_GOOGLE_ADC_ALIAS,
+                alias=alias,
                 content=secret_file[1] if secret_file else secret_value.encode("utf-8"),
             )
         )
@@ -3982,20 +4019,22 @@ def activate_agent_version(version: AgentVersion) -> list[Any]:
         and not payload.get("created_for_environment")
         and payload.get("definition_owner") == CONNECTED_OWNER
     ):
-        values = parent is not None and values_only(runtime, parent)
-        is_production = AgentVersion._base_manager.filter(
-            id=version.id, status=AgentVersion.StatusChoices.ACTIVE
-        ).exists()
         moved: list[Any] | ProductionOutcome = "has_production"
-        if not (values and is_production):
-            moved = _activate_production(version, only_if_none=True)
-        if moved == "has_production" and values:
-            # Only the values differ from the production version the change was
-            # made from: production moves on, and its followers with it, with
-            # nothing to rebuild. Production moved since: offered as any other.
-            moved = _activate_production(
-                version, only_from=parent_version_id, values=True, once=True
-            )
+        if becomes_production(version, runtime):
+            values = parent is not None and values_only(runtime, parent)
+            is_production = AgentVersion._base_manager.filter(
+                id=version.id, status=AgentVersion.StatusChoices.ACTIVE
+            ).exists()
+            if not (values and is_production):
+                moved = _activate_production(version, only_if_none=True)
+            if moved == "has_production" and values:
+                # Only the values differ from the production version the change
+                # was made from: production moves on, and its followers with it,
+                # with nothing to rebuild. Production moved since: offered as any
+                # other.
+                moved = _activate_production(
+                    version, only_from=parent_version_id, values=True, once=True
+                )
         if moved == "has_production":
             offered = [
                 str(environment.id)
@@ -4110,7 +4149,9 @@ def _still_waiting(runtime: HarnessAgentVersionRuntime, by_environment: Any) -> 
         ):
             continue
         if outcome == "validating":
-            waiting = validating(environment.id, version.id)
+            waiting = environment.state not in UNREADY_STATES and validating(
+                environment.id, version.id
+            )
         elif outcome == "environment_busy":
             # Moved by rebuild.retry_deferred_activations once it finishes.
             # A failed or canceled build is not finishing: nothing will move it.
@@ -4432,6 +4473,32 @@ def environment_policy(environment: HostedHarnessJob) -> str:
 ProductionOutcome = Literal["promoted", "has_production", "discarded"]
 
 
+def _keeps_production(
+    version: AgentVersion,
+    *,
+    only_if_none: bool = False,
+    only_from: Any = None,
+    once: bool = False,
+) -> bool:
+    """Whether the agent keeps the production version it has against ``version``,
+    under the rules ``make_production`` takes for these flags."""
+    Statuses = AgentVersion.StatusChoices
+    others = AgentVersion._base_manager.filter(
+        agent_definition_id=version.agent_definition_id,
+        status=Statuses.ACTIVE,
+    ).exclude(id=version.id)
+    return (
+        (only_if_none and others.filter(harness_runtime__isnull=False).exists())
+        or (only_from is not None and others.exclude(id=only_from).exists())
+        or (
+            once
+            and AgentVersion._base_manager.filter(
+                id=version.id, status=Statuses.ARCHIVED
+            ).exists()
+        )
+    )
+
+
 def make_production(
     version: AgentVersion,
     *,
@@ -4449,19 +4516,8 @@ def make_production(
     Statuses = AgentVersion.StatusChoices
     with transaction.atomic():
         lock_agent_production(version.agent_definition_id)
-        others = AgentVersion._base_manager.filter(
-            agent_definition_id=version.agent_definition_id,
-            status=Statuses.ACTIVE,
-        ).exclude(id=version.id)
-        if only_if_none and others.filter(harness_runtime__isnull=False).exists():
-            return "has_production"
-        if only_from is not None and others.exclude(id=only_from).exists():
-            return "has_production"
-        if (
-            once
-            and AgentVersion._base_manager.filter(
-                id=version.id, status=Statuses.ARCHIVED
-            ).exists()
+        if _keeps_production(
+            version, only_if_none=only_if_none, only_from=only_from, once=once
         ):
             return "has_production"
         runtime = _side_row(version.id, lock=True)
@@ -4475,6 +4531,23 @@ def make_production(
             status=Statuses.ACTIVE, updated_at=now
         )
     return "promoted"
+
+
+def becomes_production(
+    version: AgentVersion, runtime: HarnessAgentVersionRuntime
+) -> bool:
+    """Whether activating a connected agent's version makes it production: the agent
+    has no production version that can be built, or the version was made from the
+    production version, differs from it in its values alone and was never
+    production before."""
+    if not _keeps_production(version, only_if_none=True):
+        return True
+    parent = runtime.parent
+    return (
+        parent is not None
+        and values_only(runtime, parent)
+        and not _keeps_production(version, only_from=parent.agent_version_id, once=True)
+    )
 
 
 def _activate_production(
@@ -5011,7 +5084,7 @@ def _connector_agent_type(connector: str) -> str:
     Types = AgentDefinition.AgentTypeChoices
     return (
         Types.TEXT
-        if connector in ("retell_chat", "auto", "cua_endpoint")
+        if connector in ("retell_chat", "http", "chat_endpoint", "auto", "cua_endpoint")
         else Types.VOICE
     )
 
@@ -5332,7 +5405,7 @@ def _lock_agent(definition_id: Any) -> None:
         )
 
 
-def _version_of(definition_id: Any, version_id: Any) -> AgentVersion:
+def version_of(definition_id: Any, version_id: Any) -> AgentVersion:
     """Exactly this version of the agent; 404 when it is not one of its versions."""
     version = AgentVersion.no_workspace_objects.filter(
         id=version_id, agent_definition_id=definition_id
@@ -5355,7 +5428,7 @@ def _named_version(
     requested = metadata.get(key)
     if not requested:
         return None
-    return _version_of(definition.id, requested)
+    return version_of(definition.id, requested)
 
 
 def _runtime_label(runtime: HarnessAgentVersionRuntime) -> str:
@@ -5492,7 +5565,7 @@ def bind_version(
         raise HostedHarnessError(
             "agent_not_found", "that agent no longer exists", status_code=404
         )
-    version = _version_of(definition.id, version_id)
+    version = version_of(definition.id, version_id)
     runtime = _side_row(version.id)
     if readiness == READY_ENVIRONMENT:
         if runtime is None:
@@ -5502,6 +5575,8 @@ def bind_version(
                 status_code=409,
             )
         _require_ready(runtime, job_id=job_id)
+        # An environment bound to the agent is use of it.
+        _touch_agent(definition.id)
         return BoundVersion(definition, version, runtime)
     if readiness in (READY_NAMED, READY_HELD):
         require_found_check(definition)
@@ -5523,6 +5598,8 @@ def bind_version(
             status_code=422,
             details={"names": names},
         )
+    # An environment bound to the agent is use of it.
+    _touch_agent(definition.id)
     return BoundVersion(definition, version, runtime)
 
 
@@ -5603,7 +5680,7 @@ def _bind_connected_agent(
     version: AgentVersion | None
     if version_id is not None:
         _lock_agent(definition.id)
-        version = _version_of(definition.id, version_id)
+        version = version_of(definition.id, version_id)
     else:
         # Never production again once admission resolved it: it may have moved since.
         version = (
