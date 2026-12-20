@@ -56,6 +56,8 @@ const OBSERVE_CAPTION = /Each question is saved as a Jev evaluator/;
 // new trace since …").
 const YES_NO_CHIP = 'Yes / No';
 const LIVE = 'Live';
+// page/AskRail.jsx: the past questions rail, whose live group's cards also read "Live".
+const RAIL = 'Past questions';
 const LIVE_TIP = /^Keeps answering every new trace since .+$/;
 // page/AskOriginParts.jsx HubRunMenu: in the hub Keep answering is in the run's ⋯,
 // as the design has it, with a confirm dialog and a toast saying where the eval is.
@@ -253,9 +255,11 @@ test('INSIGHTSHUB-E2E-019: ask a question in the hub, see the run say its answer
   });
 
   await test.step('UI + storage: Keep answering saves a live task, and the run goes Live in place', async () => {
-    // The meta line's dot reads "Live"; the rail's live group reads
-    // "Live · N answered", never "Live" alone.
-    const live = page.getByText(LIVE, { exact: true });
+    // The meta line's dot reads "Live". The rail (AskRail.jsx, aria-label
+    // "Past questions") shows its own "Live" on the live question's card once
+    // it hears of the task, so only a "Live" outside the rail is the run's.
+    const live = page.getByText(LIVE, { exact: true })
+      .locator(`xpath=self::*[not(ancestor::*[@aria-label="${RAIL}"])]`);
     await ui(page.getByRole('heading', { level: 1, name: question, exact: true })).toBeVisible();
     await expect(live).toHaveCount(0);
     await page.getByRole('button', { name: MORE_ACTIONS, exact: true }).click();
