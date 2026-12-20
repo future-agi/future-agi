@@ -415,10 +415,8 @@ def test_playground_run_eval_func_enforces_and_bills_routed_model(
     )
     org = SimpleNamespace(id="org-1")
     runner = Mock()
-    runner.map_fields.side_effect = (
-        lambda required_field, mapping, **_kw: dict(
-            zip(required_field, mapping, strict=False)
-        )
+    runner.map_fields.side_effect = lambda required_field, mapping, **_kw: dict(
+        zip(required_field, mapping, strict=False)
     )
     runner.format_output.return_value = "Passed"
 

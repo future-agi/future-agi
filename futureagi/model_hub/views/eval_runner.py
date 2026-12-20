@@ -1764,7 +1764,7 @@ class EvaluationRunner:
                         logged_type,
                         evaluator=eval_instance,
                     ),
-                    self.user_eval_metric.model,
+                    column_model,
                     evaluator=eval_instance,
                     api_call_log_row=api_call_log_row,
                 )

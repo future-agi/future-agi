@@ -157,11 +157,7 @@ def _detect_routable_modalities(
         keys = (
             effective_required
             if effective_required
-            else [
-                str(key)
-                for key in mappings
-                if str(key) not in _SKIPPED_MAPPING_KEYS
-            ]
+            else [str(key) for key in mappings if str(key) not in _SKIPPED_MAPPING_KEYS]
         )
         for key in keys:
             value = mappings.get(key)
