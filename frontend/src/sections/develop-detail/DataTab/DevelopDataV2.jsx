@@ -205,6 +205,34 @@ const getColumnSourceId = (column) =>
   column?.source_id !== undefined ? column.source_id : column?.sourceId;
 const getColumnOriginType = (column) =>
   column?.origin_type !== undefined ? column.origin_type : column?.originType;
+const needsColumnRefresh = (column) =>
+  RefreshStatus.includes(column?.status) ||
+  (column?.status === "Queued" && getColumnOriginType(column) === "run_prompt");
+
+// Headers read the unfiltered first page even when a search, sort or scroll
+// makes the grid poll a different page. Only copy job status, never its rows.
+function syncPromptStatuses(page, columns) {
+  const result = page?.data?.result;
+  const cached = result?.column_config;
+  if (!cached?.some((c) => getColumnOriginType(c) === "run_prompt")) return;
+  const statuses = new Map(
+    columns
+      .filter((c) => getColumnOriginType(c) === "run_prompt")
+      .map((c) => [c.id, c.status]),
+  );
+  let changed = false;
+  const next = cached.map((c) => {
+    if (!statuses.has(c.id) || c.status === statuses.get(c.id)) return c;
+    changed = true;
+    return { ...c, status: statuses.get(c.id) };
+  });
+  if (!changed) return;
+  return {
+    ...page,
+    data: { ...page.data, result: { ...result, column_config: next } },
+  };
+}
+
 const getColumnIsFrozen = (column) =>
   column?.is_frozen !== undefined ? column.is_frozen : column?.isFrozen;
 const getColumnIsVisible = (column) =>
@@ -483,8 +511,7 @@ export const getDataSource = (
 
         updateRefreshing(
           !syntheticFailed &&
-            (columnConfig?.some((v) => RefreshStatus.includes(v?.status)) ||
-              processingData),
+            (columnConfig?.some(needsColumnRefresh) || processingData),
         );
 
         // IT-R2 G5 P4: a `system:row_ids` view (e.g. `New (6)` after an
@@ -1581,6 +1608,8 @@ const DevelopDataV2 = ({
           queryClient.invalidateQueries({
             queryKey: queryOptions.queryKey,
           });
+          const headerKey = getDatasetQueryKey(dataset, 0, [], [], "");
+          const before = queryClient.getQueryState(headerKey);
           const data = await queryOptions.queryFn();
           // A page belongs only to the grid that requested it.
           if (gridApiRef.current?.api !== api || !isGridApiLive(api)) return;
@@ -1614,9 +1643,25 @@ const DevelopDataV2 = ({
             }
           }
 
-          isRefreshingColumns.current = columnConfig?.some((v) =>
-            RefreshStatus.includes(v?.status),
-          );
+          // A rerun or another poll may already have published newer data.
+          const current = queryClient.getQueryState(headerKey);
+          const newerData =
+            current?.dataUpdateCount !== before?.dataUpdateCount;
+          if (current && !newerData) {
+            queryClient.setQueryData(
+              headerKey,
+              (page) => syncPromptStatuses(page, columnConfig),
+              { updatedAt: current.dataUpdatedAt },
+            );
+          }
+          isRefreshingColumns.current =
+            columnConfig.some(needsColumnRefresh) ||
+            (newerData &&
+              getResultColumnConfig(current?.data?.data?.result).some(
+                (c) =>
+                  getColumnOriginType(c) === "run_prompt" &&
+                  needsColumnRefresh(c),
+              ));
 
           if (!isRefreshingColumns.current) {
             refreshAverage();

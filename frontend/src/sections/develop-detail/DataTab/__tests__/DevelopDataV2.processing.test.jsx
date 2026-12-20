@@ -57,14 +57,22 @@ vi.mock("src/utils/Mixpanel", () => ({
   PropertyName: {},
   trackEvent: vi.fn(),
 }));
-vi.mock("../common", async (importOriginal) => ({
-  ...(await importOriginal()),
-  getColumnConfig: ({ eachCol }) => ({
-    field: eachCol.id,
-    colId: eachCol.id,
-    headerName: eachCol.name,
-  }),
-}));
+vi.mock("../common", async (importOriginal) => {
+  const common = await importOriginal();
+  return {
+    ...common,
+    getColumnConfig: (params) => {
+      const { eachCol } = params;
+      if (eachCol.origin_type === "run_prompt")
+        return common.getColumnConfig(params);
+      return {
+        field: eachCol.id,
+        colId: eachCol.id,
+        headerName: eachCol.name,
+      };
+    },
+  };
+});
 vi.mock("../DataTabStatusBar", () => ({ default: Null }));
 // The real filter box keeps an enabled observer on the page-0 query, so every
 // invalidation of that query refetches it.
@@ -113,6 +121,7 @@ vi.mock(
 
 import { getDatasetQueryKey } from "src/api/develop/develop-detail";
 import logger from "src/utils/logger";
+import { useDevelopSearchStore } from "../../states";
 import DevelopDataV2 from "../DevelopDataV2";
 import { DUMMY_ROWS } from "../common";
 
@@ -134,11 +143,14 @@ const detailResponse = (_url, { params }) => {
       result = { ...result, table: [], metadata: { total_rows: 0 } };
     }
   } else if (kind === "columns") {
-    result = { column_config: COLUMNS };
+    result = { column_config: server.columns };
   } else {
     result = {
-      column_config: COLUMNS,
-      table: ROW_IDS.map((row_id) => ({ row_id, "col-a": { cell_value: 1 } })),
+      column_config: server.columns,
+      table: ROW_IDS.map((row_id) => ({
+        row_id,
+        "col-a": { cell_value: "reply" },
+      })),
       metadata: { total_rows: ROW_IDS.length },
     };
   }
@@ -187,6 +199,7 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
     vi.useFakeTimers();
     gridState.api = null;
     server.requests = [];
+    server.columns = COLUMNS;
     server.isDone = () => false;
     server.delayMs = () => 0;
     getMock.mockReset();
@@ -194,7 +207,74 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
   });
 
   afterEach(() => {
+    useDevelopSearchStore.getState().setSearch("");
     vi.useRealTimers();
+  });
+
+  it.each([
+    ["Running", "Completed", ""],
+    ["Queued", "Failed", "reply"],
+  ])(
+    "updates the Run Prompt leaf header from %s to %s on poll",
+    async (initial, terminal, search) => {
+      server.isDone = () => true;
+      const prompt = {
+        ...COLUMNS[0],
+        origin_type: "run_prompt",
+        source_id: "prompt-1",
+        data_type: "text",
+        is_visible: true,
+      };
+      server.columns = [{ ...prompt, status: initial }];
+      const view = renderGrid();
+      await advance(1000);
+      expect(
+        view.getByRole("status", { name: "Run Prompt: " + initial }),
+      ).toBeInTheDocument();
+      // A search makes the polled page key differ from the header query.
+      useDevelopSearchStore.getState().setSearch(search);
+      server.columns = [{ ...prompt, status: terminal }];
+      await advance(6000);
+      expect(
+        view.getByRole("status", { name: "Run Prompt: " + terminal }),
+      ).toBeInTheDocument();
+      expect(view.queryByLabelText("Run Prompt: " + initial)).toBeNull();
+    },
+  );
+
+  it("does not let an old terminal response stop polling a rerun", async () => {
+    server.isDone = () => true;
+    const prompt = {
+      ...COLUMNS[0],
+      origin_type: "run_prompt",
+      data_type: "text",
+      is_visible: true,
+      status: "Running",
+    };
+    server.columns = [prompt];
+    const client = createClient();
+    const view = renderGrid(client);
+    await advance(1000);
+    useDevelopSearchStore.getState().setSearch("reply");
+    server.delayMs = (_, kind) => (kind === "page" ? 2500 : 0);
+    server.columns = [{ ...prompt, status: "Completed" }];
+    await advance(5000);
+    // The unfiltered page was refetched after the user started a new run.
+    server.columns = [prompt];
+    server.delayMs = () => 0;
+    void client.refetchQueries({
+      queryKey: getDatasetQueryKey("dataset-1", 0, [], [], ""),
+      exact: true,
+    });
+    await advance(2500);
+    expect(
+      view.getByRole("status", { name: "Run Prompt: Running" }),
+    ).toBeInTheDocument();
+    server.columns = [{ ...prompt, status: "Failed" }];
+    await advance(5000);
+    expect(
+      view.getByRole("status", { name: "Run Prompt: Failed" }),
+    ).toBeInTheDocument();
   });
 
   it("waits for a mounted grid before refreshing rows", async () => {
@@ -286,6 +366,7 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
     vi.useFakeTimers();
     gridState.api = null;
     server.requests = [];
+    server.columns = COLUMNS;
     server.isDone = () => true;
     server.delayMs = () => 0;
     getMock.mockReset();
