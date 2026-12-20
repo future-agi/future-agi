@@ -23,6 +23,7 @@ from .base import (
 from .daytona import DaytonaSandboxRuntimeProvider
 from .e2b import E2BSandboxRuntimeProvider, effective_e2b_lease_ttl
 from .factory import (
+    clear_sandbox_provider_cache,
     get_sandbox_provider,
     sandbox_egress_domain_limit,
     sandbox_provider_name,
@@ -66,6 +67,7 @@ __all__ = [
     "effective_e2b_lease_ttl",
     "reconcile_orphaned_sandboxes",
     "renew_active_sandbox_lease",
+    "clear_sandbox_provider_cache",
     "get_sandbox_provider",
     "read_event_window",
     "read_file_head",
