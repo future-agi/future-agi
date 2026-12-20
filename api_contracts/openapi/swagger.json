@@ -106095,6 +106095,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -113974,8 +113975,8 @@
         "/simulate/api/harness-jobs/health/": {
             "get": {
                 "operationId": "simulate_api_harness-jobs_health",
-                "summary": "Provider-neutral control plane for hosted ALK harness jobs.",
-                "description": "Validates the v1.6 request contract and delegates execution to the public backend selected by\n``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently\nselects its managed sandbox runtime.",
+                "summary": "The provider's health, and whether a private GitHub source is offered.",
+                "description": "``private_github_available`` is false exactly where job creation refuses a\nprivate GitHub source, so the source panel can say so before a submit.",
                 "parameters": [],
                 "responses": {
                     "200": {
@@ -120627,6 +120628,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123196,6 +123198,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123324,6 +123327,7 @@
                         "in": "query",
                         "required": false,
                         "type": "integer",
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -123971,6 +123975,7 @@
                         "required": false,
                         "type": "integer",
                         "default": 30,
+                        "maximum": 5000,
                         "minimum": 1
                     }
                 ],
@@ -335850,7 +335855,8 @@
                     "title": "Scenario",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "overall_score": {
                     "title": "Overall score",
@@ -339940,7 +339946,7 @@
                 "model": {
                     "title": "Model",
                     "type": "string",
-                    "default": "gpt-4",
+                    "default": "gpt-4o",
                     "maxLength": 100,
                     "minLength": 1
                 },
@@ -343655,7 +343661,8 @@
                     "title": "Scenario",
                     "type": "string",
                     "readOnly": true,
-                    "minLength": 1
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "overall_score": {
                     "title": "Overall score",
