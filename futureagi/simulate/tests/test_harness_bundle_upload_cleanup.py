@@ -36,9 +36,23 @@ class _FakeStorageClient:
 
     def remove_object(self, bucket_name, object_name):
         if object_name in self.fail_keys:
-            raise S3Error(None, "InternalError", "boom", object_name, "req", "host")
+            raise S3Error(
+                code="InternalError",
+                message="boom",
+                resource=object_name,
+                request_id="req",
+                host_id="host",
+                response=None,
+            )
         if object_name not in self.entries:
-            raise S3Error(None, "NoSuchKey", "missing", object_name, "req", "host")
+            raise S3Error(
+                code="NoSuchKey",
+                message="missing",
+                resource=object_name,
+                request_id="req",
+                host_id="host",
+                response=None,
+            )
         del self.entries[object_name]
         self.removed.append(object_name)
 
@@ -104,8 +118,7 @@ class TestCleanupUnusedUploadedBundles:
     def test_respects_max_scanned_and_max_deleted_bounds(self, organization, workspace):
         now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
         keys = [
-            _index_key(organization.id, workspace.id, str(uuid4()))
-            for _ in range(5)
+            _index_key(organization.id, workspace.id, str(uuid4())) for _ in range(5)
         ]
         fake = _FakeStorageClient([(k, now - timedelta(days=3)) for k in keys])
 
@@ -171,7 +184,14 @@ def test_ignores_malformed_keys_and_handles_missing_bucket():
 
     class _MissingBucketClient:
         def list_objects(self, bucket_name, prefix="", recursive=True):
-            raise S3Error(None, "NoSuchBucket", "missing", prefix, "req", "host")
+            raise S3Error(
+                code="NoSuchBucket",
+                message="missing",
+                resource=prefix,
+                request_id="req",
+                host_id="host",
+                response=None,
+            )
 
     with patch(
         "tfc.utils.storage_client.get_storage_client",
