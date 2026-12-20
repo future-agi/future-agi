@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
@@ -16,8 +17,6 @@ from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.v11.inventory import canonical_json, fingerprint
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from model_hub.services.skills_hub.v11.types import CompletionResult, SkillScope
 
 ADAPTER_VERSION = "skills-litellm-v1.1"
@@ -114,6 +113,25 @@ def _model_spec(model_id: str, at: datetime | None = None) -> dict:
         "pricing_source": "litellm:"
         + fingerprint({"model": model_id, "prices": prices}),
     }
+
+
+def frozen_pricing_instant(value: str | None) -> datetime | None:
+    """The pricing instant a plan froze beside its connections, or None for
+    a plan kept before it was frozen (resolved at the clock). One that cannot
+    be read as an aware time is a changed plan."""
+    if not value:
+        return None
+    try:
+        at = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        at = None
+    if at is None or at.tzinfo is None:
+        raise SkillsHubError(
+            "test_plan_changed",
+            "The accepted plan's pricing instant cannot be read.",
+            status=409,
+        )
+    return at
 
 
 def resolve_test_connection(

@@ -208,3 +208,22 @@ def test_the_judge_resolves_at_the_plans_pricing_instant(
     judge_call.assert_awaited_once()
     assert judge_call.await_args.kwargs["kind"] == "judge"
     assert judge_call.await_args.kwargs.get("priced_at") == snapshot["priced_at"]
+
+
+@pytest.mark.parametrize(
+    "priced_at", ["not-a-time", "2026-12-31T23:59:59"], ids=["malformed", "naive"]
+)
+def test_an_unreadable_pricing_instant_is_a_changed_plan(
+    scheduled_execution, pricing_clock, monkeypatch, priced_at
+):
+    run, _, _ = accepted(scheduled_execution)
+    snapshot = {**run.snapshot, "priced_at": priced_at}
+    type(run).objects.filter(pk=run.pk).update(snapshot=snapshot)
+    run.refresh_from_db()
+
+    attempt, transport = _run_task_after_the_change(
+        run, scheduled_execution[0], pricing_clock, monkeypatch
+    )
+
+    assert attempt.error["code"] == "test_plan_changed"
+    assert transport.call_count == 0

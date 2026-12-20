@@ -624,6 +624,7 @@ async def perform_model_call(
     from model_hub.services.skills_hub.v11.model_calls import (
         call_allowance,
         complete_skill_turn,
+        frozen_pricing_instant,
         resolve_test_connection,
     )
 
@@ -638,7 +639,7 @@ async def perform_model_call(
     connection = await sync_to_async(resolve_test_connection)(
         scope=scope,
         model_id=configuration["model_id"],
-        at=datetime.fromisoformat(priced_at) if priced_at else None,
+        at=frozen_pricing_instant(priced_at),
     )
     if connection.identity() != frozen_connection:
         raise SkillsHubError(
