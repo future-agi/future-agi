@@ -1202,7 +1202,7 @@ function ReadyDashboard({
   ].filter(Boolean);
   const copyApi = async () => {
     const copied = await copyToClipboard(
-      overviewCall(overviewParams, HOST_API || ""),
+      overviewCall(overviewParams, HOST_API || "", periods.id),
     );
     enqueueSnackbar(
       copied

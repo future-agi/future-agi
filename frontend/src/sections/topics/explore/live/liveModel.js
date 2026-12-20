@@ -160,13 +160,24 @@ const inWords = (text, words) =>
       words.many.charAt(0).toUpperCase() + words.many.slice(1),
     );
 
+// What the page reads for itself and the public Topics read leaves out.
+const PAGE_ONLY_PARAMS = new Set(["project_id", "with_why", "daily_measure"]);
+const RELATIVE_PERIOD = /^\d{1,2}$/;
+
 /**
- * The read behind the Topics list as a command to run elsewhere: the same
- * overview read, signed with an API key pair, for the scope on screen.
+ * The read behind the Topics list as a command to run elsewhere: the public
+ * Topics read (GET /tracer/v1/projects/<project>/topics/), signed with an
+ * API key pair, for the grouping, measure, compare and filters on screen.
+ * A "Past N days" period goes as `range=Nd`, so the command reads the
+ * latest list whenever it runs; a calendar day (Today, Yesterday) keeps its
+ * start and end.
  */
-export function overviewCall(params, host = "") {
+export function overviewCall(params, host = "", period = null) {
+  const range = RELATIVE_PERIOD.test(String(period ?? "")) ? `${period}d` : null;
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
+    if (PAGE_ONLY_PARAMS.has(key)) continue;
+    if (range && (key === "start" || key === "end")) continue;
     if (value === undefined || value === null || value === "") continue;
     if (Array.isArray(value)) {
       if (value.length) query.set(key, JSON.stringify(value));
@@ -174,11 +185,13 @@ export function overviewCall(params, host = "") {
     }
     query.set(key, String(value));
   }
+  if (range) query.set("range", range);
+  const project = encodeURIComponent(params.project_id ?? "");
   return [
     "curl",
     '-H "X-Api-Key: $FI_API_KEY"',
     '-H "X-Secret-Key: $FI_SECRET_KEY"',
-    `"${String(host).replace(/\/$/, "")}/tracer/topics/overview/?${query}"`,
+    `"${String(host).replace(/\/$/, "")}/tracer/v1/projects/${project}/topics/?${query}"`,
   ].join(" ");
 }
 

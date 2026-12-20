@@ -1058,28 +1058,45 @@ describe("the toolbar's menus", () => {
     expect(none.find((s) => s.id === "change").disabled).toBe(true);
   });
 
-  it("copies the list's own read as a command signed with an API key pair", () => {
-    const call = overviewCall(
-      {
-        project_id: "p1",
-        lens: "want",
-        measure: "resolution_rate",
-        start: "2026-12-09T14:00:00.000Z",
-        end: "2026-12-16T14:00:00.000Z",
-        filters: [],
-        compare: "prev7",
-        sort: "sessions",
-        with_why: 0,
-      },
-      "https://api.example.com/",
-    );
+  // The design's Copy API call: GET /v1/projects/<project>/topics with a
+  // relative range, so the command reads the latest list whenever it runs.
+  const listParams = {
+    project_id: "p1",
+    lens: "want",
+    measure: "resolution_rate",
+    start: "2026-12-09T14:00:00.000Z",
+    end: "2026-12-16T14:00:00.000Z",
+    filters: [],
+    compare: "prev7",
+    sort: "sessions",
+    with_why: 0,
+    daily_measure: 1,
+  };
+
+  it("copies the public Topics read with the period as a relative range", () => {
+    const call = overviewCall(listParams, "https://api.example.com/", "7");
     expect(call).toBe(
       'curl -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" ' +
-        '"https://api.example.com/tracer/topics/overview/?project_id=p1&lens=want' +
-        "&measure=resolution_rate&start=2026-12-09T14%3A00%3A00.000Z" +
-        "&end=2026-12-16T14%3A00%3A00.000Z&compare=prev7&sort=sessions" +
-        '&with_why=0"',
+        '"https://api.example.com/tracer/v1/projects/p1/topics/?lens=want' +
+        '&measure=resolution_rate&compare=prev7&sort=sessions&range=7d"',
     );
+    expect(overviewCall(listParams, "", "30")).toContain("range=30d");
+  });
+
+  it("keeps a calendar day's own window and the filters on screen", () => {
+    const filters = [
+      { column_id: "model", filter_config: { filter_op: "in" } },
+    ];
+    const call = overviewCall({ ...listParams, filters }, "", "today");
+    expect(call).toContain('"/tracer/v1/projects/p1/topics/?lens=want');
+    expect(call).toContain("start=2026-12-09T14%3A00%3A00.000Z");
+    expect(call).toContain("end=2026-12-16T14%3A00%3A00.000Z");
+    const sent = encodeURIComponent(JSON.stringify(filters));
+    expect(call).toContain(`filters=${sent}`);
+    expect(call).not.toContain("range=");
+    expect(call).not.toContain("project_id=");
+    expect(call).not.toContain("with_why");
+    expect(call).not.toContain("daily_measure");
   });
 });
 

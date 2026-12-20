@@ -25,6 +25,8 @@ MAX_WINDOW = timedelta(days=92)
 SOURCES = ("live", "insights_report")
 SORTS = ("sessions", "unresolved", "measure", "change", "name", "position")
 _COMPARE = re.compile(r"^(none|prev7|prev30|release:[0-9a-fA-F-]{36})$")
+# A public Topics read's relative window: whole days back, "7d".
+_RANGE = re.compile(r"^([0-9]{1,2})d$")
 UNITS = ("pct", "usd", "ms", "score", "count")
 CARD_KINDS = (
     "regression",
@@ -111,6 +113,38 @@ class TopicOverviewQuerySerializer(TopicScopeQueryMixin):
         if attrs.get("source") == "insights_report" and not attrs.get("run_id"):
             raise serializers.ValidationError({"run_id": "Choose the report run."})
         return attrs
+
+
+class TopicsApiQuerySerializer(TopicScopeQueryMixin):
+    """GET /tracer/v1/projects/<project_id>/topics/: the Topics list as
+    JSON for your own code, signed with an API key pair. The project is in
+    the path. ``range`` (``7d``, ``30d``, up to ``92d``) reads that many days
+    back from the next whole hour, as the Topics page does, so the same
+    command reads the latest list whenever it runs; without one, ``start``
+    and ``end`` read a fixed window (the last 7 days when left out)."""
+
+    project_id = None  # type: ignore[assignment]  # the project is in the path
+    range = serializers.CharField(max_length=4, required=False)
+    sort = serializers.ChoiceField(choices=SORTS, required=False)
+
+    def validate_range(self, value):
+        found = _RANGE.match(value.strip().lower())
+        days = int(found.group(1)) if found else 0
+        if not 1 <= days <= MAX_WINDOW.days:
+            raise serializers.ValidationError(
+                f"Use a range of 1d to {MAX_WINDOW.days}d, such as 7d."
+            )
+        return timedelta(days=days)
+
+    def validate(self, attrs):
+        span = attrs.pop("range", None)
+        if span is not None:
+            now = timezone.now()
+            end = now.replace(minute=0, second=0, microsecond=0)
+            if end < now:
+                end += timedelta(hours=1)
+            attrs["start"], attrs["end"] = end - span, end
+        return super().validate(attrs)
 
 
 class TopicMeasuresQuerySerializer(serializers.Serializer):

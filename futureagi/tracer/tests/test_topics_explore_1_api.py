@@ -578,9 +578,7 @@ def test_the_sweeps_reads_ahead_serve_the_landings_first_open(
     ):
         response = read(auth_client, observe_project, name, **landing, **extra)
         assert response.status_code == status.HTTP_200_OK, response.content
-        assert response.json()["result"]["items"] == [
-            {"topic_id": "t1", "sessions": 4}
-        ]
+        assert response.json()["result"]["items"] == [{"topic_id": "t1", "sessions": 4}]
     assert {name: len(view.calls) for name, view in views.items()} == reads_before
     # A second warm reads nothing again.
     again = ahead.warm(observe_project, config, now, deadline=time.monotonic() + 600)
