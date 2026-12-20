@@ -51,8 +51,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-      "before_sha256": "10accacc01d7a4b7bdde3041f4a0e33d24937393d102e471dc14279e3f9bdc5c",
-      "after_sha256": "95c188442ee7fd386d433e1ba774c0870e69c921c43608883baf5bdd2280ca41",
+      "before_sha256": "95c188442ee7fd386d433e1ba774c0870e69c921c43608883baf5bdd2280ca41",
+      "after_sha256": "44bf2b4b9de999a6473600b220c20c41bc8af72c2fd0eb7fa773a623ea5f0609",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -87,8 +87,8 @@
           "clickhouse:trajectory_items",
           "clickhouse:saved_tags"
         ],
-        "mitigation": "Combined round-7 integration row. Both PRs change this file against dev blob 10accacc. (1) #9905 (pull/9905#discussion_r4910126816): one named retained-layout upgrade, native:040_trajectory_store, runs only the packaged 040 statements still missing, database-qualified (CREATE TABLE IF NOT EXISTS trajectory_items when absent, then the six-column ALTER TABLE spans ADD COLUMN IF NOT EXISTS with constant defaults); other column types/defaults are refused and nothing else in a retained layout is written; fresh spans carry the same six columns. Rehearsed on ClickHouse 25.3.14.14 with 10M spans: upgrade 0.98 s with writers stopped and 0.30 s with a previous-release writer inserting (26/26 batches ok); spans checksum, parts and bytes unchanged, 0 mutations, rerun a no-op, and the previous inspector accepts the upgraded layout. (2) #10824 (pull/10824#discussion_r4961812140): 041 saved_tags is the last native CREATE TABLE IF NOT EXISTS, TTL stripped; an install whose only missing objects are the additive tables (saved_tags, trajectory_items) is not refused over retained rows, and any other missing object still refuses; no existing table, dictionary or view statement changes. Rehearsed on ClickHouse 25.3.14 over 2,000,000 retained spans: with only saved_tags missing it was created alone in 2.1 s (spans rows and parts unchanged, 0 mutations); with a dictionary also missing it refused and created nothing. Merged: a missing trajectory_items next to spans goes to the 040 upgrade, and a missing saved_tags alone skips the refusal. The spans contract refusal keeps the BootstrapError detail, as dev's other native errors do. No POPULATE, no automatic DDL rollback. Rollback: the previous release boots on the upgraded layout while no span references items (collector dormant-mode refusal); turn FI_SAVED_TAGS_ENABLED off and drop saved_tags only if stored tag edits may be discarded; for a failed transition use the sealed cold backup, not blanket drops.",
-        "review": "https://github.com/future-agi/future-agi/pull/12539#discussion_r4964081129",
+        "mitigation": "This pull request's change to the file (dev blob to merged blob): the main -> dev merge brings main's packaged 039 spans statements (native_spans_upgrade_statements: ADD COLUMN IF NOT EXISTS environment/release with constant defaults, MODIFY COLUMN DEFAULT expressions, ADD INDEX IF NOT EXISTS idx_environment/idx_release; database-qualified, file order) into dev's native bootstrap. A retained pre-028 spans without environment/release is no longer refused: _check_spans accepts the two absent columns, _inspect reports them as spans.environment/spans.release, bootstrap_native runs the four statements once before the 040 trajectory-store steps, and the postflight requires both. dev's 040 and 041 behaviour is unchanged; the installer's native write boundary admits only these four extra packaged statements. All are metadata-only: no DROP, POPULATE, mutation or part rewrite. Rehearsed on ClickHouse 25.3.14.14 over 2,000,000 retained spans rows in 43 parts: 039 + 040 applied in 0.56-0.72 s; rows, sorting-key hash, parts, bytes on disk and system.mutations unchanged; a rerun was a no-op. The release-span review (v1.68.0 blob to this blob) is the previous version of this row. Rollback: the previous release accepts environment/release present; no automatic DDL rollback; for a failed transition use the sealed cold backup.",
+        "review": "https://github.com/future-agi/future-agi/pull/13282#discussion_r4990165741",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
@@ -811,7 +811,7 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
+      "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
       "after_sha256": "3feb4448b87f6191fd9c1cf255c6e5f709e5bbafa78db20aad5c0448fda8bbe6",
       "declaration": {
         "schema_version": 1,

@@ -137,6 +137,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # collector scrape in Redis (SET traj:canary:collectors with a TTL),
         # and it posts alerts to Slack.
         "trajectory_canary_report",
+        # Launch waitlist: deploy reconcile after migrate, and the operator switch.
+        "waitlist",
+        "waitlist_reconcile",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:
