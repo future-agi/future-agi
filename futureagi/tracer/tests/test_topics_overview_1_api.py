@@ -417,9 +417,7 @@ def _key_client(project) -> _Client:
         api_key=uuid.uuid4().hex,
         secret_key=uuid.uuid4().hex,
     )
-    OrgApiKey.no_workspace_objects.filter(id=key.id).update(
-        workspace=project.workspace
-    )
+    OrgApiKey.no_workspace_objects.filter(id=key.id).update(workspace=project.workspace)
     key.refresh_from_db()
     client = _Client()
     client.credentials(
@@ -468,9 +466,7 @@ def test_the_public_topics_read_lists_a_relative_range(
 
 
 @pytest.mark.parametrize("bad", ["0d", "93d", "week", "7"])
-def test_the_public_topics_read_refuses_a_bad_range(
-    auth_client, observe_project, bad
-):
+def test_the_public_topics_read_refuses_a_bad_range(auth_client, observe_project, bad):
     live(observe_project)
     response = auth_client.get(PUBLIC.format(observe_project.id), {"range": bad})
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
