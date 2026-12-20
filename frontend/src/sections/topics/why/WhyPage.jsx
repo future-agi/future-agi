@@ -69,6 +69,8 @@ import RevertEvalDialog from "./RevertEvalDialog";
 import RuledOut from "./RuledOut";
 import SaveExplanationButton from "./SaveExplanationButton";
 import VerdictAction from "./VerdictAction";
+import { rollbackReleaseAction } from "./releaseRollback";
+import { replayAction } from "./whyReplay";
 import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
@@ -1539,11 +1541,20 @@ export default function WhyPage() {
   // The server's plan to restore the version before a prompt cause, for
   // those who can change Prompts; otherwise the prompt opens in Prompts.
   const restorePlan = canEditPrompts ? explanation.prompt_restore : null;
-  const action = primaryAction(result, {
-    worse: actionWorse(explanation.request, changeOf(result)?.delta),
-    restore: restorePlan,
-    scoped: isScopedRequest(explanation.request),
-  });
+  const actionIsWorse = actionWorse(
+    explanation.request,
+    changeOf(result)?.delta,
+  );
+  // Rolling back an agent release, or the replay that splits changes that
+  // landed together, where the verdict has no other action.
+  const action =
+    primaryAction(result, {
+      worse: actionIsWorse,
+      restore: restorePlan,
+      scoped: isScopedRequest(explanation.request),
+    }) ??
+    rollbackReleaseAction(result, { worse: actionIsWorse }) ??
+    replayAction(result);
   const restoring = action?.id === ACTION.RESTORE_PROMPT ? action : null;
   // While Restore is the primary action, the ⋯ menu still opens the prompt.
   const promptLink = restoring
@@ -1634,6 +1645,8 @@ export default function WhyPage() {
         onRestore={() => setOpenRestore(shown)}
         onClicked={actionClicked}
         projectId={projectId ?? undefined}
+        explanation={explanation}
+        onReplayStarted={reread}
       />
       {markable && (
         <MarkExpectedButton

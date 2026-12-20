@@ -12,6 +12,9 @@ import {
   topicRetry,
 } from "../explore/api/topicApi";
 import { ACTION, templateIdOf, usePromptVersion } from "./whyApi";
+import { ROLLBACK_RELEASE } from "./releaseRollback";
+import ReplayButton from "./ReplayButton";
+import RollbackReleaseButton from "./RollbackRelease";
 
 // The page's one primary button, from primaryAction(): what fits the
 // verdict, with where it lands and what to expect in its tooltip. An action
@@ -145,8 +148,32 @@ export default function VerdictAction({
   onRestore,
   onClicked,
   projectId = null,
+  explanation = null,
+  onReplayStarted,
 }) {
   if (!action) return null;
+  if (action.id === ACTION.REPLAY && explanation?.id) {
+    return (
+      <ReplayButton
+        action={action}
+        explanationId={String(explanation.id)}
+        onClicked={onClicked}
+        onStarted={onReplayStarted}
+        buttonProps={buttonProps(action)}
+      />
+    );
+  }
+  if (action.id === ROLLBACK_RELEASE && action.release && explanation) {
+    return (
+      <RollbackReleaseButton
+        action={action}
+        explanation={explanation}
+        projectId={projectId ?? undefined}
+        onClicked={onClicked}
+        buttonProps={buttonProps(action)}
+      />
+    );
+  }
   if (action.id === ACTION.RESTORE_PROMPT) {
     return <RestoreButton action={action} onRestore={onRestore} />;
   }
@@ -202,4 +229,11 @@ VerdictAction.propTypes = {
   onClicked: PropTypes.func,
   /** The explanation's project, for the topic an action opens. */
   projectId: PropTypes.string,
+  /**
+   * The completed explanation, for the replay it asks for and the rows the
+   * rollback drawer names.
+   */
+  explanation: PropTypes.object,
+  /** Called with the server's answer once a replay starts. */
+  onReplayStarted: PropTypes.func,
 };

@@ -2366,8 +2366,8 @@ describe("The verdict's action", () => {
   it("keeps recording a release in the ⋯ menu when changes landed together", () => {
     state.query = loaded(overlapExplanation());
     renderPage();
-    // As in the design, never the primary button.
-    expect(action()).toBeNull();
+    // As in the design, never the primary button: the replay is.
+    expect(action()).toHaveTextContent("Test each change");
     expect(
       screen.queryByRole("button", { name: "Add release marker" }),
     ).toBeNull();
@@ -2429,14 +2429,43 @@ describe("The verdict's action", () => {
     ).toHaveLength(markable ? 1 : 0);
   });
 
-  it("offers no replay before it is built, and no other primary in its place", () => {
+  // Changed with the replay request: as in the design, changes that landed
+  // together get "Test each change", which asks the server for the replay.
+  it("asks for the replay when changes landed together, and says why it cannot run yet", async () => {
+    const post = vi.spyOn(axios, "post").mockRejectedValue({
+      statusCode: 409,
+      status: false,
+      code: "replay_unavailable",
+      result: {
+        message: "Replays need Simulate to play back recorded tool replies.",
+        estimate: { minutes: 3, credits: 40 },
+      },
+    });
     state.query = loaded(overlapExplanation());
     renderPage();
-    expect(screen.queryByRole("button", { name: "Run replay" })).toBeNull();
-    expect(action()).toBeNull();
+    expect(action()).toHaveTextContent("Test each change");
+    expect(action()).toHaveAttribute("data-action", "replay");
+    fireEvent.click(action());
+    await waitFor(() =>
+      expect(screen.getByTestId("why-replay-refused")).toBeInTheDocument(),
+    );
+    expect(post).toHaveBeenCalledWith(
+      expect.stringContaining("/tracer/why/replay/"),
+      { explanation_id: "e1", sample: 200 },
+    );
+    expect(action()).toBeDisabled();
+    expect(enqueueAppSnackbar).toHaveBeenCalledWith(
+      "Replays need Simulate to play back recorded tool replies. · 200 conversations · about 3 min · 40 credits",
+      { variant: "info" },
+    );
+    expect(trackEvent).toHaveBeenCalledWith(
+      Events.whyActionClicked,
+      expect.objectContaining({ action: "replay" }),
+    );
+    post.mockRestore();
   });
 
-  it("has no primary when changes landed together, also on a rise", () => {
+  it("offers the replay when changes landed together, also on a rise", () => {
     const base = explanation().result.change;
     state.query = loaded(
       overlapExplanation({
@@ -2445,7 +2474,7 @@ describe("The verdict's action", () => {
       }),
     );
     renderPage();
-    expect(action()).toBeNull();
+    expect(action()).toHaveTextContent("Test each change");
   });
 });
 

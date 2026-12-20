@@ -63,9 +63,10 @@ const points = (value) => {
  * row is `{ name, chip, worse, tip }`, its chip the move in points ("↑1.3")
  * or null for no change; `net` names where this topic goes back to and the
  * largest move elsewhere ("Refund status back near 92%, Order status ↑1.3").
- * Null with no other topic.
+ * Null with no other topic. `verb` names the action in each tip
+ * ("restoring", or "rolling back" for a release).
  */
-export function restoreElsewhere(explanation) {
+export function restoreElsewhere(explanation, { verb = "restoring" } = {}) {
   const result = explanation?.result;
   const found = result?.comparisons?.[result?.cause_event_id]?.elsewhere;
   if (!Array.isArray(found) || !found.length) return null;
@@ -84,7 +85,7 @@ export function restoreElsewhere(explanation) {
         chip: moved ? points(row.change) : null,
         worse,
         tip: moved
-          ? `${row.change > 0 ? "+" : "−"}${Math.abs(row.change).toFixed(1)} points after restoring`
+          ? `${row.change > 0 ? "+" : "−"}${Math.abs(row.change).toFixed(1)} points after ${verb}`
           : "No change",
       };
     });
