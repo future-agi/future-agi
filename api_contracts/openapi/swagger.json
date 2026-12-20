@@ -129057,7 +129057,13 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/DashboardResolveWorkspace"
+                            "$ref": "#/definitions/DashboardResolveWorkspaceResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
                     "default": {
@@ -129069,7 +129075,8 @@
                 },
                 "tags": [
                     "tracer"
-                ]
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -353173,6 +353180,22 @@
                 "workspace_name": {
                     "title": "Workspace name",
                     "type": "string"
+                }
+            }
+        },
+        "DashboardResolveWorkspaceResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DashboardResolveWorkspace"
                 }
             }
         },

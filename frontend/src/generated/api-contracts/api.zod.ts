@@ -156716,9 +156716,16 @@ export const TracerDashboardResolveWorkspaceParams = zod.object({
   id: zod.string(),
 });
 
+export const tracerDashboardResolveWorkspaceResponseStatusDefault = true;
+
 export const TracerDashboardResolveWorkspaceResponse = zod.object({
-  workspace_id: zod.guid(),
-  workspace_name: zod.string(),
+  status: zod
+    .boolean()
+    .default(tracerDashboardResolveWorkspaceResponseStatusDefault),
+  result: zod.object({
+    workspace_id: zod.guid(),
+    workspace_name: zod.string(),
+  }),
 });
 
 export const TracerDatasetListQueryParams = zod.object({

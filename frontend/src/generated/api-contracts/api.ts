@@ -589,7 +589,7 @@ import type {
   DashboardPreviewQueryApi,
   DashboardQueryApi,
   DashboardQueryApiResponseApi,
-  DashboardResolveWorkspaceApi,
+  DashboardResolveWorkspaceResponseApi,
   DashboardSampleOptInApi,
   DashboardWidgetApi,
   DatasetAccessRequestApi,
@@ -143519,23 +143519,30 @@ export const tracerDashboardDelete = async (
 };
 
 export type tracerDashboardResolveWorkspaceResponse200 = {
-  data: DashboardResolveWorkspaceApi;
+  data: DashboardResolveWorkspaceResponseApi;
   status: 200;
+};
+
+export type tracerDashboardResolveWorkspaceResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
 };
 
 export type tracerDashboardResolveWorkspaceResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200>;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
 };
 
 export type tracerDashboardResolveWorkspaceResponseSuccess =
   tracerDashboardResolveWorkspaceResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type tracerDashboardResolveWorkspaceResponseError =
-  tracerDashboardResolveWorkspaceResponseDefault & {
-    headers: ApiResponseHeaders;
-  };
+export type tracerDashboardResolveWorkspaceResponseError = (
+  | tracerDashboardResolveWorkspaceResponse404
+  | tracerDashboardResolveWorkspaceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
 
 export type tracerDashboardResolveWorkspaceResponse =
   | tracerDashboardResolveWorkspaceResponseSuccess

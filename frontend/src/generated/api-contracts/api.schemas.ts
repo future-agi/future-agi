@@ -69326,6 +69326,11 @@ export interface DashboardResolveWorkspaceApi {
   workspace_name: string;
 }
 
+export interface DashboardResolveWorkspaceResponseApi {
+  status?: boolean;
+  result: DashboardResolveWorkspaceApi;
+}
+
 export type ObserveDatasetApiModelType =
   (typeof ObserveDatasetApiModelType)[keyof typeof ObserveDatasetApiModelType];
 
