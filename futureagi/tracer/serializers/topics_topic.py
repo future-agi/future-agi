@@ -382,8 +382,9 @@ class TopicDetailResultSerializer(serializers.Serializer):
     goal = serializers.FloatField(allow_null=True, required=False)
     goal_why = serializers.CharField(allow_null=True, required=False)
     count_goal = TopicCountGoalSerializer(allow_null=True, required=False)
-    # How many of the topic's units logged an error.
-    errors = serializers.IntegerField(allow_null=True, required=False)
+    # How many of the topic's units logged an error. The API field is named
+    # errors, as Serializer's own.
+    errors = serializers.IntegerField(allow_null=True, required=False)  # type: ignore[assignment]
     # A cheaper model already serving the topic as well, or null.
     route = TopicRouteSerializer(allow_null=True, required=False)
     # True on a head read (part=head): the sections below the number strip

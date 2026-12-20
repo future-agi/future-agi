@@ -190,7 +190,8 @@ def measure(units: list[dict], categories: list[dict], compared: dict) -> dict:
     }
     if not n_a or not n_b:
         return {"groups": groups, "rows": [], "differences": []}
-    rows, tests = [], []
+    rows: list[dict] = []
+    tests: list[dict] = []
     for category in categories:
         cid = str(category.get("id") or "")
         if not cid:

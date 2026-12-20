@@ -234,7 +234,8 @@ def versions_for(explanation: WhyExplanation) -> tuple[str, str]:
         if isinstance(event, dict)
     }
     cause = events_by_id.get(result.get("cause_event_id")) or {}
-    diff = cause.get("diff") if isinstance(cause.get("diff"), dict) else {}
+    raw_diff = cause.get("diff")
+    diff = raw_diff if isinstance(raw_diff, dict) else {}
     new = diff.get("new_version_id")
     if cause.get("kind") != "eval" or not new:
         raise Refused(NO_CHANGE)

@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -652,7 +653,7 @@ def _read_ahead(
             stamp=stamp,
         )
 
-    calls = [
+    calls: list[Callable[[], object]] = [
         totals,
         lambda: analytics.topic_rows(
             project,

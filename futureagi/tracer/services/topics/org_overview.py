@@ -468,7 +468,7 @@ def _totals_of(mods, project, unit: str, window, matching, stamp) -> Callable | 
     Topics list and the cards keep theirs: a project's row, its lists and
     its card read them once. None without the analytics or a stamp."""
     analytics = getattr(mods, "analytics", None)
-    if stamp is None or not hasattr(analytics, "window_totals"):
+    if stamp is None or analytics is None or not hasattr(analytics, "window_totals"):
         return None
     measure = analytics.resolved_measure(project, MEASURE_ID, window)
     return lambda: analytics.window_totals(

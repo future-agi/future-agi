@@ -490,7 +490,7 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
         spans = [{"trace_session_id": session} for session in sessions]
         if not all(traces) or pairs._deleted(project.id, traces, spans):
             continue
-        arrived = [
+        arrived: list = [
             getattr(sides[name][1], "source_created_at", None)
             for name in ("before", "after")
         ]

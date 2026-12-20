@@ -175,8 +175,9 @@ def _group_time(value):
 
 
 class InsightCompareGroupSerializer(serializers.Serializer):
-    # "Prompt v2.4", "earlier versions", "After the change"…
-    label = serializers.CharField(max_length=80)
+    # "Prompt v2.4", "earlier versions", "After the change"… The API field is
+    # named label, as Field's own.
+    label = serializers.CharField(max_length=80)  # type: ignore[assignment]
     # The group's [start, end) as ISO times: a unit belongs to it by when it
     # started. Optional when the compare has a split.
     window = serializers.ListField(
@@ -236,7 +237,8 @@ class InsightCompareSerializer(serializers.Serializer):
 
 class InsightScopeSerializer(serializers.Serializer):
     filters = serializers.ListField(child=serializers.JSONField(), required=False)
-    label = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(max_length=300, required=False, allow_blank=True)  # type: ignore[assignment]
     # A preset window is re-anchored to now on rerun; a custom one stays.
     preset = serializers.CharField(max_length=16, required=False, allow_blank=True)
     window = serializers.ListField(
@@ -513,7 +515,8 @@ class InsightRunStopResponseSerializer(serializers.Serializer):
 
 class InsightUnitItemSerializer(serializers.Serializer):
     unit_id = serializers.CharField()
-    label = serializers.CharField(allow_blank=True)
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(allow_blank=True)  # type: ignore[assignment]
     user_id = serializers.CharField(allow_blank=True)
     session_id = serializers.CharField(allow_blank=True)
     time = serializers.DateTimeField(allow_null=True)

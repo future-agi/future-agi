@@ -72,7 +72,7 @@ class WhyCheckResponseSerializer(serializers.Serializer):
     result = WhyCheckResultSerializer()
 
 
-def _side(found: dict) -> dict:
+def _side(found: dict | None) -> dict:
     side = found or {}
     return {"value": side.get("value"), "n": int(side.get("n") or 0)}
 

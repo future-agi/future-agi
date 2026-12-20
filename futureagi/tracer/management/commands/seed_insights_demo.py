@@ -88,7 +88,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from itertools import accumulate
-from typing import Protocol
+from typing import Protocol, cast
 
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
@@ -2052,13 +2052,13 @@ SUGGESTIONS = {
 # or a "What the AI did" group; "other" is Other. In "What the AI did" what
 # worked sits left, what failed quietly right, loops top, dead ends
 # bottom-right and hand-overs bottom-left.
-_FEEL_PLACES = {
+_FEEL_PLACES: dict[str, tuple[float, float, float]] = {
     "satisfied": (-6, 0, 0),
     "neutral": (-1, 4, 0),
     "confused": (3, -3, 0.5),
     "frustrated": (7, 2, 0),
 }
-MAP_PLACES = {
+MAP_PLACES: dict[str, dict[str, dict[str, tuple[float, float, float]]]] = {
     "support": {
         "want": {
             "track-order": (-6, 3, 0),
@@ -3454,7 +3454,7 @@ def seed_prompt(seed: ProjectSeed) -> dict:
 def prompt_ids(project: Project) -> dict:
     """``seed_prompt``'s ``{"template": id, version: id}``, from the fixed
     ids alone: spans written before the prompt is saved name its versions."""
-    release = SUPPORT.release
+    release = cast(ReleaseSpec, SUPPORT.release)
     template_pk = prompt_template_id(project.id)
     versions = (release.previous_version, release.version)
     return {
@@ -4472,7 +4472,8 @@ def _delete_project_rows(model, project_pk) -> int:
     table = connection.ops.quote_name(model._meta.db_table)
     with connection.cursor() as cursor:
         cursor.execute(f"DELETE FROM {table} WHERE project_id = %s", [str(project_pk)])
-        return cursor.rowcount
+        deleted: int = cursor.rowcount
+        return deleted
 
 
 def reset(projects: list[Project], batch: int) -> int:
@@ -4560,7 +4561,7 @@ def feel_lobes(rows: list[dict]) -> set[tuple[str, str]]:
     by_feeling: dict[str, list[tuple[int, str]]] = {}
     for (feeling, want), n in counts.items():
         by_feeling.setdefault(feeling, []).append((n, want))
-    lobes = set()
+    lobes: set[tuple[str, str]] = set()
     for feeling, wants in by_feeling.items():
         wants.sort(key=lambda item: (-item[0], item[1]))
         lobes.update((feeling, want) for _, want in wants[:MAP_FEEL_LOBES])

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 import structlog
@@ -468,7 +469,7 @@ def _series_from(per_day: dict, days: list, option: dict) -> list[dict]:
     return out
 
 
-def _kept_for_topics(topic_id, body: dict, read) -> dict:
+def _kept_for_topics(topic_id, body: dict, read: Callable[[], dict]) -> dict:
     """``read()``, kept PROJECT_KEPT_S under ``body`` when a topic page asks
     (``topic_id``): the project's figures every topic is judged against are
     the same for each topic of one window, so the next topic's chart reads

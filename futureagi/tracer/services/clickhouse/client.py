@@ -614,6 +614,9 @@ class ClickHouseClient:
             params = bind_outer_skill_bounds(query, params or {})
             # A large id list goes as external data, never as SQL text.
             query, params, external_tables = externalize_id_sets(query, params)
+            retained: dict[str, Any] = (
+                {"retained_until": retained_until} if retained_lookup else {}
+            )
             retry_attempt = 0
             while True:
                 try:
@@ -624,11 +627,7 @@ class ClickHouseClient:
                         query_settings=query_settings,
                         started_at=t_start,
                         timeout_ms=timeout_ms,
-                        **(
-                            {"retained_until": retained_until}
-                            if retained_lookup
-                            else {}
-                        ),
+                        **retained,
                         **external_kwargs(external_tables),
                     )
                     break

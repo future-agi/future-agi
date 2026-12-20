@@ -38,7 +38,7 @@ HELPFUL = "Helpful"
 RATING = "Rating"
 QUALITY_OPTIONS = ("Resolved", "Partly resolved", "Not resolved")
 # (key, name, type, settings)
-LABELS = (
+LABELS: tuple[tuple[str, str, str, dict], ...] = (
     (
         "quality",
         QUALITY,

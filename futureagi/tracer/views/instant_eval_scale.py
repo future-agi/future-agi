@@ -274,7 +274,8 @@ class InstantEvalScopeSerializer(serializers.Serializer):
     date_preset = serializers.ChoiceField(
         choices=DATE_PRESETS, required=False, allow_null=True
     )
-    label = serializers.CharField(
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(  # type: ignore[assignment]
         max_length=300, required=False, allow_blank=True, allow_null=True
     )
     # The Users view's search text: a user question reads only the users it
@@ -409,8 +410,9 @@ class InstantEvalOriginSplitSerializer(serializers.Serializer):
     by = serializers.ChoiceField(choices=summary_service.SPLIT_BY)
     value = serializers.CharField(max_length=255, required=False, allow_blank=True)
     at = serializers.CharField(max_length=64, required=False, allow_blank=True)
-    # How the split's newer side is named ("Prompt v2.4").
-    label = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # How the split's newer side is named ("Prompt v2.4"). The API field is
+    # named label, as Field's own.
+    label = serializers.CharField(max_length=200, required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class InstantEvalOriginSerializer(serializers.Serializer):
@@ -420,7 +422,8 @@ class InstantEvalOriginSerializer(serializers.Serializer):
 
     kind = serializers.ChoiceField(choices=ORIGIN_KINDS)
     # The way back's words ("The explanation", the topic's name, "Sessions").
-    label = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(max_length=200, required=False, allow_blank=True)  # type: ignore[assignment]
     # The way back: a path in this app.
     href = serializers.CharField(max_length=2000, required=False, allow_blank=True)
     split = InstantEvalOriginSplitSerializer(required=False, allow_null=True)
@@ -498,7 +501,8 @@ class InstantEvalStartSerializer(serializers.Serializer):
     is_sample = serializers.BooleanField()
     credits_estimate = serializers.FloatField(allow_null=True)
     date_preset = serializers.CharField(allow_null=True)
-    label = serializers.CharField(allow_null=True, allow_blank=True)
+    # The API field is named label, as Field's own.
+    label = serializers.CharField(allow_null=True, allow_blank=True)  # type: ignore[assignment]
 
 
 class InstantEvalStartResponseSerializer(serializers.Serializer):

@@ -496,6 +496,8 @@ def _name_matches(project, config_id, lens: str, tracked: list[dict]) -> list[di
         .order_by("created_at")
         .only("id", "name", "lens")
     )
+    # Each category's first match below may be none.
+    topic: Topic | None
     for topic in topics:
         first.setdefault(" ".join(str(topic.name).split()).casefold(), topic)
     matches = []

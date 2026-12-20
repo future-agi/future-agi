@@ -440,7 +440,7 @@ def note_took(origin_ref, moves: dict, now) -> dict:
     first place."""
     ref = dict(origin_ref) if isinstance(origin_ref, dict) else {}
     note = took_note(ref) or {}
-    groups = [
+    groups: list[dict] = [
         {
             "topic": group.get("topic"),
             "sub": group.get("sub"),
@@ -478,7 +478,7 @@ def note_took(origin_ref, moves: dict, now) -> dict:
     return ref
 
 
-def note_expired(origin_ref, now) -> bool:
+def note_expired(origin_ref, now: datetime) -> bool:
     """Whether the topic's note is older than the undo window."""
     note = took_note(origin_ref)
     if note is None:
@@ -669,7 +669,10 @@ def sql_of(qs) -> tuple[str, tuple]:
     filters that keep no unit are (``unit_id IN ()``), compiles to a WHERE
     that is never true, so the read answers its empty result:
     ``query.sql_with_params()`` raises EmptyResultSet there instead."""
-    return qs.query.get_compiler(using=qs.db, elide_empty=False).as_sql()
+    compiled: tuple[str, tuple] = qs.query.get_compiler(
+        using=qs.db, elide_empty=False
+    ).as_sql()
+    return compiled
 
 
 def with_fact_scope(qs, project, window: Window | None = None):

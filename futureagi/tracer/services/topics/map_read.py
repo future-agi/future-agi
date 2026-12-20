@@ -2060,7 +2060,7 @@ def _clusters(
     return clusters
 
 
-def _seen_day(item, day0, days) -> str | None:
+def _seen_day(item, day0, days: list[str] | None) -> str | None:
     """The date (ISO, UTC) a suggestion was first seen on: its own calendar
     date, as its Per day counts (one a calendar day) and the topic page name
     it, whatever hour the map's read ends on; without a first-seen time, the

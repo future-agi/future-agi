@@ -5,6 +5,7 @@ request's reads run at once (analytics.prefetch)."""
 
 from __future__ import annotations
 
+import functools
 import math
 import types
 
@@ -122,7 +123,8 @@ def test_nested_reads_at_once_share_one_budget(monkeypatch):
     from tracer.services.topics import analytics
 
     monkeypatch.setattr(analytics, "PREFETCH_BUDGET", 3)
-    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(100))
+    readers = analytics._Slots(100)
+    monkeypatch.setattr(analytics, "_readers", lambda: readers)
     lock = threading.Lock()
     seen = {"running": 0, "most": 0, "done": 0, "readers": 0}
 
@@ -146,7 +148,7 @@ def test_nested_reads_at_once_share_one_budget(monkeypatch):
     assert seen["most"] <= 3 + 1
     # The budget is the request's: none of it is left held.
     assert analytics._prefetch_slots.get() is None
-    assert analytics._READERS.free == 100
+    assert readers.free == 100
 
 
 def test_reads_at_once_read_in_turn_when_the_process_has_no_reader_left(
@@ -159,7 +161,8 @@ def test_reads_at_once_read_in_turn_when_the_process_has_no_reader_left(
 
     from tracer.services.topics import analytics
 
-    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(0))
+    readers = analytics._Slots(0)
+    monkeypatch.setattr(analytics, "_readers", lambda: readers)
     seen = []
 
     def part():
@@ -178,15 +181,16 @@ def test_a_read_in_turn_takes_a_reader_that_comes_free(monkeypatch):
 
     from tracer.services.topics import analytics
 
-    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(1))
+    readers = analytics._Slots(1)
+    monkeypatch.setattr(analytics, "_readers", lambda: readers)
     # Another request holds the process's only reader...
-    assert analytics._READERS.take(1) == 1
+    assert readers.take(1) == 1
     ran: list = []
 
     def first():
         ran.append(threading.current_thread().name)
         # ... and is done with it.
-        analytics._READERS.give(1)
+        readers.give(1)
 
     def later():
         ran.append(threading.current_thread().name)
@@ -197,7 +201,7 @@ def test_a_read_in_turn_takes_a_reader_that_comes_free(monkeypatch):
     assert ran[0] == threading.current_thread().name
     assert len(ran) == 4
     assert "topics-reader" in ran
-    assert analytics._READERS.free == 1
+    assert readers.free == 1
 
 
 def test_a_read_at_once_waits_for_a_late_reader_only_so_long(monkeypatch):
@@ -210,7 +214,8 @@ def test_a_read_at_once_waits_for_a_late_reader_only_so_long(monkeypatch):
     from tracer.services.topics import analytics
 
     monkeypatch.setattr(analytics, "PREFETCH_WAIT_S", 0.2)
-    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(2))
+    readers = analytics._Slots(2)
+    monkeypatch.setattr(analytics, "_readers", lambda: readers)
     caller = threading.get_ident()
     taken = threading.Event()
     release = threading.Event()
@@ -230,13 +235,13 @@ def test_a_read_at_once_waits_for_a_late_reader_only_so_long(monkeypatch):
     try:
         assert taken.is_set()
         assert waited < 2
-        assert analytics._READERS.free == 1
+        assert readers.free == 1
     finally:
         release.set()
     deadline = time.monotonic() + 5
-    while analytics._READERS.free != 2 and time.monotonic() < deadline:
+    while readers.free != 2 and time.monotonic() < deadline:
         time.sleep(0.01)
-    assert analytics._READERS.free == 2
+    assert readers.free == 2
 
 
 @pytest.mark.django_db
@@ -254,7 +259,8 @@ def test_many_requests_reading_at_once_stay_within_the_process_limit(monkeypatch
     from tracer.services.topics import analytics
 
     limit = 4
-    monkeypatch.setattr(analytics, "_READERS", analytics._Slots(limit))
+    readers = analytics._Slots(limit)
+    monkeypatch.setattr(analytics, "_readers", lambda: readers)
     lock = threading.Lock()
     opened: list = []
     seen = {"most": 0, "parts": 0, "requests": 0}
@@ -304,7 +310,7 @@ def test_many_requests_reading_at_once_stay_within_the_process_limit(monkeypatch
     assert opened, "no reader opened a connection"
     assert seen["most"] <= limit
     assert [wrapper for wrapper in opened if wrapper.connection is not None] == []
-    assert analytics._READERS.free == limit
+    assert readers.free == limit
 
 
 def test_scipy_is_imported_once_in_a_thread_of_its_own(monkeypatch):
@@ -391,7 +397,9 @@ def test_the_process_reader_limit_comes_from_settings(settings, monkeypatch):
     from tracer.services.topics import analytics
 
     settings.TOPICS_READER_CONNECTIONS = 7
-    monkeypatch.setattr(analytics, "_READERS", None)
+    # A process that has not sized its readers yet; the one before is kept.
+    fresh = functools.cache(analytics._process_readers.__wrapped__)
+    monkeypatch.setattr(analytics, "_process_readers", fresh)
     assert analytics.reader_limit() == 7
     assert analytics._readers().free == 7
 

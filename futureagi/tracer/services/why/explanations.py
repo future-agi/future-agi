@@ -17,7 +17,7 @@ and ``recheck`` recomputes whether a saved change still holds.
 
 import math
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import structlog
@@ -1163,7 +1163,7 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
 
             mixed: dict = topic_mix.split(explanation.project, topic, before, after)
             return mixed
-        found = topic_compare.auto_split(
+        split = topic_compare.auto_split(
             explanation.project, topic, before, after, frozenset(skip)
         )
         if metric["id"] == topic_compare.COST:
@@ -1173,8 +1173,8 @@ def _topic_split(explanation, metric, change, onset, bucket) -> dict:
                 explanation.project, topic, before, after
             )
             if factors is not None:
-                found["factors"] = factors
-        return found
+                split["factors"] = factors
+        return split
     except ValueError:
         # A filtered topic whose sessions could not all be resolved.
         return {**empty, "reason": UNAVAILABLE}
@@ -2037,8 +2037,8 @@ def _recorded_lanes(rows, saved, live) -> tuple[list[dict], list[dict], list[dic
     kept = []
     for row in rows:
         now = fresh.get(row.get("source")) or {}
-        recorded = row.get("origin") in RECORDED_ORIGINS
-        by_records = row.get("state") == lanes.CONNECTED and recorded
+        is_recorded = row.get("origin") in RECORDED_ORIGINS
+        by_records = row.get("state") == lanes.CONNECTED and is_recorded
         if by_records or row.get("state") == lanes.NOT_CONNECTED:
             joined = now.get("origin") in RECORDED_ORIGINS
             if now.get("state") == lanes.CONNECTED and joined:
@@ -2067,7 +2067,7 @@ def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
             return {}
         picked = topic_candidates(added, at, bucket)
         found, _ = _topic_reads(explanation, topic, picked, at, (start, end))
-        return found
+        return cast(dict, found)
     if scope_filters(explanation.request) or metric.get("type") == series.ASK_ANSWER:
         return {}
     module = _compare()
@@ -2075,7 +2075,7 @@ def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
         return {}
     picked = candidates(added, at, bucket)
     found, _ = _project_reads(explanation, metric, module, picked, at, (start, end))
-    return found
+    return cast(dict, found)
 
 
 def relane(explanation_id: str, *, spans: bool = True, now=None) -> bool:
@@ -2189,7 +2189,9 @@ def recheck_recorded(project, at) -> int:
     taken = 0
     for explanation_id, asked in saved:
         window = (asked or {}).get("window") or {}
-        start, end = _at(window.get("start")), _at(window.get("end"))
+        # A saved window always has both ends; a missing one raises, as before.
+        start = _at(cast(str, window.get("start")))
+        end = _at(cast(str, window.get("end")))
         if start is None or end is None or not start <= lanes.utc(at) < end:
             continue
         taken += 1

@@ -438,7 +438,9 @@ class _Change:
             ref = _ref(topic)
             if str(topic.id) not in removed or not _adds(topic):
                 continue
-            seed = ref.get("seed") if isinstance(ref.get("seed"), dict) else {}
+            seed = ref.get("seed")
+            if not isinstance(seed, dict):
+                seed = {}
             self.seed(topic, seed.get("unit_ids") or [], self.next_version())
             topic.sort_progress = self.sort_progress()
             self._save(topic, "sort_progress")

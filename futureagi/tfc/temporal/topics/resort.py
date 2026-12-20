@@ -988,7 +988,8 @@ def _placed_before(store, current) -> tuple:
     placed by, distance); no place when it had no assignment."""
     if current is None:
         return (None, None, store.UNPLACED, None)
-    return store.placed_now([current])[str(current.unit_id)]
+    placed: tuple = store.placed_now([current])[str(current.unit_id)]
+    return placed
 
 
 def _keep_notes(store, project, lens: str, took: dict, now) -> None:
@@ -1060,7 +1061,7 @@ def _finish_splits(project, lens: str, finished: str) -> None:
                 continue
             progress = {**_progress(source), "finished_at": finished}
             progress.pop("error", None)
-            fields = {"sort_progress": progress}
+            fields: dict = {"sort_progress": progress}
             if not live:
                 ref = dict(_ref(source))
                 ref.pop("split_into", None)

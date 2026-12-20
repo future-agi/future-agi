@@ -1157,12 +1157,13 @@ def _model_setup_failed(exc: BaseException) -> bool:
     except ImportError:
         return False
     seen = 0
-    while exc is not None and seen < 5:
-        if isinstance(exc, llm.InsightModelSetupError):
+    current: BaseException | None = exc
+    while current is not None and seen < 5:
+        if isinstance(current, llm.InsightModelSetupError):
             return True
-        if llm.setup_error(exc, llm.model_for(llm.FAST)) is not None:
+        if llm.setup_error(current, llm.model_for(llm.FAST)) is not None:
             return True
-        exc = exc.__cause__ or exc.__context__
+        current = current.__cause__ or current.__context__
         seen += 1
     return False
 

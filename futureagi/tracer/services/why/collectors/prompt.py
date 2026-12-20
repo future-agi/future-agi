@@ -183,7 +183,7 @@ def _add_diffs(events: list[dict], template_ids) -> None:
         last[template_id] = key
     if not previous:
         return
-    texts = dict(
+    texts: dict = dict(
         PromptVersion.no_workspace_objects.filter(
             id__in={*previous, *previous.values()}
         ).values_list("id", "prompt_config_snapshot")

@@ -458,7 +458,7 @@ def attribute_factors(saved: dict | None, waterfall: list[dict]) -> dict | None:
     holder_key = "factors" if isinstance(saved.get("factors"), dict) else "split"
     holder = saved.get(holder_key)
     factors = holder.get("factors") if isinstance(holder, dict) else None
-    if not isinstance(factors, dict):
+    if not isinstance(holder, dict) or not isinstance(factors, dict):
         return None
     together: list[tuple[str, str]] = []
     for step in waterfall:

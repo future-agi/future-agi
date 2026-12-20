@@ -195,7 +195,8 @@ class TopicGroupingPickSerializer(serializers.Serializer):
     question = serializers.CharField(allow_blank=True)
     groups = serializers.IntegerField()
     # "readings": the units' own readings; "preview": a grouping preview.
-    source = serializers.ChoiceField(choices=("readings", "preview"))
+    # The API field is named source, as Field's own.
+    source = serializers.ChoiceField(choices=("readings", "preview"))  # type: ignore[assignment]
 
 
 class TopicAttributeKeySerializer(serializers.Serializer):

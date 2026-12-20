@@ -41,6 +41,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
 from django.core.management.base import CommandError
 from django.db import transaction
@@ -194,7 +195,7 @@ REFUND_CHECK = Question(
     ("Yes", "No"),
     1000,
     timedelta(minutes=30),
-    topic=seed.SUPPORT.release.topic,
+    topic=cast(seed.ReleaseSpec, seed.SUPPORT.release).topic,
 )
 TESTS = Question(
     "tests",
@@ -217,7 +218,7 @@ RESOLVE_REFUND = Question(
     ("Yes", "No"),
     EVERY_ONE,
     timedelta(minutes=45),
-    topic=seed.SUPPORT.release.topic,
+    topic=cast(seed.ReleaseSpec, seed.SUPPORT.release).topic,
 )
 MORE_QUESTIONS = (REFUND_CHECK, TESTS, RESOLVE_REFUND)
 # Questions that check what Topics measures as resolution, by key.
@@ -313,7 +314,7 @@ def why_origin(project_pk) -> dict:
     way back to the explanation, the split by the prompt version the release
     shipped (its id, as Ask's rows keep a version) and "Yes" as the answer
     that went wrong. The split shows where Ask's split by version is on."""
-    release = seed.SUPPORT.release
+    release = cast(seed.ReleaseSpec, seed.SUPPORT.release)
     template = seed.prompt_template_id(project_pk)
     explanation = seed.explanation_id(project_pk)
     return {

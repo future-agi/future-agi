@@ -156,7 +156,7 @@ def validate(reply, summaries: list[dict]) -> dict:
         return {}
     fix = reply.get("fix")
     fix = _cut(fix, FIX_CHARS) if isinstance(fix, str) and _flat(fix) else None
-    kept = {
+    kept: dict = {
         "text": text,
         "evidence": _evidence(reply.get("evidence"), summaries),
         "fix": fix,

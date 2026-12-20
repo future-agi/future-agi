@@ -1266,7 +1266,8 @@ class Every:
         self.spec = project_seed.spec
         self.timeline = project_seed.timeline
         self.prompt = prompt
-        self.client = None
+        # The ClickHouse client ``write`` is handed; untyped, as elsewhere here.
+        self.client: Any = None
         self.entries: list[dict] = []
         self.plan = Plan(self.project, self.spec, [], every=True)
         self.counts: Counter = Counter()

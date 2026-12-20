@@ -908,7 +908,7 @@ def grid_for(
     measure = measure_of(measure_id)
     hib = higher_is_better(measure)
     config = topic_config(project)
-    props = []
+    props: list[dict] = []
     for attribute in attributes or []:
         prop = prop_of(attribute)
         # A key whose values are never read back (skill file-read evidence

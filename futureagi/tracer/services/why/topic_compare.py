@@ -31,6 +31,7 @@ a percentile is not a mean of its sessions, so it is not.
 from __future__ import annotations
 
 from datetime import UTC
+from typing import Any
 from uuid import UUID
 
 from django.db.models import (
@@ -472,7 +473,8 @@ def split_by(project, metric, before, after, key) -> dict | None:
     if len(rows) > cap:
         return None
     scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
-    sums: dict[str | None, list[float]] = {}
+    # Per value: [n0, s0, q0, n1, s1, q1]; the counts are ints, the sums floats.
+    sums: dict[str | None, list[Any]] = {}
     for row in rows:
         level = row["level"]
         if level is not None:

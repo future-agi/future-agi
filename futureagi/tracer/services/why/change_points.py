@@ -116,7 +116,8 @@ def _only_rhythm(times, values, lo, k, hi, delta, min_effect) -> bool:
     shift = float(np.mean(diffs))
     if shift * delta <= 0:
         return True
-    return abs(shift) < max(min_effect, RHYTHM_SHARE * abs(delta))
+    rhythm: bool = abs(shift) < max(min_effect, RHYTHM_SHARE * abs(delta))
+    return rhythm
 
 
 def _residuals(times, values, lo, k, hi):

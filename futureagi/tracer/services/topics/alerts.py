@@ -724,7 +724,7 @@ EVAL_MEASURE_PREFIX = "eval:"
 EXPECTED_READ = 50
 
 
-def _same_number(request, topic_id, measure_id) -> bool:
+def _same_number(request, topic_id, measure_id: str) -> bool:
     """Whether an explanation's request measured what a topic alert reads:
     this topic's measure, or the eval this measure is (``eval:<id>``), whose
     marked change every chart of that eval shares."""

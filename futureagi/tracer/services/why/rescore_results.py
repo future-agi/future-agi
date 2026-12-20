@@ -205,6 +205,8 @@ def read(rescore_row: WhyRescore, output) -> dict:
     windows = rescore_row.windows or {}
     side_of: dict[str, str] = {}
     rows = {}
+    # A side's name; a scored row's side is None when it is in neither window.
+    side: str | None
     for side in rescore.SIDES:
         ids = [str(i) for i in (windows.get(side) or {}).get("row_ids") or []]
         rows[side] = len(ids)
@@ -228,7 +230,7 @@ def read(rescore_row: WhyRescore, output) -> dict:
             entry[copy] = value
     both = [e for e in found.values() if rescore.OLD in e and rescore.NEW in e]
     expected = sum(rows.values())
-    scores = {}
+    scores: dict[str, dict] = {}
     for side in rescore.SIDES:
         these = [e for e in both if e["side"] == side]
         scores[side] = {

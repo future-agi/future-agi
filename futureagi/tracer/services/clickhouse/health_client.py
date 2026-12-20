@@ -1,6 +1,7 @@
 """Short-lived diagnostic connections, isolated from application reader pools."""
 
 from time import monotonic
+from typing import Any
 
 from tracer.services.clickhouse.client import ClickHouseClient
 
@@ -77,6 +78,7 @@ class HealthCheckClient(ClickHouseClient):
         started_at,
         timeout_ms,
         retained_until: float | None = None,
+        external_tables: list[dict[str, Any]] | None = None,
     ):
         # Unlike application reads, a diagnostic must always have a wall budget.
         if timeout_ms is None:
@@ -124,6 +126,7 @@ class HealthCheckClient(ClickHouseClient):
                 started_at=started_at,
                 timeout_ms=timeout_ms,
                 retained_until=retained_until,
+                external_tables=external_tables,
             )
             remaining()
             return result

@@ -94,7 +94,7 @@ def drifted(rates: tuple, drift: float) -> tuple:
 # ``{project key: {falls-short topic key: ((sub-topic name, want topic
 # keys), ...)}}``: a unit of a listed want topic goes to that sub-topic; the
 # last one takes the rest.
-SHORT_SUBTOPICS = {
+SHORT_SUBTOPICS: dict[str, dict[str, tuple[tuple[str, tuple[str, ...]], ...]]] = {
     "support": {
         "tool-failed": (
             ("Refund still pending", ("refund-status", "return-item", "warranty")),
@@ -289,7 +289,8 @@ def changed_at(spec: EvalSpec, timeline) -> datetime | None:
     data."""
     if spec.changed_day is None:
         return None
-    return timeline.day_start(spec.changed_day) + timedelta(hours=spec.changed_hour)
+    at: datetime = timeline.day_start(spec.changed_day)
+    return at + timedelta(hours=spec.changed_hour)
 
 
 def eval_share(
@@ -551,7 +552,7 @@ TOOL_HOURS = 72
 
 def tool_step_at(timeline) -> datetime:
     """The hour the refund tool got slower: the morning after the release."""
-    at = timeline.marker_at() + timedelta(minutes=1) + TOOL_STEP_AFTER
+    at: datetime = timeline.marker_at() + timedelta(minutes=1) + TOOL_STEP_AFTER
     return at.replace(minute=0, second=0, microsecond=0)
 
 
@@ -578,7 +579,7 @@ def tool_event(seed):
 
     timeline = seed.timeline
     at = tool_step_at(timeline)
-    hours = []
+    hours: list[dict] = []
     for h in range(-TOOL_HOURS // 2, TOOL_HOURS // 2):
         t = at + timedelta(hours=h)
         if t >= timeline.end:
@@ -713,7 +714,8 @@ COST_STEPS = (
 
 
 def _at(timeline, day: int, hour: float) -> datetime:
-    return timeline.day_start(day) + timedelta(hours=hour)
+    start: datetime = timeline.day_start(day)
+    return start + timedelta(hours=hour)
 
 
 def cost_factor(project_key: str, topic_key: str, started, timeline) -> float:
@@ -854,7 +856,8 @@ def _story_metric(seed, story: Story) -> dict | None:
     asked = {"type": topic_series.TYPE, "id": measure, "lens": "want"}
     if story.topic:
         asked["topic_id"] = str(seed.topic_ids[("want", story.topic)])
-    return topic_series.resolve(seed.project, asked)
+    metric: dict | None = topic_series.resolve(seed.project, asked)
+    return metric
 
 
 def story_split_at(seed, story: Story) -> datetime | None:
@@ -865,7 +868,8 @@ def story_split_at(seed, story: Story) -> datetime | None:
     topic = next(t for t in seed.spec.want if t.key == story.split_new)
     if topic.new_since is None:
         return None
-    return seed.timeline.day_start(topic.new_since)
+    start: datetime = seed.timeline.day_start(topic.new_since)
+    return start
 
 
 STAGE_NAMES = (
@@ -1136,7 +1140,7 @@ def seed_eval_story(seeds, plans=None) -> list[str]:
         return [f"{name}: not written (no eval results)"]
     held = _cdc_caught_up(str(config.pk), written)
     metric = _eval_metric(config)
-    label = explanations.metric_label(metric, config.name)
+    label = explanations.metric_label(metric, config.name or "")
     pk = eval_story_id(project.id)
     try:
         with transaction.atomic():

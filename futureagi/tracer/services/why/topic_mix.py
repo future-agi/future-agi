@@ -32,6 +32,8 @@ not split.
 
 from __future__ import annotations
 
+from typing import Any
+
 from django.db.models import Case, Count, F, IntegerField, Sum, Value, When
 
 from tracer.models.topics import Topic
@@ -63,9 +65,10 @@ def _names(project, ids: set[str]) -> dict[str, str]:
     return {str(row["id"]): str(row["name"] or "Topic") for row in rows}
 
 
-def _cells(project, metric, before, after) -> dict[str | None, list[float]]:
+def _cells(project, metric, before, after) -> dict[str | None, list[Any]]:
     """``{topic id or None: [n0, s0, q0, n1, s1, q1]}`` over the two windows,
-    a merged topic counted under the topic it went into."""
+    a merged topic counted under the topic it went into. The counts are
+    ints, the sums floats."""
     at = before[1]
     window = (before[0], after[1])
     lens = metric["lens"]
@@ -99,7 +102,7 @@ def _cells(project, metric, before, after) -> dict[str | None, list[float]]:
         raise decompose.TooManySegments("Too many topics to split by.")
     scale = 100.0 if topic_series.unit_of(metric) == "%" else 1.0
     merged = store.merge_map(project, lens)
-    cells: dict[str | None, list[float]] = {}
+    cells: dict[str | None, list[Any]] = {}
     for row in rows:
         raw = str(row["topic_id"]) if row["topic_id"] is not None else None
         key = merged.get(raw, raw) if raw is not None else None
@@ -179,7 +182,7 @@ def _shares(rows: list[dict], n0: int, n1: int) -> list[dict]:
 
 
 def mix_of(
-    cells: dict[str | None, list[float]], names: dict[str, str], rate: bool = False
+    cells: dict[str | None, list[Any]], names: dict[str, str], rate: bool = False
 ) -> dict:
     """``decompose.split`` over the topics, each row named (``key`` is the
     topic's name, ``topic_id`` its id, ``new`` when it had no session
@@ -195,7 +198,7 @@ def mix_of(
     n0 = sum(int(cell[0]) for cell in cells.values())
     n1 = sum(int(cell[3]) for cell in cells.values())
     before = float(found["before"])
-    rows = []
+    rows: list[dict] = []
     for key, cell in cells.items():
         c_n0, c_s0, _, c_n1, c_s1, _ = cell
         w0, w1 = c_n0 / n0, c_n1 / n1

@@ -216,8 +216,10 @@ def collect(project, start, end, run) -> tuple[str, list[dict]]:
             # Too few calls an hour to read: the same calls, by day.
             hours, bucket = days_of(hours), BY_DAY
         for metric in (LATENCY, ERRORS):
-            for step in _steps(hours, metric, start):
-                events.append(_event(name, metric, hours, *step, bucket=bucket))
+            for at, before, after in _steps(hours, metric, start):
+                events.append(
+                    _event(name, metric, hours, at, before, after, bucket=bucket)
+                )
                 if len(events) > lanes.MAX_NEW_KEYS:
                     raise lanes.TooManyKeys(f"over {lanes.MAX_NEW_KEYS} tool changes")
     return FROM_SPANS, events

@@ -854,7 +854,13 @@ def _measure_plan(measure_ids, prefix: str) -> tuple[dict, dict]:
             if parsed == "thumbs_down_rate":
                 continue
             found = measures.aggregates(parsed, prefix)
+        except ValueError:
+            # A measure the module refuses: read on its own instead.
+            continue
         except Exception:  # noqa: BLE001 - read on its own instead
+            logger.warning(
+                "topic_detail_measure_plan_failed", measure=index, exc_info=True
+            )
             continue
         # No double underscore: Django reads one in a name as a lookup.
         tag = f"measure{index}_"
@@ -1771,7 +1777,7 @@ def _subtopics(ctx) -> list[dict]:
         return _subtopics_one_by_one(ctx, subs)
     unit = ctx.measure["unit"]
     higher = ctx.measure["higher_is_better"]
-    out = []
+    out: list[dict] = []
     for sub in subs:
         found = now.get(str(sub.id)) or {}
         n = int(found.get("n") or 0)
@@ -2655,7 +2661,7 @@ def story_of(detail: dict) -> str:
     return "default"
 
 
-def _kept(key: str | None):
+def _kept(key: str | None) -> dict | None:
     """The page's copy under ``key``, or None (no key, none kept, or the
     cache could not be read)."""
     if key is None:

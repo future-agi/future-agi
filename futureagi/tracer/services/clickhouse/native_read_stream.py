@@ -204,7 +204,7 @@ class _ManagedNativeReadStream:
             self._remaining_seconds()
             self._capture_transport()
             self._clamp_transport()
-            kwargs = (
+            kwargs: dict[str, Any] = (
                 {"settings": self._query_settings}
                 if self._query_settings is not None
                 else {}

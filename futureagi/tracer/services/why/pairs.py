@@ -400,7 +400,7 @@ def _transcript(project_id, since, until, traces, run) -> list[dict]:
         statement = why_behaviour.transcript_query(
             project_id, since, until, traces, refs=refs
         )
-        spans = run(*statement)
+        spans: list[dict] = run(*statement)
         if refs:
             spans = [dict(span) for span in spans]
             _hydrate(spans, state)

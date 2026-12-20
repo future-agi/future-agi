@@ -123,8 +123,9 @@ class WhyRescoreConfirmResponseSerializer(ApiErrorResponseSerializer):
 
 
 class WhyRescoreVersionSerializer(serializers.Serializer):
-    # "Tone v4", and the version's number (null when it has none).
-    label = serializers.CharField()
+    # "Tone v4", and the version's number (null when it has none). The API
+    # field is named label, as Field's own attribute is.
+    label = serializers.CharField()  # type: ignore[assignment]
     version = serializers.IntegerField(allow_null=True)
 
 

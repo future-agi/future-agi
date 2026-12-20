@@ -15,6 +15,7 @@ is imported lazily: without it these functions raise ImportError.
 from __future__ import annotations
 
 import contextvars
+import functools
 import hashlib
 import json
 import threading
@@ -23,6 +24,7 @@ import uuid
 from collections import deque
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from typing import TypeVar, cast
 
 import structlog
 from django.core.cache import cache
@@ -35,6 +37,8 @@ from tracer.services.topics import measures, pg_memory, stats
 short_of_memory = pg_memory.short_of_memory
 
 logger = structlog.get_logger(__name__)
+
+_T = TypeVar("_T")
 
 COMPARES = ("none", "prev7", "prev30")
 COMPARE_LABELS = {
@@ -189,8 +193,14 @@ def _cache_call(method: str, *args):
 
 
 def shared_read(
-    kind: str, project, lens: str, payload: dict, compute: Callable, *, stamp: str
-):
+    kind: str,
+    project,
+    lens: str,
+    payload: dict,
+    compute: Callable[[], _T],
+    *,
+    stamp: str,
+) -> _T:
     """``compute()``, kept OVERVIEW_CACHE_S under the request (``payload``)
     and the lens's ``data_stamp``, so the Topics list and its change cards
     (read beside each other on one window) and a switch of measure, compare
@@ -202,7 +212,7 @@ def shared_read(
     key = f"{SHARED_CACHE_PREFIX}:{kind}:{_pid_of(project)}:{lens}:{digest}"
     found = _cache_call("get", key)
     if isinstance(found, dict) and "value" in found:
-        return found["value"]
+        return cast(_T, found["value"])
     lock = f"{key}:running"
     # False: another read holds it. None (the cache is down): nobody can be
     # waited for, so read at once.
@@ -213,7 +223,7 @@ def shared_read(
             time.sleep(SHARED_POLL_S)
             found = _cache_call("get", key)
             if isinstance(found, dict) and "value" in found:
-                return found["value"]
+                return cast(_T, found["value"])
             if _cache_call("get", lock) is None:
                 break
     try:
@@ -379,18 +389,20 @@ def reader_limit() -> int:
         return DEFAULT_READERS
 
 
-_READERS: _Slots | None = None
 _READERS_LOCK = threading.Lock()
 
 
-def _readers() -> _Slots:
+@functools.cache
+def _process_readers() -> _Slots:
     """The process's free reader connections, sized once (``reader_limit``)."""
-    global _READERS
-    if _READERS is None:
-        with _READERS_LOCK:
-            if _READERS is None:
-                _READERS = _Slots(reader_limit())
-    return _READERS
+    return _Slots(reader_limit())
+
+
+def _readers() -> _Slots:
+    """``_process_readers()``, made on first use. The lock keeps two first
+    reads at once from each sizing readers of their own."""
+    with _READERS_LOCK:
+        return _process_readers()
 
 
 # ── Compare ─────────────────────────────────────────────────────────────────
@@ -1634,7 +1646,7 @@ def window_totals(
     facts = _store().facts(project, unit=unit, window=window, unit_ids=unit_ids)
     derivable = bool(derived_parts(agg_measure))
 
-    def compute():
+    def compute() -> dict:
         return _fact_totals(facts, agg_measure, lens)
 
     if stamp is None:
@@ -1733,7 +1745,7 @@ def overview(
             cache.set(key, cached, OVERVIEW_CACHE_S)
         except Exception:  # noqa: BLE001 - a cache outage only costs a read
             logger.warning("topics_overview_cache_unwritable", exc_info=True)
-    result = cached["result"]
+    result = cast(dict, cached["result"])
     result["topics"] = sort_rows(
         result["topics"], sort, measures.higher_is_better(measure_id)
     )
