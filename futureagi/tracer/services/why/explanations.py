@@ -642,11 +642,18 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
     else:
         change = change_points.detect(closed, same_weekday=same_weekday)
         onset = change.get("onset")
-        if onset and metric["type"] == series.ASK_ANSWER:
-            # A break found in an Ask answer's share stands only by the Ask
-            # page's rule on the rows' counts across it: day buckets of a
-            # sparse question make a 1-SE wobble look like a step to a
-            # test that weighs each day the same.
+        if (
+            onset
+            and metric["type"] == series.ASK_ANSWER
+            and bucket == "day"
+            and _thin_side(closed, change) is None
+        ):
+            # A question answered only a few times an hour is read by whole
+            # days (the page asks so), and a test that weighs a handful of
+            # days the same makes a 1-SE wobble look like a step. A break
+            # found there stands only by the Ask page's rule on the rows'
+            # counts across it. A side with too few rows is left to decide,
+            # which says so.
             change = change_points.share_split(
                 closed, onset["t"], same_weekday=same_weekday
             )

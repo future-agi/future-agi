@@ -610,39 +610,32 @@ def test_a_share_split_holds_only_by_the_ask_pages_rule():
     assert change_points.share_split(points(0.0, 100.0, 5), at)["onset"] is None
 
 
-@pytest.mark.django_db
-def test_a_break_found_in_a_sparse_share_stands_only_by_the_ask_pages_rule(
-    observe_project, eval_template, monkeypatch
-):
-    """Read by whole days, a question answered once an hour wobbles from
-    about 15% "No" to about 8%: a break the series test finds there (each
-    day weighed the same) is checked on the rows across it, as the Ask
-    page's own split is, and on 48 rows a side it is noise, not a drop."""
-    config = _question(observe_project, eval_template, "Was the refund done?")
+def _sparse_by_day(auth_client, project, eval_template, monkeypatch, day):
+    """A question answered once an hour, about 15% "No" over its first two
+    days and about 8% over the next two (7 of 48 rows, then 4 of 48), read
+    by whole days, with the series test stubbed to find a drop at the start
+    of ``day`` (as a test that weighs each day the same can), through every
+    stage. Returns the explanation."""
+    config = _question(project, eval_template, "Was the refund done?")
     task = _ask_run(
-        observe_project,
+        project,
         config,
         per_hour=lambda hour: (
             1,
             int(hour % 7 == 0) if hour < 48 else int(hour % 12 == 0),
         ),
     )
-    asked = explanations.request_for(
-        _metric(task, config), "“No” answers", T0, END, "day"
-    )
-    explanation = WhyExplanation.no_workspace_objects.create(
-        project=observe_project,
-        organization_id=observe_project.organization_id,
-        workspace_id=observe_project.workspace_id,
-        request=asked,
+    body = {**_body(project, _metric(task, config)), "bucket": "day"}
+    response = auth_client.post(EXPLANATIONS, body, format="json")
+    assert response.status_code == status.HTTP_200_OK, response.content
+    explanation = WhyExplanation.no_workspace_objects.get(
+        id=response.json()["result"]["id"]
     )
 
     def detect(points, same_weekday=True):
-        # A break at the middle day, as a test on the days' own shares
-        # can find one.
         return {
             "onset": {
-                "t": points[len(points) // 2]["t"],
+                "t": points[day]["t"],
                 "direction": "down",
                 "delta": -7.0,
                 "p": 0.003,
@@ -652,16 +645,57 @@ def test_a_break_found_in_a_sparse_share_stands_only_by_the_ask_pages_rule(
             "is_noise": False,
         }
 
-    monkeypatch.setattr(change_points, "detect", detect)
-    explanations.read_series(str(explanation.id))
-    explanation.refresh_from_db()
+    def collect(project, start, end, kinds=None, run=None):
+        return {"sources": lanes.source_states({}), "events": []}
 
+    monkeypatch.setattr(change_points, "detect", detect)
+    monkeypatch.setattr(events, "collect", collect)
+    for run in RUNS:
+        run(str(explanation.id))
+    explanation.refresh_from_db()
+    assert explanation.status == COMPLETED
+    return explanation
+
+
+@pytest.mark.django_db
+def test_a_break_found_in_a_sparse_share_by_day_stands_only_by_the_ask_pages_rule(
+    auth_client, observe_project, eval_template, licensed, started, monkeypatch
+):
+    """The break at the third day is checked on the rows across it, as the
+    Ask page's own split is: 14.6% then 8.3% on 48 rows a side is about 1
+    standard error and 6 points apart, so it is normal ups and downs, not a
+    drop."""
+    explanation = _sparse_by_day(
+        auth_client, observe_project, eval_template, monkeypatch, 2
+    )
     change = explanation.result["change"]
     assert change["onset"] is None
     assert change["is_noise"] is True
-    # Each side's share is read from its rows: 7 of 48, then 4 of 48.
+    # Each side's share is read from its rows.
     means = [segment["mean"] for segment in change["segments"]]
     assert means == [pytest.approx(100 * 7 / 48), pytest.approx(100 * 4 / 48)]
+    # Normal ups and downs: no move to ask why about.
+    verdict = explanation.result["verdict"]
+    assert verdict["kind"] == "noise"
+    assert verdict["headline"] in {"Not a real change", "Not a lasting change"}
+
+
+@pytest.mark.django_db
+def test_a_sparse_break_by_day_with_a_thin_side_still_says_too_few(
+    auth_client, observe_project, eval_template, licensed, started, monkeypatch
+):
+    """A break after the first day leaves 24 answered rows before it: the
+    answer says there are too few readings there, as it did before the
+    rows' check."""
+    explanation = _sparse_by_day(
+        auth_client, observe_project, eval_template, monkeypatch, 1
+    )
+    verdict = explanation.result["verdict"]
+    assert verdict["headline"] == explanations.TOO_FEW_HEADLINE
+    assert verdict["sentence"].startswith(
+        "Only 24 answered rows fall before the change"
+    )
+    assert explanation.result["confidence"] is None
 
 
 def _quiet_end(rows: int):

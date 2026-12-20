@@ -3237,9 +3237,17 @@ export function ruledOutRows(result, sources = stripSources(result)) {
       )
       .map((source) => {
         const event = eventById(result, source.eventId);
-        // The time its chip and its dot give it (landedAt).
-        const at = landedAt(event);
         const after = state === STATE.AFTER;
+        // The time its chip and its dot give it (landedAt), unless that
+        // puts one the run found came after before the onset: its reason
+        // then keeps the time the run read it at.
+        const landed = landedAt(event);
+        const onset = timeOf(result?.change?.onset?.t);
+        const shipped = timeOf(landed);
+        const early =
+          after && onset !== null && shipped !== null && shipped < onset;
+        const read = event?.at ?? null;
+        const at = early ? read : landed;
         // The strip's word for one that came after ends "after it started",
         // which its reason already says.
         const word = after ? "" : source.word;

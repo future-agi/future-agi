@@ -1469,6 +1469,20 @@ describe("ruledOutRows", () => {
       sources: [AGENT_AFTER_SOURCE],
     });
     expect(row.at).toBe("2026-11-27T09:30:00+00:00");
+    // A release before the onset (Nov 24, 22:00) does not make one that
+    // came after read as landing before it started.
+    const early = {
+      ...shipped,
+      at: "2026-11-25T08:00:00+00:00",
+      release: { ...shipped.release, at: "2026-11-24T21:00:00+00:00" },
+    };
+    const [kept] = ruledOutRows({
+      ...base,
+      events: [...base.events, early],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(kept.at).toBe("2026-11-25T08:00:00+00:00");
+    expect(kept.reason).toBe("Landed Nov 25, after it started Nov 24");
   });
 
   it("writes the day once with both times for a change that came after on the day it started", () => {
