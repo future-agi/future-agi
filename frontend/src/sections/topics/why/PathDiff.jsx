@@ -7,6 +7,7 @@ import {
   lastStepIndex,
   shareText,
   shortText,
+  sideName,
   stepLabel,
   stepTip,
 } from "./whyBehaviour";
@@ -70,7 +71,9 @@ Step.propTypes = {
 
 function PathRow({ side, label, failing = false }) {
   const share = shareText(side.share);
-  const name = shortText(label);
+  // A long prompt name reads by its version ("Prompt v2.4"); the tooltip
+  // keeps the full name.
+  const name = sideName(label);
   const last = failing ? lastStepIndex(side) : -1;
   const shareTip = side.truncated
     ? `${share} of ${label} runs begin with these steps`

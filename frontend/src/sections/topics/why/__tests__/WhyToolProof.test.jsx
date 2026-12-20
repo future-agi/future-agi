@@ -175,6 +175,8 @@ describe("toolProofOf", () => {
     // average over the whole window (93%), and the hours they were seen in.
     expect(proof.held).toEqual({
       label: "Other versions",
+      caption: "Other versions",
+      reason: null,
       text: "Held at 91% while the tool was slower",
       points: [
         { x: at("2026-11-24T21:00:00+00:00"), y: 95 },
@@ -182,6 +184,19 @@ describe("toolProofOf", () => {
       ],
       range: 31,
     });
+  });
+
+  it("names the measure that held and says why the tool is not it, as the design does", () => {
+    const proof = toolProofOf(
+      toolExplanation().result,
+      TOOL_EVENT,
+      "Resolution rate",
+    );
+    expect(proof.held.caption).toBe("Other versions, resolution rate");
+    expect(proof.held.reason).toBe(
+      "Other versions held at 91% while the tool was slower, so the slower " +
+        "tool is not what dropped resolution rate.",
+    );
   });
 
   it("writes a tool just under a second in seconds once it rounds up", () => {
@@ -228,6 +243,8 @@ describe("toolProofOf", () => {
     };
     expect(toolProofOf(aggregate, TOOL_EVENT).held).toEqual({
       label: "Other versions",
+      caption: "Other versions",
+      reason: null,
       text: "Earlier versions held at 91 while the tool was slower",
       points: [],
       range: 31,
@@ -336,14 +353,14 @@ describe("ToolSpeedProof", () => {
     expect(Number(step.getAttribute("x1"))).toBeCloseTo(afterStep.x, 0);
     const held = screen.getByTestId("why-tool-held");
     expect(within(held).getByText("Other versions")).toBeVisible();
-    // Their line is the two hours they were seen in, an hour unseen between,
-    // so two dots and no line across the gap; drawn against the 31-point
-    // change, the 4-point shift stays small.
+    // Their line joins the two hours they were seen in, an hour unseen
+    // between, into the one line the design draws (not two lone dots);
+    // drawn against the 31-point change, the 4-point shift stays small.
     const heldLine = within(held).getByRole("img", {
       name: "Other versions, holding",
     });
-    expect(corners(heldLine).map((point) => point.op)).toEqual(["M", "M"]);
-    expect(heldLine.querySelectorAll("circle")).toHaveLength(2);
+    expect(corners(heldLine).map((point) => point.op)).toEqual(["M", "L"]);
+    expect(heldLine.querySelectorAll("circle")).toHaveLength(0);
     const [seen, later] = corners(heldLine);
     expect(later.y - seen.y).toBeGreaterThan(0);
     expect(later.y - seen.y).toBeLessThan(36 / 4);
@@ -475,8 +492,11 @@ describe("A tool change ruled out on the page", () => {
     expect(
       within(proof).getByText("Held at 91% while the tool was slower"),
     ).toBeInTheDocument();
-    // The proof says what held, so the reason is not said twice.
-    expect(within(row).queryByTestId("why-ruled-out-reason")).toBeNull();
+    // The design's reason above the proof says what it rules out, and the
+    // held caption names the measure.
+    expect(within(row).getByTestId("why-ruled-out-reason")).toHaveTextContent(
+      /^Other versions held at 91% while the tool was slower, so the slower tool is not what dropped .+\.$/,
+    );
   });
 
   it("shows the saved reason when the tool change kept nothing to draw", async () => {

@@ -31,6 +31,7 @@ import {
   shareText,
   shortText,
   showsPairs,
+  sideName,
   stepLabel,
   stepTip,
   storyQuestions,
@@ -382,6 +383,16 @@ describe("shortText", () => {
     expect(shortText("Calls to the refund lookup")).toBe("Calls to the…");
     expect(shortText("  a   b  ")).toBe("a b");
     expect(shortText(null)).toBe("");
+  });
+});
+
+describe("sideName", () => {
+  it("names a long prompt side by its version, as the strip does", () => {
+    // "support-agent system prompt…" hid the one word that tells the
+    // sides apart.
+    expect(sideName("support-agent system prompt v2.4")).toBe("Prompt v2.4");
+    expect(sideName("Other versions")).toBe("Other versions");
+    expect(sideName("Calls to the refund lookup")).toBe("Calls to the…");
   });
 });
 

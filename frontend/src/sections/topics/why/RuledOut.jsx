@@ -60,8 +60,11 @@ function RuledOutRow({
   // One that came after keeps to when it landed, as its chip does.
   const toolProof =
     row.lane === "tool" && row.state !== STATE.AFTER
-      ? toolProofOf(result, row.eventId)
+      ? toolProofOf(result, row.eventId, measure)
       : null;
+  // The design's reason for a tool the held group rules out, else the
+  // row's own; the proof's caption then only names the held level.
+  const reason = toolProof?.held ? toolProof.held.reason : row.reason;
   const expandable =
     proof ||
     Boolean(grid) ||
@@ -171,7 +174,7 @@ function RuledOutRow({
       </Stack>
       {expandable && open && (
         <Box id={proofId} sx={{ pl: 2.75, pb: 1 }} data-testid="why-proof">
-          {row.reason && !toolProof?.held && (
+          {reason && (
             <Typography
               variant="s1"
               component="p"
@@ -181,7 +184,7 @@ function RuledOutRow({
                 mb: proof || notes.length || toolProof ? 0.5 : 0,
               }}
             >
-              {row.reason}
+              {reason}
             </Typography>
           )}
           {notes.length > 0 && (

@@ -326,15 +326,18 @@ RescoreGrid.propTypes = {
  */
 export function RescoreFindings({ model }) {
   const running = model.status === RESCORE_STATUS.RUNNING;
+  // One word for what was re-scored across the heading, the sentence, the
+  // flip bar and the sign test's tip: the re-score's own.
+  const noun = model.noun || "sessions";
   return (
     <Stack gap={1.5} data-testid="why-rescore">
       <Typography variant="s1" component="p" sx={{ fontWeight: 500 }}>
-        The same sessions, scored both ways
+        {`The same ${noun}, scored both ways`}
       </Typography>
       {running && (
         <Stack gap={0.75} sx={{ maxWidth: 360 }} role="status">
           <Typography variant="s3" sx={{ color: "text.secondary" }}>
-            {`Re-scoring: ${model.answered} of ${model.rows} sessions scored by both versions`}
+            {`Re-scoring: ${model.answered} of ${model.rows} ${noun} scored by both versions`}
           </Typography>
           <LinearProgress
             variant="determinate"
@@ -371,5 +374,7 @@ RescoreFindings.propTypes = {
     rows: PropTypes.number,
     sentence: PropTypes.string,
     grid: PropTypes.object,
+    /** What was re-scored: "traces" or "sessions". */
+    noun: PropTypes.string,
   }).isRequired,
 };

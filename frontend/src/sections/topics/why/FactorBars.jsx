@@ -41,9 +41,12 @@ export default function FactorBars({ model }) {
   const nameRoom = model.rows.some((row) => row.lane)
     ? NAME_WITH_CHIP
     : NAME_ONLY;
+  // The design's title, "Cost split"; the ⓘ says what the parts multiply
+  // into, counted per session for a topic and per run for the project.
+  const per = model.per ?? "run";
   const tip =
     "How much each part moved. They multiply into the change in cost per " +
-    `run, ${model.totalText}.`;
+    `${per}, ${model.totalText}.`;
   return (
     <Box
       component="section"
@@ -53,12 +56,12 @@ export default function FactorBars({ model }) {
     >
       <Stack direction="row" alignItems="center" gap={0.25}>
         <Typography id={titleId} variant="m3" component="h4">
-          Cost per run
+          Cost split
         </Typography>
         <Tooltip title={tip} describeChild arrow>
           <IconButton
             size="small"
-            aria-label="How to read cost per run"
+            aria-label="How to read the cost split"
             sx={{ p: 0.25, color: "text.secondary" }}
           >
             <Iconify icon="solar:info-circle-linear" width={12} />
@@ -179,5 +182,7 @@ FactorBars.propTypes = {
     /** The change in cost per run, `after / before − 1`; sets the colour. */
     total: PropTypes.number.isRequired,
     totalText: PropTypes.string.isRequired,
+    /** What the cost is counted per: "session" or "run". */
+    per: PropTypes.string,
   }),
 };

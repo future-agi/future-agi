@@ -16,6 +16,7 @@ import {
   timeOf,
   verdictSentence,
 } from "./whyApi";
+import { rescoredResult } from "./whyRescore";
 
 // A project's saved change explanations: the list read, the start of a new
 // one, and the pure readers that sort the list into the page's groups. A
@@ -549,8 +550,10 @@ export function shareLines(explanation, link) {
   // row's summary.
   const snapshot = hasSnapshot(result);
   const headline = snapshot ? result.verdict?.headline : explanation?.headline;
+  // A finished re-score that backs an eval change says "Likely" on the
+  // page (rescoredResult); Share copies the word the page shows.
   const confidence = snapshot
-    ? shownConfidence(result)
+    ? shownConfidence(rescoredResult(explanation) ?? result)
     : explanation?.confidence;
   const word = CONFIDENCE_WORD[confidence] ?? "";
   const sentence = snapshot ? verdictSentence(explanation) : "";

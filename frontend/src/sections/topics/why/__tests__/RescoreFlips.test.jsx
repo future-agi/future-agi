@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import BehaviourSection from "../BehaviourSection";
 import { oddsTiles } from "../whyApi";
-import { rescoreFlipsOf } from "../whyBehaviour";
+import { flipHeading, rescoreFlipsOf } from "../whyBehaviour";
 import { signOdds } from "../whyRescore";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));
@@ -36,6 +36,23 @@ describe("rescoreFlipsOf", () => {
       same: 264,
       matchedOn: "the same sessions, scored by both versions",
     });
+  });
+
+  it("carries the re-score's word for what it scored and both versions", () => {
+    const named = {
+      result: RESULT,
+      rescore: {
+        status: "completed",
+        flips: FLIPS,
+        unit: "traces",
+        old: { label: "Tone v3" },
+        new: { label: "Tone v4" },
+      },
+    };
+    const flips = rescoreFlipsOf(RESULT, named);
+    expect(flips).toMatchObject({ noun: "traces", versions: ["v3", "v4"] });
+    // The design's heading names the versions, in the tile's own noun.
+    expect(flipHeading(flips, true)).toBe("300 traces re-scored · v3 vs v4");
   });
 
   it("has none until the re-score is done, or for a score", () => {

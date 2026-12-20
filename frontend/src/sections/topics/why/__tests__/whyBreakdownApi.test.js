@@ -1064,6 +1064,8 @@ describe("releaseNotes", () => {
         current: "Agent 1.9",
         previous: "Agent 1.8",
         component: "code",
+        // A CI marker's version only names the release too.
+        version: "v2.4",
         commit: "abc123",
         summary: "Swaps docs_lookup for code_search",
       }),
@@ -1268,6 +1270,38 @@ describe("ruledOutRows", () => {
     expect(notItReason(close, MODEL_EVENT, "model")).toBe(
       "On the same days: 74% with it, 74% for other models. It does not show the drop.",
     );
+  });
+
+  it("keeps one decimal when both sides of a rate are under 10%", () => {
+    // An error rate of 1.0% against 1.3%, as its grid writes it, would
+    // read "1% with it, 1%" in whole percent and hide the gap.
+    const base = explanation().result;
+    const small = {
+      ...base,
+      comparisons: {
+        ...base.comparisons,
+        [MODEL_EVENT]: {
+          ...base.comparisons[MODEL_EVENT],
+          with: { ...base.comparisons[MODEL_EVENT].with, value: 1.0 },
+          without: { ...base.comparisons[MODEL_EVENT].without, value: 1.3 },
+        },
+      },
+    };
+    expect(notItReason(small, MODEL_EVENT, "model")).toBe(
+      "On the same days: 1.0% with it, 1.3% for other models. It does not show the drop.",
+    );
+  });
+
+  it("names a release's bars by the release beside Earlier", () => {
+    expect(compactNames("agent", "Agent 1.9")).toEqual({
+      with: "Agent 1.9",
+      without: "Earlier",
+    });
+    // A long release name keeps its version alone.
+    expect(compactNames("agent", "Concierge voice agent 3.2")).toEqual({
+      with: "3.2",
+      without: "Earlier",
+    });
   });
 
   it("names a model's bars by the model, without its provider", () => {

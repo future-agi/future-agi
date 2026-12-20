@@ -21,7 +21,12 @@ vi.mock("../whyApi", async (importOriginal) => ({
 }));
 
 import AskWhyLink from "../AskWhyLink";
-import { askStep, askStepWords, askWhyAnswer } from "../askWhy";
+import {
+  askAnswered,
+  askStep,
+  askStepWords,
+  askWhyAnswer,
+} from "../askWhy";
 import { startExplanation } from "../whyApi";
 
 const theme = createTheme({ palette: palette("light") });
@@ -86,6 +91,13 @@ describe("a step in an Ask answer's share", () => {
     expect(askStep(null, CONFIG, "No")).toBeNull();
   });
 
+  it("counts the rows that answered, leaving errors out", () => {
+    // Six days of three bins of 20 answers (and 3 errors each).
+    expect(askAnswered(timeline(), CONFIG)).toBe(360);
+    expect(askAnswered(timeline(), "other")).toBe(0);
+    expect(askAnswered(null, CONFIG)).toBe(0);
+  });
+
   it("asks about the answer in focus, else the question's No", () => {
     expect(askWhyAnswer(["Yes", "No"], null)).toBe("No");
     expect(askWhyAnswer(["Yes", "No"], "Yes")).toBe("Yes");
@@ -142,7 +154,9 @@ describe("the timeline's Why link", () => {
       },
       start: "2026-11-24T00:00:00.000Z",
       end: "2026-11-30T00:00:00.000Z",
-      bucket: "hour",
+      // 360 answers over six days are 2.5 an hour: read by day, so a
+      // thin hour cannot make a step of its own.
+      bucket: "day",
       split_at: "2026-11-27T00:00:00.000Z",
     });
     expect(await screen.findByTestId("landed")).toHaveTextContent(

@@ -218,6 +218,13 @@ describe("costFactorsModel", () => {
     const model = costFactorsModel(topic);
     expect(model.rows.map((row) => row.changeText)).toEqual(["+9%", "+12%"]);
     expect(model.totalText).toBe("+22%");
+    // A topic's cost is per session, and the tokens row says so.
+    expect(model.per).toBe("session");
+    expect(model.rows.map((row) => row.label)).toEqual([
+      "Tokens per session",
+      "Price per token",
+    ]);
+    expect(costFactorsModel(base).per).toBe("run");
     // Another of a topic's measures has no cost split.
     const rate = costOverlapExplanation({
       request: {
@@ -394,8 +401,9 @@ describe("FactorBars", () => {
   it("keeps to the word budget: a short title, no caption, short rows", () => {
     renderBars(costFactorsModel(costOverlapExplanation()));
     const block = screen.getByTestId("why-factors");
+    // The design's title (overlapPicture: "Cost split").
     expect(within(block).getByRole("heading")).toHaveTextContent(
-      /^Cost per run$/,
+      /^Cost split$/,
     );
     factorRows().forEach((row) => expect(wordsIn(row)).toBeLessThanOrEqual(5));
     expect(wordsIn(block)).toBeLessThanOrEqual(12);
@@ -403,11 +411,11 @@ describe("FactorBars", () => {
 
   it("says in the title's ⓘ that the parts multiply into cost per run", async () => {
     renderBars(costFactorsModel(costOverlapExplanation()));
-    expect(screen.getByRole("region", { name: "Cost per run" })).toBe(
+    expect(screen.getByRole("region", { name: "Cost split" })).toBe(
       screen.getByTestId("why-factors"),
     );
     const help = screen.getByRole("button", {
-      name: "How to read cost per run",
+      name: "How to read the cost split",
     });
     fireEvent.mouseOver(help);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -446,7 +454,7 @@ describe("FactorBars", () => {
     );
     // The ⓘ is the block's only way to its explanation: active ink.
     expect(
-      screen.getByRole("button", { name: "How to read cost per run" }),
+      screen.getByRole("button", { name: "How to read the cost split" }),
     ).toHaveStyle({ color: theme.palette.text.secondary });
   });
 

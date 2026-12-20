@@ -82,6 +82,23 @@ export function shortText(text, words = LABEL_WORDS) {
 
 export const moreText = (hidden) => `+${hidden} more`;
 
+// A version at the end of a side's name: "v2.4" in "support-agent system
+// prompt v2.4".
+const SIDE_VERSION = /\s(v?\d+(?:\.\d+)+[a-z]?|v\d+)$/i;
+
+/**
+ * A path side's name as its row writes it: a long prompt name by its
+ * version, as the strip names it ("Prompt v2.4" for "support-agent system
+ * prompt v2.4"), any other long name cut to its first words.
+ */
+export function sideName(label) {
+  const text = String(label ?? "").trim();
+  if (text.split(/\s+/).length <= LABEL_WORDS) return text;
+  const version = SIDE_VERSION.exec(text);
+  if (version && /prompt/i.test(text)) return `Prompt ${version[1]}`;
+  return shortText(text);
+}
+
 // ---------------------------------------------------------------- rows
 
 // The side labels when the snapshot names neither: the runs without the
@@ -530,6 +547,14 @@ export function flipsOf(result) {
   };
 }
 
+// A version's own word at the end of its label: "v3" from "Tone v3", else
+// the label.
+function versionWord(label) {
+  const text = label.trim();
+  const tail = /\s(v\d+(?:\.\d+)*)$/i.exec(text);
+  return tail ? tail[1] : text;
+}
+
 /**
  * When the eval changed how the number is measured, the flip counts of its
  * finished re-score (`explanation.rescore.flips`), as flipsOf gives them: the
@@ -545,7 +570,18 @@ export function rescoreFlipsOf(result, explanation) {
   if (!changed || !isObject(rescore) || rescore.status !== "completed") {
     return null;
   }
-  return flipsOf({ flips: rescore.flips });
+  const flips = flipsOf({ flips: rescore.flips });
+  if (!flips) return null;
+  // What was re-scored, in the re-score's own word ("traces", as its sign
+  // test and grid say), and the two versions the heading names.
+  const named = {};
+  if (isText(rescore.unit)) named.noun = rescore.unit.trim();
+  const oldLabel = rescore.old?.label;
+  const newLabel = rescore.new?.label;
+  if (isText(oldLabel) && isText(newLabel)) {
+    named.versions = [versionWord(oldLabel), versionWord(newLabel)];
+  }
+  return { ...flips, ...named };
 }
 
 /**
@@ -580,12 +616,19 @@ export const countText = (n) => n.toLocaleString("en-US");
 
 /**
  * The flip bar's heading: "200 matched pairs", or for a new eval, whose same
- * runs were scored twice, "200 runs re-scored with both versions".
+ * runs were scored twice, "400 traces re-scored · v3 vs v4" as the design
+ * names the versions, in the re-score's own word for what it scored; "200
+ * runs re-scored with both versions" when the flips name neither.
  */
-export const flipHeading = (flips, measurement = false) =>
-  measurement
-    ? `${countText(flips.pairs)} runs re-scored with both versions`
-    : `${countText(flips.pairs)} matched pairs`;
+export function flipHeading(flips, measurement = false) {
+  const n = countText(flips.pairs);
+  if (!measurement) return `${n} matched pairs`;
+  const noun = isText(flips.noun) ? flips.noun : "runs";
+  if (Array.isArray(flips.versions) && flips.versions.length === 2) {
+    return `${n} ${noun} re-scored · ${flips.versions.join(" vs ")}`;
+  }
+  return `${n} ${noun} re-scored with both versions`;
+}
 
 /**
  * The words the flip bar shows at rest: its heading, and a count and a word

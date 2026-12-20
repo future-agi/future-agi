@@ -150,6 +150,7 @@ MiniTimeline.propTypes = {
 const OTHERS = {
   prompt: "Other versions",
   model: "Other models",
+  agent: "Earlier releases",
 };
 
 const isCount = (n) => typeof n === "number" && Number.isFinite(n);

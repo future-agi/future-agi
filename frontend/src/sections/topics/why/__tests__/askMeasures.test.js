@@ -24,6 +24,7 @@ describe("askMeasures", () => {
         answer: "No",
         label: "“Did the agent resolve it?” · No",
         days: null,
+        rows: null,
       },
       {
         type: "ask_answer",
@@ -33,6 +34,7 @@ describe("askMeasures", () => {
         answer: "Free",
         label: "“Which plan?” · Free",
         days: null,
+        rows: null,
       },
     ]);
   });
@@ -79,6 +81,45 @@ describe("askMeasures", () => {
       },
       start: "2026-12-12T00:00:00.000Z",
       end: "2026-12-19T00:00:00.000Z",
+      bucket: "hour",
+    });
+  });
+
+  it("reads a question answered a few times an hour by whole days", () => {
+    // 200 answers over 13 days are one to three an hour: hourly shares
+    // jump from 0% to 50%, and a five-row first hour reads as a "rise".
+    const saved = explanation();
+    const [sparse] = askMeasures([
+      {
+        ...run("t5", [item("c5", "Was it resolved?", ["Yes", "No"])]),
+        counts: { c5: { Yes: 170, No: 30, __error: 4 } },
+        window: {
+          from: "2026-12-06T10:20:00Z",
+          to: "2026-12-19T18:00:00Z",
+        },
+      },
+    ]);
+    expect(sparse.rows).toBe(200);
+    expect(askMeasureRequest(saved, sparse)).toMatchObject({
+      start: "2026-12-06T00:00:00.000Z",
+      end: "2026-12-20T00:00:00.000Z",
+      bucket: "day",
+    });
+    // About 1,000 answers over a week are six an hour: still by the hour.
+    const [busy] = askMeasures([
+      {
+        ...run("t6", [item("c6", "Was it resolved?", ["Yes", "No"])]),
+        answered: 1000,
+        window: {
+          from: "2026-12-12T17:00:00Z",
+          to: "2026-12-19T18:00:00Z",
+        },
+      },
+    ]);
+    expect(busy.rows).toBe(1000);
+    expect(askMeasureRequest(saved, busy)).toMatchObject({
+      start: "2026-12-12T17:00:00.000Z",
+      end: "2026-12-19T18:00:00.000Z",
       bucket: "hour",
     });
   });

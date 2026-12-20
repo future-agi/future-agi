@@ -47,6 +47,19 @@ function dailyAnswers(timeline, configId, answer) {
 }
 
 /**
+ * How many rows the timeline counts as answering the question (errors and
+ * skips left out), so the explanation can read a sparse question by day.
+ */
+export function askAnswered(timeline, configId) {
+  if (!isText(configId)) return 0;
+  let rows = 0;
+  dailyAnswers(timeline, configId, "").forEach(({ n }) => {
+    rows += n;
+  });
+  return rows;
+}
+
+/**
  * The strongest day the share of `answer` stepped on: `{ at, up, before,
  * after }`, `at` the UTC midnight the after side starts (ms) and `before`
  * and `after` the shares (0–1) either side. Null without such a step.
