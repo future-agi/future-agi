@@ -6,13 +6,14 @@
 # A one-off command never touches /data state or starts a second supervisor
 # (a second Temporal server on the same SQLite file would corrupt it).
 #
-# Everything runs as uid 10001 (`futureagi`). docker-compose.yml starts the
-# container as root, with CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID and
-# SETPCAP only, for one step: an install upgraded from an image that ran as
-# root has a root-owned /data, which is handed over here. Then this script
-# runs itself again as 10001 with no capabilities and an empty bounding set
-# (no-new-privileges keeps it that way). Started as 10001 directly (the
-# image's USER), it skips that step and needs /data to be 10001's already.
+# Everything runs as uid 10001 (`futureagi`). The container starts as root
+# (the image's USER; docker-compose.yml also keeps only CHOWN, DAC_OVERRIDE,
+# FOWNER, SETGID, SETUID and SETPCAP) for one step: an install upgraded from
+# an image that ran as root has a root-owned /data, which is handed over here.
+# Then this script runs itself again as 10001 with no capabilities and an
+# empty bounding set (no-new-privileges keeps it that way). Started as 10001
+# directly (--user 10001), it skips that step and needs /data to be 10001's
+# already.
 # FI_STANDALONE_RUN_AS_ROOT=true keeps the legacy root mode instead
 # (docker-compose.dev.yml): supervisord as root for bind-mounted hot reload.
 set -euo pipefail
