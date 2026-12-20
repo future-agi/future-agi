@@ -1848,7 +1848,7 @@ def get_eval_api_call_price(
     api_call_type_instance,
     organization=None,
     organization_subscription=None,
-):
+) -> Decimal | None:
     """Return the per-call price for an evaluation APICallType, or None."""
     pricing = None
     if organization is not None:
@@ -2061,7 +2061,7 @@ def deduct_cost_for_request(
                 organization=organization,
                 organization_subscription=organization_subscription,
             )
-            cost = price if price is not None else 0
+            cost = price if price is not None else Decimal(0)
 
         elif (
             api_call_type == "error_localizer"

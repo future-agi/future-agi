@@ -417,7 +417,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
                 if isinstance(logged_type, str) and logged_type
                 else _without_unconfigured_jev_label(
                     _get_api_call_type(
-                        config.model,
+                        config.model or "",
                         runtime_config=config.config,
                         mappings=config.mapping,
                         required_keys=_template_required_keys(
