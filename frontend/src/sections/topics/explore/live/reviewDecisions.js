@@ -23,8 +23,9 @@ const idsOf = (cache) =>
  * mutations' variables ({projectId, itemId, action}) with the new topic's
  * id (`topicId`) for an add, oldest first; `groups` the map's groups, an
  * island's `topic.emerging.review_id` naming its suggestion. Returns the
- * islands ignored or merged (`decided`), merged (`merged`), added (island
- * id → topic id) and reopened.
+ * islands ignored or merged (`decided`), merged (`merged`, with the topic
+ * each went into in `mergedInto`: island id → topic id), added (island id
+ * → topic id) and reopened.
  */
 export function reviewDecisions(decisions, groups, projectId) {
   const islands = new Map();
@@ -41,15 +42,46 @@ export function reviewDecisions(decisions, groups, projectId) {
   }
   const decided = new Set();
   const merged = new Set();
+  const mergedInto = new Map();
   const added = new Map();
   const reopened = new Set();
-  for (const [island, { action, topicId }] of latest) {
+  for (const [island, { action, topicId, into }] of latest) {
     if (action === "ignore" || action === "merge") decided.add(island);
     if (action === "merge") merged.add(island);
+    if (action === "merge" && into) mergedInto.set(island, String(into));
     if (action === "accept") added.set(island, topicId ?? null);
     if (action === "reopen") reopened.add(island);
   }
-  return { decided, merged, added, reopened };
+  return { decided, merged, mergedInto, added, reopened };
+}
+
+/**
+ * The islands merged in the Review drawer, drawn as the map's own merges
+ * are (SPEC-v9-map §merge: the island's dots take the target's colour and
+ * read "Moving into <topic>" until the sort run moves them): one move per
+ * island merged into a topic on the map, `{key, ids, into, island}`, its
+ * `ids` the island's dots. `groups` are the map's groups before islands
+ * are taken out; `own` the moves the map made itself, which win.
+ */
+export function drawerMoves(groups, mergedInto, own = []) {
+  if (!mergedInto?.size) return NONE;
+  const mine = new Set(own.map((move) => move.island).filter(Boolean));
+  const out = [];
+  for (const [island, into] of mergedInto) {
+    if (mine.has(island)) continue;
+    const source = (groups ?? []).find((g) => g.topic?.id === island);
+    const target = (groups ?? []).find(
+      (g) => g.topic?.topic_id === into || g.topic?.id === into,
+    );
+    if (!source || !target) continue;
+    out.push({
+      key: `move:${island}:${into}`,
+      ids: new Set((source.points ?? []).map((p) => p.id)),
+      into: { id: into, name: target.topic.name },
+      island,
+    });
+  }
+  return out.length ? out : NONE;
 }
 
 /**

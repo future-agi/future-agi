@@ -26,7 +26,7 @@ import {
 } from "../mapScale";
 import { leadersCross, placeLabels } from "../mapLabels";
 import { capNewHalos } from "../mapDisplay";
-import { reviewDecisions } from "../reviewDecisions";
+import { drawerMoves, reviewDecisions } from "../reviewDecisions";
 import {
   DOUBLE_CLICK_MS,
   cardSpot,
@@ -414,6 +414,32 @@ describe("labels and marks", () => {
     expect([...out.reopened]).toEqual(["sug:d"]);
   });
 
+  // SPEC-v9-map: after a merge the island's dots take the target's colour
+  // and read "Moving into <topic>", from the Review drawer as from the map.
+  it("draws a drawer's merge as moving into its topic", () => {
+    const emerging = { review_id: "rb" };
+    const refunds = { id: "t1", topic_id: "uuid-1", name: "Refunds" };
+    const groups = [
+      {
+        topic: { id: "sug:b", kind: "emerging", emerging },
+        points: [{ id: "d1" }, { id: "d2" }],
+      },
+      { topic: { ...refunds, kind: "topic" }, points: [{ id: "d3" }] },
+    ];
+    const made = [
+      { projectId: "p1", itemId: "rb", action: "merge", into: "uuid-1" },
+    ];
+    const { mergedInto } = reviewDecisions(made, groups, "p1");
+    expect([...mergedInto]).toEqual([["sug:b", "uuid-1"]]);
+    const [move] = drawerMoves(groups, mergedInto);
+    expect(move.into).toEqual({ id: "uuid-1", name: "Refunds" });
+    expect([...move.ids]).toEqual(["d1", "d2"]);
+    expect(move.island).toBe("sug:b");
+    // The map's own move for that island wins; no target, no move.
+    expect(drawerMoves(groups, mergedInto, [{ island: "sug:b" }])).toEqual([]);
+    expect(drawerMoves(groups, new Map([["sug:b", "gone"]]))).toEqual([]);
+  });
+
   // QA: Loyalty's callout leader crossed Cancel subscription's.
   it("never lets two leader lines cross", () => {
     expect(leadersCross([0, 0, 10, 10], [0, 10, 10, 0])).toBe(true);
@@ -438,9 +464,29 @@ describe("labels and marks", () => {
     expect(keys).toEqual(["0", "1", "2", "3", "4", "5", "s"]);
   });
 
-  // map.js:979: the card's answer group counts inside its six names, and
-  // Other is not named there: six names plus the callouts.
-  it("counts the card's answer group inside its six and leaves Other off", () => {
+  // map.js:979: the card's answer group counts inside its six names; Other
+  // is ranked with the rest (mapdata.js:833), so it is named there only
+  // when it is among the six biggest.
+  it("names Other on the card only when it is among the six biggest", () => {
+    const groups = Array.from({ length: 8 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    groups.push(group("other", 500, 100, { kind: "other", size: 995 }));
+    const card = (extra = {}) =>
+      labelCandidates({
+        projected: groups,
+        mode: "card",
+        width: 600,
+        height: 420,
+        exact: true,
+        ...extra,
+      }).map((c) => c.key);
+    expect(card()).toEqual(["0", "1", "2", "3", "4", "other"]);
+    // An answer group outside the six takes Other's place.
+    expect(card({ answerId: "7" })).toEqual(["0", "1", "2", "3", "4", "7"]);
+  });
+
+  it("counts the card's answer group inside its six names", () => {
     const groups = Array.from({ length: 12 }, (_, i) =>
       group(String(i), 40 * i, 200, { size: 1000 - i }),
     );
@@ -772,18 +818,22 @@ describe("labels and marks", () => {
       topic: { id, kind: "topic", size, flags },
       radius,
     });
+    const late = { new: true, since_layout: true };
     const groups = [
       g("a", 10000, 30),
       g("b", 2500, 15),
       g("c", 400, 6),
-      g("new", 400, 45, { new: true }),
-      g("tight", 400, 5, { new: true }),
+      g("new", 400, 45, late),
+      g("tight", 400, 5, late),
+      // First seen this week but drawn by the layout: its own halo.
+      g("drawn", 400, 45, { new: true }),
     ];
-    const [, , , spread, tight] = capNewHalos(groups);
+    const [, , , spread, tight, drawn] = capNewHalos(groups);
     // The others draw 0.3 px per √session: 400 sessions get 6 px, so at
     // most 1.25 × 6, and never under the 11 px floor.
     expect(spread.radius).toBe(11);
     expect(tight).toBe(groups[4]);
+    expect(drawn).toBe(groups[5]);
     expect(capNewHalos(groups)[0]).toBe(groups[0]);
   });
 

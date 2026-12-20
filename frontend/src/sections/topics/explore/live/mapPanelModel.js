@@ -174,6 +174,23 @@ export function badShare(mix) {
   return all ? bad / all : 0;
 }
 
+// The share of a selection one group must hold for "mostly <group>".
+const MOSTLY = 0.5;
+
+/**
+ * Where a selection lies, from its read's groups (largest first): "mostly
+ * Refund status" when one group holds half of it or more, Other included,
+ * else "across 3 topics" ("behaviours" on What the AI did), as
+ * mapdata.js summarizeRaw words it. Null before the read lands.
+ */
+export function selectionWhere(clusters, lens) {
+  const lead = clusters?.[0];
+  if (!lead) return null;
+  if (lead.share >= MOSTLY && lead.name) return `mostly ${lead.name}`;
+  const noun = lens === "did" ? "behaviours" : "topics";
+  return `across ${clusters.length} ${noun}`;
+}
+
 /**
  * What some dots hold: the units they stand for, the groups they fall in
  * (most first), their outcomes and the share that failed.

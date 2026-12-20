@@ -397,11 +397,13 @@ export function labelCandidates({
   focusTopic,
   compare = false,
 }) {
-  const ranked = projected.filter((g) => g.topic.kind !== "other");
+  // Every group is ranked by size, Other too (mapdata.js:833): Other is
+  // named by rank like any group, on the card when it is among the six.
+  const ranked = [...projected];
   ranked.sort((a, b) => (b.topic.size ?? 0) - (a.topic.size ?? 0));
   const rank = new Map(ranked.map((g, i) => [g.topic.id, i]));
-  // The Explore card names six groups in all: its answer group counts
-  // inside them (map.js:979), and Other is not one of them.
+  // The Explore card names six groups in all, and its answer group counts
+  // inside them (map.js:979: `rank < LABEL_N[mode] - ansOut`).
   const answerOut =
     mode === "card" &&
     Boolean(answerId) &&

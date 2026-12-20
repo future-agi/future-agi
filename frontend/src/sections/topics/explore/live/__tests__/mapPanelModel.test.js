@@ -12,11 +12,32 @@ import {
   partFact,
   pointsInLasso,
   selectionTop,
+  selectionWhere,
   sizeChange,
   standingRows,
   summarizeDots,
   topicAskSeed,
 } from "../mapPanelModel";
+
+// mapdata.js summarizeRaw: "mostly <group>" at half or more, Other too,
+// else "across N topics" ("behaviours" on What the AI did).
+describe("where a selection lies", () => {
+  it("says mostly the lead group, Other included, else across how many", () => {
+    const other = [
+      { name: "Other", share: 0.6 },
+      { name: "Refunds", share: 0.4 },
+    ];
+    expect(selectionWhere(other, "want")).toBe("mostly Other");
+    const split = [
+      { name: "Refunds", share: 0.4 },
+      { name: "Delivery", share: 0.35 },
+      { name: "Other", share: 0.25 },
+    ];
+    expect(selectionWhere(split, "want")).toBe("across 3 topics");
+    expect(selectionWhere(split, "did")).toBe("across 3 behaviours");
+    expect(selectionWhere([], "want")).toBeNull();
+  });
+});
 
 const unit = { key: "sessions", one: "session", many: "sessions" };
 const dot = (id, extra = {}) => ({ id, sessions: 10, ...extra });

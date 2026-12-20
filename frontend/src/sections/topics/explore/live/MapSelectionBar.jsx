@@ -22,13 +22,12 @@ import {
   namedValue,
   overallShare,
   pct,
+  selectionWhere,
   summarizeDots,
 } from "./mapPanelModel";
 
 // How much more common than on the whole map a value must be to show.
 const STANDS_OUT = 0.05;
-// The share of a selection one group must hold for "mostly <group>".
-const MOSTLY = 0.5;
 
 // The chip's value, short: "Prompt v2.4" where the value's own label names
 // its attribute, else "Repo language Go".
@@ -75,12 +74,10 @@ export default function MapSelectionBar({
   const top = rows.find(commoner) ?? null;
   const overall = top ? overallShare(mapPoints, top.key, top.v) : 0;
   // SPEC-v9-map §8: "312 sessions · mostly Refund status · 71% failed",
-  // from the selection's own read: the group holding most of it.
-  const lead = explain?.kind === "selection" ? explain.clusters?.[0] : null;
-  const mostly =
-    lead && lead.share >= MOSTLY && lead.name && lead.name !== "Other"
-      ? lead.name
-      : null;
+  // from the selection's own read: the group holding most of it (Other
+  // too), else how many groups it spans (mapdata.js summarizeRaw).
+  const spread = (explain?.kind === "selection" && explain.clusters) || [];
+  const where = selectionWhere(spread, lens);
   const unit = handoffs.unit;
   const failedTip = `Failed = ${String(words.unresolved).toLowerCase()} or ${String(words.escalated).toLowerCase()}`;
   // Add to topic: every topic on the map, largest first.
@@ -144,7 +141,7 @@ export default function MapSelectionBar({
             {formatCount(sum.sessions)}
           </Box>{" "}
           {sum.sessions === 1 ? unit.one : unit.many}
-          {mostly && ` · mostly ${mostly}`} · {pct(sum.bad)} failed
+          {where && ` · ${where}`} · {pct(sum.bad)} failed
         </Typography>
       </Tooltip>
       {top && (

@@ -200,6 +200,41 @@ def test_the_short_answer_names_the_value_nearly_all_of_it_carries():
     assert result["bad"] == "95% Spanish"
 
 
+def test_the_short_answer_leads_with_the_groups_stand_out_value():
+    """mapdata.js answerOf: the group's over-represented value leads the
+    share, even with no part on 90% of it, before the request it came from."""
+    refund = {"lens": "want", "cluster_id": "x", "name": "Refund status", "share": 0.4}
+    clusters = [
+        _c("big", 300, share=0.6),
+        _c("lobed", 100, share=0.2, lobes=[{"id": "lobed:fail"}], links=[refund]),
+    ]
+    lead = {"key": "prompt_version", "v_label": "Prompt v2.4", "share": 0.71}
+    standouts = {"lobed": lead}
+    result = answer("short", clusters, UNITS, standouts)
+    assert result["text"] == "Lobed · 71% Prompt v2.4"
+
+
+def test_a_stand_out_value_is_one_clearly_more_common_in_the_group():
+    def dot(cid, version, i):
+        return {
+            "id": f"{cid}{i}",
+            "cluster_id": cid,
+            "sessions": 10,
+            "attrs": {"prompt_version": version},
+        }
+
+    # "loop": 20 dots, 18 on v2.4 (36% of the map's 200). "even" holds its
+    # values near the map's own shares (30% v2.4, 70% v2.3 against 36% and
+    # 64%), so nothing stands out there.
+    loop = [dot("loop", "v2.4" if i < 18 else "v2.3", i) for i in range(20)]
+    even = [dot("even", "v2.4" if i < 54 else "v2.3", i) for i in range(180)]
+    found = map_read._standouts(loop + even, ["prompt_version"])
+
+    assert set(found) == {"loop"}
+    assert found["loop"]["v"] == "v2.4"
+    assert found["loop"]["share"] == 0.9
+
+
 def test_the_feel_answer_names_the_largest_feeling_and_its_top_request():
     clusters = [
         _c(
@@ -1316,6 +1351,29 @@ def test_a_renamed_topic_reads_its_new_name_at_once(live_project, no_map_lobes):
 
 
 @pytest.mark.django_db
+def test_a_topic_made_after_the_layout_is_flagged_so(live_project, no_map_lobes):
+    """Only a topic made after the nightly layout ran is flagged: a topic
+    first seen this week that the layout drew is not (its halo follows its
+    dots)."""
+    from tracer.models.topics import Topic
+    from tracer.tests._topics import topic
+
+    drawn = topic(live_project, "Cancel subscription")
+    late = topic(live_project, "Price match request")
+    layout(live_project, "want")  # computed 3 h before NOW
+    Topic.objects.filter(id=drawn.id).update(created_at=NOW - timedelta(days=2))
+    Topic.objects.filter(id=late.id).update(created_at=NOW - timedelta(hours=1))
+    group(live_project, "want", drawn, 10, prefix="c")
+    group(live_project, "want", late, 6, prefix="p", centre=(3.0, 3.0))
+
+    result = model_for(live_project)
+    flags = {c["id"]: c["flags"] for c in result["clusters"]}
+
+    assert flags[str(drawn.id)]["since_layout"] is False
+    assert flags[str(late.id)]["since_layout"] is True
+
+
+@pytest.mark.django_db
 def test_smaller_reads_and_topic_pages_draw_from_one_build(live_project, no_map_lobes):
     from tracer.models.topics import TopicAssignment
     from tracer.tests._topics import topic
@@ -1401,7 +1459,12 @@ def test_the_hub_counts_a_linked_failing_part_as_the_topic_page_does(
     link = {"source": "link", "key": "short", "v": str(failed.id)}
 
     def lobes_for(project, lens, cluster_points, **_kw):
-        return {cid: [{"id": f"{cid}:fail", "size": 9, "rule": link}]}
+        mix = {"resolved": 3, "partial": 0, "escalated": 0, "unresolved": 6}
+        return {
+            cid: [
+                {"id": f"{cid}:fail", "size": 9, "rule": link, "outcome_mix": mix}
+            ]
+        }
 
     parts = types.ModuleType("tracer.services.topics.map_lobes")
     parts.lobes_for = lobes_for
@@ -1414,10 +1477,15 @@ def test_the_hub_counts_a_linked_failing_part_as_the_topic_page_does(
 
     def part_of(result):
         cluster = next(c for c in result["clusters"] if c["id"] == cid)
-        return cluster["lobes"][0]["size"]
+        return cluster["lobes"][0]
 
-    assert part_of(hub) == 7
-    assert part_of(page) == part_of(hub)
+    assert part_of(hub)["size"] == 7
+    assert part_of(page)["size"] == part_of(hub)["size"]
+    # Its outcome mix is scaled to the counted 7, so its "N% failed" is
+    # taken on the same sessions as its count (6 of 9 → 5 of 7, not 6 of 7).
+    mix = part_of(hub)["outcome_mix"]
+    assert sum(mix.values()) == 7
+    assert mix == {"resolved": 2, "partial": 0, "escalated": 0, "unresolved": 5}
 
 
 # ─── The units a dot stands for ──────────────────────────────────────────────

@@ -1505,6 +1505,30 @@ describe("the map's days", () => {
     // Its twelve dots of 90 sessions each, in the 14 days.
     expect(screen.getByText(/^1,080 sessions · 1 dot ≈ 90$/)).toBeVisible();
   });
+
+  // map.js:2291: the header counts every dot of the topic in the days
+  // shown, those the hub's filters fade too, not only the matching ones.
+  it("counts a topic page's faded dots too under a filter", () => {
+    const filtered = semanticCloud(
+      {
+        ...payload,
+        points: payload.points.map((p, i) =>
+          i % 2 ? { ...p, matches: false } : p,
+        ),
+      },
+      7,
+    );
+    view({
+      size: "topic",
+      topicId: "Refunds",
+      model: filtered,
+      shown: filtered.groups.map((g) => g.topic),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Dec 8 – Dec 14" }));
+    const menu = screen.getByRole("menu", { name: "Days shown" });
+    fireEvent.click(within(menu).getByText("Last 14 days"));
+    expect(screen.getByText(/^1,080 sessions · 1 dot ≈ 90$/)).toBeVisible();
+  });
 });
 
 describe("a map label", () => {

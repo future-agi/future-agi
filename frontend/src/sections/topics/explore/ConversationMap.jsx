@@ -95,7 +95,11 @@ import {
 import { PanelFooter } from "./live/MapPanelActions";
 import { useMapHandoffs } from "./live/useMapHandoffs";
 import { joinSelection } from "./live/mapPanelModel";
-import { reviewDecisions, useReviewDecisions } from "./live/reviewDecisions";
+import {
+  drawerMoves,
+  reviewDecisions,
+  useReviewDecisions,
+} from "./live/reviewDecisions";
 import { metric } from "./exploreModel";
 
 const reducedMotion = () =>
@@ -1062,14 +1066,20 @@ export function MapView({
     for (const id of fromReview.reopened) out.delete(id);
     return out;
   }, [added, fromReview]);
+  // A merge made in the Review drawer draws as the map's own does: the
+  // island's dots in the target's colour, "Moving into <topic>".
+  const shownMoves = useMemo(() => {
+    const drawer = drawerMoves(sources, fromReview.mergedInto, moves);
+    return drawer.length ? [...moves, ...drawer] : moves;
+  }, [sources, fromReview, moves]);
   // The islands merged here: their sessions go to the target, not Other.
   const mergedIslands = useMemo(
     () =>
       new Set([
-        ...moves.map((move) => move.island).filter(Boolean),
+        ...shownMoves.map((move) => move.island).filter(Boolean),
         ...fromReview.merged,
       ]),
-    [moves, fromReview],
+    [shownMoves, fromReview],
   );
   const groups = useMemo(
     () =>
@@ -1233,13 +1243,17 @@ export function MapView({
   );
   let total = Number.isFinite(meta.total) ? meta.total : drawnSessions;
   // A topic page counts its topic: the week's exact size, else (Last week,
-  // Last 14 days) what its dots stand for in the days shown, as the
-  // neighbours around it count theirs.
+  // Last 14 days) what all its dots stand for in the days shown, those a
+  // filter fades too (map.js:2291 tSes counts every topic dot in the
+  // window, matching or not), as the neighbours around it count theirs.
+  const pageId = pageGroup?.topic.id;
+  const pageFaded = (spatial && model.faded?.get(pageId)) || [];
+  const pageDots = [
+    ...(visible.get(pageId) ?? []),
+    ...pageFaded.filter((p) => winDays.has(p.day)),
+  ];
   const pageDrawn = Math.round(
-    (visible.get(pageGroup?.topic.id) ?? []).reduce(
-      (sum, p) => sum + weightOf(p),
-      0,
-    ),
+    pageDots.reduce((sum, p) => sum + weightOf(p), 0),
   );
   if (Number.isFinite(pageGroup?.topic.size))
     total = exact ? pageGroup.topic.size : pageDrawn;
@@ -1841,7 +1855,7 @@ export function MapView({
               mapName={spatial ? plotLabel : undefined}
               size={size}
               focusTopic={focusId}
-              moves={moves}
+              moves={shownMoves}
               onOpenPoint={
                 spatial && projectId
                   ? (point, group) => setReading({ point, group })
