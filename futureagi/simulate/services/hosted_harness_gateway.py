@@ -15970,6 +15970,54 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     return {"total_usd": total, "unpriced_turns": unpriced, "stages": stages}
 
 
+_STAGE_MONOTONIC_COUNTERS = (
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "cached_tokens",
+    "cache_read_tokens",
+    "cache_creation_tokens",
+    "turns",
+    "calls",
+    "unpriced_turns",
+    "cost_usd",
+    "total_usd",
+)
+
+
+def _snapshot_regressed(snapshot: dict[str, Any], kept: dict[str, Any]) -> bool:
+    """Return True when a fresh ledger read shows a reset relative to ``kept``."""
+    if snapshot["total_usd"] < kept["total_usd"]:
+        return True
+    if snapshot["unpriced_turns"] < kept["unpriced_turns"]:
+        return True
+    kept_stages = {
+        stage.get("stage"): stage
+        for stage in kept.get("stages") or []
+        if isinstance(stage, dict)
+    }
+    fresh_stages = {
+        stage.get("stage"): stage
+        for stage in snapshot.get("stages") or []
+        if isinstance(stage, dict)
+    }
+    for stage_name, kept_stage in kept_stages.items():
+        fresh_stage = fresh_stages.get(stage_name)
+        if fresh_stage is None:
+            return True
+        for counter in _STAGE_MONOTONIC_COUNTERS:
+            if counter not in kept_stage:
+                continue
+            try:
+                kept_val = float(kept_stage.get(counter) or 0)
+                fresh_val = float(fresh_stage.get(counter) or 0)
+            except (TypeError, ValueError):
+                continue
+            if fresh_val < kept_val:
+                return True
+    return False
+
+
 def _record_harness_spend(
     job: HostedHarnessJob,
     attempt_number: int = 1,
@@ -16026,9 +16074,10 @@ def _record_harness_spend(
             kept = _ledger_snapshot(sources.get(name))
             if kept is None:
                 sources[name] = snapshot
-            elif snapshot["total_usd"] < kept["total_usd"]:
-                # A lower total indicates the in-sandbox process restarted with
-                # a fresh ledger; archive the earlier process total so it stays billed.
+            elif _snapshot_regressed(snapshot, kept):
+                # A lower total, fewer unpriced turns, or regressed stage counters
+                # indicates the in-sandbox process restarted with a fresh ledger;
+                # archive the earlier snapshot so its spend and token evidence stay kept.
                 completed_sources.setdefault(name, []).append(kept)
                 sources[name] = snapshot
             else:

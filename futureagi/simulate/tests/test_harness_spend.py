@@ -421,3 +421,40 @@ def test_an_oversized_ledger_is_never_read_past_its_limit(organization, monkeypa
     ]
     assert all(one.count == _GUEST_RECORD_MAX_BYTES + 1 for one in reads)
     assert _spend(job)["total_usd"] == 0.42
+
+
+def test_snapshot_regressed_detects_equal_dollar_reset_on_unpriced_turns_and_tokens():
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [{"stage": "build", "input_tokens": 400, "output_tokens": 120}],
+    }
+    reset_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 0,
+        "stages": [],
+    }
+    assert _snapshot_regressed(reset_unpriced, kept_unpriced) is True
+
+    same_read = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [{"stage": "build", "input_tokens": 400, "output_tokens": 120}],
+    }
+    assert _snapshot_regressed(same_read, kept_unpriced) is False
+
+    fewer_tokens_same_usd = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [{"stage": "build", "input_tokens": 100, "output_tokens": 120}],
+    }
+    assert _snapshot_regressed(fewer_tokens_same_usd, kept_unpriced) is True
+
+    grown_read = {
+        "total_usd": 0.0,
+        "unpriced_turns": 3,
+        "stages": [{"stage": "build", "input_tokens": 600, "output_tokens": 200}],
+    }
+    assert _snapshot_regressed(grown_read, kept_unpriced) is False
