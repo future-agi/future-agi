@@ -75,7 +75,13 @@ const NOT_STORED = {
 
 // The agent, each version's detail, and the stored Agent of the versions in
 // `stored` (any other version answers 404, as the backend does).
-const serve = (detail, versions, stored = {}, versionsList = []) =>
+const serve = (
+  detail,
+  versions,
+  stored = {},
+  versionsList = [],
+  versionValues = {},
+) =>
   axios.get.mockImplementation((url) => {
     const agentOf = url.match(/\/versions\/([^/]+)\/agent\/$/);
     if (agentOf) {
@@ -83,6 +89,12 @@ const serve = (detail, versions, stored = {}, versionsList = []) =>
       return body
         ? Promise.resolve({ data: body })
         : Promise.reject(NOT_STORED);
+    }
+    const valuesOf = url.match(/\/versions\/([^/]+)\/values\/$/);
+    if (valuesOf) {
+      return Promise.resolve({
+        data: versionValues[valuesOf[1]] ?? { names: [] },
+      });
     }
     if (url.endsWith("/versions/")) {
       return Promise.resolve({
@@ -1106,4 +1118,67 @@ describe("AgentDefinitionTab", () => {
       await screen.findByRole("checkbox", { name: "Observability" }),
     ).toBeDisabled();
   });
+  it("reflects uploaded MODEL env override and linked Observe project without showing Not set: Tracing library", async () => {
+    const linked = {
+      ...CODE_AGENT_DETAIL,
+      observe_project: {
+        id: "p-observe",
+        name: "react-agent-observe",
+      },
+    };
+    const storedWithDefaultModel = {
+      ...STORED_AGENT,
+      agent: {
+        ...STORED_AGENT.agent,
+        kind: "source",
+        model: { name: "anthropic/claude-sonnet-4-5-20250929" },
+        instrumentation: "none",
+      },
+    };
+    serve(
+      linked,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: storedWithDefaultModel },
+      [],
+      {
+        [CODE_VERSION_DETAIL.id]: {
+          names: [
+            { name: "ANTHROPIC_API_KEY", required: true },
+            { name: "MODEL", required: true },
+          ],
+        },
+      },
+    );
+    renderAt(linked);
+    expect(
+      await screen.findByText(
+        "Overridden by MODEL env (default anthropic/claude-sonnet-4-5-20250929)",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Linked to Observe (react-agent-observe)"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Not set:.*Tracing library/i)).toBeNull();
+  });
+
+  it("still shows Not set: Tracing library when code instrumentation is none and no Observe project is linked", async () => {
+    const storedUntraced = {
+      ...STORED_AGENT,
+      agent: {
+        ...STORED_AGENT.agent,
+        kind: "source",
+        instrumentation: "none",
+      },
+    };
+    serve(
+      CODE_AGENT_DETAIL,
+      { [CODE_VERSION_DETAIL.id]: CODE_VERSION_DETAIL },
+      { [CODE_VERSION_DETAIL.id]: storedUntraced },
+    );
+    renderAt(CODE_AGENT_DETAIL);
+    expect(
+      await screen.findByText(/Not set:.*Tracing library/i),
+    ).toBeInTheDocument();
+  });
+
 });

@@ -8,6 +8,7 @@ import {
   toVersion,
   useAgentEnvironments,
   useAgentVersion,
+  useAgentVersionValues,
   useStoredAgent,
 } from "src/api/agents/agentDetail";
 import { useAuthContext } from "src/auth/hooks";
@@ -301,6 +302,14 @@ export default function AgentDefinitionTab() {
   // Only an agent with a kind ever stored an Agent; asking for the others
   // would always 404.
   const stored = useStoredAgent(agentId, versionId, { enabled: !!kind });
+  const versionValues = useAgentVersionValues(
+    kind === "source" ? agentId : null,
+    kind === "source" ? versionId : null,
+  );
+  const configuredEnvNames = useMemo(
+    () => (versionValues.data?.names ?? []).map((one) => one.name),
+    [versionValues.data],
+  );
 
   const loading =
     !agent ||
@@ -360,7 +369,10 @@ export default function AgentDefinitionTab() {
       <Note>{stored.error?.message || "Couldn't load the stored Agent"}</Note>
     );
   } else if (details) {
-    configRows = storedAgentRows(details);
+    configRows = storedAgentRows(details, {
+      observeProject: agent?.observeProject ?? null,
+      configuredEnvNames,
+    });
     configNote = (
       <>
         <Note>{storedNote(details, source)}</Note>

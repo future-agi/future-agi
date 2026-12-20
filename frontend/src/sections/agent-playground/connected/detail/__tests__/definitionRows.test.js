@@ -674,3 +674,120 @@ describe("storedAgentRows", () => {
     expect(byLabel(storedAgentRows(details))["Tools · 2"].flags).toBeUndefined();
   });
 });
+
+describe("storedAgentRows env model override and linked Observe tracing", () => {
+  it("clarifies when MODEL env overrides a static code default without model_source", () => {
+    const rows = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            model: { name: "anthropic/claude-sonnet-4-5-20250929" },
+            instrumentation: "none",
+          },
+        },
+        { configuredEnvNames: ["ANTHROPIC_API_KEY", "MODEL"] },
+      ),
+    );
+    expect(rows.Model.value).toBe(
+      "Overridden by MODEL env (default anthropic/claude-sonnet-4-5-20250929)",
+    );
+  });
+
+  it("notes when the recorded model_source setting is configured in env", () => {
+    const rows = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            model: { name: "anthropic/claude-sonnet-4-5-20250929" },
+            extension: {
+              model_source: {
+                setting: "MODEL",
+                path: "src/react_agent/configuration.py",
+                line: 21,
+              },
+            },
+            instrumentation: "none",
+          },
+        },
+        { configuredEnvNames: ["MODEL"] },
+      ),
+    );
+    expect(rows.Model.value).toBe(
+      "Set by MODEL in src/react_agent/configuration.py:21 (configured in env · default anthropic/claude-sonnet-4-5-20250929)",
+    );
+  });
+
+  it("leaves hosted agent model rows unchanged even when MODEL env is present", () => {
+    const rows = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "hosted",
+            type: "voice",
+            model: { name: "gpt-4o" },
+            instrumentation: "none",
+          },
+        },
+        { configuredEnvNames: ["MODEL"] },
+      ),
+    );
+    expect(rows.Model.value).toBe("gpt-4o");
+  });
+
+  it("reflects a linked Observe project on Tracing library when code instrumentation is none", () => {
+    const linked = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            instrumentation: "none",
+          },
+        },
+        {
+          observeProject: {
+            id: "proj-1",
+            name: "oss-e2e-react-agent-traceai",
+          },
+        },
+      ),
+    );
+    expect(linked["Tracing library"].value).toBe(
+      "Linked to Observe (oss-e2e-react-agent-traceai)",
+    );
+
+    const detected = byLabel(
+      storedAgentRows(
+        {
+          agent: {
+            kind: "source",
+            type: "chat",
+            instrumentation: "traceai",
+          },
+        },
+        {
+          observeProject: {
+            id: "proj-1",
+            name: "oss-e2e-react-agent-traceai",
+          },
+        },
+      ),
+    );
+    expect(detected["Tracing library"].value).toBe("traceAI");
+
+    const unlinked = byLabel(
+      storedAgentRows({
+        agent: {
+          kind: "source",
+          type: "chat",
+          instrumentation: "none",
+        },
+      }),
+    );
+    expect(unlinked["Tracing library"].value).toBe("None");
+  });
+});

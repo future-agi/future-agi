@@ -192,7 +192,26 @@ export const hostedConfigurationRows = (facts) =>
  * one stored before settings were recorded, so it can't be said to name the
  * model in use.
  */
-const modelRow = ({ kind, model, extension }) => {
+const MODEL_ENV_NAMES = [
+  "MODEL",
+  "LLM_MODEL",
+  "MODEL_NAME",
+  "OPENAI_MODEL",
+  "ANTHROPIC_MODEL",
+  "GEMINI_MODEL",
+];
+
+const configuredModelEnvName = (configuredEnvNames, sourceSetting) => {
+  if (!configuredEnvNames) return null;
+  const names = new Set(
+    [...configuredEnvNames].filter((name) => typeof name === "string" && name),
+  );
+  if (!names.size) return null;
+  if (sourceSetting && names.has(sourceSetting)) return sourceSetting;
+  return MODEL_ENV_NAMES.find((name) => names.has(name)) ?? null;
+};
+
+const modelRow = ({ kind, model, extension }, configuredEnvNames = null) => {
   const tuning = model
     ? [
         model.temperature != null ? `temperature ${model.temperature}` : null,
@@ -200,23 +219,51 @@ const modelRow = ({ kind, model, extension }) => {
       ]
     : [];
   const source = kind === "source" ? extension?.model_source : null;
+  const configuredEnv =
+    kind === "source"
+      ? configuredModelEnvName(configuredEnvNames, source?.setting)
+      : null;
   if (source?.setting) {
     const where = source.path
       ? ` in ${source.path}${source.line != null ? `:${source.line}` : ""}`
       : "";
     const setBy = `Set by ${source.setting}${where}`;
+    const detail =
+      configuredEnv === source.setting
+        ? model?.name
+          ? `${setBy} (configured in env · default ${model.name})`
+          : `${setBy} (configured in env)`
+        : model?.name
+          ? `${setBy} (default ${model.name})`
+          : setBy;
     return {
       label: "Model",
-      value: join([
-        model?.name ? `${setBy} (default ${model.name})` : setBy,
-        ...tuning,
-      ]),
+      value: join([detail, ...tuning]),
+    };
+  }
+  if (configuredEnv) {
+    const overrideText = model?.name
+      ? `Overridden by ${configuredEnv} env (default ${model.name})`
+      : `Set by ${configuredEnv} env`;
+    return {
+      label: "Model",
+      value: join([overrideText, ...tuning]),
     };
   }
   return {
     label: "Model",
     value: model ? join([model.name, ...tuning]) : null,
   };
+};
+
+const tracingLibraryValue = (instrumentation, observeProject) => {
+  const detected = TRACING[instrumentation] ?? humanize(instrumentation);
+  if ((instrumentation == null || instrumentation === "none") && observeProject) {
+    return observeProject.name
+      ? `Linked to Observe (${observeProject.name})`
+      : "Linked to Observe";
+  }
+  return detected;
 };
 
 const toolBindingFlags = (agent) => {
@@ -251,7 +298,10 @@ const toolsRowOf = (agent) => {
 };
 
 /** What the SDK stored for a code agent version (the stored Agent). A part the code doesn't describe is left out. */
-export const storedAgentRows = ({ agent }) => {
+export const storedAgentRows = (
+  { agent },
+  { observeProject = null, configuredEnvNames = null } = {},
+) => {
   const { voice, provider_ref: ref } = agent;
   const behaviour = (agent.behaviour ?? []).filter(Boolean);
   const gaps = (agent.gaps ?? []).filter(
@@ -274,7 +324,7 @@ export const storedAgentRows = ({ agent }) => {
     });
   }
   rows.push(
-    modelRow(agent),
+    modelRow(agent, configuredEnvNames),
     {
       label: "Voice",
       value: voice
@@ -305,7 +355,7 @@ export const storedAgentRows = ({ agent }) => {
       : { label: "Telephony", value: null },
     {
       label: "Tracing library",
-      value: TRACING[agent.instrumentation] ?? humanize(agent.instrumentation),
+      value: tracingLibraryValue(agent.instrumentation, observeProject),
     },
     gaps.length
       ? { label: "Gaps", items: gaps.map(sentence) }
