@@ -194,12 +194,12 @@ test('DATA-E2E-017: experiment Traces and Paths routes load the canonical run ca
     await expect(page.getByTestId('run-traces-empty')).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(/Canonical experiment run catalog is unavailable/i)).toHaveCount(0);
 
-    // journey: direct navigation to the mounted V2 Paths child route for the same experiment.
     const pathsPath = `/model-hub/r4/runs/${runId}/paths/`;
     const pathsRead = page.waitForResponse(
       r => new URL(r.url()).pathname === pathsPath && r.request().method() === 'GET',
       { timeout: UI_READY },
     );
+    // journey: direct navigation to the mounted V2 Paths child route for the same experiment.
     await page.goto(`/dashboard/develop/experiment/${experimentId}/paths`, { waitUntil: 'domcontentloaded' });
     expect((await pathsRead).status()).toBe(200);
     await expect(page.getByText(/Canonical experiment run catalog is unavailable/i)).toHaveCount(0);
