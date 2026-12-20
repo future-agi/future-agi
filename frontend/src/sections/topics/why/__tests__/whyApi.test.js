@@ -2864,6 +2864,20 @@ describe("A group comparison", () => {
     );
   });
 
+  it("names the cause after what the headline rules out", () => {
+    const result = {
+      family: "agent",
+      verdict: {
+        kind: "cause",
+        headline: "Not the prompt. Spanish on Model m-new · 32 of 35 points",
+      },
+    };
+    expect(verdictCause(result)).toEqual({
+      role: "Cause",
+      name: "Spanish on Model m-new",
+    });
+  });
+
   it("reads both groups over the same days, with no day it started", () => {
     expect(changeDayWindows(grouped())).toEqual({
       before: "Nov 18 – Dec 1",

@@ -1593,6 +1593,8 @@ export const familyWord = (result) => FAMILY_WORD[result?.family] ?? "";
 
 // The numbers the server ends a cause or part-cause headline with.
 const POINTS_TAIL = /^(.+?) · ([\d.,]+) of ([\d.,]+) points$/;
+// What a group comparison's headline can rule out before its cause.
+const RULED_OUT_LEAD = /^Not the prompt\. /;
 // "mix": a new kind of request carried most of a number over every topic.
 const SHARE_VERDICTS = new Set(["cause", "partial", "mix"]);
 const toNumber = (text) => Number(String(text).replace(/,/g, ""));
@@ -1727,7 +1729,9 @@ export function verdictCause(result) {
   // A new kind of request that carried most of the number is its cause, as
   // the design's card says.
   const state = verdict.kind === "partial" ? STATE.PARTLY : STATE.CAUSE;
-  const named = name.trim();
+  // A group comparison's headline can open with what it rules out ("Not
+  // the prompt. Spanish on Model m-new"); the cause is what follows.
+  const named = name.trim().replace(RULED_OUT_LEAD, "");
   const prefix =
     result?.family === "users" && !named.startsWith(NEW_REQUEST)
       ? NEW_REQUEST
