@@ -378,16 +378,18 @@ def test_hosted_launch_delivers_scoped_key_and_preflight(bound, settings, monkey
     launched = gateway.launch(job, endpoint_base_url="https://platform.example.com")
     assert launched.state == "running"
     # The run phase reads simulator-secrets.json for the customer's and the judge's
-    # credentials: the scoped key is not in it, and both routes keep the simulator key.
+    # credentials: the scoped key is not in it, and both routes keep the run's own
+    # simulator key (the per-run sandbox key minted for this launch).
     values = json.loads(sandbox_client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
     assert "ALK_AUTHORING_GATEWAY_API_KEY" not in values
-    assert values["AGENTCC_API_KEY"] == "simulator-key"
-    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "simulator-key"
+    run_key = values["AGENTCC_API_KEY"]
+    assert run_key.startswith("sk-ephemeral-test-")
+    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == run_key
     request = sandbox_client.sandbox.process.session_request
     raw = request.env["ALK_AUTHORING_GATEWAY_API_KEY"]
-    assert raw != "simulator-key"
-    assert request.env["AGENTCC_API_KEY"] == "simulator-key"
-    assert request.env["ALK_CLAUDE_GATEWAY_API_KEY"] == "simulator-key"
+    assert raw not in {"simulator-key", run_key}
+    assert request.env["AGENTCC_API_KEY"] == run_key
+    assert request.env["ALK_CLAUDE_GATEWAY_API_KEY"] == run_key
     assert raw in cached_attempt_redaction_values(launched.id)
     # Authoring steps are refused on a runtime that cannot keep the key to them.
     assert "authoring_api_key" in request.steps[0].command

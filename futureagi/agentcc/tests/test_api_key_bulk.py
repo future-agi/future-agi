@@ -555,7 +555,10 @@ class TestAPIKeyBulkAndRebuildServerMetadata:
             response = APIKeyBulkView.as_view()(request)
 
         assert response.status_code == status.HTTP_200_OK
-        assert len(seen_queries) == 4  # keys + bindings + policies + grants (no N+1)
+        # keys + bindings + policies + grants, plus one query for the hosted authoring
+        # key source on the last page (no N+1).
+        assert len(seen_queries) == 5
+        assert "simulate_harness_authoring_key" in seen_queries[-1][0]
         assert all(pinned for _, pinned in seen_queries)
         assert not routers._is_force_primary()
 

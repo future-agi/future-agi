@@ -119,13 +119,15 @@ class APIKeyBulkView(APIView):
                 ]
                 complete = all(row["key_hash"] for row in page_rows)
 
-            if not has_more:
-                # Keys other apps issue (registered in their AppConfig.ready) go on
-                # the last page. A source that fails is left out alone, and the pull
-                # is then not complete, so the gateway keeps the keys it holds.
-                extra, extra_complete = extra_gateway_keys()
-                result.extend(extra)
-                complete = complete and extra_complete
+                if not has_more:
+                    # Keys other apps issue (registered in their AppConfig.ready) go
+                    # on the last page, read from the primary like the rest: a key
+                    # imported a moment ago must not be missing from a complete pull.
+                    # A source that fails is left out alone, and the pull is then not
+                    # complete, so the gateway keeps the keys it holds.
+                    extra, extra_complete = extra_gateway_keys()
+                    result.extend(extra)
+                    complete = complete and extra_complete
 
             response = self._gm.success_response(result)
             if has_more:
