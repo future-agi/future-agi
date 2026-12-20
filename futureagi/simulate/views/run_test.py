@@ -6098,6 +6098,8 @@ class UpdateEvalConfigView(APIView):
                 run_test, test_execution, code, message, status_code
             )
 
+        from simulate.services.hosted_harness import HostedHarnessError
+
         try:
             call_execution_count = regrade_run_evals(
                 run_test,
@@ -6140,6 +6142,31 @@ class UpdateEvalConfigView(APIView):
                             "Evaluation config updated. Grading is already running "
                             "on this run, so this change grades the next time evals "
                             "run."
+                        ),
+                    }
+                ).data,
+                status=status.HTTP_200_OK,
+            )
+        except HostedHarnessError as exc:
+            # The run's credit headroom moved between the preflight and the
+            # re-grade (run_limit_reached), or spend could not be read. Nothing
+            # was queued. An edit is already saved, so say so instead of
+            # reporting a failed update.
+            if bare_rerun:
+                return refuse(exc.code, exc.message, exc.status_code)
+            logger.info(
+                "eval_edit_regrade_refused",
+                code=exc.code,
+                run_test_id=str(run_test.id),
+                test_execution_id=execution_id,
+            )
+            return Response(
+                EvalConfigUpdateResponseSerializer(
+                    {
+                        **response_ids,
+                        "message": (
+                            "Evaluation config updated. Grading did not start: "
+                            f"{exc.message}"
                         ),
                     }
                 ).data,
@@ -6267,8 +6294,27 @@ class UpdateEvalConfigView(APIView):
                     run_test=run_test,
                 )
                 if harness_run:
+                    from simulate.services.hosted_harness import HostedHarnessError
+
                     try:
-                        preflight_harness_regrade(test_execution)
+                        # One unit per completed call for this eval, plus the
+                        # tool-call eval when the run test grades it, as
+                        # regrade_run_evals counts them below.
+                        preflight_harness_regrade(
+                            test_execution,
+                            evals_per_call=(
+                                2 if run_test.enable_tool_evaluation else 1
+                            ),
+                            organization_id=run_test.organization_id,
+                        )
+                    except HostedHarnessError as exc:
+                        return self._regrade_refusal(
+                            run_test,
+                            test_execution,
+                            exc.code,
+                            exc.message,
+                            exc.status_code,
+                        )
                     except RegradeStillFinishing as still_finishing:
                         return self._regrade_refusal(
                             run_test,

@@ -1368,3 +1368,131 @@ def test_patch_run_test_refuses_moving_harness_managed_eval_config_to_another_ru
     assert harness_cfg.run_test_id == harness_run.id
     assert user_cfg.run_test_id == harness_run.id
     assert other_run_test.name == "Other Run Test"
+
+
+def _run_limit_reached():
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    return HostedHarnessError(
+        "run_limit_reached",
+        "This run reached its credit limit. Raise the limit to continue.",
+        status_code=409,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("tool_eval", [False, True])
+def test_edit_and_run_at_run_credit_limit_returns_409_before_save(
+    auth_client, harness_run, eval_template, grading, tool_eval
+):
+    config, execution, call = _mapped_harness_cell(
+        harness_run, eval_template, TestExecution.ExecutionStatus.COMPLETED
+    )
+    harness_run.enable_tool_evaluation = tool_eval
+    harness_run.save(update_fields=["enable_tool_evaluation"])
+    cell = _call_state(call)
+    before = _row(config)
+
+    with patch(
+        "simulate.services.run_regrade.assert_run_credit_budget_available",
+        side_effect=_run_limit_reached(),
+    ) as budget_check:
+        response = _edit_and_run(auth_client, harness_run, config, execution)
+
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "run_limit_reached"
+    assert response.json()["result"] == (
+        "This run reached its credit limit. Raise the limit to continue."
+    )
+    # Asked before the save with the units the re-grade would queue: one per
+    # completed call, plus the tool-call eval when the run test grades it.
+    budget_check.assert_called_once()
+    assert budget_check.call_args.kwargs["queued_eval_units"] == (
+        2 if tool_eval else 1
+    )
+    assert budget_check.call_args.kwargs["organization_id"] == (
+        harness_run.organization_id
+    )
+    assert _row(config) == before
+    assert _call_state(call) == cell
+    execution.refresh_from_db()
+    assert execution.status == TestExecution.ExecutionStatus.COMPLETED
+    grading.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_bare_rerun_at_run_credit_limit_returns_409_and_queues_nothing(
+    auth_client, harness_run, eval_template, grading
+):
+    config, execution, call = _mapped_harness_cell(
+        harness_run, eval_template, TestExecution.ExecutionStatus.COMPLETED
+    )
+    cell = _call_state(call)
+
+    with patch(
+        "simulate.services.run_regrade.assert_run_credit_budget_available",
+        side_effect=_run_limit_reached(),
+    ):
+        response = _update(
+            auth_client,
+            harness_run,
+            config,
+            {"run": True, "test_execution_id": str(execution.id)},
+        )
+
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "run_limit_reached"
+    assert _call_state(call) == cell
+    grading.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_edit_and_run_credit_limit_hit_after_save_answers_200_not_500(
+    auth_client, harness_run, eval_template, grading
+):
+    """Headroom can move between the preflight and the re-grade. The edit is
+    already saved then, so the answer says it was saved and grading did not
+    start, instead of a 500 that hides a saved change."""
+    config, execution, call = _mapped_harness_cell(
+        harness_run, eval_template, TestExecution.ExecutionStatus.COMPLETED
+    )
+    cell = _call_state(call)
+
+    with patch(
+        "simulate.views.run_test.regrade_run_evals",
+        side_effect=_run_limit_reached(),
+    ):
+        response = _edit_and_run(auth_client, harness_run, config, execution)
+
+    assert response.status_code == 200, response.content
+    assert response.json()["message"] == (
+        "Evaluation config updated. Grading did not start: This run reached "
+        "its credit limit. Raise the limit to continue."
+    )
+    assert _row(config)["model"] == "x"
+    assert _call_state(call) == cell
+    grading.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_bare_rerun_credit_limit_hit_in_regrade_returns_409(
+    auth_client, harness_run, eval_template, grading
+):
+    config, execution, _ = _mapped_harness_cell(
+        harness_run, eval_template, TestExecution.ExecutionStatus.COMPLETED
+    )
+
+    with patch(
+        "simulate.views.run_test.regrade_run_evals",
+        side_effect=_run_limit_reached(),
+    ):
+        response = _update(
+            auth_client,
+            harness_run,
+            config,
+            {"run": True, "test_execution_id": str(execution.id)},
+        )
+
+    assert response.status_code == 409, response.content
+    assert response.json()["code"] == "run_limit_reached"
+    grading.assert_not_called()
