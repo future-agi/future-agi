@@ -1179,6 +1179,7 @@ function CausedSection({
         worse={worse}
         focus={focus}
         noun={countedNoun(explanation)}
+        projectId={explanation?.project_id ?? null}
       />
       <RuledOut
         rows={ruled}

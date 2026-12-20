@@ -210,6 +210,41 @@ def _events_back(found: list[dict]) -> list[dict]:
     return [{**event, "at": _at(event["at"])} for event in found]
 
 
+def _ships(event: dict, marker_id: str) -> bool:
+    """Whether ``event`` is the change a recorded release shipped: the
+    release itself, or the prompt version or model it was folded into."""
+    if event.get("kind") == "agent" and str(event.get("ref") or "") == marker_id:
+        return True
+    folded = event.get(explain.FOLDED)
+    # A release's event id holds the first part of its marker's id.
+    key = f":{marker_id[:8]}:"
+    return isinstance(folded, dict) and key in str(folded.get("id") or "")
+
+
+def landed_at_release(request: dict, found: list[dict]) -> list[dict]:
+    """``found`` as a question asked around a release reads it: the change
+    that release shipped lands at the release. A prompt version timed a
+    minute after its release (a release at 23:59, the version first seen in
+    the next hour) is the change compared, not one that came after the
+    drop. Any other question, and any other change, is kept as it is."""
+    compare = request.get("compare") or {}
+    marker_id = str(compare.get("marker_id") or "")
+    if compare.get("mode") != BEFORE_MARKER or not marker_id or not compare.get("at"):
+        return found
+    at = _at(str(compare["at"]))
+    read = []
+    for event in found:
+        if lanes.utc(event["at"]) > at and _ships(event, marker_id):
+            event = {**event, "at": at}
+        read.append(event)
+    return read
+
+
+def _read_events(explanation: WhyExplanation, found: list[dict]) -> list[dict]:
+    """The kept events as the question reads them (``landed_at_release``)."""
+    return landed_at_release(explanation.request or {}, _events_back(found))
+
+
 def _onset(change: dict) -> dict | None:
     """The onset when something moved, as ``explain`` reads it."""
     onset = change.get("onset")
@@ -867,7 +902,7 @@ def _topic_comparisons(
     if not topic_compare.supported(metric):
         return comparisons, skipped, METRIC_NOT_SUPPORTED
     at = lanes.utc(onset["t"])
-    found = _events_back(explanation.result.get("events") or [])
+    found = _read_events(explanation, explanation.result.get("events") or [])
     picked = topic_candidates(found, at, bucket)
     comparisons, skipped = _topic_reads(explanation, metric, picked, at, window)
     return comparisons, skipped, None
@@ -993,7 +1028,7 @@ def compare_candidates(explanation_id: str) -> None:
         reason = METRIC_NOT_SUPPORTED
     else:
         at = lanes.utc(onset["t"])
-        found = _events_back(explanation.result.get("events") or [])
+        found = _read_events(explanation, explanation.result.get("events") or [])
         picked = candidates(found, at, bucket)
         comparisons, skipped = _project_reads(
             explanation, metric, module, picked, at, (start, end)
@@ -1215,7 +1250,7 @@ def _explained(explanation: WhyExplanation, result: dict) -> dict:
     found: dict = explain.explain(
         _change_back(result.get("change") or {}),
         result.get("lanes") or [],
-        _events_back(result.get("events") or []),
+        _read_events(explanation, result.get("events") or []),
         result.get("comparisons") or {},
         bucket=bucket,
         metric=metric_phrase(metric, explanation.request.get("label") or ""),
@@ -1981,6 +2016,7 @@ def _compare_added(explanation, change: dict, added: list[dict]) -> dict:
     metric = explanation.request.get("metric") or {}
     if onset is None or not added:
         return {}
+    added = landed_at_release(explanation.request or {}, added)
     start, end, bucket = _window(explanation)
     at = lanes.utc(onset["t"])
     if metric.get("type") == topic_series.TYPE:

@@ -14,6 +14,7 @@ import {
 import Iconify from "src/components/iconify";
 import TopicExamples from "./TopicExamples";
 import { formatValue, unitOf } from "./whyApi";
+import { rescoredResult } from "./whyRescore";
 
 const dimensions = {
   code_sha: "Code revision",
@@ -257,20 +258,37 @@ const columns = {
   typography: "s1",
   py: 1,
 };
-// Whether the explanation names its cause from a same-days comparison: the
-// cause's sessions against those without it, on the same days, apart. The
-// journey's own record counts then add nothing to the cause, and its
-// caveats about timing would contradict the verdict.
-function comparedCause(result) {
-  if (result?.verdict?.kind !== "cause") return false;
+// How the verdict was checked beyond timing, when its second check passed:
+// "same_days" for a cause compared with the sessions on the same days
+// without it, "rescore" for an eval change the same sessions re-scored by
+// both versions back, "mix" for a new kind of request split from the same
+// requests by topic. The journey's own record counts then add nothing to
+// the cause, and its caveats about timing would contradict the verdict.
+// Null for anything else.
+function provedBy(result) {
   const checks = Array.isArray(result?.checks) ? result.checks : [];
-  return checks.some(
+  const passed = checks.some(
     (check) => check?.id === "same_days" && check?.state === "pass",
   );
+  if (!passed) return null;
+  return PROOF_OF[result?.verdict?.kind] ?? null;
 }
 
-const COMPARED_NOTE =
-  "The cause above was compared with the sessions on the same days that did not have it.";
+const PROOF_OF = { cause: "same_days", eval_changed: "rescore", mix: "mix" };
+const PROOF = {
+  same_days: {
+    title: "Compared on the same days",
+    note: "The cause above was compared with the sessions on the same days that did not have it.",
+  },
+  rescore: {
+    title: "Re-scored on the same sessions",
+    note: "The cause above was checked by scoring the same sessions with both versions of the eval.",
+  },
+  mix: {
+    title: "Split by kind of request",
+    note: "The cause above is a new kind of request, split from the same requests by topic.",
+  },
+};
 
 function Changes({ items, quality, compared = false }) {
   if (!items.length && compared) return null;
@@ -374,7 +392,13 @@ export default function ChangeJourney({
   // is titled for that comparison.
   // Only the failing step: at recovery the caveat is about which edit fixed
   // it, which the comparison does not say.
-  const sameDays = selected === 0 && comparedCause(explanation.result);
+  // An eval change's re-score is read beside the snapshot, as the page's
+  // checks read it.
+  const proof =
+    selected === 0
+      ? provedBy(rescoredResult(explanation) ?? explanation.result)
+      : null;
+  const sameDays = Boolean(proof);
   const compared = !changes.length && sameDays;
   const title =
     tool &&
@@ -390,7 +414,7 @@ export default function ChangeJourney({
           ? dimensions[changes[0].key] + " changed"
           : changes.length + " changes observed together"
         : compared
-          ? "Compared on the same days"
+          ? PROOF[proof].title
           : notes.length
             ? "Recorded near the change"
             : "No verified version difference";
@@ -400,7 +424,7 @@ export default function ChangeJourney({
       : concurrent
         ? "Matched on time and other recorded versions. Unmeasured differences may remain."
         : sameDays
-          ? COMPARED_NOTE
+          ? PROOF[proof].note
           : "Timing and release notes alone cannot establish cause.";
   const firstTone = bad
     ? "status.danger.fg"

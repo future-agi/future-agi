@@ -2009,6 +2009,8 @@ export function waterfallModel(result) {
       cause: i === causeIndex,
       head: false,
       rollout: i === causeIndex ? rolloutShare(result, causeId) : null,
+      // A topic's own saved explanation of the same number, when it has one.
+      explanationId: isText(step.explanation_id) ? step.explanation_id : null,
     };
   });
   const head =
@@ -2858,6 +2860,8 @@ export function causeRows(
         dose: single ? doseModel(result, eventId, model, request) : null,
         // A new kind of request that caused it: which requests came in.
         shares: single ? mixShares(result, eventId) : [],
+        // The part's own explanation (a topic's), to open from its row.
+        explanationId: column.explanationId ?? null,
       };
     });
 }
