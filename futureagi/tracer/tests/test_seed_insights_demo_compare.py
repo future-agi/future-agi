@@ -158,6 +158,33 @@ def test_the_compare_report_is_seeded_from_a_completed_report(observe_project, u
     assert counts == {"refund": 18, "track": 22}
 
 
+def test_a_compare_report_on_one_topic_reads_only_its_units(observe_project, user):
+    """As a change explanation's Report reads the topic that moved: only the
+    Refund status copies, sampled from that topic's sessions, so its
+    findings are about Refund status."""
+    source = _source(observe_project, user)
+    run = demo_compare.seed_compare_report(
+        source,
+        question=QUESTION,
+        groups={"a": "Prompt v2.4", "b": "earlier versions"},
+        group_of=demo_compare.in_category(
+            demo_compare.by_attribute("prompt_version", "v2.4"), "refund"
+        ),
+        split={"lane": "prompt", "value": "00000000-0000-4000-8000-0000000000a4"},
+        population_size=120,
+    )
+    categories = set(
+        InsightUnit.objects.filter(run=run).values_list("category_id", flat=True)
+    )
+    assert categories == {"refund"}
+    assert InsightUnit.objects.filter(run=run).count() == 18
+    assert (run.sample_size, run.population_size) == (18, 120)
+    assert run.result["population_size"] == 120
+    findings = run.result["summary"]["findings"]
+    assert findings
+    assert {item for f in findings for item in f["category_ids"]} == {"refund"}
+
+
 def test_a_reseed_replaces_the_same_report(observe_project, user):
     source = _source(observe_project, user)
     for _ in range(2):

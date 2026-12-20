@@ -4300,9 +4300,11 @@ def seed_report(seed: ProjectSeed) -> InsightRun:
 
 
 def seed_compare(seed: ProjectSeed, run: InsightRun, prompt: dict) -> InsightRun:
-    """The usage report's units compared by the prompt version each ran: the
-    release's against the earlier versions, as a change explanation's Report
-    starts one, saved complete (``_insights_demo_compare``)."""
+    """The usage report's units in the release's topic compared by the
+    prompt version each ran: the release's against the earlier versions, as
+    a change explanation's Report starts one on the topic that moved, saved
+    complete (``_insights_demo_compare``). It reads that topic's sessions,
+    not the whole project's, so its findings are the release's story."""
     from tracer.management.commands import _insights_demo_compare as compare
 
     release = seed.spec.release
@@ -4312,8 +4314,11 @@ def seed_compare(seed: ProjectSeed, run: InsightRun, prompt: dict) -> InsightRun
             f"What do {release.name} sessions do differently from earlier versions?"
         ),
         groups={"a": release.name, "b": "Earlier versions"},
-        group_of=compare.by_attribute("prompt_version", release.version),
+        group_of=compare.in_category(
+            compare.by_attribute("prompt_version", release.version), release.topic
+        ),
         split={"lane": "prompt", "value": str(prompt[release.version])},
+        population_size=sum(seed.volumes[release.topic][WEEK:]),
     )
 
 
