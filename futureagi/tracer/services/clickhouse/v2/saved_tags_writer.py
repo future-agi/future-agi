@@ -248,6 +248,31 @@ def _reset_client() -> None:
         log.warning("saved_tags_client_close_failed", err=str(exc))
 
 
+def _clamp_tag_name(name: str) -> str:
+    """Clamp a post-redaction tag name to ``MAX_TAG_NAME`` characters."""
+    if len(name) <= MAX_TAG_NAME:
+        return name
+    clamped = name[:MAX_TAG_NAME].rstrip()
+    return clamped or name[:MAX_TAG_NAME]
+
+
+def clamp_redacted_tag_items(
+    tags: Sequence[str | Mapping[str, str]],
+) -> list[str | dict[str, str]]:
+    """Clamp tag names to ``MAX_TAG_NAME`` after redaction so stored tags remain
+    accepted by ``normalize_tag_items`` on later edits."""
+    clamped: list[str | dict[str, str]] = []
+    for item in tags:
+        if isinstance(item, str):
+            clamped.append(_clamp_tag_name(item))
+        else:
+            entry = dict(item)
+            if isinstance(entry.get("name"), str):
+                entry["name"] = _clamp_tag_name(entry["name"])
+            clamped.append(entry)
+    return clamped
+
+
 def tags_to_text(tags: Sequence[str | Mapping[str, str]]) -> str:
     """The JSON array stored in the ``tags`` column ('[]' for an empty list).
     String and object items are written unchanged."""
@@ -275,7 +300,7 @@ def build_saved_tags_row(
         str(project_id),
         entity_type,
         str(entity_id),
-        tags_to_text(tags),
+        tags_to_text(clamp_redacted_tag_items(tags)),
         str(organization_id),
         str(workspace_id) if workspace_id else None,
         str(updated_by) if updated_by else None,

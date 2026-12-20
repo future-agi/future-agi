@@ -512,7 +512,7 @@ test("the suite runs once, in shards, with coverage only off pull requests and m
   );
   assert.deepEqual(vitest.strategy, {
     "fail-fast": false,
-    matrix: { shard: [1, 2, 3, 4, 5, 6] },
+    matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8] },
   });
   const run = vitest.steps.find((step) => step.name === "Run Vitest shard");
   assert.equal(run.env.SHARD, "${{ matrix.shard }}/${{ strategy.job-total }}");

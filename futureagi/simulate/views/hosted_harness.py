@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 
+from django.db import OperationalError
 from django.utils import timezone
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
@@ -40,6 +41,8 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_event_batch,
     ingest_manifest,
     ingest_result_receipt,
+    ingestion_busy_error,
+    is_ingestion_lock_timeout_error,
 )
 from simulate.services.hosted_harness_ingress import (
     create_ingress_proxy_url,
@@ -65,7 +68,14 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
 
     def handle_exception(self, exc):
         if isinstance(exc, HostedHarnessError):
-            return Response(exc.as_dict(), status=exc.status_code)
+            return Response(
+                exc.as_dict(), status=exc.status_code, headers=exc.headers()
+            )
+        if isinstance(exc, OperationalError) and is_ingestion_lock_timeout_error(exc):
+            busy = ingestion_busy_error()
+            return Response(
+                busy.as_dict(), status=busy.status_code, headers=busy.headers()
+            )
         if isinstance(exc, ValidationError):
             return Response(
                 {
@@ -118,6 +128,7 @@ class HostedHarnessAttemptViewSet(viewsets.ViewSet):
             self._attempt,
             request.validated_data,
             digest_body=request.data,
+            repair_existing=False,
         )
         return Response({"accepted": True, "duplicate": not created})
 

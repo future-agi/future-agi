@@ -7,9 +7,11 @@ in high-concurrency scenarios.
 Uses httpx for async HTTP operations (already available in the project).
 """
 
+import base64
 import re
 from collections.abc import Callable
 from typing import Optional
+from urllib.parse import urljoin, urlparse
 
 import httpx
 import structlog
@@ -495,6 +497,112 @@ async def convert_audio_url_to_s3_async_with_size(
     )
 
 
+_PROVIDER_AUTH_HOSTS: dict[str, str] = {
+    "eleven_labs": "api.elevenlabs.io",
+    "twilio": "api.twilio.com",
+}
+
+
+def _is_provider_https_host(url: str, expected_host: str) -> bool:
+    """Return True only for default-port HTTPS URLs targeting ``expected_host``."""
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme == "https"
+        and (parsed.hostname or "").lower() == expected_host
+        and port in (None, 443)
+    )
+
+
+def _provider_auth_headers(
+    provider: str | None,
+    audio_url: str,
+    api_key: str | None,
+) -> dict[str, str] | None:
+    """Build host-scoped auth headers for providers whose media URLs require them."""
+    if not provider or not api_key or not api_key.strip():
+        return None
+    provider_key = provider.lower()
+    expected_host = _PROVIDER_AUTH_HOSTS.get(provider_key)
+    if not expected_host or not _is_provider_https_host(audio_url, expected_host):
+        return None
+    key = api_key.strip()
+    if provider_key == "eleven_labs":
+        return {"xi-api-key": key}
+    if provider_key == "twilio":
+        if ":" not in key:
+            return None
+        account_sid, auth_token = key.split(":", 1)
+        if not account_sid or not auth_token:
+            return None
+        raw_pair = f"{account_sid}:{auth_token}".encode()
+        encoded = base64.b64encode(raw_pair).decode("ascii")
+        return {"Authorization": f"Basic {encoded}"}
+    return None
+
+
+def _fetch_audio_sync(
+    audio_url: str,
+    *,
+    provider: str | None,
+    api_key: str | None,
+    refuse_address: Callable[[str, int], bool] | None,
+) -> bytes:
+    """Download recording bytes via ``safe_fetch``, scoping auth to provider hosts."""
+    auth_headers = _provider_auth_headers(provider, audio_url, api_key)
+    if not auth_headers:
+        response = safe_fetch(
+            audio_url,
+            method="GET",
+            timeout=DOWNLOAD_TIMEOUT,
+            follow_redirects=True,
+            max_bytes=MAX_AUDIO_FILE_SIZE,
+            refuse_address=refuse_address,
+        )
+        response.raise_for_status()
+        return bytes(response.content)
+
+    expected_host = _PROVIDER_AUTH_HOSTS[(provider or "").lower()]
+    current_url = audio_url
+    for _ in range(5):
+        if not _is_provider_https_host(current_url, expected_host):
+            response = safe_fetch(
+                current_url,
+                method="GET",
+                timeout=DOWNLOAD_TIMEOUT,
+                follow_redirects=True,
+                max_bytes=MAX_AUDIO_FILE_SIZE,
+                refuse_address=refuse_address,
+            )
+            response.raise_for_status()
+            return bytes(response.content)
+
+        response = safe_fetch(
+            current_url,
+            method="GET",
+            headers=auth_headers,
+            timeout=DOWNLOAD_TIMEOUT,
+            follow_redirects=False,
+            max_bytes=MAX_AUDIO_FILE_SIZE,
+            refuse_address=refuse_address,
+        )
+        if response.status_code in (301, 302, 303, 307, 308):
+            location = response.headers.get("Location") or response.headers.get(
+                "location"
+            )
+            if not isinstance(location, str) or not location.strip():
+                raise ValueError("Redirect with no Location header.")
+            current_url = urljoin(current_url, location)
+            continue
+        response.raise_for_status()
+        return bytes(response.content)
+
+    raise ValueError("Too many redirects.")
+
+
 def convert_audio_url_to_s3_sync(
     call_id: str,
     audio_url: Optional[str],
@@ -544,19 +652,15 @@ def convert_audio_url_to_s3_sync(
         else:
             if not audio_url:
                 return "", 0
-            # Unauthenticated sync download via shared outbound URL guard with size limit
+            # Sync download via shared outbound URL guard with size limit
             from tfc.utils.storage_client import storage_endpoint_address
 
-            response = safe_fetch(
+            audio_bytes = _fetch_audio_sync(
                 audio_url,
-                method="GET",
-                timeout=DOWNLOAD_TIMEOUT,
-                follow_redirects=True,
-                max_bytes=MAX_AUDIO_FILE_SIZE,
+                provider=provider,
+                api_key=api_key,
                 refuse_address=storage_endpoint_address,
             )
-            response.raise_for_status()
-            audio_bytes = response.content
 
         if not audio_bytes:
             raise _RecordingRehostSkipped("empty_body")

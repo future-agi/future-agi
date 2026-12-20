@@ -20,11 +20,11 @@ import { paths } from "src/routes/paths";
 const gw = paths.dashboard.gateway;
 
 export const HIDDEN_GATEWAY_PAGES = Object.freeze({
-  // The capability matrix view has no backend (agentcc/urls_capabilities.py
-  // is empty): the models catalog is the nearest page that works.
+  // The capability matrix view has no backend routes registered in
+  // agentcc/urls.py: the models catalog is the nearest page that works.
   capabilities: Object.freeze({ redirectTo: gw.models }),
-  // Access, data, presets, versions and rollout policies have no views
-  // (agentcc/urls_policy.py): the guardrails page is the nearest one.
+  // Access, data, presets, versions and rollout policy views are not
+  // registered in agentcc/urls.py: the guardrails page is the nearest one.
   policies: Object.freeze({ redirectTo: gw.guardrails.root }),
 });
 
@@ -32,9 +32,10 @@ export const HIDDEN_GATEWAY_PAGES = Object.freeze({
 // its URL opens the overview tab. The MCP page is shown: the gateway connects
 // the servers an organization saves (its own pool per organization), serves
 // its virtual servers at /mcp/v/{id}, keeps their keys in the credential vault
-// and records each tool call, and the API serves the tool-call log, the vault
-// and the org's server registry (agentcc/urls_mcp_toolcalls.py,
-// urls_mcp_credentials.py, urls_mcp_registry.py).
+// and records each tool call, and the API serves the tool-call log, the vault,
+// approvals, tool revisions and the org's server registry
+// (agentcc/urls_mcp_toolcalls.py, urls_mcp_credentials.py,
+// urls_mcp_approvals.py, urls_mcp_revisions.py, urls_mcp_registry.py).
 export const HIDDEN_MCP_TABS = Object.freeze({
   // None is hidden. Connect has its own deployment switch, client_installs in
   // the MCP status features (mcp/tabs.js shownMCPTabs). Tool revisions (trust)
@@ -54,11 +55,19 @@ export const HIDDEN_MCP_TABS = Object.freeze({
 // still excludes both sections, independently of their navigation visibility.
 export const HIDDEN_ORG_CONFIG_TABS = Object.freeze({});
 
-// Controls hidden wherever they appear, by name.
+// Controls hidden wherever they appear, by name, because their backing routes
+// are not served by the current API.
 // Credits are served by the billing API. Organization roles and explicit
 // organization enablement gate new credit surfaces in useCentralBilling;
 // purchase also needs billing_available. Existing cloud billing stays visible.
-export const HIDDEN_GATEWAY_CONTROLS = Object.freeze({});
+export const HIDDEN_GATEWAY_CONTROLS = Object.freeze({
+  // PATCH /agentcc/connectors/apps/{app_id}/connection/ is not served.
+  connectorConnection: true,
+  // GET /agentcc/gateways/{id}/mcp-served-tools/ is not served.
+  mcpServedTools: true,
+  // GET /agentcc/request-logs/volume/ is not served.
+  requestLogVolume: true,
+});
 
 // Gateway settings tabs, by their ?tab= slug. A hidden tab is left out of the
 // tab bar and its URL opens General. None is hidden: Batch jobs runs each job

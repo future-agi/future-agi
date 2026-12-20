@@ -274,6 +274,14 @@ run_migrations() {
         exit 1
     fi
     echo "Migrations completed successfully"
+    # Releases the launch waitlist when this deploy turned its env switch off.
+    if ! python manage.py waitlist_reconcile; then
+        if [ "$SERVICE_TYPE" = "bootstrap" ]; then
+            echo "ERROR: Waitlist reconcile failed; bootstrap is incomplete"
+            exit 1
+        fi
+        echo "WARNING: Waitlist reconcile failed (non-fatal), continuing startup..."
+    fi
 }
 
 # Function to create cache table if it doesn't exist

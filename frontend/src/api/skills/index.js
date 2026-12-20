@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { saveAs } from "file-saver";
 import axios, { endpoints as appEndpoints } from "src/utils/axios";
+import { paramsSerializer } from "src/utils/utils";
 import {
   buildConnectedAgentsParams,
   mapConnectedAgent,
@@ -127,14 +128,33 @@ const evidenceParams = (options) => {
   return sent;
 };
 
+// Tag and label each take one value or a list, and a skill matches any of
+// them. Each travels as a list of its values with text, or not at all when it
+// has none; the repeat-key serializer sends a list as tag=a&tag=b, the shape
+// the list API reads (axios's own tag[]=a would be an unknown param).
+const valueLists = (lists) =>
+  Object.fromEntries(
+    Object.entries(lists)
+      .map(([name, value]) => [
+        name,
+        [value ?? []]
+          .flat()
+          .filter((item) => typeof item === "string" && item !== ""),
+      ])
+      .filter(([, values]) => values.length),
+  );
+
 // Frontmatter params travel only with a key; the server rejects an op or value alone.
 const listParams = ({
   frontmatterKey,
   frontmatterOp,
   frontmatterValue,
+  tag,
+  label,
   ...params
 } = {}) => ({
   ...pageParams(withoutEvidence(params)),
+  ...valueLists({ tag, label }),
   ...evidenceParams(params),
   ...(frontmatterKey
     ? {
@@ -146,13 +166,16 @@ const listParams = ({
 });
 
 // The library list. While a new search, filter or page loads, the rows on
-// screen stay (the table dims them) instead of giving way to a skeleton.
+// screen stay (the table dims them) instead of giving way to a skeleton. Its
+// params go through the repeat-key serializer, as the agent context list's do
+// (useContexts); every other Skills read keeps axios's own.
 export function useSkillsList(params = {}) {
   return useSkillV11Query({
     parts: ["legacy", ...skillsKeys.list(params).slice(1)],
     url: endpoints.list,
     mapper: mapSkillLibraryPage,
     params: listParams(params),
+    paramsSerializer: paramsSerializer(),
     keepPrevious: true,
   });
 }

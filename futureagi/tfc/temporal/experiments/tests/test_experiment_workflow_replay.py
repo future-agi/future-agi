@@ -19,18 +19,31 @@ from typing import Any
 import pytest
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
-from temporalio.client import WorkflowHistory
+from temporalio.client import WorkflowFailureError, WorkflowHistory
 from temporalio.common import RetryPolicy
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
+from tfc.temporal.agent_playground.types import (
+    ExecuteGraphInput as GraphInput,
+)
+from tfc.temporal.agent_playground.types import (
+    ExecuteGraphOutput,
+    OutputSinkConfig,
+)
 from tfc.temporal.experiments import workflows as wf
 from tfc.temporal.experiments.types import (
+    AnalyzeDependenciesInput,
     CheckStatusInput,
     CleanupRunningCellsInput,
+    CreateErrorAgentCellsInput,
     CreateErrorEvalCellsInput,
     GetEvalTemplatesInput,
+    MarkExperimentRunningInput,
+    PrepareAgentRowInput,
+    ProcessAgentWorkflowInput,
+    ProcessAgentWorkflowOutput,
     ProcessBatchEvalInput,
     ProcessPromptInput,
     ProcessPromptV2WorkflowInput,
@@ -38,8 +51,13 @@ from tfc.temporal.experiments.types import (
     ProcessPromptWorkflowInput,
     ProcessPromptWorkflowOutput,
     ProcessRowInput,
+    RerunCellsV2WorkflowInput,
+    RerunCellsV2WorkflowOutput,
+    ResolveEdtColumnsInput,
+    RunEvaluationInput,
     RunExperimentInput,
     RunExperimentOutput,
+    SetupAgentInput,
     SetupExperimentInput,
     SetupPromptV2Input,
 )
@@ -49,6 +67,8 @@ TASK_QUEUE = "experiment-replay"
 # code that asks for the same id.
 ROW_BATCHING_MARKER = "experiment-row-batching-v1"
 CLEANUP_MARKER = "experiment-child-failure-cleanup-v1"
+NATIVE_ADMISSION_MARKER = "native-admission-ack-v1"
+AGENT_ROW_SETTLEMENT_MARKER = "agent-row-settlement-v1"
 FAILED_ROW = "row-1"
 V1_ROWS = ["r-0", "r-1", "r-2"]
 V2_ROWS = ["row-0", "row-1", "row-2", "row-3"]
@@ -874,3 +894,945 @@ async def test_experiment_v2_new_history_cleans_up_after_child_failure(
     assert _has_marker(history, CLEANUP_MARKER)
     replay = await _replay(wf.RunExperimentV2Workflow, history)
     assert replay.replay_failure is None
+
+
+@workflow.defn(name="ProcessPromptV2Workflow")
+class _SucceedingPromptV2Child:
+    """A prompt child that completes normally."""
+
+    @workflow.run
+    async def run(
+        self, input: ProcessPromptV2WorkflowInput
+    ) -> ProcessPromptV2WorkflowOutput:
+        return ProcessPromptV2WorkflowOutput(
+            experiment_id=input.experiment_id,
+            experiment_prompt_config_id=input.experiment_prompt_config_id,
+            column_id="col-1",
+            total_rows=1,
+            completed_rows=1,
+            failed_rows=0,
+            status="COMPLETED",
+        )
+
+
+@workflow.defn(name="RunExperimentV2Workflow")
+class _ExperimentV2BeforeNativeAdmission:
+    """RunExperimentV2Workflow's dev command sequence with plan-bound native_runs.
+
+    Before native admission gating, dev already passed plan_id inside
+    input.native_runs, skipped admission_only setup, and ran cleanup -> setup ->
+    prompt child -> final status check.
+    """
+
+    @workflow.run
+    async def run(self, input: RunExperimentInput) -> RunExperimentOutput:
+        try:
+            await _step(
+                "cleanup_running_cells_activity",
+                CleanupRunningCellsInput(experiment_id=input.experiment_id),
+                timeout=timedelta(minutes=2),
+                policy=wf.SETUP_RETRY_POLICY,
+            )
+        except Exception:
+            pass
+        setup = await _step(
+            "setup_experiment_activity",
+            SetupExperimentInput(experiment_id=input.experiment_id),
+            timeout=timedelta(minutes=2),
+            policy=wf.SETUP_RETRY_POLICY,
+        )
+        children = []
+        for idx, epc_id in enumerate(setup["prompt_configs"]):
+            native_run_id, native_execution_id = wf._resolve_native_run_for_config(
+                input.native_runs, epc_id
+            )
+            children.append(
+                await workflow.start_child_workflow(
+                    "ProcessPromptV2Workflow",
+                    ProcessPromptV2WorkflowInput(
+                        experiment_id=input.experiment_id,
+                        dataset_id=setup["dataset_id"],
+                        experiment_prompt_config_id=epc_id,
+                        eval_template_ids=[],
+                        max_concurrent_rows=input.max_concurrent_rows,
+                        task_queue=input.task_queue,
+                        native_run_id=native_run_id,
+                        native_execution_id=native_execution_id,
+                    ),
+                    id=f"process-prompt-v2-{input.experiment_id}-{idx}-{epc_id[:8]}",
+                    task_queue=input.task_queue,
+                )
+            )
+        results = await asyncio.gather(*children, return_exceptions=True)
+        status = await _step(
+            "check_experiment_status_activity",
+            CheckStatusInput(entity_type="experiment", entity_id=input.experiment_id),
+            timeout=timedelta(minutes=2),
+            policy=wf.STATUS_CHECK_RETRY_POLICY,
+        )
+        return RunExperimentOutput(
+            experiment_id=input.experiment_id,
+            status=status["status"],
+            total_rows_processed=sum(
+                wf.get_result_field(result, "completed_rows", 0)
+                for result in results
+                if not isinstance(result, Exception)
+            ),
+            failed_rows=sum(isinstance(result, Exception) for result in results),
+        )
+
+
+@workflow.defn(name="RerunCellsV2Workflow")
+class _RerunCellsV2BeforeNativeAdmission:
+    """RerunCellsV2Workflow's dev command sequence with plan-bound native_runs."""
+
+    @workflow.run
+    async def run(self, input: RerunCellsV2WorkflowInput) -> RerunCellsV2WorkflowOutput:
+        await _step(
+            "mark_experiment_running_activity",
+            MarkExperimentRunningInput(experiment_id=input.experiment_id),
+            timeout=timedelta(minutes=2),
+            policy=wf.SETUP_RETRY_POLICY,
+        )
+        dataset_id = input.dataset_id
+        dependent_eval_ids: list[str] = []
+        independent_eval_ids: list[str] = []
+        if input.eval_template_ids:
+            deps_result = await _step(
+                "analyze_dependencies_activity",
+                AnalyzeDependenciesInput(
+                    experiment_id=input.experiment_id,
+                    eval_template_ids=input.eval_template_ids,
+                ),
+                timeout=timedelta(minutes=2),
+                policy=wf.SETUP_RETRY_POLICY,
+            )
+            dependent_eval_ids = wf.get_result_field(
+                deps_result, "dependent_eval_ids", []
+            )
+            independent_eval_ids = wf.get_result_field(
+                deps_result, "independent_eval_ids", []
+            )
+        all_child_eval_ids = dependent_eval_ids + independent_eval_ids
+        if input.eval_only:
+            eval_tasks = []
+            row_ids = input.row_ids
+            if not input.base_eval_only:
+                edt_cols_result = await _step(
+                    "resolve_edt_columns_activity",
+                    ResolveEdtColumnsInput(experiment_id=input.experiment_id),
+                    timeout=timedelta(minutes=2),
+                    policy=wf.SETUP_RETRY_POLICY,
+                )
+                edt_column_ids = wf.get_result_field(
+                    edt_cols_result, "edt_column_ids", []
+                )
+                edt_row_ids = wf.get_result_field(edt_cols_result, "row_ids", [])
+                row_ids = input.row_ids if input.row_ids else edt_row_ids
+                for col_id in edt_column_ids:
+                    for eval_tid in input.eval_template_ids:
+                        eval_tasks.append(
+                            _step(
+                                "process_batch_template_eval_activity",
+                                ProcessBatchEvalInput(
+                                    row_ids=row_ids,
+                                    column_id=col_id,
+                                    dataset_id=dataset_id,
+                                    experiment_id=input.experiment_id,
+                                    eval_template_id=eval_tid,
+                                ),
+                                timeout=timedelta(hours=12),
+                                heartbeat=timedelta(minutes=5),
+                                policy=wf.ROW_PROCESSING_RETRY_POLICY,
+                            )
+                        )
+            for eval_tid in input.eval_template_ids:
+                eval_tasks.append(
+                    _step(
+                        "run_base_evaluation_activity",
+                        RunEvaluationInput(
+                            experiment_id=input.experiment_id,
+                            dataset_id=dataset_id,
+                            eval_template_id=eval_tid,
+                            row_ids=row_ids,
+                        ),
+                        timeout=timedelta(hours=12),
+                        heartbeat=timedelta(minutes=5),
+                        policy=wf.ROW_PROCESSING_RETRY_POLICY,
+                    )
+                )
+            await asyncio.gather(*eval_tasks, return_exceptions=True)
+            total_rows_processed = 0
+            total_failed_rows = 0
+        else:
+            prompt_handles = []
+            for idx, epc_id in enumerate(input.prompt_config_ids):
+                wf_id = f"rerun-prompt-v2-{input.experiment_id}-{idx}-{epc_id[:8]}"
+                native_run_id, native_execution_id = wf._resolve_native_run_for_config(
+                    input.native_runs, epc_id
+                )
+                prompt_handles.append(
+                    await workflow.start_child_workflow(
+                        "ProcessPromptV2Workflow",
+                        ProcessPromptV2WorkflowInput(
+                            experiment_id=input.experiment_id,
+                            dataset_id=dataset_id,
+                            experiment_prompt_config_id=epc_id,
+                            eval_template_ids=all_child_eval_ids,
+                            max_concurrent_rows=input.max_concurrent_rows,
+                            task_queue=input.task_queue,
+                            rerun_row_ids=input.row_ids,
+                            failed_only=input.failed_only,
+                            native_run_id=native_run_id,
+                            native_execution_id=native_execution_id,
+                        ),
+                        id=wf_id,
+                        task_queue=input.task_queue,
+                    )
+                )
+            results = await asyncio.gather(*prompt_handles, return_exceptions=True)
+            total_rows_processed = sum(
+                wf.get_result_field(result, "completed_rows", 0)
+                for result in results
+                if not isinstance(result, Exception)
+            )
+            total_failed_rows = sum(isinstance(result, Exception) for result in results)
+        status = await _step(
+            "check_experiment_status_activity",
+            CheckStatusInput(entity_type="experiment", entity_id=input.experiment_id),
+            timeout=timedelta(minutes=2),
+            policy=wf.STATUS_CHECK_RETRY_POLICY,
+        )
+        return RerunCellsV2WorkflowOutput(
+            experiment_id=input.experiment_id,
+            status=status["status"],
+            total_rows_processed=total_rows_processed,
+            failed_rows=total_failed_rows,
+        )
+
+
+def _plan_native_runs(
+    *, execution_mode: str = "prompt", selected_stored_outputs: bool = False
+) -> dict[str, dict[str, Any]]:
+    context: dict[str, Any] = {
+        "plan_id": "plan-1",
+        "plan_hash": "hash-1",
+        "run_id": "run-1",
+        "execution_id": "exec-1",
+        "config_id": "epc-1",
+        "output_column_id": "col-1",
+        "execution_mode": execution_mode,
+    }
+    if selected_stored_outputs:
+        context["selected_stored_outputs"] = True
+    return {"epc-1": context}
+
+
+def _rerun_activities(
+    *, edt_column_ids: list[str] | None = None
+) -> list[Callable[..., Awaitable[Any]]]:
+    return [
+        _cleanup(fails=False),
+        _reply("setup_experiment_activity", status="READY"),
+        _reply("mark_experiment_running_activity", status="READY", dataset_id="ds-1"),
+        _reply(
+            "analyze_dependencies_activity",
+            independent_eval_ids=[],
+            dependent_eval_ids=[],
+        ),
+        _reply(
+            "resolve_edt_columns_activity",
+            edt_column_ids=edt_column_ids if edt_column_ids is not None else ["col-1"],
+            row_ids=["row-1"],
+        ),
+        _reply("process_batch_template_eval_activity", status="COMPLETED"),
+        _reply("run_base_evaluation_activity", status="COMPLETED"),
+        _reply("check_experiment_status_activity", status="COMPLETED"),
+        _reply("stop_experiment_cleanup_activity", status="COMPLETED"),
+        _reply("mark_experiment_failed_activity"),
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_experiment_v2_plan_bound_dev_history_replays(
+    temporal_test_server_options: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        _ExperimentV2BeforeNativeAdmission,
+        RunExperimentInput(
+            experiment_id="exp-plan-dev",
+            task_queue=TASK_QUEUE,
+            native_runs=_plan_native_runs(),
+        ),
+        activities=_experiment_activities(_cleanup(fails=False)),
+        workflow_id="experiment-v2-plan-dev",
+        children=(_SucceedingPromptV2Child,),
+    )
+
+    assert result.total_rows_processed == 1
+    assert _scheduled(history) == [
+        "cleanup_running_cells_activity",
+        "setup_experiment_activity",
+        "check_experiment_status_activity",
+    ]
+    assert _markers(history) == []
+
+    replay = await _replay(wf.RunExperimentV2Workflow, history)
+    assert replay.replay_failure is None
+    with monkeypatch.context() as m:
+        m.setattr(wf.workflow, "patched", lambda _patch_id: True)
+        replay = await _replay(wf.RunExperimentV2Workflow, history)
+        assert replay.replay_failure is not None
+        assert "TMPRL1100" in str(replay.replay_failure)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_experiment_v2_plan_bound_new_history_runs_admission_and_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.RunExperimentV2Workflow,
+        RunExperimentInput(
+            experiment_id="exp-plan-new",
+            task_queue=TASK_QUEUE,
+            native_runs=_plan_native_runs(),
+        ),
+        activities=_experiment_activities(_cleanup(fails=False)),
+        workflow_id="experiment-v2-plan-new",
+        children=(_SucceedingPromptV2Child,),
+    )
+
+    assert result.total_rows_processed == 1
+    assert _scheduled(history) == [
+        "setup_experiment_activity",
+        "cleanup_running_cells_activity",
+        "setup_experiment_activity",
+        "check_experiment_status_activity",
+    ]
+    admission_call, setup_call = _inputs(history, "setup_experiment_activity")
+    assert admission_call["admission_only"] is True
+    assert setup_call["admission_only"] is False
+    assert _has_marker(history, NATIVE_ADMISSION_MARKER)
+    replay = await _replay(wf.RunExperimentV2Workflow, history)
+    assert replay.replay_failure is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_rerun_cells_v2_plan_bound_dev_history_replays(
+    temporal_test_server_options: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        _RerunCellsV2BeforeNativeAdmission,
+        RerunCellsV2WorkflowInput(
+            experiment_id="exp-rerun-dev",
+            dataset_id="ds-1",
+            prompt_config_ids=["epc-1"],
+            row_ids=["row-1"],
+            task_queue=TASK_QUEUE,
+            native_runs=_plan_native_runs(),
+        ),
+        activities=_rerun_activities(),
+        workflow_id="rerun-cells-v2-plan-dev",
+        children=(_SucceedingPromptV2Child,),
+    )
+
+    assert result.total_rows_processed == 1
+    assert _scheduled(history) == [
+        "mark_experiment_running_activity",
+        "check_experiment_status_activity",
+    ]
+    assert _markers(history) == []
+
+    replay = await _replay(wf.RerunCellsV2Workflow, history)
+    assert replay.replay_failure is None
+    with monkeypatch.context() as m:
+        m.setattr(wf.workflow, "patched", lambda _patch_id: True)
+        replay = await _replay(wf.RerunCellsV2Workflow, history)
+        assert replay.replay_failure is not None
+        assert "TMPRL1100" in str(replay.replay_failure)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_rerun_cells_v2_eval_only_plan_bound_dev_history_replays(
+    temporal_test_server_options: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        _RerunCellsV2BeforeNativeAdmission,
+        RerunCellsV2WorkflowInput(
+            experiment_id="exp-rerun-eval-dev",
+            dataset_id="ds-1",
+            eval_only=True,
+            eval_template_ids=["eval-a"],
+            row_ids=["row-1"],
+            task_queue=TASK_QUEUE,
+            native_runs=_plan_native_runs(
+                execution_mode="eval_only", selected_stored_outputs=True
+            ),
+        ),
+        activities=_rerun_activities(edt_column_ids=["col-1"]),
+        workflow_id="rerun-cells-v2-eval-plan-dev",
+    )
+
+    assert result.status == "COMPLETED"
+    assert _scheduled(history) == [
+        "mark_experiment_running_activity",
+        "analyze_dependencies_activity",
+        "resolve_edt_columns_activity",
+        "process_batch_template_eval_activity",
+        "run_base_evaluation_activity",
+        "check_experiment_status_activity",
+    ]
+    assert _markers(history) == []
+
+    replay = await _replay(wf.RerunCellsV2Workflow, history)
+    assert replay.replay_failure is None
+    with monkeypatch.context() as m:
+        m.setattr(wf.workflow, "patched", lambda _patch_id: True)
+        replay = await _replay(wf.RerunCellsV2Workflow, history)
+        assert replay.replay_failure is not None
+        assert "TMPRL1100" in str(replay.replay_failure)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_rerun_cells_v2_plan_bound_new_history_runs_admission_and_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.RerunCellsV2Workflow,
+        RerunCellsV2WorkflowInput(
+            experiment_id="exp-rerun-new",
+            dataset_id="ds-1",
+            prompt_config_ids=["epc-1"],
+            row_ids=["row-1"],
+            task_queue=TASK_QUEUE,
+            native_runs=_plan_native_runs(),
+        ),
+        activities=_rerun_activities(),
+        workflow_id="rerun-cells-v2-plan-new",
+        children=(_SucceedingPromptV2Child,),
+    )
+
+    assert result.total_rows_processed == 1
+    assert _scheduled(history) == [
+        "setup_experiment_activity",
+        "mark_experiment_running_activity",
+        "check_experiment_status_activity",
+    ]
+    (admission_call,) = _inputs(history, "setup_experiment_activity")
+    assert admission_call["admission_only"] is True
+    assert _has_marker(history, NATIVE_ADMISSION_MARKER)
+    replay = await _replay(wf.RerunCellsV2Workflow, history)
+    assert replay.replay_failure is None
+
+
+@workflow.defn(name="GraphExecutionWorkflow")
+class _SucceedingGraphChild:
+    """A graph child that completes normally."""
+
+    @workflow.run
+    async def run(self, input: GraphInput) -> ExecuteGraphOutput:
+        return ExecuteGraphOutput(
+            graph_execution_id=input.graph_execution_id,
+            status="SUCCESS",
+        )
+
+
+@workflow.defn(name="ProcessAgentWorkflow")
+class _AgentBeforeRowSettlement:
+    """ProcessAgentWorkflow's dev command sequence before row settlement.
+
+    Before agent row settlement, preparation returning non-READY returned
+    FAILED without scheduling create_error_agent_cells_activity, uncaught row
+    exceptions were swallowed by asyncio.gather(return_exceptions=True), and
+    only a non-SUCCESS graph result scheduled create_error_agent_cells_activity.
+    """
+
+    @workflow.run
+    async def run(self, input: ProcessAgentWorkflowInput) -> ProcessAgentWorkflowOutput:
+        setup = await _step(
+            "setup_agent_activity",
+            SetupAgentInput(
+                experiment_id=input.experiment_id,
+                dataset_id=input.dataset_id,
+                experiment_agent_config_id=input.experiment_agent_config_id,
+                rerun_row_ids=input.rerun_row_ids,
+                failed_only=input.failed_only,
+            ),
+            timeout=timedelta(minutes=5),
+            policy=wf.SETUP_RETRY_POLICY,
+        )
+        if wf.get_result_field(setup, "status") == "FAILED":
+            return ProcessAgentWorkflowOutput(
+                experiment_id=input.experiment_id,
+                experiment_agent_config_id=input.experiment_agent_config_id,
+                total_rows=0,
+                completed_rows=0,
+                failed_rows=0,
+                status="FAILED",
+            )
+
+        experiment_dataset_id = wf.get_result_field(setup, "experiment_dataset_id")
+        graph_version_id = wf.get_result_field(setup, "graph_version_id")
+        node_column_mapping = wf.get_result_field(setup, "node_column_mapping", {})
+        row_ids = wf.get_result_field(setup, "row_ids", [])
+        total_rows = len(row_ids)
+        if total_rows == 0:
+            return ProcessAgentWorkflowOutput(
+                experiment_id=input.experiment_id,
+                experiment_agent_config_id=input.experiment_agent_config_id,
+                total_rows=0,
+                completed_rows=0,
+                failed_rows=0,
+                status="COMPLETED",
+            )
+
+        completed_count = 0
+        failed_count = 0
+        batch_size = input.max_concurrent_rows
+        for batch_start in range(0, total_rows, batch_size):
+            batch_row_ids = row_ids[batch_start : batch_start + batch_size]
+            tasks = [
+                self._process_row(
+                    row_id=row_id,
+                    dataset_id=input.dataset_id,
+                    experiment_id=input.experiment_id,
+                    graph_version_id=graph_version_id,
+                    node_column_mapping=node_column_mapping,
+                    task_queue=input.task_queue,
+                    experiment_agent_config_id=input.experiment_agent_config_id,
+                )
+                for row_id in batch_row_ids
+            ]
+            batch_results = await asyncio.gather(*tasks, return_exceptions=True)
+            for result in batch_results:
+                if not isinstance(result, Exception) and result == "COMPLETED":
+                    completed_count += 1
+                else:
+                    failed_count += 1
+
+        for col_id in node_column_mapping.values():
+            await _step(
+                "check_column_status_activity",
+                CheckStatusInput(entity_type="column", entity_id=str(col_id)),
+                timeout=timedelta(minutes=5),
+                policy=wf.STATUS_CHECK_RETRY_POLICY,
+            )
+
+        if experiment_dataset_id:
+            await _step(
+                "check_experiment_dataset_status_activity",
+                CheckStatusInput(
+                    entity_type="experiment_dataset",
+                    entity_id=experiment_dataset_id,
+                ),
+                timeout=timedelta(minutes=5),
+                policy=wf.STATUS_CHECK_RETRY_POLICY,
+            )
+
+        return ProcessAgentWorkflowOutput(
+            experiment_id=input.experiment_id,
+            experiment_agent_config_id=input.experiment_agent_config_id,
+            total_rows=total_rows,
+            completed_rows=completed_count,
+            failed_rows=failed_count,
+            status="COMPLETED" if failed_count == 0 else "PARTIAL",
+        )
+
+    async def _process_row(
+        self,
+        *,
+        row_id: str,
+        dataset_id: str,
+        experiment_id: str,
+        graph_version_id: str,
+        node_column_mapping: dict[str, str],
+        task_queue: str,
+        experiment_agent_config_id: str,
+    ) -> str:
+        prep = await _step(
+            "prepare_agent_row_activity",
+            PrepareAgentRowInput(
+                row_id=row_id,
+                dataset_id=dataset_id,
+                experiment_id=experiment_id,
+                graph_version_id=graph_version_id,
+            ),
+            timeout=timedelta(minutes=5),
+            policy=wf.SETUP_RETRY_POLICY,
+        )
+        if wf.get_result_field(prep, "status") != "READY":
+            return "FAILED"
+
+        node_sink_overrides = {
+            node_id: [
+                OutputSinkConfig(
+                    name="cell",
+                    config={
+                        "dataset_id": dataset_id,
+                        "column_id": col_id,
+                        "row_id": row_id,
+                        "experiment_id": experiment_id,
+                    },
+                )
+            ]
+            for node_id, col_id in node_column_mapping.items()
+        }
+        graph_result = await workflow.execute_child_workflow(
+            "GraphExecutionWorkflow",
+            GraphInput(
+                graph_execution_id=wf.get_result_field(prep, "graph_execution_id"),
+                graph_version_id=graph_version_id,
+                input_payload=wf.get_result_field(prep, "input_payload"),
+                task_queue=task_queue,
+                node_sink_overrides=node_sink_overrides,
+            ),
+            id=(
+                f"graph-exec-{experiment_id[:8]}-{row_id[:8]}-"
+                f"{experiment_agent_config_id[:8]}"
+            ),
+            task_queue=task_queue,
+        )
+        if wf.get_result_field(graph_result, "status") != "SUCCESS":
+            await _step(
+                "create_error_agent_cells_activity",
+                CreateErrorAgentCellsInput(
+                    row_id=row_id,
+                    dataset_id=dataset_id,
+                    experiment_id=experiment_id,
+                    node_column_mapping=node_column_mapping,
+                    error_message=wf.get_result_field(
+                        graph_result, "error", "Agent execution failed"
+                    ),
+                ),
+                timeout=timedelta(minutes=2),
+                policy=wf.SETUP_RETRY_POLICY,
+            )
+            return "FAILED"
+        return "COMPLETED"
+
+
+def _agent_activities(*, prep_failure: str) -> list[Callable[..., Awaitable[Any]]]:
+    @activity.defn(name="prepare_agent_row_activity")
+    async def prepare_agent_row(arg: dict[str, Any]) -> dict[str, Any]:
+        row_id = arg["row_id"]
+        if row_id == "row-1":
+            if prep_failure == "raises":
+                raise ApplicationError("prep failed", non_retryable=True)
+            return {"status": "FAILED", "error": "prep failed"}
+        return {
+            "status": "READY",
+            "graph_execution_id": f"ge-{row_id}",
+            "input_payload": {"row": row_id},
+        }
+
+    return [
+        _reply("bind_experiment_run_activity", status="OK"),
+        _reply("persist_experiment_run_state_activity", status="OK"),
+        _reply(
+            "setup_agent_activity",
+            status="READY",
+            experiment_dataset_id="edt-agent-1",
+            graph_version_id="gv-1",
+            node_column_mapping={"node-1": "col-agent-1"},
+            terminal_column_ids=["col-agent-1"],
+            row_ids=["row-1", "row-2"],
+        ),
+        prepare_agent_row,
+        _reply(
+            "create_error_agent_cells_activity",
+            status="SUCCESS",
+            row_status="FAILED",
+        ),
+        _reply("check_column_status_activity", status="COMPLETED"),
+        _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+    ]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prep_failure", ["non_ready", "raises"])
+async def test_agent_prep_failed_dev_history_replays(
+    temporal_test_server_options: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    prep_failure: str,
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        _AgentBeforeRowSettlement,
+        ProcessAgentWorkflowInput(
+            experiment_id="exp-agent-dev",
+            dataset_id="ds-1",
+            experiment_agent_config_id="eac-1",
+            task_queue=TASK_QUEUE,
+        ),
+        activities=_agent_activities(prep_failure=prep_failure),
+        workflow_id=f"process-agent-dev-{prep_failure}",
+        children=(_SucceedingGraphChild,),
+    )
+
+    assert result.completed_rows == 1
+    assert result.failed_rows == 1
+    assert result.status == "PARTIAL"
+    assert "create_error_agent_cells_activity" not in _scheduled(history)
+    assert _markers(history) == []
+
+    replay = await _replay(wf.ProcessAgentWorkflow, history)
+    assert replay.replay_failure is None
+    with monkeypatch.context() as m:
+        m.setattr(
+            wf.workflow,
+            "patched",
+            lambda patch_id: patch_id == AGENT_ROW_SETTLEMENT_MARKER,
+        )
+        replay = await _replay(wf.ProcessAgentWorkflow, history)
+        assert replay.replay_failure is not None
+        assert "TMPRL1100" in str(replay.replay_failure)
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prep_failure", ["non_ready", "raises"])
+async def test_agent_new_history_settles_prep_failure_and_replays(
+    temporal_test_server_options: dict[str, str],
+    prep_failure: str,
+) -> None:
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.ProcessAgentWorkflow,
+        ProcessAgentWorkflowInput(
+            experiment_id="exp-agent-new",
+            dataset_id="ds-1",
+            experiment_agent_config_id="eac-1",
+            task_queue=TASK_QUEUE,
+        ),
+        activities=_agent_activities(prep_failure=prep_failure),
+        workflow_id=f"process-agent-new-{prep_failure}",
+        children=(_SucceedingGraphChild,),
+    )
+
+    assert result.completed_rows == 1
+    assert result.failed_rows == 1
+    assert result.status == "PARTIAL"
+    assert _scheduled(history).count("create_error_agent_cells_activity") == 1
+    (settled_call,) = _inputs(history, "create_error_agent_cells_activity")
+    assert settled_call["row_id"] == "row-1"
+    assert _has_marker(history, AGENT_ROW_SETTLEMENT_MARKER)
+
+    replay = await _replay(wf.ProcessAgentWorkflow, history)
+    assert replay.replay_failure is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_prompt_v2_plan_bound_native_run_dispatches_all_rows_and_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    admitted_rows = ["row-a", "row-b"]
+    native_context = _plan_native_runs()["epc-1"]
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.ProcessPromptV2Workflow,
+        ProcessPromptV2WorkflowInput(
+            experiment_id="exp-native-prompt",
+            dataset_id="ds-1",
+            experiment_prompt_config_id="epc-1",
+            max_concurrent_rows=2,
+            task_queue=TASK_QUEUE,
+            native_context=native_context,
+            native_run_id="run-1",
+            native_execution_id="exec-1",
+        ),
+        activities=[
+            *_prompt_v2_activities(admitted_rows),
+            _reply("bind_experiment_run_activity", status="BOUND"),
+            _reply("persist_experiment_run_state_activity", status="OK"),
+        ],
+        workflow_id="prompt-v2-plan-bound-native-new",
+    )
+
+    assert result.status == "COMPLETED"
+    assert result.total_rows == 2
+    assert result.completed_rows == 2
+    assert result.failed_rows == 0
+    process_calls = _inputs(history, "process_row_activity")
+    assert sorted(call["row_id"] for call in process_calls) == admitted_rows
+    assert all(call["native_context"] == native_context for call in process_calls)
+    assert _scheduled(history) == [
+        "bind_experiment_run_activity",
+        "setup_prompt_v2_activity",
+        "process_row_activity",
+        "process_row_activity",
+        "check_column_status_activity",
+        "check_experiment_dataset_status_activity",
+        "persist_experiment_run_state_activity",
+    ]
+    replay = await _replay(wf.ProcessPromptV2Workflow, history)
+    assert replay.replay_failure is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_rerun_cells_v2_plan_bound_prompt_dispatches_all_rows_and_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    admitted_rows = ["row-a", "row-b"]
+    dispatched_rows: list[str] = []
+
+    @activity.defn(name="process_row_activity")
+    async def record_process_row(arg: dict[str, Any]) -> dict[str, Any]:
+        dispatched_rows.append(arg["row_id"])
+        return {
+            "row_id": arg["row_id"],
+            "column_id": arg["column_id"],
+            "status": "COMPLETED",
+        }
+
+    result, history, _last_run = await _record(
+        temporal_test_server_options,
+        wf.RerunCellsV2Workflow,
+        RerunCellsV2WorkflowInput(
+            experiment_id="exp-rerun-native-prompt",
+            dataset_id="ds-1",
+            prompt_config_ids=["epc-1"],
+            row_ids=admitted_rows,
+            task_queue=TASK_QUEUE,
+            native_runs=_plan_native_runs(),
+        ),
+        activities=[
+            *_rerun_activities(),
+            _setup("setup_prompt_v2_activity", admitted_rows),
+            record_process_row,
+            _reply("check_column_status_activity", status="COMPLETED"),
+            _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+            _reply("bind_experiment_run_activity", status="BOUND"),
+            _reply("persist_experiment_run_state_activity", status="OK"),
+        ],
+        workflow_id="rerun-cells-v2-plan-bound-prompt-new",
+        children=(wf.ProcessPromptV2Workflow,),
+    )
+
+    assert result.status == "COMPLETED"
+    assert result.total_rows_processed == 2
+    assert result.failed_rows == 0
+    assert sorted(dispatched_rows) == admitted_rows
+    replay = await _replay(wf.RerunCellsV2Workflow, history)
+    assert replay.replay_failure is None
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_prompt_v2_plan_bound_native_run_pause_resume_and_cancel(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    admitted_rows = ["row-a", "row-b"]
+    native_context = _plan_native_runs()["epc-1"]
+
+    async def _run_paused_scenario(*, resume: bool) -> tuple[list[str], list[str], Any]:
+        dispatched_rows: list[str] = []
+        persisted_phases: list[str] = []
+        row_a_started = asyncio.Event()
+        release_row_a = asyncio.Event()
+        stopped_persisted = asyncio.Event()
+
+        @activity.defn(name="process_row_activity")
+        async def gated_process_row(arg: dict[str, Any]) -> dict[str, Any]:
+            dispatched_rows.append(arg["row_id"])
+            if arg["row_id"] == "row-a":
+                row_a_started.set()
+                await asyncio.wait_for(release_row_a.wait(), timeout=15)
+            return {
+                "row_id": arg["row_id"],
+                "column_id": arg["column_id"],
+                "status": "COMPLETED",
+            }
+
+        @activity.defn(name="persist_experiment_run_state_activity")
+        async def record_persist_state(arg: dict[str, Any]) -> dict[str, Any]:
+            persisted_phases.append(arg["phase"])
+            if arg["phase"] == "STOPPED":
+                stopped_persisted.set()
+            return {"status": "OK"}
+
+        activities: list[Callable[..., Awaitable[Any]]] = [
+            _setup("setup_prompt_v2_activity", admitted_rows),
+            gated_process_row,
+            _reply("check_column_status_activity", status="COMPLETED"),
+            _reply("check_experiment_dataset_status_activity", status="COMPLETED"),
+            _reply("bind_experiment_run_activity", status="BOUND"),
+            record_persist_state,
+        ]
+        workflow_id = (
+            "prompt-v2-native-pause-resume"
+            if resume
+            else "prompt-v2-native-pause-cancel"
+        )
+        async with await WorkflowEnvironment.start_time_skipping(
+            **temporal_test_server_options
+        ) as env:
+            async with Worker(
+                env.client,
+                task_queue=TASK_QUEUE,
+                workflows=[wf.ProcessPromptV2Workflow],
+                activities=activities,
+                workflow_runner=UnsandboxedWorkflowRunner(),
+            ):
+                handle = await env.client.start_workflow(
+                    wf.ProcessPromptV2Workflow.run,
+                    ProcessPromptV2WorkflowInput(
+                        experiment_id="exp-native-control",
+                        dataset_id="ds-1",
+                        experiment_prompt_config_id="epc-1",
+                        max_concurrent_rows=1,
+                        task_queue=TASK_QUEUE,
+                        native_context=native_context,
+                        native_run_id="run-1",
+                        native_execution_id="exec-1",
+                    ),
+                    id=workflow_id,
+                    task_queue=TASK_QUEUE,
+                )
+                await asyncio.wait_for(row_a_started.wait(), timeout=15)
+                await handle.signal("set_run_stopped", True)
+                release_row_a.set()
+                await asyncio.wait_for(stopped_persisted.wait(), timeout=15)
+
+                control_state: dict[str, Any] = {}
+                for _ in range(40):
+                    control_state = await handle.query("run_control")
+                    if control_state.get("status") == "STOPPED":
+                        break
+                    await asyncio.sleep(0.05)
+                assert control_state["status"] == "STOPPED"
+                assert dispatched_rows == ["row-a"]
+
+                if resume:
+                    await handle.signal("set_run_stopped", False)
+                    result = await asyncio.wait_for(handle.result(), timeout=30)
+                    return dispatched_rows, persisted_phases, result
+
+                await handle.cancel()
+                with pytest.raises(WorkflowFailureError):
+                    await asyncio.wait_for(handle.result(), timeout=30)
+                return dispatched_rows, persisted_phases, None
+
+    resumed_rows, resumed_phases, resumed_result = await _run_paused_scenario(
+        resume=True
+    )
+    assert resumed_result.status == "COMPLETED"
+    assert resumed_result.completed_rows == 2
+    assert resumed_rows == admitted_rows
+    assert resumed_phases == ["STOPPED", "RUNNING", "COMPLETED"]
+
+    cancelled_rows, cancelled_phases, _ = await _run_paused_scenario(resume=False)
+    assert cancelled_rows == ["row-a"]
+    assert cancelled_phases == ["STOPPED"]

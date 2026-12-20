@@ -5,6 +5,25 @@ import {
   resolveResponseFormatForApi,
 } from "../AgentBuilder/NodeDrawer/nodeFormUtils";
 
+function isValidNodePosition(position) {
+  return (
+    position !== null &&
+    typeof position === "object" &&
+    !Array.isArray(position) &&
+    typeof position.x === "number" &&
+    Number.isFinite(position.x) &&
+    typeof position.y === "number" &&
+    Number.isFinite(position.y)
+  );
+}
+
+/**
+ * Coerce non-conforming legacy or transient node positions to a safe fallback.
+ */
+export function sanitizeNodePosition(position, fallback = {}) {
+  return isValidNodePosition(position) ? position : fallback;
+}
+
 /**
  * Transform backend prompt_template (API schema) → form config (Zustand).
  * API shape:   { model: "gpt-4", messages: [{ role, content: "string" }], responseFormat: "string", ... }
@@ -69,7 +88,7 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
       id: node.id,
       type: isSubgraph ? API_NODE_TYPES.SUBGRAPH : API_NODE_TYPES.ATOMIC,
       name: node.data?.label || node.id,
-      position: node.position,
+      position: sanitizeNodePosition(node.position, {}),
     };
 
     if (isSubgraph) {
@@ -260,7 +279,7 @@ export function parseVersionResponse(apiData) {
     return {
       id: node.id,
       type: nodeType,
-      position: node.position || { x: 0, y: 0 },
+      position: sanitizeNodePosition(node.position, { x: 0, y: 0 }),
       data: {
         label: node.name || node.id,
         ...(!isSubgraph && {

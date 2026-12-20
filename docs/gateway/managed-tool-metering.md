@@ -30,6 +30,10 @@ The request log's metadata carries `tool_capability`, `tool_vendor`, `tool_sku`,
 
 The settlement outbox and its dead-letter keys (`mc:{<org>}:outbox`, `mc:{<org>}:dead`) must never be evicted. Run the settlement Redis with `maxmemory-policy noeviction`. At start-up the gateway reads the policy and warns when it is `allkeys-*`; a Redis that denies `CONFIG GET` is not warned about, so confirm the policy yourself.
 
+The settlement drain reads the outbox from `AGENTCC_BILLING_REDIS_URL`. When it is unset, the drain falls back to the shared `REDIS_URL` (the default single-host install) and logs `managed_settlement_billing_redis_unconfigured_fallback`. Set `AGENTCC_BILLING_REDIS_REQUIRED=true` to refuse that fallback. A billing URL that points at the same Redis as `REDIS_URL` is refused unless `AGENTCC_BILLING_REDIS_ALLOW_SHARED=true`.
+
+Each drain run checks the billing Redis policy. A dedicated billing Redis (or any billing Redis when `AGENTCC_BILLING_REDIS_REQUIRED=true`) that is not `noeviction` stops the run with `managed_settlement_redis_evictable` (`billing_redis=dedicated`), and nothing settles until the policy is fixed. On the shared fallback, whose Redis also holds caches and evicts by design, the drain logs the same event at error level (`billing_redis=shared`, at most once every 15 minutes) and keeps settling. Move billing to a dedicated `noeviction` Redis to remove that risk.
+
 Until the drain (outbox to the Django ledger) is live, tool records land in the dead-letter stream. They are not lost: operators replay them with `retry_managed_dead_letter`, and the drain keys each one by its `idempotency_key` (`source_kind=tool_call`), so a replay books once on the Django side (that guarantee lives in the drain, not in this gateway). The hot-path Redis hold enforces the hard cap regardless of the drain, so turning metering on never serves above the cap.
 
 **Stop rule.** If a replay could double-book on the gateway side, managed tools must stay off. On the gateway a hold id settles at most once (a second settle of the same hold writes nothing), and the idempotency key is derived from the attempt, so a replay cannot book twice.

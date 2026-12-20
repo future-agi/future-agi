@@ -774,9 +774,13 @@ export const getTraceListColumnDefs = (col) => {
       }
       // A qualified null cost means unknown pricing, not an empty cell. Keep
       // its observed-only explanation reachable through the actual grid path.
+      // The same holds when the list reports the price as unknown apart from
+      // the amount (cost_status / price_known): CostCell shows "Unknown".
       if (
-        params.data?._captureCoverage?.coverage_unknown &&
-        RENDERER_CONFIG.costColumns.includes(colId)
+        RENDERER_CONFIG.costColumns.includes(colId) &&
+        (params.data?._captureCoverage?.coverage_unknown ||
+          params.data?.cost_status === "unknown" ||
+          params.data?.price_known === false)
       ) {
         return { component: CustomTraceRenderer };
       }

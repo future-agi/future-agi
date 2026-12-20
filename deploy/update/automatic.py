@@ -456,12 +456,17 @@ class AutomaticLifecycle:
         self._verification_window(engine.installation)
         require(self.intent is None and guard.proof is not None, ReasonCode.RECOVERY_REQUIRED)
         observation = self._held_observation(engine.installation)
+        extra_env_changes = {}
+        for attr in ('_pending_pepper_changes', '_pending_executor_token_changes'):
+            pending = getattr(engine, attr, None)
+            if pending:
+                extra_env_changes.update(pending)
         intent = self.baseline.prepare_success(guard.attempt, expected_head=self.head.identity,
             run_id=engine.active_record['run_id'], target=self.target, observation=observation,
             backup_raw=guard.proof.raw, render_config=lambda raw: self.render_config(engine.installation, raw),
             backup_max_age_seconds=engine.settings.automation_policy.backup_max_age_seconds,
             cold_hold=self.cold_hold, backup_seal=self.backup_seal,
-            extra_env_changes=getattr(engine, '_pending_pepper_changes', None))
+            extra_env_changes=extra_env_changes or None)
         require({p.name: p.value for p in intent.pins} == engine.active_record['env_changes'],
                 ReasonCode.CONFIGURATION_CHANGED)
         self.intent = intent

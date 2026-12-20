@@ -9,7 +9,7 @@ export default function ToolInventoryNotice({ known, loading, error, fetching, o
     <Alert
       severity={error ? "warning" : "info"}
       action={onRetry && (error || !loading) ? (
-        <Button aria-label="Try loading tool inventory again" disabled={fetching} onClick={onRetry}>
+        <Button variant="outlined" aria-label="Try loading tool inventory again" disabled={fetching} onClick={onRetry}>
           Try again
         </Button>
       ) : undefined}

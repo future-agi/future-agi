@@ -1,6 +1,13 @@
 import PropTypes from "prop-types";
 import { useMemo, useState } from "react";
-import { Box, Button, Stack, Typography, Collapse } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Stack,
+  Typography,
+  Collapse,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 
 import ViewerLock from "../../components/ViewerLock";
@@ -11,14 +18,17 @@ import {
   isAdaptationYes,
 } from "src/pages/dashboard/harness/harnessShared";
 import AskUserQuestionCard from "./AskUserQuestionCard";
+import { StepSpinner } from "./BuilderProgress";
 import ChatMarkdown from "./ChatMarkdown";
 import NudgeCard from "./NudgeCard";
+import { groupTurnSteps, summarizeStepGroup } from "./stepGroups";
 
 const MONO = "ui-monospace, Menlo, monospace";
 
 // Module-local (not exported) so it can be shared by Step and Turn without
 // tripping react-refresh/only-export-components.
 const STEP_SHAPE = PropTypes.shape({
+  id: PropTypes.string,
   kind: PropTypes.oneOf([
     "think",
     "note",
@@ -27,6 +37,7 @@ const STEP_SHAPE = PropTypes.shape({
     "json",
     "ask",
     "group",
+    "activity",
     "error",
     "cancelled",
     "completed",
@@ -40,6 +51,7 @@ const STEP_SHAPE = PropTypes.shape({
   label: PropTypes.string,
   result: PropTypes.string,
   state: PropTypes.oneOf(["running", "completed", "failed", "interrupted"]),
+  stage: PropTypes.string,
   path: PropTypes.string,
   note: PropTypes.string,
   value: PropTypes.string,
@@ -63,6 +75,11 @@ const STEP_SHAPE = PropTypes.shape({
 /* ── one turn ────────────────────────────────────────────────────────────── */
 
 export function Turn({ turn }) {
+  const groupedItems = useMemo(
+    () => groupTurnSteps(turn?.steps),
+    [turn?.steps],
+  );
+
   if (!turn) return null;
 
   if (turn.role === "user") {
@@ -115,15 +132,23 @@ export function Turn({ turn }) {
           {turn.title}
         </Typography>
       )}
-      {(turn.steps || []).map((step, i) => (
-        <div
-          key={step.id ?? i}
-          data-message-id={step.id ?? undefined}
-          data-answer-id={step.answerId}
-        >
-          <Step step={step} />
-        </div>
-      ))}
+      {groupedItems.map((item, i) =>
+        item.type === "group" ? (
+          <ActivityStepGroup
+            key={item.id}
+            groupId={item.id}
+            steps={item.steps}
+          />
+        ) : (
+          <div
+            key={item.step.id ?? i}
+            data-message-id={item.step.id ?? undefined}
+            data-answer-id={item.step.answerId}
+          >
+            <Step step={item.step} />
+          </div>
+        ),
+      )}
       {turn.card && (
         <Box
           sx={{
@@ -172,6 +197,154 @@ Turn.propTypes = {
       onAction: PropTypes.func,
     }),
   }),
+};
+
+/* ── activity step group ─────────────────────────────────────────────────── */
+
+function ActivityStepGroup({ groupId, steps }) {
+  const [open, setOpen] = useState(false);
+  const meta = useMemo(() => summarizeStepGroup(steps), [steps]);
+  const isRunning = meta.status === "running";
+  const isFailed = meta.status === "failed";
+  const isInterrupted = meta.status === "interrupted";
+  const hasFailures = meta.failedCount > 0;
+  const listId = `${groupId}-list`;
+
+  return (
+    <Box
+      data-testid="activity-step-group"
+      data-message-id={groupId}
+      data-state={meta.status}
+      data-has-failures={hasFailures ? "true" : undefined}
+    >
+      <Box
+        sx={{
+          borderRadius: "6px",
+          border: "1px solid",
+          borderColor: hasFailures ? "status.danger.border" : "divider",
+          bgcolor: hasFailures ? "status.danger.bg" : "background.neutral",
+        }}
+      >
+        <ButtonBase
+          data-testid="step-group-toggle"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          onClick={() => setOpen((prev) => !prev)}
+          sx={{
+            width: "100%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "flex-start",
+            gap: 1,
+            px: 1.25,
+            py: 0.75,
+            borderRadius: "6px",
+            textAlign: "left",
+            "&:hover": hasFailures
+              ? {
+                  backgroundImage: (theme) =>
+                    `linear-gradient(${theme.palette.action.hover}, ${theme.palette.action.hover})`,
+                }
+              : { bgcolor: "action.hover" },
+            "&.Mui-focusVisible": {
+              outline: "2px solid",
+              outlineColor: "border.focus",
+              outlineOffset: 1,
+            },
+          }}
+        >
+          {isRunning ? (
+            <StepSpinner size={13} />
+          ) : isFailed ? (
+            <Iconify
+              data-testid="step-group-status-icon"
+              data-status="failed"
+              icon="solar:danger-circle-bold"
+              width={14}
+              sx={{ color: "status.danger.solid", flexShrink: 0 }}
+            />
+          ) : isInterrupted ? (
+            <Iconify
+              data-testid="step-group-status-icon"
+              data-status="interrupted"
+              icon="solar:close-circle-linear"
+              width={14}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
+            />
+          ) : (
+            <Iconify
+              data-testid="step-group-status-icon"
+              data-status="completed"
+              icon="solar:check-circle-linear"
+              width={14}
+              sx={{ color: "status.success.solid", flexShrink: 0 }}
+            />
+          )}
+          <Typography
+            noWrap
+            sx={{
+              typography: "s1",
+              fontWeight: hasFailures ? 500 : 400,
+              color: hasFailures ? "status.danger.fg" : "text.secondary",
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            {meta.summary}
+          </Typography>
+          <Iconify
+            icon={
+              open
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-right-linear"
+            }
+            width={12}
+            sx={{
+              color: hasFailures ? "status.danger.fg" : "text.secondary",
+              flexShrink: 0,
+            }}
+          />
+        </ButtonBase>
+        {hasFailures && !open && meta.failedDetail && (
+          <Typography
+            noWrap
+            data-testid="step-group-failed-detail"
+            sx={{
+              typography: "s2",
+              color: "status.danger.fg",
+              pl: 4,
+              pr: 1.25,
+              pb: 0.75,
+            }}
+          >
+            {meta.failedDetail}
+          </Typography>
+        )}
+      </Box>
+      <Collapse in={open} unmountOnExit>
+        <Stack
+          id={listId}
+          data-testid="step-group-list"
+          spacing={0.5}
+          sx={{
+            ml: 1.5,
+            mt: 0.75,
+            pl: 1.5,
+            borderLeft: "1px solid",
+            borderColor: hasFailures ? "status.danger.border" : "divider",
+          }}
+        >
+          {steps.map((entry, idx) => (
+            <Step key={entry.id ?? idx} step={entry} />
+          ))}
+        </Stack>
+      </Collapse>
+    </Box>
+  );
+}
+ActivityStepGroup.propTypes = {
+  groupId: PropTypes.string.isRequired,
+  steps: PropTypes.arrayOf(STEP_SHAPE).isRequired,
 };
 
 /* ── one step ────────────────────────────────────────────────────────────── */
@@ -261,7 +434,7 @@ export function Step({ step }) {
 
   if (step.kind === "file") {
     return (
-      <QuietRow role="success">
+      <QuietRow role={TOOL_ROLE[step.state] || "success"}>
         <Typography
           sx={{
             typography: "s1",
@@ -286,6 +459,10 @@ export function Step({ step }) {
         </Typography>
       </QuietRow>
     );
+  }
+
+  if (step.kind === "activity") {
+    return <ActivityLineStep step={step} />;
   }
 
   if (step.kind === "json") {
@@ -401,23 +578,15 @@ export function Step({ step }) {
           {step.text}
         </Typography>
         {step.onRetry && (
-          <Typography
-            component="button"
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
             onClick={step.onRetry}
-            sx={{
-              flexShrink: 0,
-              border: "none",
-              background: "none",
-              cursor: "pointer",
-              typography: "s1",
-              fontWeight: 500,
-              color: "text.primary",
-              textDecoration: "underline",
-              "&:hover": { color: "text.secondary" },
-            }}
+            sx={{ flexShrink: 0 }}
           >
             Retry
-          </Typography>
+          </Button>
         )}
       </QuietRow>
     );
@@ -475,7 +644,30 @@ export function Step({ step }) {
 
   return <ToolStep step={step} />;
 }
-Step.propTypes = { step: STEP_SHAPE };
+Step.propTypes = {
+  step: STEP_SHAPE,
+};
+
+function ActivityLineStep({ step }) {
+  return (
+    <QuietRow role="neutral">
+      <Typography
+        sx={{
+          typography: "s1",
+          color: "text.secondary",
+          fontFamily: MONO,
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
+        {step.text}
+      </Typography>
+    </QuietRow>
+  );
+}
+ActivityLineStep.propTypes = {
+  step: STEP_SHAPE,
+};
 
 // Pretty-print a tool result that is JSON; anything else is shown as written.
 function formatToolOutput(text) {

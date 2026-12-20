@@ -160,13 +160,8 @@ export default function ConnectionScopePicker({
                         alignItems: "center",
                         justifyContent: "center",
                         flexShrink: 0,
-                        bgcolor: selected
-                          ? alpha(
-                              theme.palette.primary.main,
-                              isDark ? 0.25 : 0.14,
-                            )
-                          : alpha(theme.palette.text.primary, 0.06),
-                        color: selected ? "primary.main" : "text.secondary",
+                        bgcolor: selected ? "action.selected" : "action.hover",
+                        color: selected ? "text.primary" : "text.secondary",
                       }}
                     >
                       <Iconify
@@ -224,12 +219,11 @@ export default function ConnectionScopePicker({
                 justifyContent: "space-between",
                 gap: 1,
                 p: 1.35,
-                borderRadius: 1.5,
+                borderRadius: 1,
                 border: "1px solid",
-                borderColor: selected ? "primary.main" : "divider",
-                bgcolor: selected
-                  ? alpha(theme.palette.primary.main, isDark ? 0.14 : 0.06)
-                  : "background.paper",
+                borderColor: selected ? "text.primary" : "divider",
+                bgcolor: selected ? "action.selected" : "background.paper",
+                opacity: disabled ? 0.6 : 1,
                 transition:
                   "border-color 140ms ease, background-color 140ms ease",
                 "& .MuiFormControlLabel-label": { flex: 1, minWidth: 0 },
