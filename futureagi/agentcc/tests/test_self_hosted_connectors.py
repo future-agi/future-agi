@@ -21,6 +21,7 @@ _SELF_HOSTED_APPS = (
     ("backstage-spotify", "X-Backstage-URL", "https://backstage.acme-qa.test"),
     ("orthanc-dicom", "X-Orthanc-URL", "https://orthanc.acme-qa.test"),
     ("moodle-lms", "X-Moodle-URL", "https://moodle.acme-qa.test"),
+    ("akeneo", "X-Akeneo-URL", "https://akeneo.acme-qa.test"),
 )
 
 
@@ -263,3 +264,74 @@ def test_catalog_api_keeps_self_managed_apps_connectable_with_their_url_field(
         assert url_part["kind"] == "host_selector"
         assert url_part["hostMatch"] == "self_hosted", app_id
         assert url_part["source"] == "customer"
+
+
+def test_self_hosted_rest_apps_are_active_and_require_valid_customer_url(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from rest_framework.test import APIRequestFactory, force_authenticate
+
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.delenv("AGENTCC_REST_RUNTIME_CONFIGURED", raising=False)
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://connectors-runtime:8090"
+    )
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+    parts = connector_catalog_parts.load(catalog_views._DEFAULT_GZ_BUNDLE_PATH)
+    assert parts is not None
+
+    factory = APIRequestFactory()
+    org = SimpleNamespace(id="org-self-hosted-active")
+    user = SimpleNamespace(
+        is_authenticated=True,
+        id="user-self-hosted",
+        get_membership_level=lambda _org: 10,
+        can_access_organization=lambda _org: True,
+    )
+
+    for app_id, header_name, customer_url in _SELF_HOSTED_APPS:
+        req = factory.get(f"/agentcc/connectors/catalog/{app_id}/")
+        force_authenticate(req, user=user)
+        req.organization = org
+        with patch(
+            "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+        ):
+            resp = catalog_views.ConnectorCatalogAppView.as_view()(req, app_id=app_id)
+        assert resp.status_code == 200, (app_id, resp.status_code, resp.data)
+        result = resp.data["result"]
+        assert result.get("unavailable_reason") is None, (app_id, result)
+        assert result["default_provider"] == "futureagi-rest", app_id
+
+        version, declared = parts.credential_parts(app_id, "futureagi-rest")
+        # Valid customer custom base URL succeeds.
+        assert (
+            _catalog_secret_problem(
+                parts, app_id, version, declared, {header_name: customer_url}
+            )
+            is None
+        ), (app_id, customer_url)
+        # Missing, blank, demo, placeholder, HTTP, and private/IP URLs fail closed.
+        for bad_parts in (
+            {},
+            {header_name: ""},
+            {header_name: "https://demo.goharbor.io"},
+            {header_name: "https://demo.akeneo.com"},
+            {header_name: "https://demo.promlabs.com"},
+            {header_name: "https://demo.backstage.io"},
+            {header_name: "https://demo.orthanc-server.com"},
+            {header_name: "https://sandbox.moodledemo.net"},
+            {header_name: "https://169.254.169.254"},
+            {header_name: "https://10.0.0.1"},
+            {header_name: "http://instance.acme-corp.com"},
+        ):
+            problem = _catalog_secret_problem(
+                parts, app_id, version, declared, bad_parts
+            )
+            assert problem is not None and problem[0] == "part_values", (
+                app_id,
+                bad_parts,
+                problem,
+            )

@@ -717,19 +717,15 @@ export default function QualityReviewDrawer({
                       </Typography>
                     </Box>
                     {onOpenScenario && (
-                      <ButtonBase
-                        type="button"
+                      <Button
+                        variant="outlined"
+                        color="inherit"
+                        size="small"
                         onClick={() => onOpenScenario(item.scenarioKey)}
-                        sx={{
-                          typography: "s3",
-                          fontWeight: 600,
-                          color: "text.primary",
-                          flexShrink: 0,
-                          "&:hover": { textDecoration: "underline" },
-                        }}
+                        sx={{ flexShrink: 0 }}
                       >
                         Open
-                      </ButtonBase>
+                      </Button>
                     )}
                   </Stack>
                 ))}

@@ -215,6 +215,10 @@ stays off: nothing writes to it, and readers stay off while
 `native:040_trajectory_store`, which is the first native step that ALTERs an
 existing `spans` table.
 
+With an external ClickHouse, the user the job connects as needs the privileges
+listed under "Your own ClickHouse" in
+[Upgrading to this release](../INSTALLATION.md#upgrading-to-this-release).
+
 The production overlay runs the native job inspect-only, so after pulling this
 release that job reports `"ready": false` with
 `"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. Every job
@@ -389,6 +393,29 @@ Verify the mapping with one
 short authoring run before moving full suites. The simulated caller's model is configured
 separately by `SIMULATOR_LLM_PROVIDER` and `SIMULATOR_LLM_MODEL`; `SIMULATOR_LLM_THINKING`
 optionally lowers its deliberation (for example `minimal`) where the model supports it.
+
+Each hosted sandbox launch first mints its own short-lived gateway key through
+`AGENTCC_ADMIN_TOKEN`: scoped to the run's models, capped in spend, and revoked when the run
+ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` (default `false`) decides what happens when that
+key cannot be minted:
+
+- Off: the launch still starts. Normal builds, certify/prove validations and release runs
+  fall back to the shared `AGENTCC_HARNESS_API_KEY`; launches that place no calls use a
+  per-run reading token instead.
+- On (`true`, `1`, `yes` or `on`): the launch is refused with HTTP `503`
+  (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or
+  `sandbox_ephemeral_key_issue_failed`), whether or not it places calls. It never falls
+  back to `AGENTCC_HARNESS_API_KEY`.
+
+Turn it on for hosted or multi-tenant installs, where sandboxes run code you do not control
+and must never hold the long-lived platform key. Set it on the backend and on every worker
+that launches sandboxes (the simulation-runner worker). Before turning it on, check that:
+
+- `AGENTCC_ADMIN_TOKEN` is set on those same services;
+- a platform organization resolves: `RL_METERING_PLATFORM_ORG_ID`, or an active stored
+  gateway key whose hash matches `AGENTCC_HARNESS_API_KEY`;
+- `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is left on (the default). With it off no per-run key is
+  minted, so calling launches are refused.
 
 ## Email alerts need Temporal
 
@@ -739,6 +766,14 @@ when configuring the proxy: list the proxy's address as the API sees it and
 any earlier proxies that append to `X-Forwarded-For`. Without this setting,
 request logs and per-IP limits use the connection address instead.
 
+The same setting decides whether the API trusts `X-Forwarded-Proto`. Each proxy
+listed in `AUTH_TRUSTED_PROXY_CIDRS` must overwrite `X-Forwarded-Proto` with the
+scheme the browser used (not append to a value a client sent). On a connection
+from a listed proxy, the rightmost non-empty value `https` makes the API build
+`https://` absolute URLs, such as the OAuth callback address of an MCP
+connector. If the setting is empty, `X-Forwarded-Proto` is ignored and those
+URLs follow the scheme of the connection the API sees.
+
 ### Caddy
 
 ```
@@ -841,6 +876,36 @@ $COMPOSE pull
 # database migrations needs step 1, and step 6 is a no-op unless
 # METRICS_ENABLED=1); `run --rm` starts nothing else
 $COMPOSE up -d --no-build --wait --wait-timeout 1200
+# once every backend, worker and fi-collector (including any outside this
+# Compose project) runs the release: the post-rollout step
+$COMPOSE run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python post-rollout-reconcile manage.py reconcile_oss_upgrade_data --phase post-rollout
+```
+
+The overlay's `post-rollout-reconcile` job only reports the seal status of API
+key secrets. The post-rollout step above encrypts at rest the credentials
+earlier releases kept in plaintext (API key secrets and monitor delivery URLs),
+and earlier releases cannot read the result. It prints one JSON summary and is
+idempotent, so running it again changes nothing. Before a later rollback, see
+[update/README.md](update/README.md#roll-back).
+
+The step leaves Model Hub provider credentials in their current format, which
+this release reads either way. It encrypts them only when
+`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` reaches it, and production
+containers do not take that setting from `deploy/.env.production`. To include
+them, add `-e FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` to the post-rollout
+command above. Before a later rollback to an earlier release, convert them back
+to the format earlier releases read:
+
+```bash
+$COMPOSE run --rm --no-deps \
+  -e SERVICE_TYPE=bootstrap \
+  -e STARTUP_DB_MUTATION_MODE=operator \
+  -e NO_STARTUP_DB_MUTATIONS=false \
+  --entrypoint python post-rollout-reconcile manage.py encrypt_provider_credentials --reverse
 ```
 
 Do not run `up` (or `deploy/setup.sh`) between the pin and the initialization:
@@ -882,7 +947,10 @@ git fetch --tags && git checkout vX.Y.Z
 # the release's initialization jobs, run with the Compose command apply --stage
 # prints (this install's env file and compose files), as above
 ./bin/update --production apply
+# then the post-rollout step of "Upgrading a production install" above
 ```
+
+After `apply`, run the post-rollout step above with the same Compose command.
 
 A plain `--production apply` with nothing staged is refused before the backup.
 `apply --stage` prints the Compose command to run the jobs with; use it rather
@@ -971,6 +1039,7 @@ Compose refuses to start the overlay until each of these is set:
 | `OMEGA_GATEWAY_ROUTE_POLICY_FILE` | Host path of the gateway route policy file. |
 | `OMEGA_CONSOLE_STATIC_DIR` | Host path of a locally built Omega Console (overrides the `omega_console_static` volume; use this until `omega-console-static` is published). |
 | `OMEGA_CONSOLE_STATIC_IMAGE` | Opt-in `omega-console-static` bundle image used by `--profile omega-console-bundle` (no image is published yet; defaults to local tag `futureagi/omega-console-static:local`; once published by Omega EE's `publish-ee-registry` workflow, set to `us-central1-docker.pkg.dev/futureagiprimary/omega-ee/omega-console-static:<version>` and pin by `@sha256:...` digest). |
+| `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL` | Optional dedicated Django auth-revocation Redis URL for `omega-gateway` API-key assertion pooling (defaults to `redis://redis:6379/0` in the distributed Omega overlay; empty in Standalone so pooling stays disabled unless pointed at Django's Redis). |
 
 `./services/omega-gateway/scripts/init-selfhost.sh` writes a host-events
 secrets file (`mode 0600`), and

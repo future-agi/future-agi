@@ -69,6 +69,7 @@ from tfc.asgi_startup import warm_http_urlconf, warm_migration_modules  # noqa: 
 from tfc.middleware.jwt_auth import JWTAuthMiddleware  # noqa: E402
 from tfc.temporal.embedded import get_embedded_worker  # noqa: E402
 from tfc.utils.api_errors import build_error_envelope  # noqa: E402
+from tfc.utils.client_ip import is_trusted_proxy_peer  # noqa: E402
 
 # Django ASGI app for standard HTTP requests
 _django_app = HubBodyLimit(
@@ -193,6 +194,42 @@ async def _send_unhealthy_embedded_worker(send) -> bool:
     return True
 
 
+def _forwarded_proto(headers) -> str:
+    """Return the rightmost non-empty X-Forwarded-Proto header value, lowercased."""
+    proto = ""
+    for raw_name, raw_value in headers or ():
+        name = (
+            raw_name.decode("latin-1").lower()
+            if isinstance(raw_name, (bytes, bytearray))
+            else str(raw_name).lower()
+        )
+        if name != "x-forwarded-proto":
+            continue
+        value = (
+            raw_value.decode("latin-1")
+            if isinstance(raw_value, (bytes, bytearray))
+            else str(raw_value)
+        )
+        for part in value.split(","):
+            token = part.strip().lower()
+            if token:
+                proto = token
+    return proto
+
+
+def _apply_trusted_proxy_scheme(scope):
+    """Upgrade HTTP scope scheme to https when a trusted proxy sends X-Forwarded-Proto: https."""
+    if scope.get("type") != "http" or scope.get("scheme") == "https":
+        return scope
+    client = scope.get("client")
+    peer_host = client[0] if isinstance(client, (list, tuple)) and client else None
+    if not is_trusted_proxy_peer(peer_host):
+        return scope
+    if _forwarded_proto(scope.get("headers")) == "https":
+        return {**scope, "scheme": "https"}
+    return scope
+
+
 async def http_router(scope, receive, send):
     """Route HTTP requests to the appropriate ASGI app.
 
@@ -201,6 +238,7 @@ async def http_router(scope, receive, send):
     - /health/ -> 503 while the embedded Temporal worker is down, else Django
     - Everything else -> Django ASGI app
     """
+    scope = _apply_trusted_proxy_scheme(scope)
     path = scope.get("path", "")
     # Some clients may request endpoints with a trailing slash.
     # Normalize for exact-path comparisons only (keep original for prefix checks).

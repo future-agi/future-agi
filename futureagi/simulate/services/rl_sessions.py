@@ -65,7 +65,11 @@ from simulate.models import (
 from simulate.models.harness_versioning import HashKind, TaskSplit
 from simulate.services import hosted_sandbox, rl_built, rl_gateway_metering
 from simulate.services.harness_environment import environment_name
-from simulate.services.harness_provider import request_organization, scope_jobs
+from simulate.services.harness_provider import (
+    request_organization,
+    request_workspace,
+    scope_jobs,
+)
 from simulate.services.harness_usage import (
     check_harness_action,
     require_harness_call_usage,
@@ -465,7 +469,11 @@ def _named_releases(request):
     """The environment releases the caller's organization may use: its own and the system's."""
     from simulate.services.harness_releases import _usable
 
-    return _usable(HarnessEnvironmentRelease, request_organization(request))
+    return _usable(
+        HarnessEnvironmentRelease,
+        request_organization(request),
+        request_workspace(request),
+    )
 
 
 def _built_locks(request):
@@ -1908,7 +1916,7 @@ def _lock_organization_claims(organization_id) -> None:
     from accounts.models.organization import Organization
 
     list(
-        Organization.objects.select_for_update()
+        Organization.objects.select_for_update(no_key=True)
         .filter(id=organization_id)
         .values_list("id", flat=True)
     )

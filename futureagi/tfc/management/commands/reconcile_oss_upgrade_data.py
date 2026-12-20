@@ -26,10 +26,12 @@ import importlib
 import json
 import os
 import uuid
+from io import StringIO
 from typing import Any
 
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management import call_command
+from django.core.management.base import BaseCommand, CommandError
 from django.db import DEFAULT_DB_ALIAS, transaction
 
 HOSTED_ENV_TYPES = frozenset({"prod", "production", "staging"})
@@ -575,6 +577,63 @@ def reconcile_org_api_keys(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
     return run_backfill(batch_size=BATCH_SIZE, using=using)
 
 
+def _seal_command_supports_check(seal_mod: Any) -> bool:
+    """Return True when seal_org_api_keys exposes the --check status gate."""
+    if hasattr(seal_mod, "check_status"):
+        return True
+    cmd_cls = getattr(seal_mod, "Command", None)
+    if cmd_cls is None:
+        return False
+    parser = cmd_cls().create_parser("manage.py", "seal_org_api_keys")
+    return "--check" in parser._option_string_actions
+
+
+def verify_org_api_keys_sealed(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
+    """Run the read-only OrgApiKey seal/hash status check and fail closed on pending rows."""
+    from accounts import api_secrets
+    from accounts.management.commands import seal_org_api_keys as seal_mod
+    from accounts.services.org_api_key_secret import has_api_secret_pepper
+
+    if not seal_mod.seal_columns_present(using=using):
+        return {"status": "skipped_schema_not_migrated"}
+
+    if _seal_command_supports_check(seal_mod):
+        out = StringIO()
+        call_command(
+            "seal_org_api_keys",
+            "--status",
+            "--check",
+            "--database",
+            using,
+            stdout=out,
+        )
+        raw = out.getvalue().strip()
+        return json.loads(raw) if raw else {"status": "clean"}
+
+    try:
+        pepper_configured = has_api_secret_pepper()
+    except api_secrets.ApiSecretConfigError as exc:
+        raise CommandError(str(exc)) from exc
+    counts = seal_mod.inspect_status(using=using)
+    if not pepper_configured:
+        return counts
+    pending_keys = (
+        "legacy_plaintext",
+        "missing_hash",
+        "rehash_needed",
+        "missing_hint",
+        "undecryptable",
+    )
+    failing = [f"{key}={counts[key]}" for key in pending_keys if counts[key] > 0]
+    if failing:
+        raise CommandError(
+            "OrgApiKey seal/hash check failed ("
+            + ", ".join(failing)
+            + "). Run `python manage.py seal_org_api_keys` to seal and hash remaining keys."
+        )
+    return counts
+
+
 def reconcile_mcp_usage(using: str = DEFAULT_DB_ALIAS) -> dict[str, int]:
     """Idempotently replace raw publish_skill file payloads in legacy MCPUsageRecords with digests."""
     try:
@@ -701,8 +760,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        using = options.get("database") or DEFAULT_DB_ALIAS
         summary = reconcile_all(
             phase=options.get("phase"),
-            using=options.get("database") or DEFAULT_DB_ALIAS,
+            using=using,
         )
+        if summary.get("phase") in ("all", "post-rollout"):
+            summary["org_api_keys_check"] = verify_org_api_keys_sealed(using=using)
         self.stdout.write(json.dumps(summary, sort_keys=True))

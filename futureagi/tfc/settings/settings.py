@@ -578,6 +578,8 @@ CLICKHOUSE = {
     "CH_PORT": os.getenv("CH_PORT", "8123"),
     "CH_USERNAME": os.getenv("CH_USERNAME", "default"),
     "CH_PASSWORD": os.getenv("CH_PASSWORD", ""),
+    "CH_AUTH_MODE": os.getenv("CH_AUTH_MODE", "password"),
+    "CH_TOKEN_FILE": os.getenv("CH_TOKEN_FILE", ""),
     "CH_DATABASE": os.getenv("CH_DATABASE", "futureagi"),
     # Phase 6: ClickHouse Analytics Backend
     "CH_ENABLED": os.getenv("CH_ENABLED", "false").lower() in ("true", "1", "yes"),
@@ -1448,6 +1450,16 @@ GITHUB_APP_CLIENT_SECRET = os.getenv("GITHUB_APP_CLIENT_SECRET", "")
 GITHUB_APP_FALLBACK_INSTALLATION_ID = os.getenv(
     "GITHUB_APP_FALLBACK_INSTALLATION_ID", ""
 )
+HARNESS_GITHUB_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_ANONYMOUS_ORG_HOURLY_LIMIT", 24
+)
+HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_BACKGROUND_ORG_HOURLY_LIMIT", 12
+)
+HARNESS_GITHUB_SHARED_FALLBACK_ORG_HOURLY_LIMIT = _env_int(
+    "HARNESS_GITHUB_SHARED_FALLBACK_ORG_HOURLY_LIMIT", 500
+)
+HARNESS_GITHUB_ORG_HOURLY_LIMIT = _env_int("HARNESS_GITHUB_ORG_HOURLY_LIMIT", 500)
 ALK_HOSTED_SOURCE_MAX_BYTES = int(
     os.getenv("ALK_HOSTED_SOURCE_MAX_BYTES", str(256 * 1024 * 1024))
 )
@@ -1611,6 +1623,8 @@ ALK_E2B_TEMPLATE_CPU_UNITS = _env_int("ALK_E2B_TEMPLATE_CPU_UNITS", 4)
 ALK_E2B_TEMPLATE_MEMORY_MB = _env_int("ALK_E2B_TEMPLATE_MEMORY_MB", 8192)
 ALK_E2B_TEMPLATE_DISK_GB = _env_int("ALK_E2B_TEMPLATE_DISK_GB", 10)
 ALK_E2B_MAX_TTL_SECONDS = _env_int("ALK_E2B_MAX_TTL_SECONDS", 0)
+# Bounded renewable E2B lease window for hosted runs with active poll renewal.
+ALK_E2B_LEASE_TTL_SECONDS = _env_int("ALK_E2B_LEASE_TTL_SECONDS", 1800)
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
 # template (the svc-control user and /opt/alk-venv the E2B bootstrap expects).
 AGENT_FIX_E2B_TEMPLATE_REFERENCE = os.getenv("AGENT_FIX_E2B_TEMPLATE_REFERENCE", "")
@@ -2793,6 +2807,12 @@ def _clickhouse_v2_connection(env, legacy):
         ),
         "CH25_USER": _ch25_setting(env, "CH25_USER", legacy.get("CH_USERNAME")),
         "CH25_PASSWORD": _ch25_setting(env, "CH25_PASSWORD", legacy.get("CH_PASSWORD")),
+        "CH25_AUTH_MODE": _ch25_setting(
+            env, "CH25_AUTH_MODE", legacy.get("CH_AUTH_MODE", "password")
+        ),
+        "CH25_TOKEN_FILE": _ch25_setting(
+            env, "CH25_TOKEN_FILE", legacy.get("CH_TOKEN_FILE", "")
+        ),
         "CH25_DATABASE": _ch25_setting(env, "CH25_DATABASE", legacy.get("CH_DATABASE")),
     }
 

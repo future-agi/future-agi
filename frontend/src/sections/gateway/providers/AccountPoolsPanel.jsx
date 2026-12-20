@@ -31,7 +31,10 @@ import { enqueueSnackbar } from "notistack";
 import { AuthContext } from "src/auth/context/jwt/auth-context";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
-import { gatewayEndpoint, gatewayPublishedPort } from "../utils/gatewayEndpoint";
+import {
+  gatewayEndpoint,
+  gatewayPublishedPort,
+} from "../utils/gatewayEndpoint";
 import { GATEWAY_MONO } from "../utils/fonts";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
@@ -44,24 +47,24 @@ import {
   providerBrandFor,
   providerBrandSrc,
 } from "./providerBrands";
-import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 import {
   extractPoolError,
   POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
   useAccountPools,
   useDeletePoolAccount,
+  useRefreshPoolModels,
   useRefreshPoolOAuth,
   useUpdatePoolAccount,
   useUpdatePoolPolicy,
 } from "./hooks/useAccountPools";
+import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
 
 // Django forwards strategy and fallback_to_byok via PUT /-/account-pools/policy,
 // whereas the gateway routes only GET/POST on dev (405 Method Not Allowed).
-// Codex workspace sharing (allow_shared_codex_subscriptions) is persisted by Django and stays enabled.
 const POOL_POLICY_PUT_AVAILABLE = false;
 const POOL_POLICY_UNAVAILABLE_TOOLTIP =
   "Unavailable until backend gateway supports PUT /account-pools/policy";
@@ -90,7 +93,28 @@ function balancingOptionsFor(strategy) {
     : [...BALANCING_OPTIONS, { id: strategy, label: strategy }];
 }
 
-const accountDisplayLabel = (acc) => acc?.label || acc?.name || "Connected account";
+const CODEX_PROVIDER_IDS = new Set([
+  "codex",
+  "openai-codex",
+  "chatgpt",
+  "openai-oidc",
+]);
+
+const isCodexAccount = (acc) => {
+  const prov = String(acc?.provider || "")
+    .trim()
+    .toLowerCase();
+  const oauthProv = String(acc?.oauth_provider || "")
+    .trim()
+    .toLowerCase();
+  if (CODEX_PROVIDER_IDS.has(prov) || CODEX_PROVIDER_IDS.has(oauthProv)) {
+    return true;
+  }
+  return prov === "openai" && oauthProv === "";
+};
+
+const accountDisplayLabel = (acc) =>
+  acc?.label || acc?.name || "Connected account";
 
 function normalizeProviderKey(rawProvider) {
   const key = String(rawProvider || "")
@@ -119,11 +143,12 @@ function ProviderLogo({ providerId }) {
       variant="s3"
       fontWeight={600}
       sx={{
-        color:
-          providerBrandAccent(brand, theme.palette.mode) || "primary.main",
+        color: providerBrandAccent(brand, theme.palette.mode) || "primary.main",
       }}
     >
-      {(brand?.initials || String(providerId || "AI").slice(0, 2)).toUpperCase()}
+      {(
+        brand?.initials || String(providerId || "AI").slice(0, 2)
+      ).toUpperCase()}
     </Typography>
   );
 }
@@ -294,7 +319,10 @@ export default function AccountPoolsPanel({
   const [busyIds, setBusyIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
-  const [limits, setLimits] = useState({ daily_token_cap: "", monthly_usd_cap: "" });
+  const [limits, setLimits] = useState({
+    daily_token_cap: "",
+    monthly_usd_cap: "",
+  });
   const [ownerNoticeDismissed, setOwnerNoticeDismissed] = useState(() => {
     try {
       return (
@@ -320,8 +348,8 @@ export default function AccountPoolsPanel({
   };
 
   const authContext = useContext(AuthContext);
-  const currentUserId = authContext?.user?.id != null ? String(authContext.user.id) : "";
-  const { policy: sharingPolicy, setCodexSharing } = useAccountPoolPolicy();
+  const currentUserId =
+    authContext?.user?.id != null ? String(authContext.user.id) : "";
   const poolsQuery = useAccountPools();
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
@@ -330,10 +358,12 @@ export default function AccountPoolsPanel({
   const deleteAccount = useDeletePoolAccount();
   const updatePolicy = useUpdatePoolPolicy();
   const refreshOAuth = useRefreshPoolOAuth();
+  const refreshModels = useRefreshPoolModels();
 
   const canMutateAccount = (account) => {
     const isWorkspace =
-      account?.scope === "workspace_pool" || account?.scope === "workspace";
+      !isCodexAccount(account) &&
+      (account?.scope === "workspace_pool" || account?.scope === "workspace");
     const isOwner =
       !currentUserId ||
       !account?.owner_user_id ||
@@ -360,6 +390,28 @@ export default function AccountPoolsPanel({
   const health = payload?.health;
   const policy = payload?.policy;
   const oauthClientConfigs = payload?.oauth_client_configs;
+  const oauthProviders = Array.isArray(payload?.oauth_providers)
+    ? payload.oauth_providers
+    : [];
+  const hasCodexOAuthProvider = oauthProviders.some((item) => {
+    const id = typeof item === "string" ? item : item?.id;
+    return (
+      String(id || "")
+        .trim()
+        .toLowerCase() === "openai-codex"
+    );
+  });
+  const codexSignInEnabled =
+    payload?.codex_subscription_enabled === true &&
+    payload?.codex_oauth_configured === true &&
+    (oauthProviders.length === 0 || hasCodexOAuthProvider);
+  const visibleFeaturedProviders = useMemo(
+    () =>
+      FEATURED_OAUTH_PROVIDERS.filter(
+        (prov) => prov.id !== "openai" || codexSignInEnabled,
+      ),
+    [codexSignInEnabled],
+  );
   const models = modelsQuery.data?.models;
 
   const rawStrategy =
@@ -370,6 +422,34 @@ export default function AccountPoolsPanel({
   const strategy = normalizeStrategy(rawStrategy);
   const strategyOptions = balancingOptionsFor(strategy);
   const fallbackToByok = policy?.fallback_to_byok ?? true;
+
+  // Only users who can manage at least one account get the control; the gateway
+  // refreshes only accounts the caller may mutate (CanMutate) and reports that outcome.
+  const canRefreshModels = useMemo(
+    () =>
+      accounts.some((acc) =>
+        canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
+      ),
+    [accounts, currentUserId, canEdit],
+  );
+
+  const handleRefreshModels = async () => {
+    try {
+      const res = await refreshModels.mutateAsync();
+      const providers = new Set(
+        accounts.map((acc) => acc?.provider).filter(Boolean),
+      );
+      const { message, variant } = refreshModelsToast(res, {
+        fallbackProviderCount: providers.size,
+        hasVisibleAccounts: accounts.length > 0,
+      });
+      enqueueSnackbar(message, { variant });
+    } catch (err) {
+      enqueueSnackbar(extractPoolError(err, "Could not refresh models"), {
+        variant: "error",
+      });
+    }
+  };
 
   const countsByProvider = useMemo(() => {
     const map = {};
@@ -448,14 +528,17 @@ export default function AccountPoolsPanel({
     );
 
   const handleReconnect = (account) => {
+    const codexRow = isCodexAccount(account);
+    if (codexRow && !codexSignInEnabled) return;
     openConnectModal(normalizeProviderKey(account.provider), {
       label: account.label || "",
-      scope: account.scope || "personal",
+      scope: codexRow ? "personal" : account.scope || "personal",
     });
   };
 
-  const handleToggleScope = (account) =>
-    run(
+  const handleToggleScope = (account) => {
+    if (isCodexAccount(account)) return undefined;
+    return run(
       account.id,
       () =>
         updateAccount.mutateAsync({
@@ -469,6 +552,7 @@ export default function AccountPoolsPanel({
         }),
       "Subscription scope updated",
     );
+  };
 
   const handleTogglePause = (account) => {
     const nextPaused = !(account.paused || account.status === "paused");
@@ -553,7 +637,11 @@ export default function AccountPoolsPanel({
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => poolsQuery.refetch()}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              onClick={() => poolsQuery.refetch()}
+            >
               Try again
             </Button>
           }
@@ -596,14 +684,18 @@ export default function AccountPoolsPanel({
               </Typography>
               <Tooltip
                 title={
-                  POOL_POLICY_PUT_AVAILABLE ? "" : POOL_POLICY_UNAVAILABLE_TOOLTIP
+                  POOL_POLICY_PUT_AVAILABLE
+                    ? ""
+                    : POOL_POLICY_UNAVAILABLE_TOOLTIP
                 }
               >
                 <Box component="span" sx={{ display: "inline-flex" }}>
                   <Select
                     size="small"
                     value={strategy}
-                    disabled={!POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")}
+                    disabled={
+                      !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
+                    }
                     onChange={(e) => {
                       const next = e.target.value;
                       const match = strategyOptions.find((o) => o.id === next);
@@ -641,7 +733,9 @@ export default function AccountPoolsPanel({
                       size="small"
                       checked={Boolean(fallbackToByok)}
                       disabled={
-                        !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
+                        !POOL_POLICY_PUT_AVAILABLE ||
+                        !canEdit ||
+                        isBusy("policy")
                       }
                       onChange={(e) =>
                         handlePolicyPatch(
@@ -660,49 +754,18 @@ export default function AccountPoolsPanel({
                   }
                   label={
                     <Typography variant="s3" color="text.secondary">
-                      Fall back to Providers (BYOK) / Credits when OAuth accounts
-                      hit rate limits
+                      Fall back to Providers (BYOK) / Credits when OAuth
+                      accounts hit rate limits
                     </Typography>
                   }
                 />
               </Box>
             </Tooltip>
-
-            <FormControlLabel
-              sx={{ m: 0 }}
-              control={
-                <Switch
-                  size="small"
-                  checked={sharingPolicy?.allow_shared_codex_subscriptions === true}
-                  disabled={!canEdit || isBusy("policy")}
-                  onChange={(e) =>
-                    run(
-                      "policy",
-                      () => setCodexSharing(e.target.checked),
-                      e.target.checked
-                        ? "Codex workspace sharing enabled"
-                        : "Codex workspace sharing disabled",
-                    )
-                  }
-                  inputProps={{
-                    "aria-label":
-                      "Allow sharing one personal Codex (ChatGPT) subscription with the whole workspace",
-                    "data-testid": "codex-sharing-toggle",
-                  }}
-                />
-              }
-              label={
-                <Typography variant="s3" color="text.secondary">
-                  Allow sharing one personal Codex (ChatGPT) subscription with
-                  the whole workspace
-                </Typography>
-              }
-            />
           </Stack>
 
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={() => setClientDialogOpen(true)}
             startIcon={<Iconify icon="solar:code-square-linear" width={15} />}
             data-testid="use-in-clients-btn"
@@ -743,6 +806,17 @@ export default function AccountPoolsPanel({
               data-testid="connected-subscriptions-count"
             />
           </Stack>
+          {canRefreshModels && (
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleRefreshModels}
+              disabled={refreshModels.isPending}
+              data-testid="connected-accounts-refresh-models-btn"
+            >
+              {refreshModels.isPending ? "Refreshing..." : "Refresh Models"}
+            </Button>
+          )}
         </Stack>
 
         {poolsQuery.isLoading ? (
@@ -768,8 +842,9 @@ export default function AccountPoolsPanel({
               No OAuth subscriptions connected yet
             </Typography>
             <Typography component="div" variant="s1" color="text.secondary">
-              Sign in with Claude, ChatGPT, Google Gemini, or GitHub Copilot
-              below to pool subscriptions across your team.
+              {codexSignInEnabled
+                ? "Sign in with Claude, ChatGPT, Google Gemini, or GitHub Copilot below to pool subscriptions across your team."
+                : "Sign in with Claude, Google Gemini, or GitHub Copilot below to pool subscriptions across your team."}
             </Typography>
           </Box>
         ) : (
@@ -825,35 +900,49 @@ export default function AccountPoolsPanel({
                     />
                   </Stack>
 
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    onClick={() => openConnectModal(group.id)}
-                    data-testid={`pool-group-add-${group.id}`}
-                  >
-                    + Add another
-                  </Button>
+                  {(group.id !== "openai" || codexSignInEnabled) && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => openConnectModal(group.id)}
+                      data-testid={`pool-group-add-${group.id}`}
+                    >
+                      + Add another
+                    </Button>
+                  )}
                 </Stack>
 
                 {mobile ? (
                   <Stack spacing={1} sx={{ p: 1.25 }}>
-                    {group.accounts.map((account) => (
-                      <AccountPoolRow
-                        key={account.id}
-                        mobile
-                        account={account}
-                        busy={isBusy(account.id)}
-                        canMutate={canMutateAccount(account)}
-                        canToggleScope={canEdit}
-                        onToggleScope={handleToggleScope}
-                        onTogglePause={handleTogglePause}
-                        onRemove={handleRemove}
-                        onViewUsage={onViewUsage}
-                        onEditLimits={openLimits}
-                        onRefreshOAuth={handleRefreshOAuth}
-                        onReconnect={handleReconnect}
-                      />
-                    ))}
+                    {group.accounts.map((account) => {
+                      const codexRow = isCodexAccount(account);
+                      const canReconnectOrRefresh =
+                        !codexRow || codexSignInEnabled;
+                      return (
+                        <AccountPoolRow
+                          key={account.id}
+                          mobile
+                          account={account}
+                          busy={isBusy(account.id)}
+                          canMutate={canMutateAccount(account)}
+                          canToggleScope={canEdit && !codexRow}
+                          scopeLockedPersonal={codexRow}
+                          onToggleScope={handleToggleScope}
+                          onTogglePause={handleTogglePause}
+                          onRemove={handleRemove}
+                          onViewUsage={onViewUsage}
+                          onEditLimits={openLimits}
+                          onRefreshOAuth={
+                            canReconnectOrRefresh
+                              ? handleRefreshOAuth
+                              : undefined
+                          }
+                          onReconnect={
+                            canReconnectOrRefresh ? handleReconnect : undefined
+                          }
+                        />
+                      );
+                    })}
                   </Stack>
                 ) : (
                   <Box sx={{ overflowX: "auto" }}>
@@ -868,22 +957,36 @@ export default function AccountPoolsPanel({
                         </TableRow>
                       </TableHead>
                       <TableBody>
-                        {group.accounts.map((account) => (
-                          <AccountPoolRow
-                            key={account.id}
-                            account={account}
-                            busy={isBusy(account.id)}
-                            canMutate={canMutateAccount(account)}
-                            canToggleScope={canEdit}
-                            onToggleScope={handleToggleScope}
-                            onTogglePause={handleTogglePause}
-                            onRemove={handleRemove}
-                            onViewUsage={onViewUsage}
-                            onEditLimits={openLimits}
-                            onRefreshOAuth={handleRefreshOAuth}
-                            onReconnect={handleReconnect}
-                          />
-                        ))}
+                        {group.accounts.map((account) => {
+                          const codexRow = isCodexAccount(account);
+                          const canReconnectOrRefresh =
+                            !codexRow || codexSignInEnabled;
+                          return (
+                            <AccountPoolRow
+                              key={account.id}
+                              account={account}
+                              busy={isBusy(account.id)}
+                              canMutate={canMutateAccount(account)}
+                              canToggleScope={canEdit && !codexRow}
+                              scopeLockedPersonal={codexRow}
+                              onToggleScope={handleToggleScope}
+                              onTogglePause={handleTogglePause}
+                              onRemove={handleRemove}
+                              onViewUsage={onViewUsage}
+                              onEditLimits={openLimits}
+                              onRefreshOAuth={
+                                canReconnectOrRefresh
+                                  ? handleRefreshOAuth
+                                  : undefined
+                              }
+                              onReconnect={
+                                canReconnectOrRefresh
+                                  ? handleReconnect
+                                  : undefined
+                              }
+                            />
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </Box>
@@ -919,7 +1022,7 @@ export default function AccountPoolsPanel({
             gap: 1.5,
           }}
         >
-          {FEATURED_OAUTH_PROVIDERS.map((prov) => {
+          {visibleFeaturedProviders.map((prov) => {
             const count = countsByProvider[prov.id] || 0;
             return (
               <Box
@@ -1096,6 +1199,7 @@ export default function AccountPoolsPanel({
           setConnectPrefill({ provider: null, label: "", scope: null });
         }}
         canEdit={canEdit}
+        codexSignInEnabled={codexSignInEnabled}
         oauthClientConfigs={oauthClientConfigs}
         initialProvider={connectPrefill.provider}
         initialLabel={connectPrefill.label}
@@ -1146,7 +1250,11 @@ export default function AccountPoolsPanel({
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setLimitsFor(null)}>Cancel</Button>
-          <Button variant="contained" color="primary" onClick={handleSaveLimits}>
+          <Button
+            variant="contained"
+            color="primary"
+            onClick={handleSaveLimits}
+          >
             Save limits
           </Button>
         </DialogActions>

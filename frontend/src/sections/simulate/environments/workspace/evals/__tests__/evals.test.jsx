@@ -710,6 +710,15 @@ describe("EvalsStep — editing an eval on a backend-backed env", () => {
     });
   });
 
+  it("prefetches the run test so Add evaluations opens straight into the picker", async () => {
+    render(<Harness backed initial={state} patchSpy={vi.fn()} />);
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole("button", { name: EVALS_COPY.add }));
+    expect(screen.getByTestId("eval-picker")).toBeInTheDocument();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
   it("holds edits while the environment is still building", async () => {
     render(
       <Harness

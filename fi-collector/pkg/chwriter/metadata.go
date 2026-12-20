@@ -268,8 +268,8 @@ func (w *Writer) metadataWith(ctx context.Context, table string, extra url.Value
 	if err != nil {
 		return nil, errors.New("chwriter: build metadata request")
 	}
-	if w.cfg.Username != "" {
-		req.SetBasicAuth(w.cfg.Username, w.cfg.Password)
+	if err := w.applyAuth(req); err != nil {
+		return nil, err
 	}
 	resp, err := w.client.Do(req)
 	if err != nil {

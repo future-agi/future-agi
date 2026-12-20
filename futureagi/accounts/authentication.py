@@ -35,6 +35,8 @@ from rest_framework.exceptions import (
 )
 from rest_framework.response import Response
 
+from accounts.api_key_policy import APIKeyRetired, reject_if_retired
+from accounts.key_scopes import refuse_scoped_key_request
 from accounts.models import AuthScopeRevision, OrgApiKey, User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -587,8 +589,10 @@ class APIKeyAuthentication(BaseAuthentication):
             )
 
             self._reject_if_expired(org_api_key)
+            reject_if_retired(org_api_key, request=request)
 
             self._refuse_key_type(request, org_api_key)
+            refuse_scoped_key_request(request, org_api_key)
 
             # Validate that the API key has a valid organization
             if not org_api_key.organization:
@@ -1392,6 +1396,7 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
             raise AuthenticationFailed("Invalid API key or secret key") from e
 
         self._reject_if_expired(org_api_key)
+        reject_if_retired(org_api_key, request=request)
 
         if not org_api_key.organization:
             raise AuthenticationFailed("API key has no organization")
@@ -1400,6 +1405,7 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
             raise AuthenticationFailed("API key is disabled")
 
         self._refuse_key_type(request, org_api_key)
+        refuse_scoped_key_request(request, org_api_key)
 
         # Same resolution as the parent class, except a coding agent key, whose
         # user is null, is never accepted here.
@@ -2284,16 +2290,17 @@ def _error_response(exc, context):
             pass
 
     if response is not None:
+        extra = None
+        if isinstance(exc, ViewerReadOnly) and exc.action:
+            extra = {"action": exc.action}
+        elif isinstance(exc, APIKeyRetired) and getattr(exc, "create_url", None):
+            extra = {"create_url": exc.create_url}
         response.data = build_error_envelope(
             response.data,
             status_code=response.status_code,
             code=exception_code(exc),
             details=error_details(response.data),
-            extra=(
-                {"action": exc.action}
-                if isinstance(exc, ViewerReadOnly) and exc.action
-                else None
-            ),
+            extra=extra,
         )
 
     return response

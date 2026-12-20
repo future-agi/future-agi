@@ -7,13 +7,11 @@ import {
   Typography,
   styled,
   Backdrop,
-  IconButton,
   useTheme,
 } from "@mui/material";
 import PropTypes from "prop-types";
 import { alpha } from "@mui/material/styles";
 import React, { useState, useEffect } from "react";
-import Iconify from "src/components/iconify";
 const CustomBackdrop = styled(Backdrop)(({ theme }) => ({
   backgroundColor:
     theme.palette.mode === "light"
@@ -134,29 +132,6 @@ export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
             onClose();
           }}
         />
-        {!isLoading && (
-          <IconButton
-            onClick={onClose}
-            sx={{
-              width: "30px",
-              position: "absolute",
-              marginLeft: "8px",
-              top: 0,
-              right: 1,
-              zIndex: 11,
-              "&:hover": { backgroundColor: "action.hover" },
-            }}
-          >
-            <Iconify
-              icon="solar:close-linear"
-              sx={{
-                width: (theme) => theme.spacing(2),
-                height: (theme) => theme.spacing(2),
-                color: "text.primary",
-              }}
-            />
-          </IconButton>
-        )}
       </DialogContent>
     </ClosableDialog>
   );

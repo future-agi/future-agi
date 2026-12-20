@@ -9,6 +9,7 @@ from model_hub.views.annotation_queues import (
     QueueItemViewSet,
 )
 from model_hub.views.best_of import DatasetBestOfView
+from model_hub.views.bulk_delete_evals import BulkDeleteEvalsView
 from model_hub.views.composite_jury import (
     CompositeJuryConfigView,
     CompositeJuryReportView,
@@ -316,6 +317,7 @@ from model_hub.views.dataset_collab_comments import (
     DatasetRowCommentsView,
     DatasetRowCommentView,
 )
+from model_hub.views.dataset_preview_promote import DatasetPreviewPromoteRunView
 from model_hub.views.dataset_quick_tests import DatasetQuickTestsView
 from model_hub.views.dataset_result_reviews import (
     DatasetResultReviewsView,
@@ -1120,6 +1122,11 @@ urlpatterns = [
         "develops/<uuid:dataset_id>/delete_user_eval/<uuid:eval_id>/",
         DeleteEvalsView.as_view(),  # noqa: F405
         name="delete-evals",
+    ),
+    path(
+        "develops/<uuid:dataset_id>/bulk_delete_user_evals/",
+        BulkDeleteEvalsView.as_view(),
+        name="bulk-delete-evals",
     ),
     path(
         "develops/<uuid:dataset_id>/delete_template_eval/<uuid:eval_id>/",
@@ -2046,6 +2053,11 @@ urlpatterns += [
         "datasets/<uuid:dataset_id>/experiment-runs/",
         DatasetExperimentRunsView.as_view(),
         name="dataset-experiment-runs",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/experiment-runs/promote-preview/",
+        DatasetPreviewPromoteRunView.as_view(),
+        name="dataset-preview-promote-experiment-run",
     ),
     path(
         "datasets/<uuid:dataset_id>/trace-runs/",

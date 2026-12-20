@@ -302,3 +302,56 @@ func TestPeriodKeyParityAndSingleCountPerPeriod(t *testing.T) {
 		t.Fatalf("duplicate request must be counted once per period: got %q (err=%v), want 4096", gotBytes, err)
 	}
 }
+
+func TestObserveIngestBytePathHonorsDimensionPause(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+
+	m := NewMetering(rdb, nil, slog.Default())
+	u := NewUsageEmitter(rdb, nil, slog.Default(), 0)
+	ctx := context.Background()
+
+	for _, plan := range []string{"free", "developer", "team"} {
+		t.Run("plan_"+plan, func(t *testing.T) {
+			mr.FlushAll()
+			orgID := "org-gb-pause-" + plan
+			now := time.Now().UTC()
+			period := now.Format("2006-01")
+			gbKey := fmt.Sprintf("usage:%s:observe_ingest_gb:%s", orgID, period)
+			byteKey := ObserveIngestKey(orgID, now)
+
+			if err := mr.Set("plan:"+orgID, plan); err != nil {
+				t.Fatal(err)
+			}
+			if err := mr.Set(gbKey, "0.75"); err != nil {
+				t.Fatal(err)
+			}
+			setTracingMode(t, rdb, orgID, "storage")
+
+			u.EmitIngestion(orgID, 1, 1, 4096, "gb-pause-1")
+
+			if got, err := mr.Get(gbKey); err != nil || got != "0.75" {
+				t.Fatalf("billed GB key changed to %q (err=%v), want 0.75", got, err)
+			}
+			if got, err := mr.Get(byteKey); err != nil || got != "4096" {
+				t.Fatalf("byte counter = %q (err=%v), want 4096", got, err)
+			}
+			if ttl := mr.TTL(byteKey); ttl <= 0 {
+				t.Fatalf("byte counter has no expiry (ttl=%v)", ttl)
+			}
+			if res := m.CheckIngestBytes(ctx, orgID, 1024); !res.Allowed {
+				t.Fatalf("plan=%s byte check under cap must be allowed before pause, got %+v", plan, res)
+			}
+
+			// A per-dimension budget pause on observe_ingest_gb must refuse byte-path admission.
+			if err := mr.Set("pause:"+orgID+":observe_ingest_gb", "1"); err != nil {
+				t.Fatal(err)
+			}
+			res := m.CheckIngestBytes(ctx, orgID, 1024)
+			if res.Allowed || res.ErrorCode != "BUDGET_PAUSED" || res.Dimension != "observe_ingest_gb" {
+				t.Fatalf("plan=%s observe_ingest_gb pause must refuse with BUDGET_PAUSED on observe_ingest_gb, got %+v", plan, res)
+			}
+		})
+	}
+}

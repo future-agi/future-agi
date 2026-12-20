@@ -11,12 +11,14 @@ import hashlib
 import json
 import math
 import uuid
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TypeAlias
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 
 from accounts.models.user import User
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
@@ -247,22 +249,40 @@ def create_dataset_version(
                 "parent_version", "Parent version tenant does not match dataset."
             )
 
+    # Preserve row identity across successive explicit-items uploads. When no
+    # explicit parent is passed, consult the dataset's latest non-capture
+    # version for example_id continuity only (never for deleted legacy rows).
+    identity_source = parent
+    if identity_source is None:
+        identity_source = (
+            DatasetVersion.no_workspace_objects.filter(
+                dataset=dataset,
+                deleted=False,
+            )
+            .exclude(metadata__has_key="capture")
+            .order_by("-created_at", "-id")
+            .first()
+        )
+
     parent_external_ids: dict[str, uuid.UUID] = {}
     requested_external_ids = {
         item.external_id
         for item in items
         if isinstance(item.external_id, str) and item.external_id
     }
-    if parent is not None:
-        parent_external_ids = dict(
-            DatasetVersionItem.no_workspace_objects.filter(
-                dataset_version=parent,
-                deleted=False,
-                external_id__in=requested_external_ids,
-            )
-            .exclude(external_id="")
-            .values_list("external_id", "example_id")
-        )
+    if identity_source is not None and requested_external_ids:
+        for ext_chunk in _chunked(requested_external_ids):
+            for ext_id, ex_id in (
+                DatasetVersionItem.no_workspace_objects.filter(
+                    dataset_version=identity_source,
+                    deleted=False,
+                    external_id__in=ext_chunk,
+                )
+                .exclude(external_id="")
+                .values_list("external_id", "example_id")
+            ):
+                if ext_id:
+                    parent_external_ids[ext_id] = ex_id
 
     if any(
         item.legacy_row_id is not None and not isinstance(item.legacy_row_id, uuid.UUID)
@@ -291,8 +311,18 @@ def create_dataset_version(
 
     seen_examples: set[uuid.UUID] = set()
     seen_external_ids: set[str] = set()
-    prepared_items: list[DatasetVersionItem] = []
-    hash_records: list[dict[str, str | None]] = []
+    validated_entries: list[
+        tuple[
+            DatasetVersionItemInput,
+            str | None,
+            uuid.UUID | None,
+            JsonValue,
+            JsonValue | None,
+            JsonObject,
+            str,
+        ]
+    ] = []
+    anonymous_hashes: set[str] = set()
     for index, item in enumerate(items):
         if item.example_id is not None and not isinstance(item.example_id, uuid.UUID):
             raise _error(f"items[{index}].example_id", "Example ID must be a UUID.")
@@ -321,7 +351,8 @@ def create_dataset_version(
         example_id = item.example_id
         inherited_id = parent_external_ids.get(external_id) if external_id else None
         if (
-            example_id is not None
+            parent is not None
+            and example_id is not None
             and inherited_id is not None
             and example_id != inherited_id
         ):
@@ -330,14 +361,20 @@ def create_dataset_version(
                 "Explicit example ID conflicts with parent external ID.",
             )
         if example_id is None:
-            example_id = inherited_id or (
-                DatasetVersionItem.example_id_for_legacy_row(item.legacy_row_id)
-                if item.legacy_row_id
-                else uuid.uuid4()
-            )
-        if example_id in seen_examples:
-            raise _error(f"items[{index}].example_id", "Duplicate example ID.")
-        seen_examples.add(example_id)
+            if inherited_id is not None:
+                example_id = inherited_id
+            elif item.legacy_row_id:
+                example_id = DatasetVersionItem.example_id_for_legacy_row(
+                    item.legacy_row_id
+                )
+            elif external_id:
+                # A new caller-supplied external_id gets its own fresh identity
+                # rather than borrowing an anonymous row's example_id.
+                example_id = uuid.uuid4()
+        if example_id is not None:
+            if example_id in seen_examples:
+                raise _error(f"items[{index}].example_id", "Duplicate example ID.")
+            seen_examples.add(example_id)
 
         normalized_input = _strict_json(item.input, path=f"items[{index}].input")
         normalized_expected = _strict_json(
@@ -353,6 +390,59 @@ def create_dataset_version(
             expected=normalized_expected,
             metadata=normalized_item_metadata,
         )
+        if example_id is None:
+            anonymous_hashes.add(item_hash)
+        validated_entries.append(
+            (
+                item,
+                external_id,
+                example_id,
+                normalized_input,
+                normalized_expected,
+                normalized_item_metadata,
+                item_hash,
+            )
+        )
+
+    anonymous_candidates: dict[str, deque[uuid.UUID]] = defaultdict(deque)
+    if identity_source is not None and anonymous_hashes:
+        for hash_chunk in _chunked(anonymous_hashes):
+            for content_hash, candidate_id in (
+                DatasetVersionItem.no_workspace_objects.filter(
+                    dataset_version=identity_source,
+                    deleted=False,
+                    content_hash__in=hash_chunk,
+                )
+                .filter(Q(external_id__isnull=True) | Q(external_id=""))
+                .exclude(content_hash="")
+                .order_by("created_at", "id")
+                .values_list("content_hash", "example_id")
+            ):
+                if candidate_id not in seen_examples:
+                    anonymous_candidates[content_hash].append(candidate_id)
+
+    prepared_items: list[DatasetVersionItem] = []
+    hash_records: list[dict[str, str | None]] = []
+    for (
+        item,
+        external_id,
+        example_id,
+        normalized_input,
+        normalized_expected,
+        normalized_item_metadata,
+        item_hash,
+    ) in validated_entries:
+        if example_id is None:
+            candidates = anonymous_candidates.get(item_hash)
+            while candidates:
+                candidate = candidates.popleft()
+                if candidate not in seen_examples:
+                    example_id = candidate
+                    break
+            if example_id is None:
+                example_id = uuid.uuid4()
+            seen_examples.add(example_id)
+
         if item.legacy_row_id and item.legacy_row_id not in legacy_rows:
             inherited = inherited_members.get((example_id, item.legacy_row_id))
             if (

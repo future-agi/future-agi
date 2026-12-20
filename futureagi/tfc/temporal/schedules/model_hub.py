@@ -31,6 +31,20 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         description="Record outcomes of production and protected skill label moves",
     ),
     ScheduleConfig(
+        schedule_id="deliver-skills-webhooks",
+        activity_name="deliver_skills_webhooks",
+        interval_seconds=15,
+        queue="tasks_l",
+        description="Deliver due Skills webhook events with backoff",
+    ),
+    ScheduleConfig(
+        schedule_id="purge-skills-webhook-events",
+        activity_name="purge_skills_webhook_events",
+        interval_seconds=900,
+        queue="tasks_l",
+        description="Drain settled Skills webhook events past retention",
+    ),
+    ScheduleConfig(
         schedule_id="eval-evaluation",
         activity_name="execute_evaluation",
         interval_seconds=10,

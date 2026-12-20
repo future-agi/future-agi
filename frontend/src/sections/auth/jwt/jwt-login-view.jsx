@@ -53,6 +53,7 @@ import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
+import { clearTwoFactorChallenge } from "src/utils/twoFactorChallenge";
 import {
   useDeploymentMode,
   usePostLoginPath,
@@ -338,13 +339,12 @@ export default function JwtLoginView() {
             state: {
               challengeToken: response.data.challenge_token,
               methods: response.data.methods,
-              email: data.email,
             },
           });
           return;
         }
         await login(response);
-        sessionStorage.removeItem("2fa_challenge");
+        clearTwoFactorChallenge();
         if (response.data.new_org) {
           localStorage.setItem("signupProvider", "email");
           navigateAfterSignIn(paths.auth.jwt.setup_org);

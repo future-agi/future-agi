@@ -1085,7 +1085,7 @@ def test_mapped_harness_managed_column_excluded_from_runnable_selected_and_requi
     assert set_eval_requirement(harness_run, harness_mapped.id, required=True) is None
 
 
-# --- Ingestion self-heal and 0199 backfill migration ------------------------
+# --- Ingestion self-heal and 0201 backfill migration ------------------------
 
 
 @pytest.mark.django_db
@@ -1118,7 +1118,7 @@ def test_ingestion_sets_and_self_heals_harness_managed(run_test, suite_template)
 
 
 @pytest.mark.django_db
-def test_backfill_migration_0199_classification_and_idempotency(
+def test_backfill_migration_0201_classification_and_idempotency(
     harness_run,
     organization,
     workspace,
@@ -1132,7 +1132,7 @@ def test_backfill_migration_0199_classification_and_idempotency(
     from simulate.models import RunTest
 
     migration = importlib.import_module(
-        "simulate.migrations.0199_backfill_simulateevalconfig_harness_managed"
+        "simulate.migrations.0201_backfill_simulateevalconfig_harness_managed"
     )
 
     sdk_run = RunTest.objects.create(
@@ -1270,13 +1270,13 @@ def test_backfill_migration_0199_classification_and_idempotency(
 
 
 @pytest.mark.django_db
-def test_backfill_migration_0199_skips_selected_eval_namespace_even_with_harness_output(
+def test_backfill_migration_0201_skips_selected_eval_namespace_even_with_harness_output(
     harness_run,
     user_template,
 ):
     """A mapped row under _SELECTED_EVAL_NAMESPACE stays False even when harness output exists under its key."""
     migration = importlib.import_module(
-        "simulate.migrations.0199_backfill_simulateevalconfig_harness_managed"
+        "simulate.migrations.0201_backfill_simulateevalconfig_harness_managed"
     )
     selected_eval = SimulateEvalConfig.objects.create(
         id=uuid.uuid5(_SELECTED_EVAL_NAMESPACE, f"{harness_run.id}:{user_template.id}"),

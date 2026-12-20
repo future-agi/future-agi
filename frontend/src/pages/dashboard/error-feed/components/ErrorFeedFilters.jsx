@@ -493,7 +493,7 @@ function BulkActionMenu({ count, selected, onClear }) {
             node: (
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 color="inherit"
                 endIcon={
                   <Iconify icon="solar:alt-arrow-down-linear" width={16} />

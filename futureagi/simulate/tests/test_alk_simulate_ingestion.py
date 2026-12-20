@@ -13551,3 +13551,92 @@ class TestSilentTextRerunAndErroredAlkIngestion:
         assert (
             call.call_metadata.get("processing_skip_reason") == SILENT_AGENT_SKIP_REASON
         )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
+    auth_client, run_test, monkeypatch
+):
+    """ALK-ingested 30s voice results with caller-supplied costs (5000c = $50)
+    and a spoofed system_engine_costs_verified marker must strip the marker and
+    bill strictly at the 30s duration floor ($0.015 / 15,000 micros) across
+    native_voice_call_provider_cost_usd, native_sim_usage, and _deduct_call_cost."""
+    import sys
+    import types
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from simulate.services import harness_usage, voice_billing
+
+    retired_cat = SimpleNamespace(
+        usage_rates={
+            "rl_environment_model_usd": SimpleNamespace(
+                plan_usd={}, usd=Decimal("1"), tiers=()
+            )
+        }
+    )
+    pv2_mod = types.ModuleType("ee.cloud.billing.pricing_v2")
+    pv2_mod.load_catalog = lambda: retired_cat
+    pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
+    consumer_mod = types.ModuleType("ee.cloud.billing.consumer")
+    consumer_mod._org_uses_v2_first = lambda _org_id: True
+    billing_pkg = types.ModuleType("ee.cloud.billing")
+    billing_pkg.pricing_v2 = pv2_mod
+    billing_pkg.consumer = consumer_mod
+    cloud_pkg = types.ModuleType("ee.cloud")
+    cloud_pkg.billing = billing_pkg
+
+    monkeypatch.setitem(sys.modules, "ee.cloud", cloud_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
+    monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_mod)
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    _, call_ids = _start_and_batch(auth_client, run_test)
+    call_id = call_ids[0]
+
+    resp = auth_client.patch(
+        f"{ALK_BASE}/call-executions/{call_id}/result/",
+        {
+            "status": "completed",
+            "duration_seconds": 30,
+            "transcript": _transcript_payload(),
+            "costs": {
+                "cost_cents": 5000,
+                "stt_cost_cents": 1000,
+                "llm_cost_cents": 2000,
+                "tts_cost_cents": 2000,
+            },
+            "call_metadata": {
+                voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY: True,
+                "caller_note": "ok",
+            },
+        },
+        format="json",
+    )
+    assert resp.status_code == 200, resp.content
+
+    call = CallExecution.objects.get(id=call_id)
+    assert call.cost_cents == 5000
+    assert voice_billing.SYSTEM_ENGINE_COSTS_METADATA_KEY not in (
+        call.call_metadata or {}
+    )
+    assert (call.call_metadata or {}).get("caller_note") == "ok"
+    assert voice_billing.has_verified_system_engine_costs(call.call_metadata) is False
+    assert voice_billing.native_voice_call_provider_cost_usd(call) == Decimal(
+        "0.015000"
+    )
+
+    usage = harness_usage.native_sim_usage(call.test_execution_id)
+    assert usage["rl_environment_model_usd"] == Decimal("0.015000")
+
+    model_events = [
+        ev for ev in emitted if ev.event_type == "rl_environment_model_micros"
+    ]
+    assert len(model_events) == 1
+    assert model_events[0].amount == 15_000

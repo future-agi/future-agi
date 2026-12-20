@@ -7,6 +7,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	ks "github.com/futureagi/agentcc-gateway/internal/keyscope"
 	"github.com/futureagi/agentcc-gateway/internal/mcp/credtemplate"
 	"github.com/futureagi/agentcc-gateway/internal/metrics"
@@ -20,6 +21,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/server"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolcatalog"
 )
 
@@ -34,6 +36,7 @@ type wiringDeps struct {
 	redis          *redisstate.Client // nil without Redis
 	stateRedis     *redisstate.Client // redis's pool with the state stores' own breaker; nil without Redis
 	keyStore       *auth.KeyStore
+	tenantStore    *tenant.Store
 	catalogStore   *catalog.Store
 	catalogSources []catalog.Source
 	creditStore    *redisstate.CreditStore // nil without Redis
@@ -61,6 +64,7 @@ type wiringDeps struct {
 	// connectors.catalog_dir): the connectors step sets it, the MCP pool and
 	// the org config handlers place a catalog_ref server's credential by it.
 	connectorCatalog    credtemplate.Catalog
+	connectorManifest   *manifest.Catalog
 	triggerControlPlane server.ConnectorTriggerControlPlane
 
 	// Injected dependencies: seedInjected sets their

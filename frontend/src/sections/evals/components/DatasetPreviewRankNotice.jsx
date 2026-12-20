@@ -1,13 +1,9 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Alert, Box, Button, Link, Stack, Typography } from "@mui/material";
+import { paths } from "src/routes/paths";
 import axios, { endpoints } from "src/utils/axios";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
-import {
-  buildDatasetTaskCreateUrl,
-  EVAL_TASK_DATASET_SOURCE_URL,
-  normalizeDatasetProgress,
-} from "src/sections/tasks/datasetSourceApi";
 
 function normalizeId(val) {
   if (val === undefined || val === null) return null;
@@ -75,114 +71,50 @@ function formatPreviewScore(result) {
 function extractPersistedScore(resultData) {
   if (!resultData || typeof resultData !== "object") return null;
   const candidate =
-    resultData.score ??
     resultData.persisted_score ??
+    resultData.score ??
     resultData.progress?.score ??
     null;
   return formatScoreValue(candidate);
 }
 
-function extractConfigList(resp) {
-  const raw = resp?.data?.result ?? resp?.data?.results ?? resp?.data;
-  return Array.isArray(raw) ? raw : [];
+function normalizeRunProgress(progress) {
+  if (!progress || typeof progress !== "object") return null;
+  const totalRows = Number(progress.total_rows ?? progress.totalRows ?? 0) || 0;
+  const scoredRows =
+    Number(progress.scored_rows ?? progress.scoredRows ?? 0) || 0;
+  const failedRows =
+    Number(progress.failed_rows ?? progress.failedRows ?? 0) || 0;
+  const pendingRows =
+    Number(
+      progress.pending_rows ??
+        progress.pendingRows ??
+        Math.max(0, totalRows - scoredRows - failedRows),
+    ) || 0;
+  return {
+    status: String(progress.status || "completed"),
+    totalRows,
+    scoredRows,
+    failedRows,
+    pendingRows,
+  };
 }
 
-function extractProjectsList(resp) {
-  const raw = resp?.data?.result?.projects ?? resp?.data?.result ?? resp?.data;
-  return Array.isArray(raw) ? raw : [];
-}
-
-/**
- * Resolve an existing workspace CustomEvalConfig for `templateId`, or create
- * one in an accessible workspace project so `/tracer/eval-task/dataset-source/`
- * receives a valid CustomEvalConfig UUID instead of a template UUID.
- */
-async function resolveWorkspaceCustomEvalConfig({
-  customEvalConfigId,
-  templateId,
-  projectId,
-  datasetName,
-  mapping,
-}) {
-  const normalizedConfigId = normalizeId(customEvalConfigId);
-  const normalizedProjectId = normalizeId(projectId);
-  if (normalizedConfigId) {
-    return {
-      evalConfigId: normalizedConfigId,
-      projectId: normalizedProjectId,
-    };
+function buildRunHref(datasetId, runId, appUrl) {
+  if (typeof appUrl === "string" && appUrl.startsWith("/dashboard/")) {
+    return appUrl;
   }
-
-  const normalizedTemplateId = normalizeId(templateId);
-  if (!normalizedTemplateId) {
-    throw createSafePromotionError(
-      "Cannot promote preview to a ranked run without an evaluation template or workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
-    );
+  if (runId) {
+    return `/dashboard/develop/${encodeURIComponent(datasetId)}/compare/data?runs=${encodeURIComponent(runId)}`;
   }
-
-  const configUrl = endpoints.project.createEvalTaskConfig();
-  const listResp = await axios.get(configUrl, {
-    params: { eval_template_id: normalizedTemplateId },
-  });
-  const existing = extractConfigList(listResp).find(
-    (cfg) =>
-      cfg &&
-      normalizeId(cfg.id) &&
-      (!cfg.eval_template ||
-        normalizeId(cfg.eval_template) === normalizedTemplateId),
-  );
-  if (existing) {
-    return {
-      evalConfigId: normalizeId(existing.id),
-      projectId: normalizeId(existing.project) || normalizedProjectId,
-    };
-  }
-
-  let resolvedProjectId = normalizedProjectId;
-  if (!resolvedProjectId) {
-    const projectsResp = await axios.get(endpoints.project.listProjects(), {
-      params: { project_type: "observe" },
-    });
-    const firstProject = extractProjectsList(projectsResp).find((p) =>
-      normalizeId(p?.id),
-    );
-    resolvedProjectId = firstProject ? normalizeId(firstProject.id) : null;
-  }
-
-  if (resolvedProjectId) {
-    const safeMapping =
-      mapping && typeof mapping === "object" ? { ...mapping } : {};
-    const createResp = await axios.post(configUrl, {
-      project: resolvedProjectId,
-      eval_template: normalizedTemplateId,
-      name: datasetName
-        ? `${datasetName} eval (${normalizedTemplateId.slice(0, 8)})`
-        : `Dataset preview eval (${normalizedTemplateId.slice(0, 8)})`,
-      mapping: safeMapping,
-      config: { mapping: safeMapping },
-      error_localizer: false,
-    });
-    const createdId = normalizeId(
-      createResp?.data?.result?.id ?? createResp?.data?.id,
-    );
-    if (createResp?.data?.status !== false && createdId) {
-      return {
-        evalConfigId: createdId,
-        projectId: resolvedProjectId,
-      };
-    }
-  }
-
-  throw createSafePromotionError(
-    "Could not resolve or create a workspace evaluation config for this template. Open Configure dataset task or Dataset Experiments to attach the evaluator.",
-  );
+  return null;
 }
 
 /**
  * Explains that DatasetTestMode preview output is local/ephemeral (not ranked
- * on leaderboards) and promotes to a new persisted dataset-sourced task using
- * a resolved workspace CustomEvalConfig id, reporting the real persisted task
- * response separately from the unpersisted local preview score.
+ * on leaderboards) and promotes to a real persisted ExperimentRun on the
+ * dataset so GET /model-hub/leaderboards/ ranks it, reporting the real
+ * persisted run score separately from the unpersisted local preview score.
  */
 export default function DatasetPreviewRankNotice({
   datasetId,
@@ -202,97 +134,90 @@ export default function DatasetPreviewRankNotice({
   if (!datasetId) return null;
 
   const normalizedTemplateId = normalizeId(templateId);
+  const normalizedConfigId = normalizeId(customEvalConfigId);
   const previewScore = formatPreviewScore(result);
   const experimentsHref = `/dashboard/develop/${encodeURIComponent(datasetId)}?tab=experiments${
     normalizedTemplateId
       ? `&evalTemplateId=${encodeURIComponent(normalizedTemplateId)}`
       : ""
   }`;
-  const taskPrefillHref = buildDatasetTaskCreateUrl({
-    datasetId,
-    datasetName: datasetName || "",
-  });
+  const leaderboardsHref = paths.dashboard.leaderboards;
 
   const handlePromote = async () => {
     setPromoting(true);
     setPromoteError(null);
     setPromotedRun(null);
     try {
-      const normalizedConfigId = normalizeId(customEvalConfigId);
-      const normalizedProjectId = normalizeId(projectId);
-      const columnNameMapping = resolveColumnNameMapping(mapping, columns);
-
-      const resolved = await resolveWorkspaceCustomEvalConfig({
-        customEvalConfigId: normalizedConfigId,
-        templateId: normalizedTemplateId,
-        projectId: normalizedProjectId,
-        datasetName,
-        mapping: columnNameMapping,
-      });
-
-      const resolvedEvalConfigId = normalizeId(resolved?.evalConfigId);
-      const resolvedProjectId = normalizeId(resolved?.projectId);
-
-      if (!resolvedEvalConfigId) {
+      if (!normalizedTemplateId && !normalizedConfigId) {
         throw createSafePromotionError(
-          "Cannot promote preview to a ranked run without a workspace evaluation config. Open Configure dataset task or Dataset Experiments to attach an evaluator first.",
+          "Cannot promote preview to a ranked experiment run without an evaluation template or evaluation config. Open Dataset Experiments to attach an evaluator first.",
         );
       }
 
-      const evals = [resolvedEvalConfigId];
+      const columnNameMapping = resolveColumnNameMapping(mapping, columns);
       const payload = {
         name: datasetName
           ? `${datasetName} ranked run`
           : `Dataset ${datasetId} ranked run`,
-        dataset_id: datasetId,
-        ...(datasetName ? { dataset_name: datasetName } : {}),
-        ...(resolvedProjectId ? { project: resolvedProjectId } : {}),
-        evals,
+        ...(normalizedTemplateId
+          ? { eval_template_id: normalizedTemplateId }
+          : {}),
+        ...(normalizedConfigId
+          ? { custom_eval_config_id: normalizedConfigId }
+          : {}),
         ...(Object.keys(columnNameMapping).length > 0
           ? { column_mapping: columnNameMapping }
           : {}),
-        run_immediately: true,
       };
 
       if (typeof onPromoteToRankedRun === "function") {
         const created = await onPromoteToRankedRun({
           ...payload,
+          dataset_id: datasetId,
+          ...(normalizeId(projectId)
+            ? { project: normalizeId(projectId) }
+            : {}),
           templateId: normalizedTemplateId,
-          customEvalConfigId: resolvedEvalConfigId,
+          customEvalConfigId: normalizedConfigId,
           previewScore,
           previewResult: result,
         });
-        const progress =
-          created?.progress && typeof created.progress === "object"
-            ? normalizeDatasetProgress(created.progress)
-            : null;
+        const createdId =
+          normalizeId(created?.run_id) || normalizeId(created?.id) || null;
         setPromotedRun({
-          id: created?.id || created?.task_id || created?.run_id || null,
+          id: createdId,
+          label:
+            created?.label ||
+            (created?.ordinal != null ? `#${created.ordinal}` : null),
           datasetId,
-          evalConfigId: created?.evalConfigId || resolvedEvalConfigId,
-          templateId: normalizedTemplateId,
-          progress,
+          appUrl: buildRunHref(datasetId, createdId, created?.app_url),
+          metricKey: created?.metric_key || null,
+          progress: normalizeRunProgress(created?.progress),
           persistedScore: extractPersistedScore(created),
           previewScore,
         });
       } else {
-        const resp = await axios.post(EVAL_TASK_DATASET_SOURCE_URL, payload);
+        const resp = await axios.post(
+          endpoints.develop.w5.promotePreviewRun(datasetId),
+          payload,
+        );
         if (resp?.data?.status === false) {
-          throw new Error("Could not create a persisted ranked run.");
+          throw new Error(
+            "Could not create a persisted ranked experiment run.",
+          );
         }
         const resultData = resp?.data?.result || {};
         const createdId =
-          resultData.id || resultData.task_id || resultData.run_id || null;
-        const progress =
-          resultData.progress && typeof resultData.progress === "object"
-            ? normalizeDatasetProgress(resultData.progress)
-            : null;
+          normalizeId(resultData.run_id) || normalizeId(resultData.id) || null;
         setPromotedRun({
           id: createdId,
+          label:
+            resultData.label ||
+            (resultData.ordinal != null ? `#${resultData.ordinal}` : null),
           datasetId,
-          evalConfigId: resolvedEvalConfigId,
-          templateId: normalizedTemplateId,
-          progress,
+          appUrl: buildRunHref(datasetId, createdId, resultData.app_url),
+          metricKey: resultData.metric_key || null,
+          progress: normalizeRunProgress(resultData.progress),
           persistedScore: extractPersistedScore(resultData),
           previewScore,
         });
@@ -303,7 +228,7 @@ export default function DatasetPreviewRankNotice({
           ? err.message
           : getSafeActionErrorMessage(
               err,
-              "Could not promote preview to a ranked run. Open Dataset Experiments to run it directly.",
+              "Could not promote preview to a ranked experiment run. Open Dataset Experiments to run it directly.",
             ),
       );
     } finally {
@@ -325,8 +250,9 @@ export default function DatasetPreviewRankNotice({
       <Stack spacing={1}>
         <Typography variant="caption" color="text.secondary">
           Preview output is local only and is not ranked on leaderboards.
-          Promoting creates and runs a new persisted dataset task; local preview
-          scores are not copied to leaderboards.
+          Promoting creates and runs a new persisted experiment run on this
+          dataset so leaderboards can rank it; local preview scores are not
+          copied to leaderboards.
         </Typography>
 
         {result && (
@@ -355,12 +281,12 @@ export default function DatasetPreviewRankNotice({
               Open dataset experiments
             </Link>
             <Link
-              href={taskPrefillHref}
+              href={leaderboardsHref}
               underline="hover"
               variant="caption"
-              data-testid="open-dataset-task-link"
+              data-testid="open-leaderboards-link"
             >
-              Configure dataset task
+              View leaderboards
             </Link>
           </Stack>
         )}
@@ -371,31 +297,28 @@ export default function DatasetPreviewRankNotice({
             variant="outlined"
             data-testid="promoted-ranked-run-confirmation"
           >
-            <Typography variant="caption" component="span">
-              Persisted dataset task started for{" "}
-              <strong>{datasetName || promotedRun.datasetId}</strong>
-              {promotedRun.evalConfigId
-                ? ` (eval config ${promotedRun.evalConfigId}${
-                    promotedRun.templateId
-                      ? `, template ${promotedRun.templateId}`
-                      : ""
-                  })`
-                : promotedRun.templateId
-                  ? ` (template ${promotedRun.templateId})`
-                  : ""}
+            <Typography variant="caption">
+              Created persisted experiment run
+              {promotedRun.label ? ` ${promotedRun.label}` : ""}
+              {promotedRun.id ? ` (${promotedRun.id})` : ""}
               {promotedRun.progress
                 ? ` · status ${promotedRun.progress.status} (${promotedRun.progress.scoredRows}/${promotedRun.progress.totalRows} rows scored)`
                 : ""}
               {promotedRun.persistedScore != null
-                ? ` · persisted score ${promotedRun.persistedScore}`
+                ? ` · persisted score ${promotedRun.persistedScore}${
+                    promotedRun.previewScore != null
+                      ? ` (local preview score ${promotedRun.previewScore} was not copied)`
+                      : ""
+                  }`
                 : promotedRun.previewScore != null
-                  ? ` · local preview score (${promotedRun.previewScore}) is not persisted; ranked results use this task run's own persisted scores`
-                  : " · ranked results use this task run's own persisted scores"}
+                  ? ` · local preview score (${promotedRun.previewScore}) is not persisted; ranked results use this experiment run's own persisted scores`
+                  : " · ranked results use this experiment run's own persisted scores"}
               .{" "}
-              {promotedRun.id ? (
+              {promotedRun.appUrl ? (
                 <Link
-                  href={`/dashboard/tasks/${encodeURIComponent(promotedRun.id)}`}
+                  href={promotedRun.appUrl}
                   underline="hover"
+                  data-testid="promoted-run-view-link"
                 >
                   View run
                 </Link>
@@ -404,6 +327,14 @@ export default function DatasetPreviewRankNotice({
                   View in dataset experiments
                 </Link>
               )}
+              {" · "}
+              <Link
+                href={leaderboardsHref}
+                underline="hover"
+                data-testid="promoted-run-leaderboards-link"
+              >
+                View on leaderboards
+              </Link>
             </Typography>
           </Alert>
         )}

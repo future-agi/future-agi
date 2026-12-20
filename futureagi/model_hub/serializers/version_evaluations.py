@@ -2,6 +2,7 @@
 
 from rest_framework import serializers
 
+from model_hub.serializers.contracts import ModelHubErrorResponseSerializer
 from tfc.utils.api_serializers import StrictInputSerializer
 
 _ID = serializers.RegexField(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$", max_length=128)
@@ -107,5 +108,5 @@ class VersionEvaluationEndpointOriginSerializer(StrictInputSerializer):
     origin = serializers.CharField(max_length=300, allow_null=True)
 
 
-class VersionEvaluationErrorSerializer(serializers.Serializer):
-    error = serializers.DictField(child=serializers.CharField())
+class VersionEvaluationErrorSerializer(ModelHubErrorResponseSerializer):
+    pass

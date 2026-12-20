@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
 import DialogActions from "@mui/material/DialogActions";
@@ -66,7 +67,8 @@ function ProviderAvatar({ provider, size = 20 }) {
     );
   }
   const accent =
-    providerBrandAccent(brand, theme.palette.mode) || theme.palette.primary.main;
+    providerBrandAccent(brand, theme.palette.mode) ||
+    theme.palette.primary.main;
   const initials = (
     brand?.initials || String(provider || "AI").slice(0, 2)
   ).toUpperCase();
@@ -96,8 +98,8 @@ ProviderAvatar.propTypes = {
   size: PropTypes.number,
 };
 
-function resolveInitialScope(rawScope, canEdit) {
-  if (!canEdit) return "personal";
+function resolveInitialScope(rawScope, canEdit, isCodex = false) {
+  if (isCodex || !canEdit) return "personal";
   if (!rawScope) return "workspace_pool";
   const normalized = String(rawScope).trim().toLowerCase();
   if (normalized === "workspace" || normalized === "workspace_pool") {
@@ -110,6 +112,7 @@ export default function AddPoolAccountDialog({
   open,
   onClose,
   canEdit = true,
+  codexSignInEnabled = true,
   oauthClientConfigs = [],
   initialProvider = null,
   initialLabel = "",
@@ -137,11 +140,21 @@ export default function AddPoolAccountDialog({
   const exchangeOAuth = useExchangePoolOAuth();
   const saveClientConfig = useSaveOAuthClientConfig();
 
-  const selectedProviderMeta = useMemo(
+  const availableProviders = useMemo(
     () =>
-      oauthProviderMetaFor(providerId) || OAUTH_SUBSCRIPTION_PROVIDERS[0],
-    [providerId],
+      OAUTH_SUBSCRIPTION_PROVIDERS.filter(
+        (prov) => prov.id !== "openai" || codexSignInEnabled,
+      ),
+    [codexSignInEnabled],
   );
+
+  const selectedProviderMeta = useMemo(() => {
+    const meta = oauthProviderMetaFor(providerId);
+    if (meta && availableProviders.some((p) => p.id === meta.id)) {
+      return meta;
+    }
+    return availableProviders[0] || OAUTH_SUBSCRIPTION_PROVIDERS[0];
+  }, [providerId, availableProviders]);
 
   const savedClientConfig = useMemo(() => {
     const key = selectedProviderMeta?.oauthProvider;
@@ -151,10 +164,13 @@ export default function AddPoolAccountDialog({
 
   useEffect(() => {
     if (!open) return;
+    const matched = oauthProviderMetaFor(initialProvider);
     const found =
-      oauthProviderMetaFor(initialProvider) || OAUTH_SUBSCRIPTION_PROVIDERS[0];
+      matched && availableProviders.some((p) => p.id === matched.id)
+        ? matched
+        : availableProviders[0] || OAUTH_SUBSCRIPTION_PROVIDERS[0];
     setProviderId(found.id);
-    setScope(resolveInitialScope(initialScope, canEdit));
+    setScope(resolveInitialScope(initialScope, canEdit, found.id === "openai"));
     setLabel(initialLabel || "");
     setErrorMsg("");
     setOauthSession(null);
@@ -165,7 +181,14 @@ export default function AddPoolAccountDialog({
     setCustomTokenUrl("");
     setShowCliConnect(false);
     setShowClientConfig(false);
-  }, [open, initialProvider, initialLabel, initialScope, canEdit]);
+  }, [
+    open,
+    initialProvider,
+    initialLabel,
+    initialScope,
+    canEdit,
+    availableProviders,
+  ]);
 
   const prefilledClientKeyRef = useRef("");
   useEffect(() => {
@@ -181,8 +204,7 @@ export default function AddPoolAccountDialog({
   }, [open, providerId, savedClientConfig?.client_id]);
 
   const apiBase = String(
-    HOST_API ||
-      (typeof window !== "undefined" ? window.location.origin : ""),
+    HOST_API || (typeof window !== "undefined" ? window.location.origin : ""),
   ).replace(/\/+$/, "");
   const callbackUri = `${apiBase}/agentcc/account-pools/oauth/callback`;
   // Never fabricate `omega login <id>` when a provider has no supported CLI
@@ -207,6 +229,9 @@ export default function AddPoolAccountDialog({
 
   const handleProviderChange = (nextId) => {
     setProviderId(nextId);
+    if (nextId === "openai") {
+      setScope("personal");
+    }
     setOauthSession(null);
     setCallbackUrlInput("");
     setOauthClientId("");
@@ -217,6 +242,7 @@ export default function AddPoolAccountDialog({
   };
 
   const isCodexProvider = selectedProviderMeta.id === "openai";
+  const effectiveScope = isCodexProvider ? "personal" : scope;
   const insecureOrigin =
     typeof window !== "undefined" && window.location.protocol !== "https:";
   const httpBlocked = insecureOrigin && !isCodexProvider;
@@ -234,7 +260,7 @@ export default function AddPoolAccountDialog({
       const resp = await startOAuth.mutateAsync({
         provider: selectedProviderMeta.oauthProvider || selectedProviderMeta.id,
         label: label.trim() || `${selectedProviderMeta.shortName} OAuth`,
-        scope,
+        scope: effectiveScope,
         client_id: oauthClientId.trim() || undefined,
         redirect_uri:
           isCodexProvider && !usesCustomClientId ? undefined : callbackUri,
@@ -375,7 +401,7 @@ export default function AddPoolAccountDialog({
         provider: selectedProviderMeta.id,
         label: label.trim() || `${selectedProviderMeta.shortName} OAuth`,
         auth_type: "oauth",
-        scope,
+        scope: effectiveScope,
         oauth_access_token: oauthAccessToken.trim(),
         oauth_refresh_token: oauthRefreshToken.trim() || undefined,
         oauth_provider: selectedProviderMeta.oauthProvider || undefined,
@@ -441,7 +467,7 @@ export default function AddPoolAccountDialog({
             fullWidth
             inputProps={{ "data-testid": "pool-provider-select" }}
           >
-            {OAUTH_SUBSCRIPTION_PROVIDERS.map((prov) => (
+            {availableProviders.map((prov) => (
               <MenuItem key={prov.id} value={prov.id}>
                 <Stack direction="row" alignItems="center" spacing={1}>
                   <ProviderAvatar provider={prov.id} size={18} />
@@ -464,8 +490,9 @@ export default function AddPoolAccountDialog({
               }}
             >
               {SCOPE_CARDS.map((card) => {
-                const cardDisabled = card.id === "workspace_pool" && !canEdit;
-                const selected = scope === card.id;
+                const cardDisabled =
+                  card.id === "workspace_pool" && (!canEdit || isCodexProvider);
+                const selected = effectiveScope === card.id;
                 return (
                   <Box
                     key={card.id}
@@ -561,9 +588,9 @@ export default function AddPoolAccountDialog({
 
             {httpBlocked && (
               <Alert severity="info" data-testid="oauth-http-warning">
-                Browser sign-in for this provider needs this app to be served over
-                HTTPS on a public hostname. Open the dashboard through its HTTPS
-                URL, or use OpenAI Codex.
+                {codexSignInEnabled
+                  ? "Browser sign-in for this provider needs this app to be served over HTTPS on a public hostname. Open the dashboard through its HTTPS URL, or use OpenAI Codex."
+                  : "Browser sign-in for this provider needs this app to be served over HTTPS on a public hostname. Open the dashboard through its HTTPS URL."}
               </Alert>
             )}
 
@@ -575,9 +602,7 @@ export default function AddPoolAccountDialog({
               disabled={busy || httpBlocked}
               data-testid="pool-start-oauth-btn"
             >
-              {startOAuth.isPending
-                ? "Preparing Sign-In..."
-                : continueCtaLabel}
+              {startOAuth.isPending ? "Preparing Sign-In..." : continueCtaLabel}
             </Button>
 
             {oauthSession && isManualCallbackFlow && (
@@ -616,20 +641,25 @@ export default function AddPoolAccountDialog({
                   flexWrap="wrap"
                   useFlexGap
                 >
-                  <Stack direction="row" spacing={1}>
-                    <Button
-                      size="small"
-                      variant="text"
-                      component="a"
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <Link
                       href={oauthSession.authorization_url}
                       target="_blank"
                       rel="noopener noreferrer"
+                      underline="always"
+                      typography="s2"
+                      sx={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 0.5,
+                      }}
                     >
-                      Open Login Again ↗
-                    </Button>
+                      Open Login Again
+                      <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                    </Link>
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       onClick={() => {
                         navigator.clipboard?.writeText(
                           oauthSession.authorization_url,
@@ -714,129 +744,133 @@ export default function AddPoolAccountDialog({
           <Stack spacing={1}>
             {/* Connect via Terminal / CLI (shown only when the provider has a supported CLI subscription handoff) */}
             {cliCommand && (
-            <Box
-              sx={{
-                borderRadius: "8px",
-                border: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.paper",
-                overflow: "hidden",
-              }}
-            >
-              <Button
-                fullWidth
-                size="small"
-                variant="text"
-                onClick={() => setShowCliConnect((v) => !v)}
-                data-testid="toggle-cli-connect-btn"
+              <Box
                 sx={{
-                  justifyContent: "space-between",
-                  px: 1.5,
-                  py: 1,
-                  color: "text.secondary",
+                  borderRadius: "8px",
+                  border: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.paper",
+                  overflow: "hidden",
                 }}
-                endIcon={
-                  <Iconify
-                    icon={
-                      showCliConnect
-                        ? "solar:alt-arrow-up-linear"
-                        : "solar:alt-arrow-down-linear"
-                    }
-                    width={16}
-                  />
-                }
               >
-                <Typography variant="s1" fontWeight={500} color="text.primary">
-                  Connect via Terminal / CLI
-                </Typography>
-              </Button>
-              <Collapse in={showCliConnect}>
-                <Stack spacing={1.25} sx={{ px: 1.5, pb: 1.5 }}>
-                  <Typography variant="s3" color="text.secondary">
-                    Run this in your terminal for device-flow or local Claude
-                    Code / Codex CLI sessions:
-                  </Typography>
-                  <Stack
-                    direction="row"
-                    alignItems="center"
-                    justifyContent="space-between"
-                    spacing={1}
-                    sx={{
-                      px: 1.25,
-                      py: 0.75,
-                      borderRadius: "6px",
-                      border: "1px solid",
-                      borderColor: "divider",
-                      bgcolor: "background.default",
-                    }}
+                <Button
+                  fullWidth
+                  size="small"
+                  variant="text"
+                  onClick={() => setShowCliConnect((v) => !v)}
+                  data-testid="toggle-cli-connect-btn"
+                  sx={{
+                    justifyContent: "space-between",
+                    px: 1.5,
+                    py: 1,
+                    color: "text.secondary",
+                  }}
+                  endIcon={
+                    <Iconify
+                      icon={
+                        showCliConnect
+                          ? "solar:alt-arrow-up-linear"
+                          : "solar:alt-arrow-down-linear"
+                      }
+                      width={16}
+                    />
+                  }
+                >
+                  <Typography
+                    variant="s1"
+                    fontWeight={500}
+                    color="text.primary"
                   >
-                    <Typography
-                      variant="s3"
-                      data-testid="pool-cli-command"
-                      sx={{
-                        fontFamily: GATEWAY_MONO,
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {cliCommand}
+                    Connect via Terminal / CLI
+                  </Typography>
+                </Button>
+                <Collapse in={showCliConnect}>
+                  <Stack spacing={1.25} sx={{ px: 1.5, pb: 1.5 }}>
+                    <Typography variant="s3" color="text.secondary">
+                      Run this in your terminal for device-flow or local Claude
+                      Code / Codex CLI sessions:
                     </Typography>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(cliCommand);
-                        enqueueSnackbar("CLI command copied", {
-                          variant: "info",
-                        });
+                    <Stack
+                      direction="row"
+                      alignItems="center"
+                      justifyContent="space-between"
+                      spacing={1}
+                      sx={{
+                        px: 1.25,
+                        py: 0.75,
+                        borderRadius: "6px",
+                        border: "1px solid",
+                        borderColor: "divider",
+                        bgcolor: "background.default",
                       }}
                     >
-                      Copy
-                    </Button>
-                  </Stack>
-
-                  <TextField
-                    size="small"
-                    type="password"
-                    label="OAuth Session Token (optional)"
-                    placeholder="Paste OAuth token from CLI..."
-                    value={oauthAccessToken}
-                    onChange={(e) => setOauthAccessToken(e.target.value)}
-                    fullWidth
-                    inputProps={{
-                      "data-testid": "pool-oauth-access-token-input",
-                    }}
-                  />
-
-                  <TextField
-                    size="small"
-                    type="password"
-                    label="OAuth Refresh Token (optional)"
-                    placeholder="rt_..."
-                    value={oauthRefreshToken}
-                    onChange={(e) => setOauthRefreshToken(e.target.value)}
-                    fullWidth
-                  />
-
-                  {oauthAccessToken.trim() && (
-                    <Stack direction="row" justifyContent="flex-end">
+                      <Typography
+                        variant="s3"
+                        data-testid="pool-cli-command"
+                        sx={{
+                          fontFamily: GATEWAY_MONO,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {cliCommand}
+                      </Typography>
                       <Button
                         size="small"
                         variant="outlined"
-                        disabled={busy}
-                        onClick={handleConnectOAuthToken}
-                        data-testid="pool-submit-cli-token-btn"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(cliCommand);
+                          enqueueSnackbar("CLI command copied", {
+                            variant: "info",
+                          });
+                        }}
                       >
-                        {createAccount.isPending
-                          ? "Connecting..."
-                          : "Save CLI OAuth Token"}
+                        Copy
                       </Button>
                     </Stack>
-                  )}
-                </Stack>
-              </Collapse>
-            </Box>
+
+                    <TextField
+                      size="small"
+                      type="password"
+                      label="OAuth Session Token (optional)"
+                      placeholder="Paste OAuth token from CLI..."
+                      value={oauthAccessToken}
+                      onChange={(e) => setOauthAccessToken(e.target.value)}
+                      fullWidth
+                      inputProps={{
+                        "data-testid": "pool-oauth-access-token-input",
+                      }}
+                    />
+
+                    <TextField
+                      size="small"
+                      type="password"
+                      label="OAuth Refresh Token (optional)"
+                      placeholder="rt_..."
+                      value={oauthRefreshToken}
+                      onChange={(e) => setOauthRefreshToken(e.target.value)}
+                      fullWidth
+                    />
+
+                    {oauthAccessToken.trim() && (
+                      <Stack direction="row" justifyContent="flex-end">
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          disabled={busy}
+                          onClick={handleConnectOAuthToken}
+                          data-testid="pool-submit-cli-token-btn"
+                        >
+                          {createAccount.isPending
+                            ? "Connecting..."
+                            : "Save CLI OAuth Token"}
+                        </Button>
+                      </Stack>
+                    )}
+                  </Stack>
+                </Collapse>
+              </Box>
             )}
 
             {/* Custom OAuth Client */}
@@ -918,7 +952,10 @@ export default function AddPoolAccountDialog({
                   />
 
                   {selectedProviderMeta.id === "custom" && (
-                    <Stack direction={{ xs: "column", sm: "row" }} spacing={1.25}>
+                    <Stack
+                      direction={{ xs: "column", sm: "row" }}
+                      spacing={1.25}
+                    >
                       <TextField
                         size="small"
                         label="Authorization URL"
@@ -946,7 +983,8 @@ export default function AddPoolAccountDialog({
                   >
                     {!canEdit && (
                       <Typography variant="s3" color="text.secondary">
-                        Only organization admins can save workspace OAuth client apps.
+                        Only organization admins can save workspace OAuth client
+                        apps.
                       </Typography>
                     )}
                     <Button
@@ -979,6 +1017,7 @@ AddPoolAccountDialog.propTypes = {
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
   canEdit: PropTypes.bool,
+  codexSignInEnabled: PropTypes.bool,
   oauthClientConfigs: PropTypes.array,
   initialProvider: PropTypes.string,
   initialLabel: PropTypes.string,

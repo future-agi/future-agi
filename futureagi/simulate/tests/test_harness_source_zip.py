@@ -102,3 +102,52 @@ def test_zip_macosx_sidecar_does_not_block_single_root_stripping():
     )
     with unpack_source_zip(archive, 4096, 10) as (_, paths, _):
         assert paths == ["main.py"]
+
+
+def test_zip_keeps_nested_build_and_dist_folders_while_dropping_root_ones():
+    wrapped = source_zip(
+        [
+            ("my-agent/main.py", b"from agent.build.prompts import SYSTEM"),
+            ("my-agent/agent/build/prompts.py", b"SYSTEM = 'hi'"),
+            ("my-agent/packages/web/dist/index.js", b"console.log('ok')"),
+            ("my-agent/build/artifact.o", b"drop-root-build"),
+            ("my-agent/dist/bundle.js", b"drop-root-dist"),
+        ],
+        filename="my-agent.zip",
+    )
+    with unpack_source_zip(wrapped, 8192, 10) as (_, paths, _):
+        assert paths == [
+            "main.py",
+            "agent/build/prompts.py",
+            "packages/web/dist/index.js",
+        ]
+
+    unwrapped = source_zip(
+        [
+            ("main.py", b"x"),
+            ("agent/build/prompts.py", b"y"),
+            ("packages/web/dist/index.js", b"z"),
+            ("build/artifact.o", b"drop"),
+            ("dist/bundle.js", b"drop"),
+        ],
+        filename="flat.zip",
+    )
+    with unpack_source_zip(unwrapped, 8192, 10) as (_, paths, _):
+        assert paths == [
+            "main.py",
+            "agent/build/prompts.py",
+            "packages/web/dist/index.js",
+        ]
+
+
+def test_zip_excludes_root_build_and_dist_before_limits_and_single_root_strip():
+    oversized_root_dist = source_zip(
+        [
+            ("my-agent/main.py", b"print(1)"),
+            ("my-agent/dist/big.bundle.js", b"x" * 5000),
+            ("build/extra.bin", b"y" * 5000),
+        ],
+        filename="my-agent.zip",
+    )
+    with unpack_source_zip(oversized_root_dist, 1024, 2) as (_, paths, _):
+        assert paths == ["main.py"]
