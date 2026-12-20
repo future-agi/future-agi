@@ -316,7 +316,7 @@ describe("useDebugAnalysis", () => {
       );
 
       await act(async () => {
-        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(0);
       });
       expect(result.current.analysis.status).toBe("running");
       expect(axios.get).toHaveBeenCalledTimes(1);

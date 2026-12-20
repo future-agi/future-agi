@@ -1226,7 +1226,7 @@ describe("RunDetail", () => {
           .setup()
           .click(screen.getByRole("button", { name: "Run Epoch" }));
         expect(screen.getByText("launch-fix:ex1")).toBeInTheDocument();
-        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1");
+        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1", { poll: false });
         expect(launchFix.props.diagnosisUnavailable).toBe(
           status !== "completed",
         );
