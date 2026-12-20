@@ -2,6 +2,9 @@ import {
   ERROR_ANSWER,
   SKIPPED_ANSWER,
 } from "src/sections/projects/LLMTracing/InstantEval/instantEvalAnswers";
+import { ANSWER_TYPES } from "src/sections/projects/LLMTracing/InstantEval/instantEvalPayloads";
+import { problemAnswer } from "src/sections/topics/explore/track/problemAnswer";
+import { formatPair } from "./whyApi";
 
 // When an Ask answer's share stepped on a day inside the run, for the
 // timeline's "Why “No” rose" link. Only an honest step counts: the share
@@ -144,6 +147,132 @@ export function askExplanationOf(explanations, taskId) {
   const time = (row) => Date.parse(row.snapshot_at ?? row.created_at) || 0;
   const found = rows.filter(asks).sort((a, b) => time(b) - time(a));
   return found[0] ?? null;
+}
+
+// A question about whether the customer's issue was resolved: the design's
+// resolution question, whose answers move with the project's resolution
+// rate.
+const RESOLUTION_WORDS = /\bresol(?:ve|ved|ves|ving|ution)\b/i;
+// One asking the other way round ("Was it not resolved?", "Did it fail to
+// resolve the issue?") has "Yes" for its problem, so which way its answers
+// move with the rate is not known from the words.
+const NEGATED_RESOLUTION =
+  /(?:\b(?:not|never|fail(?:s|ed|ing)?\s+to)|n't)\s+(?:\w+\s+){0,2}resol/i;
+
+const questionText = (question) =>
+  question?.fullQuestion || question?.question || "";
+
+/** Whether an Ask question asks if the issue was resolved. */
+export function isResolutionQuestion(question) {
+  const text = questionText(question);
+  return (
+    isText(text) &&
+    RESOLUTION_WORDS.test(text) &&
+    !NEGATED_RESOLUTION.test(text)
+  );
+}
+
+// A run needs this many answers before its timeline says why anything
+// moved, as the design's does.
+export const ASK_MIN_ANSWERS = 60;
+
+/**
+ * The answer a resolution question's "since last week" link asks about:
+ * the question's problem answer, never the one in focus, as the design
+ * always reads it (its "No"). Only for a yes/no question whose problem
+ * answer is "No", so it rises as the resolution rate falls; "" otherwise.
+ */
+export function resolutionAnswer(question) {
+  if (!isResolutionQuestion(question)) return "";
+  if (question.answerType === ANSWER_TYPES.CATEGORY) return "";
+  const problem = problemAnswer({
+    origin: question.problemAnswer ?? null,
+    question: questionText(question),
+  });
+  if (problem !== "No") return "";
+  return askWhyAnswer(question.labels, null);
+}
+
+/**
+ * The resolution rate's two levels in the link's tooltip, as the design
+ * writes them: a rate at one decimal, "75.2%" and "70.1%" (and "70.0%");
+ * any other unit, or two levels that meet at one decimal, as the page
+ * writes a pair.
+ */
+export function sinceLevels(move, unit) {
+  const tenth = (value) => `${(Math.round(value * 10) / 10).toFixed(1)}%`;
+  if (unit === "%") {
+    const levels = [tenth(move.before), tenth(move.after)];
+    if (levels[0] !== levels[1]) return levels;
+  }
+  return formatPair(move.before, move.after, unit);
+}
+
+// The whole project's resolution rate, as Topics measures it over every
+// topic.
+const RESOLUTION_MEASURE = "resolution_rate";
+
+/**
+ * The newest finished explanation of the whole project's resolution rate
+ * that found a move (not normal ups and downs) that still holds, from the
+ * project's saved list, for a resolution question's 'Why “No” rose' when
+ * no day inside the run stands out (the design's "since last week" link).
+ * Only one whose days end inside the run's last week, after `since` and no
+ * later than `until` (ms), so the link's "last week … this week" is about
+ * the run's own days, never weeks after it. Null with none, or without both
+ * bounds.
+ */
+export function resolutionExplanationOf(
+  explanations,
+  { since = null, until = null } = {},
+) {
+  if (!Number.isFinite(since) || !Number.isFinite(until)) return null;
+  const rows = Array.isArray(explanations) ? explanations : [];
+  const recent = (row) => {
+    const end = Date.parse(row?.window?.end ?? "");
+    return end > since && end <= until;
+  };
+  const moved = (row) => {
+    const metric = row?.metric;
+    return (
+      row?.status === "completed" &&
+      isText(row.family) &&
+      row.family !== "noise" &&
+      row.truth_status !== "recovered" &&
+      recent(row) &&
+      metric?.type === "topic_measure" &&
+      String(metric.id ?? "").toLowerCase() === RESOLUTION_MEASURE &&
+      !isText(metric.topic_id) &&
+      !isText(metric.run_id)
+    );
+  };
+  const time = (row) => Date.parse(row.snapshot_at ?? row.created_at) || 0;
+  const found = rows.filter(moved).sort((a, b) => time(b) - time(a));
+  return found[0] ?? null;
+}
+
+/**
+ * The words of a resolution question's link to the project's own
+ * explanation, as the design writes them: `{ label, tip }`, 'Why “No”
+ * rose' and 'Why did “No” go up since last week? Resolution rate went from
+ * 75.2% last week to 70.1% this week. Cancel subscription · Likely'. "No"
+ * rises as the rate falls; any other answer moves with it. `move` is the
+ * explanation's `{ before, after, delta }` and `levels` the two written;
+ * `line` its cause and how sure. Null without a move.
+ */
+export function askSinceWords(answer, move, levels, line = "") {
+  if (!isText(answer) || !move || !move.delta) return null;
+  const no = answer.trim().toLowerCase() === "no";
+  const up = no ? move.delta < 0 : move.delta > 0;
+  const [before, after] = levels;
+  const tip = [
+    `Why did “${answer}” go ${up ? "up" : "down"} since last week?`,
+    `Resolution rate went from ${before} last week to ${after} this week.`,
+    isText(line) ? line.trim() : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return { label: `Why “${answer}” ${up ? "rose" : "fell"}`, tip };
 }
 
 /**

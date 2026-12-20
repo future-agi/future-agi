@@ -45,6 +45,36 @@ export function rescoreOffer(explanation) {
 }
 
 /**
+ * The ⋯ menu's re-score once one has finished: a toggle between the
+ * re-scored ruler and the original scores, as the design's "Re-score with
+ * v4" toggles, under the same label ("Showing the original scores
+ * again."). `{ label, checked, toast }` for the item while `showsOriginal`
+ * is as given (`checked` while the re-score is drawn; `toast` says what a
+ * pick then shows), or null while no finished re-score is saved.
+ */
+export function rescoreToggle(explanation, showsOriginal = false) {
+  const offer = rescoreOffer(explanation);
+  const model = rescoreModel(explanation);
+  if (!offer || model?.status !== RESCORE_STATUS.COMPLETED) return null;
+  return {
+    label: offer.label,
+    checked: !showsOriginal,
+    toast: showsOriginal
+      ? `Re-scored with ${model.new}: its ruler is drawn as the solid line.`
+      : "Showing the original scores again.",
+  };
+}
+
+/**
+ * The explanation with its original scores shown: its re-score stays (its
+ * check, findings and confidence still hold), but the new version's ruler
+ * is drawn faint and dashed again, not as the re-scored line.
+ */
+export function withOriginalScores(explanation) {
+  return explanation ? { ...explanation, originalScores: true } : explanation;
+}
+
+/**
  * Asks the server for a re-score. Without `confirmedRows` nothing starts:
  * `{ quote, old, new }` comes back, the estimate to confirm. With the
  * quote's rows (and `confirm` when the quote needs it), the run starts and
@@ -210,6 +240,9 @@ export function rescoreModel(explanation) {
   return {
     id: rescore.id,
     status: rescore.status,
+    // The original scores shown: the new version's ruler is not drawn as
+    // the re-scored line.
+    original: explanation?.originalScores === true,
     error: isText(rescore.error) ? rescore.error : "",
     old: oldLabel,
     new: newLabel,

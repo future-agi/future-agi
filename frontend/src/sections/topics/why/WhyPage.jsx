@@ -83,7 +83,7 @@ import {
 } from "./whyAlerts";
 import { unfilteredChipTip } from "./whyEntry";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
-import { rescoreOffer } from "./whyRescore";
+import { rescoreOffer, rescoreToggle, withOriginalScores } from "./whyRescore";
 import { shareText, subjectHint } from "./whyList";
 import { topicScopeText, useLensName } from "./whyTopics";
 import {
@@ -633,13 +633,26 @@ function PageMenu({
         )}
         {rescore && (
           <MenuItem
+            // Once a re-score finished the item toggles it, checked while
+            // the re-scored ruler is drawn.
+            {...(typeof rescore.checked === "boolean" && {
+              role: "menuitemcheckbox",
+              "aria-checked": rescore.checked,
+            })}
             onClick={() => {
               setAnchorEl(null);
               rescore.onPick();
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:checklist-linear" width={16} />
+              <Iconify
+                icon={
+                  rescore.checked
+                    ? "solar:check-circle-linear"
+                    : "solar:checklist-linear"
+                }
+                width={16}
+              />
             </ListItemIcon>
             {rescore.label}
           </MenuItem>
@@ -733,6 +746,8 @@ PageMenu.propTypes = {
   rescore: PropTypes.shape({
     label: PropTypes.string.isRequired,
     onPick: PropTypes.func.isRequired,
+    /** Once a re-score finished: whether its ruler is drawn. */
+    checked: PropTypes.bool,
   }),
 };
 
@@ -1287,7 +1302,18 @@ export default function WhyPage() {
   // an answer read before: the page shows the refusal instead, and its title
   // no longer asks that answer's question.
   const refused = query.isError && REFUSED_READS.has(errorStatus(query.error));
-  const explanation = query.data ?? null;
+  // The explanation the original scores are shown on (its finished re-score
+  // toggled off from the ⋯ menu), or null: its new version's ruler is then
+  // drawn faint again. Moving to another explanation shows its re-score.
+  const [original, setOriginal] = useState(null);
+  const shownKey = `${observeId ?? ""}:${explanationId ?? ""}`;
+  const loaded = query.data ?? null;
+  const showsOriginal = original === shownKey && rescoreToggle(loaded) !== null;
+  // One object per read and toggle, so nothing keyed on it reruns each render.
+  const explanation = useMemo(
+    () => (showsOriginal ? withOriginalScores(loaded) : loaded),
+    [showsOriginal, loaded],
+  );
   const result = explanation?.result ?? null;
   const sources = useMemo(() => stripSources(result), [result]);
   const worse = changeIsWorse(explanation?.request, changeOf(result)?.delta);
@@ -1309,7 +1335,7 @@ export default function WhyPage() {
   });
   // The open popover and drawer belong to the project and explanation they
   // were opened on; moving to another one closes them.
-  const shown = `${observeId ?? ""}:${explanationId ?? ""}`;
+  const shown = shownKey;
   const [chipState, setChip] = useState(null);
   const chip = chipState?.shown === shown ? chipState : null;
   // The popover shows the open chip's lane as the snapshot on screen has it,
@@ -1593,8 +1619,31 @@ export default function WhyPage() {
   // Reverting the eval that changed writes its pin, so it takes the role
   // adding an alert does.
   const revertOffer = canAlert ? revertEvalOffer(result) : null;
-  // A re-score starts an Instant eval run, so it takes the same role.
-  const rescoreItem = canAlert ? rescoreOffer(explanation) : null;
+  // A re-score starts an Instant eval run, so it takes the same role. Once
+  // one has finished, the item toggles the page between its re-scored and
+  // its original scores instead, which anyone reading may do.
+  const toggle = rescoreToggle(loaded, showsOriginal);
+  const rescoreItem = !toggle && canAlert ? rescoreOffer(explanation) : null;
+  let rescoreMenu = null;
+  if (toggle) {
+    rescoreMenu = {
+      label: toggle.label,
+      checked: toggle.checked,
+      onPick: () => {
+        actionClicked(showsOriginal ? "rescore_shown" : "rescore_original");
+        setOriginal(showsOriginal ? null : shown);
+        enqueueSnackbar(toggle.toast, { variant: "info" });
+      },
+    };
+  } else if (rescoreItem) {
+    rescoreMenu = {
+      label: rescoreItem.label,
+      onPick: () => {
+        actionClicked("rescore");
+        setOpenRescore(shown);
+      },
+    };
+  }
   // Guarding writes a dataset, so it takes the same role.
   const guardItem = canAlert ? guardOffer(explanation) : null;
   const runGuard = async () => {
@@ -1687,17 +1736,7 @@ export default function WhyPage() {
         }
         revertLabel={revertOffer?.action}
         guard={guardMenu}
-        rescore={
-          rescoreItem
-            ? {
-                label: rescoreItem.label,
-                onPick: () => {
-                  actionClicked("rescore");
-                  setOpenRescore(shown);
-                },
-              }
-            : null
-        }
+        rescore={rescoreMenu}
       />
     </Stack>
   );

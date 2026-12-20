@@ -557,6 +557,36 @@ describe("rowChip", () => {
     ).toBeNull();
     expect(rowChip(null)).toBeNull();
   });
+
+  it("says Likely, as the page does, once a finished re-score backs the eval change", () => {
+    // Saved "Only timing so far"; Tone v4 took all 12 points on the same
+    // traces, so the page reads "Likely" and the card now says so too.
+    const saved = row({
+      headline: "Eval changed: Tone v4",
+      confidence: "timing_only",
+    });
+    const snapshot = {
+      ...saved,
+      result: { family: "measurement", confidence: "timing_only", checks: [] },
+      rescore: {
+        id: "r1",
+        status: "completed",
+        old: { label: "Tone v3" },
+        new: { label: "Tone v4" },
+        scores: {
+          before: { old: 91, new: 79, n: 200 },
+          after: { old: 91, new: 79, n: 200 },
+        },
+        split: { eval: -12, rows: 0, reported: -12 },
+      },
+    };
+    expect(rowChip(saved)).toBe("Only timing so far");
+    expect(rowChip(saved, snapshot)).toBe("Likely");
+    // A snapshot with no re-score keeps the saved word.
+    expect(rowChip(saved, { ...snapshot, rescore: null })).toBe(
+      "Only timing so far",
+    );
+  });
 });
 
 describe("truthNote", () => {

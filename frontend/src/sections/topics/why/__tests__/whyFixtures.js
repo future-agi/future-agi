@@ -568,6 +568,7 @@ export const DOSE_POINTS = [
  */
 export function doseExplanation({ result = {}, ...rest } = {}) {
   const base = breakdownExplanation();
+  const comparisons = base.result.comparisons;
   return breakdownExplanation({
     request: {
       ...base.request,
@@ -579,6 +580,15 @@ export function doseExplanation({ result = {}, ...rest } = {}) {
       events: base.result.events.map((event) =>
         event.id === PROMPT_EVENT ? { ...event, ramp: DOSE_RAMP } : event,
       ),
+      // The same-days check agrees with the days: 91% without v2.4, 67%
+      // with it, the ends of the line through DOSE_POINTS.
+      comparisons: {
+        ...comparisons,
+        [PROMPT_EVENT]: {
+          ...comparisons[PROMPT_EVENT],
+          with: { ...comparisons[PROMPT_EVENT].with, value: 67 },
+        },
+      },
       ...result,
     },
   });

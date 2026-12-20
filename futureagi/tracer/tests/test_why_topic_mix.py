@@ -187,6 +187,28 @@ def test_about_half_reads_so():
     assert len(result["verdict"]["headline"].split()) <= explain.HEADLINE_WORDS
 
 
+def test_the_users_verdict_writes_rate_points_at_one_decimal():
+    """The design writes the split at one decimal ("2.5 of 4.4 points"),
+    as the page draws its bars, never three significant digits: 2.98 of
+    5.11 points reads "3 of 5.1"."""
+    event = new_request()
+    users = {"event": event, "d": -2.98, "share": 0.58, "total": -5.11}
+    mix = {"delta": -5.11, "steps": [], "same_part": -2.13}
+    verdict = explain._users_verdict(users, mix, [], "%")
+    assert verdict["headline"] == "Cancel subscription · 3 of 5.1 points"
+    assert verdict["sentence"] == (
+        f"{MOSTLY_CANCEL} (3 of 5.1 points). Existing topics moved it -2.1 points."
+    )
+    checks = explain._users_checks(
+        users, {"new_part": -2.98, "same_part": -2.13}, ONSET, "resolution rate", "%"
+    )
+    same_days = next(check for check in checks if check["id"] == "same_days")
+    assert same_days["text"] == "New topics -3 points, existing topics -2.1 points."
+    # Half up, and nothing left of a part that rounds to 0.
+    assert explain._tenths(0.25) == "0.3"
+    assert explain._tenths(-0.04, True) == "0"
+
+
 def test_a_small_new_kind_of_request_is_not_the_verdict():
     found = mixed()
     mix = {**found["mix"], "new_topics": [{"topic_id": CANCEL, "d": -2.0}]}

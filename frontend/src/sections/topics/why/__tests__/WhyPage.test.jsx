@@ -3558,6 +3558,55 @@ describe("Revert eval", () => {
     }
   });
 
+  it("toggles a finished re-score's ruler from the ⋯ menu, as the design's re-score item", () => {
+    // Tone v4 re-scored the same traces: 91% under v3, 79% under v4.
+    const rescored = {
+      ...evalChanged(),
+      rescore: {
+        id: "r1",
+        status: "completed",
+        error: "",
+        unit: "traces",
+        old: { label: "Tone v3", version: 3 },
+        new: { label: "Tone v4", version: 4 },
+        rows: { before: 200, after: 200 },
+        answered: 400,
+        scores: {
+          before: { old: 91, new: 79, n: 200 },
+          after: { old: 91, new: 79, n: 200 },
+        },
+        days: [
+          { t: "2026-11-24T00:00:00+00:00", old: 91, new: 79, n: 120 },
+          { t: "2026-11-25T00:00:00+00:00", old: 91, new: 79, n: 130 },
+        ],
+        split: { eval: -12, rows: 0, reported: -12 },
+      },
+    };
+    state.query = loaded(rescored);
+    renderPage();
+    const legend = () => screen.getByTestId("why-rulers-legend");
+    expect(legend()).toHaveTextContent("Tone v4 (re-scored) 79%");
+    const item = () =>
+      screen.getByRole("menuitemcheckbox", { name: "Re-score with v4" });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    // The re-scored ruler is drawn, so the item is checked; picking it goes
+    // back to the original scores instead of starting another re-score.
+    expect(item()).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(item());
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Showing the original scores again.",
+      { variant: "info" },
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(legend()).toHaveTextContent("Tone v4 79%");
+    expect(legend()).not.toHaveTextContent("(re-scored)");
+    // Picking it again draws the re-scored ruler again.
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(item()).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(item());
+    expect(legend()).toHaveTextContent("Tone v4 (re-scored) 79%");
+  });
+
   it("names the version it goes back to when the change says which", () => {
     const named = evalChanged();
     const tone = named.result.events.find((event) => event.id === EVAL_EVENT);

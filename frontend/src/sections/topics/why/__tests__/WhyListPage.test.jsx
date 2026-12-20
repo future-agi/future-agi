@@ -1412,6 +1412,24 @@ describe("All changes", () => {
     ]);
   });
 
+  it("keeps each whole name on its own line, its lane and role under it", async () => {
+    renderPage();
+    const dialog = await openAll();
+    // The design's two-line row: a long name wraps instead of being cut to a
+    // few letters beside the lane and role ("refund.cr…").
+    const names = within(dialog).getAllByTestId("why-all-changes-name");
+    expect(names).toHaveLength(4);
+    ["Prompt v2.3", "Shipping FAQ", "gpt-4.1", "Prompt v2.4"].forEach(
+      (label, i) => expect(names[i]).toHaveTextContent(label),
+    );
+    names.forEach((name) =>
+      expect(name).not.toHaveClass("MuiTypography-noWrap"),
+    );
+    within(dialog)
+      .getAllByTestId("why-all-changes-role")
+      .forEach((role) => expect(role).not.toHaveClass("MuiTypography-noWrap"));
+  });
+
   it("links each change an explanation measured, two in one lane too", async () => {
     const hotfix = change("prompt:bot:v24-1", "prompt", "Prompt v2.4.1", 1);
     server.events = [...EVENTS, hotfix];

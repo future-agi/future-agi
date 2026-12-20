@@ -1152,7 +1152,15 @@ export function doseModel(
   if (shareLevels(xs) < DOSE_MIN_DAYS) return null;
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs);
-  const { a, b } = fitLine(points);
+  const fit = fitLine(points);
+  // The line runs between the same-days check's two levels where the run
+  // kept them, as the design draws it (from the runs without the change to
+  // the runs with it), so its ends and slope say what the check above says;
+  // else it is the least-squares line through the days.
+  const levels = comparedLevels(result, eventId);
+  const { a, b } = levels
+    ? { a: levels.without, b: levels.with - levels.without }
+    : fit;
   const unit = unitOf(result);
   const perTen = b / 10;
   const digits = partDigits(perTen, unit);
@@ -1166,12 +1174,14 @@ export function doseModel(
   );
   const amount = unit === "%" ? `${part} points` : part;
   // The design's words, "Drop follows rollout", only where the days sit
-  // close to the fitted line; else the line is named as a fit.
+  // close to the line drawn; else the line is named for what it is: a fit
+  // through the days, or the line between the check's two levels.
   const follows = sign !== 0 && fitShare(points, a, b) >= FOLLOWS_FIT;
-  let title = "Flat fitted line";
-  if (sign < 0) title = follows ? "Drop follows rollout" : "Fitted line falls";
+  const line = levels ? "Line" : "Fitted line";
+  let title = `Flat ${line.toLowerCase()}`;
+  if (sign < 0) title = follows ? "Drop follows rollout" : `${line} falls`;
   else if (sign > 0) {
-    title = follows ? "Rise follows rollout" : "Fitted line rises";
+    title = follows ? "Rise follows rollout" : `${line} rises`;
   }
   // The change by its short name, as the design writes it: "v2.4".
   const name = isText(event?.label)
@@ -1203,8 +1213,23 @@ export function doseModel(
     maxX,
     bracket,
     unit,
+    fromCheck: Boolean(levels),
     ends: sign === 0 ? null : doseEnds(name, a, a + b, unit),
   };
+}
+
+/**
+ * The same-days check's two levels for a change, `{ with, without }`, as
+ * the check's sentence writes them ("With it 51% vs without 92%"); null
+ * where the run kept no comparison with both.
+ */
+function comparedLevels(result, eventId) {
+  const cmp = result?.comparisons?.[eventId];
+  const got = cmp?.with?.value;
+  const other = cmp?.without?.value;
+  return isNumber(got) && isNumber(other)
+    ? { with: got, without: other }
+    : null;
 }
 
 // Units the dose axis writes as a word, once, on its top tick: the line's

@@ -7,8 +7,26 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import { useCanStartRuns } from "src/sections/projects/runPermission";
-import { askAnswered, askStep, askStepWords, askWhyAnswer } from "./askWhy";
-import { askExplanationRequest, startExplanation } from "./whyApi";
+import {
+  ASK_MIN_ANSWERS,
+  askAnswered,
+  askSinceWords,
+  askStep,
+  askStepWords,
+  askWhyAnswer,
+  resolutionAnswer,
+  resolutionExplanationOf,
+  sinceLevels,
+} from "./askWhy";
+import { useWhyExplanations } from "./whyList";
+import {
+  CONFIDENCE_WORD,
+  askExplanationRequest,
+  changeOf,
+  startExplanation,
+  unitOf,
+  useWhyExplanation,
+} from "./whyApi";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 
 // 'Why “No” rose' beside an Ask run's timeline, only when the answer's
@@ -16,6 +34,73 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 // answer's share across the step the timeline found, over the run's days,
 // and the explanation's first crumb leads back to this run. Only with the
 // explainer on, for those who can start one.
+//
+// When no day inside the run stands out, a yes/no question about whether
+// the issue was resolved, with 60 or more answers, still links to the
+// project's own explanation of its resolution rate, when one found a move
+// over the run's last week: "since last week", as the design's fallback
+// does, always about the question's "No". That only opens a saved
+// explanation.
+
+const DAY_MS = 24 * 3600 * 1000;
+const WEEK_MS = 7 * DAY_MS;
+
+// The saved explanation's cause and how sure, from its list row:
+// "Cancel subscription · Likely".
+function causeLine(row) {
+  const cause = String(row?.headline ?? "")
+    .split(" · ")[0]
+    .trim();
+  const sure = CONFIDENCE_WORD[row?.confidence] ?? "";
+  return [cause, sure].filter(Boolean).join(" · ");
+}
+
+function SinceLastWeekLink({ projectId, answer, row }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const detail = useWhyExplanation(row.id);
+  const result = detail.data?.result;
+  const move = changeOf(result);
+  const words = move
+    ? askSinceWords(
+        answer,
+        move,
+        sinceLevels(move, unitOf(result)),
+        causeLine(row),
+      )
+    : null;
+  if (!words) return null;
+  return (
+    <Tooltip title={words.tip} arrow describeChild>
+      <Link
+        component="button"
+        type="button"
+        variant="s1"
+        underline="hover"
+        onClick={() =>
+          navigate(paths.dashboard.insightsHub.why(projectId, row.id), {
+            state: {
+              from: "ask",
+              back: `${location.pathname}${location.search}`,
+            },
+          })
+        }
+        data-testid="ask-why-since"
+        sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+      >
+        <Iconify icon="solar:question-circle-linear" width={14} />
+        {words.label}
+      </Link>
+    </Tooltip>
+  );
+}
+
+SinceLastWeekLink.propTypes = {
+  projectId: PropTypes.string.isRequired,
+  answer: PropTypes.string.isRequired,
+  /** The saved explanation's list row. */
+  row: PropTypes.object.isRequired,
+};
 
 export default function AskWhyLink({
   projectId,
@@ -36,6 +121,23 @@ export default function AskWhyLink({
     : null;
   const from = Date.parse(runWindow?.[0] ?? "");
   const to = Date.parse(runWindow?.[1] ?? "");
+  // Without a step, a resolution question reads the project's saved
+  // explanations for its own resolution rate.
+  const sinceAnswer = resolutionAnswer(question);
+  const sinceAsked =
+    flag.enabled &&
+    !step &&
+    Boolean(sinceAnswer && projectId) &&
+    Number.isFinite(to) &&
+    askAnswered(summary?.timeline, question?.configId) >= ASK_MIN_ANSWERS;
+  const saved = useWhyExplanations(projectId, { enabled: sinceAsked });
+  // Only one whose days end in the run's last week.
+  const since = sinceAsked
+    ? resolutionExplanationOf(saved.data, {
+        since: to - WEEK_MS,
+        until: to + DAY_MS,
+      })
+    : null;
   const ready =
     flag.enabled &&
     canRun &&
@@ -43,7 +145,15 @@ export default function AskWhyLink({
     Boolean(projectId && taskId && question?.configId) &&
     Number.isFinite(from) &&
     Number.isFinite(to);
-  if (!ready) return null;
+  if (!ready) {
+    return since ? (
+      <SinceLastWeekLink
+        projectId={projectId}
+        answer={sinceAnswer}
+        row={since}
+      />
+    ) : null;
+  }
   const words = askStepWords(answer, step);
   const start = async () => {
     if (busy) return;

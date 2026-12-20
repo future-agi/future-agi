@@ -137,6 +137,9 @@ function doseWith({
       events: base.result.events.map((event) =>
         event.id === PROMPT_EVENT ? { ...event, ramp } : event,
       ),
+      // Other days than the fixture's: no same-days check, so the line is
+      // the fit through them.
+      comparisons: {},
       ...result,
     },
   });
@@ -306,6 +309,48 @@ describe("doseModel", () => {
     expect(screen.getByTestId("why-dose-end-end")).toHaveTextContent(
       /^All on v2\.4 67%$/,
     );
+  });
+
+  it("draws the line between the same-days check's levels, so its ends say what the check says", () => {
+    // The days fit 91% → 67%, but the check on the same days reads 58%
+    // without the change and 33% with it, as Agent 1.9's page does: the
+    // line, its ends and its slope follow the check, as the design draws
+    // them, not the fit (which would read "Others 91%" beside "without 58%").
+    const base = doseExplanation().result.comparisons[PROMPT_EVENT];
+    const model = modelOf(
+      doseExplanation({
+        result: {
+          comparisons: {
+            [PROMPT_EVENT]: {
+              ...base,
+              with: { ...base.with, value: 33 },
+              without: { ...base.without, value: 58 },
+            },
+          },
+        },
+      }),
+    );
+    expect(model.fromCheck).toBe(true);
+    expect(model.a).toBeCloseTo(58, 9);
+    expect(model.b).toBeCloseTo(-25, 9);
+    expect(model.ends).toEqual({
+      start: "Others 58%",
+      end: "All on v2.4 33%",
+    });
+    expect(model.slopeText).toBe("Each 10% on v2.4 · −2.5 points");
+    // These days sit far off that line, so it is named as a line, not as
+    // the rollout being followed, and not as a fit.
+    expect(model.title).toBe("Line falls");
+    renderDose(model);
+    expect(screen.getByTestId("why-dose-end-start")).toHaveTextContent(
+      /^Others 58%$/,
+    );
+    // Days that sit on the check's line follow the rollout.
+    const onLine = modelOf(doseExplanation());
+    expect(onLine.fromCheck).toBe(true);
+    expect(onLine.title).toBe("Drop follows rollout");
+    // Without a check the line is the days' own fit.
+    expect(modelOf(doseWith()).fromCheck).toBe(false);
   });
 
   it("brackets the waterfall's part not explained, from Before", () => {
@@ -771,8 +816,11 @@ describe("The dose chart on the page", () => {
       { t: "2026-11-26T00:00:00+00:00", value: 79, n: 126 },
       { t: "2026-11-27T00:00:00+00:00", value: 86.2, n: 124 },
     ];
+    // Without a same-days check the line is the fit through these days.
     await renderPage(
-      doseExplanation({ result: { series: { unit: "%", points } } }),
+      doseExplanation({
+        result: { series: { unit: "%", points }, comparisons: {} },
+      }),
     );
     openCause();
     expect(within(dose()).getByRole("heading", { level: 4 })).toHaveTextContent(

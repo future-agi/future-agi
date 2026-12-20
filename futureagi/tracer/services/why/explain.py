@@ -552,17 +552,28 @@ def _users(mix, fits, roles, parts) -> dict | None:
     return {"event": event, "d": float(row["d"]), "share": share, "total": total}
 
 
+def _tenths(value: float, sign: bool = False) -> str:
+    """Rate points at one decimal, rounded half up, with a whole number
+    written without its ".0", as the design writes a change split by kind
+    of request and the page draws its bars: 2.98 is "3", 5.11 is "5.1"."""
+    rounded = math.floor(abs(value) * 10 + 0.5) / 10
+    text = f"{rounded:.1f}".removesuffix(".0")
+    if not sign or rounded == 0:
+        return text
+    return f"{'+' if value > 0 else '-'}{text}"
+
+
 def _amount(part: float, whole: float, unit: str) -> str:
     """The part of the whole: in points for a rate ("2.5 of 4.4 points"),
     else both in the unit."""
     if unit == "%":
-        return f"{_num(abs(part))} of {_num(abs(whole))} points"
+        return f"{_tenths(part)} of {_tenths(whole)} points"
     return f"{_in_unit(abs(part), unit)} of {_in_unit(abs(whole), unit)}"
 
 
 def _signed(value: float, unit: str) -> str:
     if unit == "%":
-        return f"{_num(value, True)} points"
+        return f"{_tenths(value, True)} points"
     sign = "+" if value > 0 else ""
     return f"{sign}{_in_unit(value, unit)}"
 
@@ -598,7 +609,7 @@ def _users_verdict(users, mix, leads, unit) -> dict:
     name = str(users["event"]["label"])
     prefix = "Mostly" if users["share"] >= MOSTLY_SHARE else "About half is"
     lead = f"{prefix} a new kind of request:"
-    points = f"{_num(abs(users['d']))} of {_num(abs(users['total']))} points"
+    points = f"{_tenths(users['d'])} of {_tenths(users['total'])} points"
     headline = _named([users["event"]], points)
     amount = _amount(users["d"], users["total"], unit)
     rest = _users_rest(mix, users["event"], leads, unit)
