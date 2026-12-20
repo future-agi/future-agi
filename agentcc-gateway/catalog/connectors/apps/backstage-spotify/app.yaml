@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "backstage-spotify"
-version: "1.0.1"
+version: "1.0.2"
 name: "Backstage"
 description: "Query Backstage CNCF software catalog entities, TechDocs sites, locations, and Scaffolder templates."
 vendor:
@@ -21,8 +21,7 @@ tags:
 docsUrl: "https://backstage.io/docs/features/software-catalog/software-catalog-api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "sunset"
-  sunsetAt: "2026-12-17"
+  status: "active"
 sources:
   - fact: "vendor.domains"
     url: "https://backstage.io/docs/features/software-catalog/software-catalog-api/"

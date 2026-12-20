@@ -541,14 +541,28 @@ expected_fields={
         'output_float output_str output_str_list eval_id eval_task_id custom_eval_config error error_message '
         'skipped_reason status config_hash attempts',
 }
+optional_fields={
+    Group: 'status_origin status_changed_at status_changed_by status_revision '
+        'escalation_state escalation_next_evaluation_at',
+    Member: 'occurred_at occurrence_time_source',
+    Log: 'next_attempt_at upstream_wait',
+}
 expected_tables={Group:'tracer_trace_error_group',Member:'tracer_error_cluster_traces',Log:'tracer_eval_logger'}
 for model,names in expected_fields.items():
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'error_feed_reference: table/managed drift'
-    assert {f.name for f in model._meta.concrete_fields}==set(names.split()), 'error_feed_reference: field inventory drift '+model.__name__
+    required=set(names.split())
+    allowed=required|set(optional_fields[model].split())
+    assert required<={f.name for f in model._meta.concrete_fields}<=allowed, 'error_feed_reference: field inventory drift '+model.__name__
     assert model._meta.pk.get_internal_type()=='UUIDField', 'error_feed_reference: UUID pk required'
     assert not any(f.unique and not f.primary_key for f in model._meta.concrete_fields), 'error_feed_reference: unexpected unique field'
     for name,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:
         assert model._meta.get_field(name).get_internal_type()==kind, 'error_feed_reference: history field drift'
+    # CHUNK never writes the later optional fields, so each must be nullable or defaulted.
+    for name in set(optional_fields[model].split())&{f.name for f in model._meta.concrete_fields}:
+        field=model._meta.get_field(name)
+        assert field.null or field.has_default(), 'error_feed_reference: optional field needs a default '+model.__name__+'.'+name
+if 'status_origin' in {f.name for f in Group._meta.concrete_fields}:
+    assert 'manual' in {value for value,label in Group._meta.get_field('status_origin').flatchoices}, 'error_feed_reference: status origin drift'
 for model,names in [(Log,('trace','observation_span','trace_session')),(Member,('trace','span','trace_session'))]:
     for name in names:
         field=model._meta.get_field(name)
@@ -706,6 +720,10 @@ def make_log(ordinal,index,target,deleted=False,passing=False,hot=False):
         deleted=deleted,deleted_at=when if deleted else None)
 
 group_ids=[identity('group',ordinal) for ordinal in range(start,stop)]
+# On post-0117 sources the running escalation sweep rewrites open system-owned
+# issues, which would change the measured history after seeding. Manual
+# ownership keeps the fixture out of automation, as the investigation fixture does.
+group_origin=(dict(status_origin='manual') if 'status_origin' in {f.name for f in Group._meta.concrete_fields} else {})
 with transaction.atomic():
     existing=Group.all_objects.filter(id__in=group_ids).count()
     assert existing in (0,len(group_ids)), 'error_feed_reference: partial atomic chunk'
@@ -727,6 +745,7 @@ with transaction.atomic():
             score=((ordinal*17)%100)/100.0 if target=='trace' else None
             impact='MEDIUM' if score is None else ('HIGH' if score<0.3 else ('MEDIUM' if score<0.6 else 'LOW'))
             groups.append(Group(id=group_id,project_id=context['project_id'],cluster_id=code(ordinal),
+                **group_origin,
                 source='scanner' if scanner else 'eval',target_type='error_feed',test_execution_id=None,
                 eval_target_type=None if scanner else target,eval_config_id=None if scanner else context['configs'][target],
                 issue_group=eval_name,error_type=eval_name,

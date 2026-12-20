@@ -1849,6 +1849,7 @@ import type {
   ProjectIdListResponseApi,
   ProjectListResponseApi,
   ProjectNameUpdateApi,
+  ProjectTagsUpdateApi,
   ProjectUserGraphDataRequestApi,
   ProjectUserGraphDataResponseApi,
   ProjectUserMetricsRequestApi,
@@ -156687,7 +156688,7 @@ export const tracerProjectDelete = async (
 };
 
 export type tracerProjectUpdateTagsResponse200 = {
-  data: ProjectApi;
+  data: ProjectTagsUpdateApi;
   status: 200;
 };
 
@@ -156733,11 +156734,11 @@ export const getTracerProjectUpdateTagsUrl = (id: string) => {
 };
 
 /**
- * Update tags for a project.
+ * Update tags for a project (full replacement or atomic add/remove ops).
  */
 export const tracerProjectUpdateTags = async (
   id: string,
-  projectApi: NonReadonly<ProjectApi>,
+  projectTagsUpdateApi: ProjectTagsUpdateApi,
   options?: RequestInit,
 ): Promise<tracerProjectUpdateTagsResponse> => {
   return apiMutator<tracerProjectUpdateTagsResponse>(
@@ -156746,7 +156747,7 @@ export const tracerProjectUpdateTags = async (
       ...options,
       method: "PATCH",
       headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(projectApi),
+      body: JSON.stringify(projectTagsUpdateApi),
     },
   );
 };

@@ -17,6 +17,7 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
         required=False,
         help_text="Name of the project. If it doesn't exist, it will be created.",
     )
+    sync_health = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = ObservabilityProvider
@@ -29,10 +30,25 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
             "organization",
             "workspace",
             "metadata",
+            "last_fetched_at",
+            "sync_health",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["organization", "workspace", "project"]
+        read_only_fields = [
+            "organization",
+            "workspace",
+            "project",
+            "last_fetched_at",
+            "sync_health",
+        ]
+
+    def get_sync_health(self, obj: ObservabilityProvider) -> dict | None:
+        state = obj.poll_state if isinstance(obj.poll_state, dict) else {}
+        health = state.get("sync_health")
+        if not isinstance(health, dict):
+            return None
+        return {k: v for k, v in health.items() if k != "credential_fingerprint"}
 
     def create(self, validated_data):
         """
@@ -63,6 +79,7 @@ class ObservabilityProviderSerializer(serializers.ModelSerializer):
             is_polling_retell = row.enabled and row.provider == ProviderChoices.RETELL
             if is_polling_retell and not was_polling_retell:
                 row.mark_poll_start()
+            row.clear_sync_backoff()
             return super().update(row, validated_data)
 
 

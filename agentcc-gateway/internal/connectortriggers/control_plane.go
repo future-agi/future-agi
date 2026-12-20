@@ -78,6 +78,11 @@ type ControlPlaneOptions struct {
 	// DeliveryBaseURL is the HTTPS base URL for signed outbound trigger deliveries
 	// (derived from ControlPlane.URL or MCP.Django.BaseURL when https://).
 	DeliveryBaseURL string
+	// DeliverySigningSecret is the dedicated control-plane channel secret
+	// (mcp.django.internal_token_secret / AGENTCC_MCP_DJANGO_SECRET) used to
+	// derive HKDF-SHA256 signing keys for internal deliveries to DeliveryBaseURL.
+	// When set, it must be at least 32 bytes and distinct from every admin token.
+	DeliverySigningSecret string
 	// AdminTokens returns the currently accepted admin bearer tokens.
 	AdminTokens func() []string
 	// TriggerAdminTokenDigests returns accepted lowercase 64-hex SHA-256 digests
@@ -99,10 +104,11 @@ type ControlPlane struct {
 	triggerAdminTokenDigests func() []string
 	nowFn                    func() time.Time
 
-	endpointIDKey     []byte
-	vendorKeyMaster   []byte
-	deliveryKeyMaster []byte
-	actorTokenKeys    [][]byte
+	endpointIDKey             []byte
+	vendorKeyMaster           []byte
+	deliveryKeyMaster         []byte
+	internalDeliveryKeyMaster []byte
+	actorTokenKeys            [][]byte
 }
 
 // NewControlPlane validates opts and constructs a production ControlPlane.
@@ -145,6 +151,24 @@ func NewControlPlane(opts ControlPlaneOptions) (*ControlPlane, error) {
 		return nil, fmt.Errorf("connector trigger control plane delivery key derivation: %w", err)
 	}
 
+	var internalDeliveryKeyMaster []byte
+	if rawSecret := strings.TrimSpace(opts.DeliverySigningSecret); rawSecret != "" {
+		if len(rawSecret) < minControlPlaneKeyBytes {
+			return nil, fmt.Errorf("connector trigger control plane delivery signing secret is %d bytes; minimum is %d", len(rawSecret), minControlPlaneKeyBytes)
+		}
+		if opts.AdminTokens != nil {
+			for _, candidate := range opts.AdminTokens() {
+				if candidate != "" && subtle.ConstantTimeCompare([]byte(rawSecret), []byte(candidate)) == 1 {
+					return nil, errors.New("connector trigger control plane delivery signing secret must differ from admin tokens")
+				}
+			}
+		}
+		internalDeliveryKeyMaster, err = hkdf.Key(sha256.New, []byte(rawSecret), []byte(deliveryKeyHKDFSalt), deliveryKeyHKDFInfo, 32)
+		if err != nil {
+			return nil, fmt.Errorf("connector trigger control plane internal delivery key derivation: %w", err)
+		}
+	}
+
 	deliveryBase := strings.TrimRight(strings.TrimSpace(opts.DeliveryBaseURL), "/")
 	if deliveryBase != "" {
 		if err := validateDeliveryBaseURL(deliveryBase); err != nil {
@@ -160,17 +184,18 @@ func NewControlPlane(opts ControlPlaneOptions) (*ControlPlane, error) {
 	}
 
 	return &ControlPlane{
-		tenants:                  opts.Tenants,
-		apps:                     apps,
-		index:                    opts.Index,
-		deliveryBaseURL:          deliveryBase,
-		adminTokens:              opts.AdminTokens,
-		triggerAdminTokenDigests: opts.TriggerAdminTokenDigests,
-		nowFn:                    opts.Now,
-		endpointIDKey:            endpointIDKey,
-		vendorKeyMaster:          vendorKeyMaster,
-		deliveryKeyMaster:        deliveryKeyMaster,
-		actorTokenKeys:           actorKeys,
+		tenants:                   opts.Tenants,
+		apps:                      apps,
+		index:                     opts.Index,
+		deliveryBaseURL:           deliveryBase,
+		adminTokens:               opts.AdminTokens,
+		triggerAdminTokenDigests:  opts.TriggerAdminTokenDigests,
+		nowFn:                     opts.Now,
+		endpointIDKey:             endpointIDKey,
+		vendorKeyMaster:           vendorKeyMaster,
+		deliveryKeyMaster:         deliveryKeyMaster,
+		internalDeliveryKeyMaster: internalDeliveryKeyMaster,
+		actorTokenKeys:            actorKeys,
 	}, nil
 }
 
@@ -836,6 +861,14 @@ func (c *ControlPlane) SigningKey(_ context.Context, b Binding) ([]byte, error) 
 		return nil, notFound
 	}
 
+	if len(c.internalDeliveryKeyMaster) >= minControlPlaneKeyBytes && c.deliveryBaseURL != "" && b.Destination == c.deliveryURL(b.Endpoint.Org, b.Agent) {
+		info := string(lengthPrefixed(
+			b.Endpoint.Org,
+			b.Agent,
+			b.SecretRef,
+		))
+		return hkdf.Key(sha256.New, c.internalDeliveryKeyMaster, []byte(deliveryKeyHKDFSalt), info, 32)
+	}
 	info := string(lengthPrefixed(
 		b.Endpoint.Org,
 		b.Agent,

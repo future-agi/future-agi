@@ -42960,6 +42960,8 @@ export interface FoundAgentApi {
   readonly required_env_choices?: readonly string[][];
   estimates?: FoundAgentEstimatesApi;
   readonly instrumentation?: FoundAgentApiInstrumentation;
+  /** @minLength 1 */
+  readonly code_project?: string;
   readonly connected_agent_id?: string;
 }
 
@@ -77578,6 +77580,28 @@ export interface ProjectDetailResultApi {
 export interface ProjectDetailResponseApi {
   status?: boolean;
   result: ProjectDetailResultApi;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiTags = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiAddItem = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type ProjectTagsUpdateApiRemoveItem = { [key: string]: unknown };
+
+export interface ProjectTagsUpdateApi {
+  /** Any valid JSON value. */
+  tags?: ProjectTagsUpdateApiTags;
+  add?: ProjectTagsUpdateApiAddItem[];
+  remove?: ProjectTagsUpdateApiRemoveItem[];
 }
 
 export interface OtlpForwardingReadApi {

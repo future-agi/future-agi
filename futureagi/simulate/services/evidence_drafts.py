@@ -809,7 +809,10 @@ def start_drafting(
             ]
         )
     return start_next_batch(
-        str(locked.id), user=user, endpoint_base_url=endpoint_base_url
+        str(locked.id),
+        user=user,
+        endpoint_base_url=endpoint_base_url,
+        max_batches=1,
     )
 
 
@@ -854,8 +857,25 @@ def _stop_for_production_disabled(evidence_import_id) -> None:
     )
 
 
+def _schedule_next_batch_continuation(evidence_import_id: str) -> None:
+    """Schedule a deduplicated per-import continuation for remaining queued batches."""
+    from simulate.tasks.evidence_drafts import schedule_next_batch
+
+    try:
+        schedule_next_batch(evidence_import_id)
+    except Exception:  # noqa: BLE001 - periodic sweep recovers stalled imports
+        logger.exception(
+            "evidence_next_batch_schedule_failed",
+            evidence_import=evidence_import_id,
+        )
+
+
 def start_next_batch(
-    evidence_import_id: str, *, user=None, endpoint_base_url: str | None = None
+    evidence_import_id: str,
+    *,
+    user=None,
+    endpoint_base_url: str | None = None,
+    max_batches: int | None = None,
 ) -> HostedHarnessConversation | None:
     """Start the import's next batch when none drafts and it is not stopped. Its
     sources are read first (outside any lock: a read takes seconds), then, under
@@ -878,6 +898,7 @@ def start_next_batch(
         schedule_conversation_runtime,
     )
 
+    batches_attempted = 0
     while True:
         evidence_import = (
             EvidenceImport.no_workspace_objects.filter(
@@ -962,10 +983,35 @@ def start_next_batch(
             read_batch(locked, cases, evidence, reads=repeat_reads)
             ready = [c for c in cases if c.status == EvidenceImportCase.Status.QUEUED]
             if locked.starting_data == EvidenceImport.StartingData.BLOCKED:
-                # No source records its starting state yet, so every case is held.
-                _block(ready, NO_STARTING_STATE)
+                # Block current-batch ready cases and any other already-read queued cases
+                # (read_batch is a no-op once parts is populated), while leaving unread
+                # (parts is None) cases queued so later batches still run through
+                # read_batch for unavailable/duplicate classification.
+                extra_read = list(
+                    locked.cases.select_for_update(of=("self",))
+                    .filter(
+                        status=EvidenceImportCase.Status.QUEUED,
+                        parts__isnull=False,
+                    )
+                    .exclude(id__in=[case.id for case in cases])
+                )
+                to_block = ready + extra_read
+                if to_block:
+                    _block(to_block, NO_STARTING_STATE)
                 ready = []
+            batches_attempted += 1
             if not ready:
+                if max_batches is not None and batches_attempted >= max_batches:
+                    if locked.cases.filter(
+                        status=EvidenceImportCase.Status.QUEUED
+                    ).exists():
+                        locked_id = str(locked.id)
+
+                        def _continue(target_id: str = locked_id) -> None:
+                            _schedule_next_batch_continuation(target_id)
+
+                        transaction.on_commit(_continue)
+                    return None
                 continue
             # Each batch is a builder turn the organization pays for. A refusal
             # stops drafting: its cases wait again, and the review says why.
