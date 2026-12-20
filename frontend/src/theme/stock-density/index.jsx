@@ -92,7 +92,13 @@ StockDensity.propTypes = {
   children: PropTypes.node,
 };
 
-// Wraps a component so it always renders at stock density.
+// Wraps a component so it always renders at stock density. The wrapper keeps
+// the wrapped component's props (and forwards a ref).
+/**
+ * @template P
+ * @param {import("react").ComponentType<P>} Component
+ * @returns {import("react").ComponentType<P>}
+ */
 export function withStockDensity(Component) {
   const StockDensityWrapped = forwardRef(
     function StockDensityWrapped(props, ref) {
