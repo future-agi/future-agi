@@ -69,11 +69,12 @@ vi.mock("src/api/develop/develop-detail", () => ({
 }));
 
 vi.mock("src/components/FromSearchSelectField", () => ({
-  FormSearchSelectFieldControl: ({ name, options = [], control }) => {
-    const { field } = useController({ name, control });
+  FormSearchSelectFieldControl: ({ fieldName, name, options = [], control }) => {
+    const resolvedName = fieldName || name;
+    const { field } = useController({ name: resolvedName, control });
     return (
       <select
-        data-testid={`select-${name}`}
+        data-testid={`select-${resolvedName}`}
         value={field.value || ""}
         onChange={(e) => field.onChange(e.target.value)}
       >
