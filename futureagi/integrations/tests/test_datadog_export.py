@@ -107,3 +107,148 @@ def test_datadog_sync_empty_window_still_advances_checkpoint(datadog_connection)
     connection.refresh_from_db()
     assert connection.status == ConnectionStatus.ACTIVE
     assert connection.last_synced_at > checkpoint
+
+
+# A failed run must not resend the log batches Datadog already accepted, and
+# the next series still counts their rows exactly once. All destination calls
+# are synthetic; no destination is contacted.
+
+_ACTIVITIES = "integrations.temporal.activities"
+
+
+def _bulk_logs(connection, count, created_at, started_at):
+    from uuid import UUID
+
+    rows = [
+        AgentccRequestLog(
+            id=UUID(int=i),
+            organization=connection.organization,
+            workspace=connection.workspace,
+            request_id=f"dd-{i:04d}",
+            model="synthetic-model",
+            provider="openai",
+            status_code=200,
+            started_at=started_at,
+            input_tokens=1,
+        )
+        for i in range(1, count + 1)
+    ]
+    AgentccRequestLog.no_workspace_objects.bulk_create(rows)
+    AgentccRequestLog.no_workspace_objects.filter(
+        organization=connection.organization
+    ).update(created_at=created_at)
+
+
+def _run(connection, now, *, fail_log_call=None, fail_series=False):
+    from unittest.mock import MagicMock
+
+    delivered, series_sent = [], []
+    calls = {"logs": 0}
+    service = MagicMock()
+
+    def export_logs(credentials, payload):
+        calls["logs"] += 1
+        if calls["logs"] == fail_log_call:
+            raise RuntimeError("synthetic log refusal")
+        delivered.extend(p["attributes"]["request_id"] for p in payload)
+        return {"sent": len(payload)}
+
+    def export_metrics(credentials, series):
+        if fail_series:
+            raise RuntimeError("synthetic series refusal")
+        series_sent.extend(series)
+        return {"sent": len(series)}
+
+    service.export_logs.side_effect = export_logs
+    service.export_metrics.side_effect = export_metrics
+    with (
+        patch(f"{_ACTIVITIES}.datetime", wraps=datetime) as clock,
+        patch(
+            "integrations.services.base.get_integration_service", return_value=service
+        ),
+    ):
+        clock.now.return_value = now
+        sync_integration_connection(str(connection.id), retry=True)
+    connection.refresh_from_db()
+    requests = {
+        s["metric"]: s["points"][0]["value"]
+        for s in series_sent
+        if s["metric"] == "agentcc.gateway.requests"
+    }
+    return delivered, requests.get("agentcc.gateway.requests")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_later_log_batch_failure_does_not_resend_accepted_batch(datadog_connection):
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    _bulk_logs(
+        connection, 501, now - timedelta(minutes=1), now - timedelta(minutes=2)
+    )
+
+    delivered, requests = _run(connection, now, fail_log_call=2)
+    assert delivered == [f"dd-{i:04d}" for i in range(1, 501)]
+    assert requests is None
+    assert connection.status == ConnectionStatus.ERROR
+    acknowledged = connection.sync_cursor["request_logs"][
+        "datadog_logs_acknowledged"
+    ]
+    assert acknowledged["count"] == 500
+    assert acknowledged["id"].endswith("01f4")
+    # The ingestion watermark itself waits for a whole successful run.
+    assert set(connection.sync_cursor["request_logs"]) == {
+        "from",
+        "datadog_logs_acknowledged",
+    }
+
+    delivered, requests = _run(connection, now + timedelta(minutes=5))
+    assert delivered == ["dd-0501"]
+    assert requests == 501
+    assert connection.status == ConnectionStatus.ACTIVE
+    assert connection.total_traces_synced == 501
+    assert "datadog_logs_acknowledged" not in connection.sync_cursor["request_logs"]
+    last_log = SyncLog.objects.filter(connection=connection).latest("started_at")
+    assert last_log.status == SyncStatus.SUCCESS
+    assert last_log.traces_fetched == 501
+
+    assert _run(connection, now + timedelta(minutes=10)) == ([], None)
+    assert connection.total_traces_synced == 501
+
+
+@pytest.mark.django_db(transaction=True)
+def test_series_failure_retries_the_series_without_resending_logs(
+    datadog_connection,
+):
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    _bulk_logs(connection, 3, now - timedelta(minutes=1), now - timedelta(minutes=2))
+
+    delivered, requests = _run(connection, now, fail_series=True)
+    assert delivered == ["dd-0001", "dd-0002", "dd-0003"]
+    assert requests is None
+    assert connection.status == ConnectionStatus.ERROR
+
+    delivered, requests = _run(connection, now + timedelta(minutes=5))
+    assert delivered == []
+    assert requests == 3
+    assert connection.total_traces_synced == 3
+    assert "datadog_logs_acknowledged" not in connection.sync_cursor["request_logs"]
+
+    assert _run(connection, now + timedelta(minutes=10)) == ([], None)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_accepted_logs_aged_past_the_window_still_count_once(datadog_connection):
+    connection = datadog_connection
+    now = datetime.now(UTC)
+    _bulk_logs(connection, 2, now - timedelta(minutes=1), now - timedelta(minutes=2))
+
+    _run(connection, now, fail_series=True)
+    # The retry runs after the logs' event time left Datadog's intake window.
+    delivered, requests = _run(connection, now + timedelta(hours=19))
+    assert delivered == []
+    assert requests == 2
+    last_log = SyncLog.objects.filter(connection=connection).latest("started_at")
+    assert last_log.status == SyncStatus.SUCCESS
+    assert not last_log.error_message
+    assert connection.total_traces_synced == 2

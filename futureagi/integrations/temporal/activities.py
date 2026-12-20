@@ -62,6 +62,15 @@ _SYNC_HEARTBEAT_SECONDS = 60
 _REDACTION_MAX_RUNS = 3
 _REDACTION_HELD_RUNS_KEY = "redaction_held_runs"
 
+# A Datadog run records each log batch Datadog accepts under this key of
+# sync_cursor["request_logs"]: the last row of the batch and how many logs the
+# run's accepted batches held. When a later batch or the series call fails, the
+# next run sends the logs after that row only, still counts the accepted rows
+# in its series, and adds their count to the logs it reports. A success removes
+# the key. The record commits with the run's handled failure; a worker lost in
+# the middle of a run rolls it back, and the next run sends those logs again.
+_DATADOG_LOGS_ACKNOWLEDGED = "datadog_logs_acknowledged"
+
 
 def _trace_to_store(full_trace: dict, redact: bool, project_pk: object = None) -> dict:
     """The fetched trace as it is stored: its redacted copy when *redact* is on.
@@ -1075,13 +1084,18 @@ def _sync_locked_export_integration(connection):
         connection.status_message = ""
         connection.total_traces_synced = F("total_traces_synced") + logs_sent
         watermark = exported.get("watermark")
-        if watermark:
+        request_logs = connection.sync_cursor["request_logs"]
+        if watermark or _DATADOG_LOGS_ACKNOWLEDGED in request_logs:
+            # The run's success covers any log batches an earlier failed run
+            # had delivered, so their record ends here.
+            request_logs = {
+                key: value
+                for key, value in request_logs.items()
+                if key != _DATADOG_LOGS_ACKNOWLEDGED
+            }
             connection.sync_cursor = {
                 **connection.sync_cursor,
-                "request_logs": {
-                    **connection.sync_cursor["request_logs"],
-                    **watermark,
-                },
+                "request_logs": {**request_logs, **(watermark or {})},
             }
             update_fields.append("sync_cursor")
         if not connection.backfill_completed:
@@ -1173,8 +1187,24 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
     accepted_age = Q(started_at__gte=window_start) | Q(
         started_at__isnull=True, created_at__gte=window_start
     )
-    skipped = candidates.exclude(accepted_age).count()
-    qs = candidates.filter(accepted_age)
+    # Log batches an earlier failed run delivered are not sent again, but their
+    # rows stay in this run's series, whatever their age now: the series of
+    # that run never reached Datadog.
+    acknowledged = connection.sync_cursor.get("request_logs", {}).get(
+        _DATADOG_LOGS_ACKNOWLEDGED
+    )
+    if acknowledged:
+        logs_delivered = ~_after_request_log_watermark(acknowledged)
+        counted = candidates.filter(accepted_age | logs_delivered)
+        qs = candidates.filter(accepted_age).filter(
+            _after_request_log_watermark(acknowledged)
+        )
+        carried_logs = int(acknowledged.get("count", 0))
+        skipped = candidates.exclude(accepted_age | logs_delivered).count()
+    else:
+        counted = qs = candidates.filter(accepted_age)
+        carried_logs = 0
+        skipped = candidates.exclude(accepted_age).count()
 
     total_logs_sent = 0
     offset = 0
@@ -1251,7 +1281,10 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
             )
         total_logs_sent += len(dd_logs)
         offset += BATCH_SIZE
-        _heartbeat_sync_claim(connection.id)
+        # Also moves updated_at, which keeps the poller's stale-claim check off.
+        _acknowledge_datadog_logs(
+            connection, batch[-1], carried_logs + total_logs_sent
+        )
 
         logger.debug(
             "datadog_batch_sent",
@@ -1260,9 +1293,10 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         )
 
     # The series covers exactly the eligible ingestions sent above, including
-    # late completions and the created_at fallback for a missing event date.
+    # late completions and the created_at fallback for a missing event date,
+    # plus the rows whose logs an earlier failed run delivered.
     metrics_sent = 0
-    agg = qs.aggregate(
+    agg = counted.aggregate(
         total_requests=Count("id"),
         total_errors=Count("id", filter=Q(is_error=True)),
         avg_latency=Avg("latency_ms"),
@@ -1335,10 +1369,12 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         metrics_sent = result.get("sent", 0)
 
     exported = {
-        "logs_sent": total_logs_sent,
+        "logs_sent": carried_logs + total_logs_sent,
         "metrics_sent": metrics_sent,
         # Expired rows are explicitly reported below, not silently retried
-        # forever. Nothing is acknowledged if a destination call failed.
+        # forever. The watermark is not acknowledged if a destination call
+        # failed; only the accepted log batches are, through
+        # _acknowledge_datadog_logs.
         "watermark": watermark,
     }
     if skipped:
@@ -1350,6 +1386,22 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
             "accepts logs from the last 18 hours."
         )
     return exported
+
+
+def _acknowledge_datadog_logs(connection, last_log, count):
+    """Record that Datadog accepted the logs through *last_log* in this run."""
+    request_logs = connection.sync_cursor.get("request_logs", {})
+    connection.sync_cursor = {
+        **connection.sync_cursor,
+        "request_logs": {
+            **request_logs,
+            _DATADOG_LOGS_ACKNOWLEDGED: {
+                **_request_log_watermark(last_log),
+                "count": count,
+            },
+        },
+    }
+    connection.save(update_fields=["sync_cursor", "updated_at"])
 
 
 def _request_log_watermark(log):
