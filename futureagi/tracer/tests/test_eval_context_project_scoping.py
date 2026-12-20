@@ -165,9 +165,11 @@ def test_session_context_raises_a_refused_span_read_instead_of_none(
 
     assert captured.value is refusal
     assert reader.session_span_call == ("session-1", "project-1")
+
+
 def test_trace_context_marks_failed_tool_evidence_unavailable(monkeypatch):
-    from tracer.services.clickhouse.v2 import span_reader
     from tracer.services.clickhouse.query_builders import trace_usage
+    from tracer.services.clickhouse.v2 import span_reader
 
     span = SimpleNamespace(
         id="span-1",
@@ -187,9 +189,7 @@ def test_trace_context_marks_failed_tool_evidence_unavailable(monkeypatch):
     reader.list_by_trace = lambda trace_id, project_id=None: [span]
 
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
-    monkeypatch.setattr(
-        trace_usage, "repeated_usage_summary_ids", lambda _spans: set()
-    )
+    monkeypatch.setattr(trace_usage, "repeated_usage_summary_ids", lambda _spans: set())
 
     def _raise_on_merge(*_args, **_kwargs):
         raise ValueError("malformed span attributes")

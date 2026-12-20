@@ -8,7 +8,6 @@ from agentic_eval.core_evals.fi_utils.evals_result import EvalResult, EvalResult
 
 from .base_evaluator import BaseEvaluator
 
-
 _RETRY_ATTRIBUTE = "fi.tool.retry_of"
 _TOOL_NAME_KEYS = {"tool.name", "gen_ai.tool.name"}
 
@@ -99,8 +98,14 @@ def score_tool_call_recovery(trace_context: dict) -> tuple[float | None, str]:
 
         previous_status = previous_span.get("status")
         retry_status = retry_span.get("status")
-        if previous_status not in {"ERROR", "OK"} or retry_status not in {"ERROR", "OK"}:
-            return None, "Unscored: linked retry spans have missing or unsupported status"
+        if previous_status not in {"ERROR", "OK"} or retry_status not in {
+            "ERROR",
+            "OK",
+        }:
+            return (
+                None,
+                "Unscored: linked retry spans have missing or unsupported status",
+            )
         if previous_status != "ERROR":
             return None, "Unscored: retry link does not follow a failed attempt"
 

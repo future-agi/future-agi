@@ -437,9 +437,7 @@ def test_trace_context_marks_inline_span_truncation(monkeypatch):
     reader.list_by_trace.return_value = spans
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
 
-    trace = build_trace_context(
-        SimpleNamespace(id="trace-1", project_id="project-1")
-    )
+    trace = build_trace_context(SimpleNamespace(id="trace-1", project_id="project-1"))
 
     assert trace["span_evidence_available"] is True
     assert trace["spans_truncated"] is True
@@ -453,13 +451,12 @@ def test_trace_context_marks_failed_span_read_unavailable(monkeypatch):
     reader.list_by_trace.side_effect = TimeoutError("synthetic timeout")
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
 
-    trace = build_trace_context(
-        SimpleNamespace(id="trace-1", project_id="project-1")
-    )
+    trace = build_trace_context(SimpleNamespace(id="trace-1", project_id="project-1"))
 
     assert trace["span_evidence_available"] is False
     assert trace["spans_truncated"] is False
     assert trace["spans"] == []
+
 
 @pytest.mark.unit
 def test_trace_context_preserves_explicit_tool_retry_evidence(monkeypatch):
@@ -478,15 +475,14 @@ def test_trace_context_preserves_explicit_tool_retry_evidence(monkeypatch):
     reader.list_by_trace.return_value = [retry_span]
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: reader)
 
-    trace = build_trace_context(
-        SimpleNamespace(id="trace-1", project_id="project-1")
-    )
+    trace = build_trace_context(SimpleNamespace(id="trace-1", project_id="project-1"))
 
     evidence = trace["spans"][0]["tool_call_evidence"]
     assert evidence["fi.tool.retry_of"] == "previous-span"
     assert evidence["tool.name"] == "search"
     assert evidence["gen_ai.tool.call.id"] == "call-123"
     assert "tool.arguments" not in evidence
+
 
 @pytest.mark.unit
 def test_context_page_limits_do_not_limit_cost_coverage(monkeypatch):

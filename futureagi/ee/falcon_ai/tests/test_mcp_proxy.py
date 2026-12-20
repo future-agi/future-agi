@@ -1,4 +1,3 @@
-
 import asyncio
 from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
@@ -27,8 +26,8 @@ class FakeSpan:
 class FakeTracer:
     def start_as_current_span(self, name, **kwargs):
         assert kwargs == {
-            'record_exception': False,
-            'set_status_on_exception': False,
+            "record_exception": False,
+            "set_status_on_exception": False,
         }
         return nullcontext()
 
@@ -43,8 +42,8 @@ def install_fake_telemetry(monkeypatch, span_ids=(101, 202, 303)):
         yield span
 
     def fake_create_tool_span(tracer_arg, name, *, tool_name=None, **attributes):
-        assert attributes.pop('record_exception') is False
-        assert attributes.pop('set_status_on_exception') is False
+        assert attributes.pop("record_exception") is False
+        assert attributes.pop("set_status_on_exception") is False
         span = FakeSpan(next(next_span))
         created_spans.append((span, attributes))
         return fake_span_context(span)
@@ -72,13 +71,7 @@ def make_connector():
 
 
 def make_success_response():
-    return {
-        "result": {
-            "content": [
-                {"type": "text", "text": "tool succeeded"}
-            ]
-        }
-    }
+    return {"result": {"content": [{"type": "text", "text": "tool succeeded"}]}}
 
 
 def make_http_error(status_code):
@@ -111,9 +104,7 @@ def test_async_retry_links_failed_attempt_and_records_status(monkeypatch):
     monkeypatch.setattr(proxy, "_async_post_with_fallback_attempt", fake_post)
     monkeypatch.setattr(mcp_proxy_module.asyncio, "sleep", no_sleep)
 
-    result = asyncio.run(
-        proxy.execute_tool(connector, "search", {"query": "test"})
-    )
+    result = asyncio.run(proxy.execute_tool(connector, "search", {"query": "test"}))
 
     assert result == {
         "content": "tool succeeded",
@@ -126,9 +117,7 @@ def test_async_retry_links_failed_attempt_and_records_status(monkeypatch):
     retry_span, retry_attributes = created_spans[1]
 
     assert failed_attributes == {}
-    assert retry_attributes["fi.tool.retry_of"] == format(
-        failed_span.span_id, "016x"
-    )
+    assert retry_attributes["fi.tool.retry_of"] == format(failed_span.span_id, "016x")
     assert failed_span.status.status_code == mcp_proxy_module.StatusCode.ERROR
     assert retry_span.status.status_code == mcp_proxy_module.StatusCode.OK
 
@@ -150,9 +139,7 @@ def test_sync_retry_links_failed_attempt_and_records_status(monkeypatch):
 
     monkeypatch.setattr(proxy, "_post_with_fallback_attempt", fake_post)
 
-    result = proxy.execute_tool_sync(
-        connector, "search", {"query": "test"}
-    )
+    result = proxy.execute_tool_sync(connector, "search", {"query": "test"})
 
     assert result == {
         "content": "tool succeeded",
@@ -164,9 +151,7 @@ def test_sync_retry_links_failed_attempt_and_records_status(monkeypatch):
     failed_span, _ = created_spans[0]
     retry_span, retry_attributes = created_spans[1]
 
-    assert retry_attributes["fi.tool.retry_of"] == format(
-        failed_span.span_id, "016x"
-    )
+    assert retry_attributes["fi.tool.retry_of"] == format(failed_span.span_id, "016x")
     assert failed_span.status.status_code == mcp_proxy_module.StatusCode.ERROR
     assert retry_span.status.status_code == mcp_proxy_module.StatusCode.OK
 
@@ -185,18 +170,13 @@ def test_async_does_not_retry_http_4xx(monkeypatch):
 
     monkeypatch.setattr(proxy, "_async_post_with_fallback_attempt", fake_post)
 
-    result = asyncio.run(
-        proxy.execute_tool(connector, "search", {"query": "test"})
-    )
+    result = asyncio.run(proxy.execute_tool(connector, "search", {"query": "test"}))
 
     assert result["is_error"] is True
     assert result["content"] == "MCP tool call failed"
     assert len(calls) == 1
     assert len(created_spans) == 1
-    assert (
-        created_spans[0][0].status.status_code
-        == mcp_proxy_module.StatusCode.ERROR
-    )
+    assert created_spans[0][0].status.status_code == mcp_proxy_module.StatusCode.ERROR
 
 
 def test_sync_does_not_retry_http_4xx(monkeypatch):
@@ -213,18 +193,15 @@ def test_sync_does_not_retry_http_4xx(monkeypatch):
 
     monkeypatch.setattr(proxy, "_post_with_fallback_attempt", fake_post)
 
-    result = proxy.execute_tool_sync(
-        connector, "search", {"query": "test"}
-    )
+    result = proxy.execute_tool_sync(connector, "search", {"query": "test"})
 
     assert result["is_error"] is True
     assert result["content"] == "MCP tool call failed"
     assert len(calls) == 1
     assert len(created_spans) == 1
-    assert (
-        created_spans[0][0].status.status_code
-        == mcp_proxy_module.StatusCode.ERROR
-    )
+    assert created_spans[0][0].status.status_code == mcp_proxy_module.StatusCode.ERROR
+
+
 def test_async_tool_call_survives_telemetry_context_failure(monkeypatch):
     proxy = MCPConnectorProxy()
     connector = make_connector()
@@ -255,9 +232,7 @@ def test_async_tool_call_survives_telemetry_context_failure(monkeypatch):
 
     monkeypatch.setattr(proxy, "_async_post_with_fallback_attempt", fake_post)
 
-    result = asyncio.run(
-        proxy.execute_tool(connector, "search", {"query": "test"})
-    )
+    result = asyncio.run(proxy.execute_tool(connector, "search", {"query": "test"}))
 
     assert result == {"content": "tool succeeded", "is_error": False}
     assert len(calls) == 1
@@ -293,12 +268,11 @@ def test_sync_tool_call_survives_telemetry_context_failure(monkeypatch):
 
     monkeypatch.setattr(proxy, "_post_with_fallback_attempt", fake_post)
 
-    result = proxy.execute_tool_sync(
-        connector, "search", {"query": "test"}
-    )
+    result = proxy.execute_tool_sync(connector, "search", {"query": "test"})
 
     assert result == {"content": "tool succeeded", "is_error": False}
     assert len(calls) == 1
+
 
 def test_async_stops_after_three_failed_attempts(monkeypatch):
     created_spans = install_fake_telemetry(monkeypatch)
@@ -318,9 +292,7 @@ def test_async_stops_after_three_failed_attempts(monkeypatch):
     monkeypatch.setattr(proxy, "_async_post_with_fallback_attempt", fake_post)
     monkeypatch.setattr(mcp_proxy_module.asyncio, "sleep", no_sleep)
 
-    result = asyncio.run(
-        proxy.execute_tool(connector, "search", {"query": "test"})
-    )
+    result = asyncio.run(proxy.execute_tool(connector, "search", {"query": "test"}))
 
     assert result["is_error"] is True
     assert mcp_proxy_module.AMBIGUOUS_OUTCOME_ERROR in result["content"]
@@ -332,12 +304,8 @@ def test_async_stops_after_three_failed_attempts(monkeypatch):
     third_span, third_attributes = created_spans[2]
 
     assert first_attributes == {}
-    assert second_attributes["fi.tool.retry_of"] == format(
-        first_span.span_id, "016x"
-    )
-    assert third_attributes["fi.tool.retry_of"] == format(
-        second_span.span_id, "016x"
-    )
+    assert second_attributes["fi.tool.retry_of"] == format(first_span.span_id, "016x")
+    assert third_attributes["fi.tool.retry_of"] == format(second_span.span_id, "016x")
 
     for span, _ in created_spans:
         assert span.status.status_code == mcp_proxy_module.StatusCode.ERROR
@@ -358,9 +326,7 @@ def test_sync_stops_after_three_failed_attempts(monkeypatch):
 
     monkeypatch.setattr(proxy, "_post_with_fallback_attempt", fake_post)
 
-    result = proxy.execute_tool_sync(
-        connector, "search", {"query": "test"}
-    )
+    result = proxy.execute_tool_sync(connector, "search", {"query": "test"})
 
     assert result["is_error"] is True
     assert mcp_proxy_module.AMBIGUOUS_OUTCOME_ERROR in result["content"]
@@ -372,12 +338,8 @@ def test_sync_stops_after_three_failed_attempts(monkeypatch):
     third_span, third_attributes = created_spans[2]
 
     assert first_attributes == {}
-    assert second_attributes["fi.tool.retry_of"] == format(
-        first_span.span_id, "016x"
-    )
-    assert third_attributes["fi.tool.retry_of"] == format(
-        second_span.span_id, "016x"
-    )
+    assert second_attributes["fi.tool.retry_of"] == format(first_span.span_id, "016x")
+    assert third_attributes["fi.tool.retry_of"] == format(second_span.span_id, "016x")
 
     for span, _ in created_spans:
         assert span.status.status_code == mcp_proxy_module.StatusCode.ERROR

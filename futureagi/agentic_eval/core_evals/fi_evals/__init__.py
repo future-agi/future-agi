@@ -1,6 +1,5 @@
 # athina/evals/__init__.py
 from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
-from agentic_eval.core_evals.fi_evals.tool_call_error_recovery import ToolCallErrorRecovery
 from agentic_eval.core_evals.fi_evals.function.function_evaluator import (
     FunctionEvaluator,
 )
@@ -103,6 +102,9 @@ from agentic_eval.core_evals.fi_evals.grounded.grounded_evaluator import (
     GroundedEvaluator,
 )
 from agentic_eval.core_evals.fi_evals.grounded.wrapper import AnswerSimilarity
+from agentic_eval.core_evals.fi_evals.tool_call_error_recovery import (
+    ToolCallErrorRecovery,
+)
 from tfc.ee_stub import _ee_stub
 
 try:

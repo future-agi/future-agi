@@ -226,6 +226,8 @@ def test_non_tool_retry_span_is_unscored():
 
     assert score is None
     assert reason.startswith("Unscored:")
+
+
 def test_retry_link_with_surrounding_whitespace_is_unscored():
     score, reason = score_tool_call_recovery(
         {

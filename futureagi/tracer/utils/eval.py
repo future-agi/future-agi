@@ -983,10 +983,10 @@ def _tool_call_evidence(attrs: dict) -> dict:
     evidence = {}
     for key, value in attrs.items():
         normalized = str(key).lower()
-        is_call_id = (
-            normalized in {"tool_call.id", "gen_ai.tool.call.id"}
-            or normalized.endswith(".tool_call.id")
-        )
+        is_call_id = normalized in {
+            "tool_call.id",
+            "gen_ai.tool.call.id",
+        } or normalized.endswith(".tool_call.id")
         is_tool_name = (
             normalized in {"tool.name", "gen_ai.tool.name"}
             or normalized.endswith(".tool.name")
@@ -1087,9 +1087,7 @@ def build_trace_context(
                     )
 
             _span_evidence_available = True
-            _spans_truncated = (
-                len(_ch_spans) > 200 or _read_note is not None
-            )
+            _spans_truncated = len(_ch_spans) > 200 or _read_note is not None
 
             _span_count = len(_ch_spans)
             _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")

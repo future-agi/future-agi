@@ -1082,9 +1082,7 @@ def create_eval_instance(
             eval_template=eval_template,
             config=config,
         )
-        config, criteria = apply_version_overrides(
-            config, resolved_version, criteria
-        )
+        config, criteria = apply_version_overrides(config, resolved_version, criteria)
         return eval_class(), criteria
 
     from tfc.ee_gates import is_jev_model

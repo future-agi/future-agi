@@ -33,6 +33,7 @@ from tfc.ee_loader import is_cloud_env
 
 try:
     from opentelemetry.trace import Status, StatusCode
+
     from tfc.telemetry import get_tracer, get_tracer_provider
     from tfc.telemetry.llm_spans import create_tool_span
 except ImportError:
@@ -1571,7 +1572,10 @@ class MCPConnectorProxy:
                     try:
                         with _safe_telemetry_context(attempt_context) as span:
                             try:
-                                url, data = await self._async_post_with_fallback_attempt(
+                                (
+                                    url,
+                                    data,
+                                ) = await self._async_post_with_fallback_attempt(
                                     connector,
                                     payload,
                                     headers,
@@ -1593,7 +1597,9 @@ class MCPConnectorProxy:
                                 ):
                                     try:
                                         span.set_status(
-                                            Status(StatusCode.ERROR, "MCP tool call failed")
+                                            Status(
+                                                StatusCode.ERROR, "MCP tool call failed"
+                                            )
                                         )
                                     except Exception as telemetry_error:
                                         logger.debug(
@@ -1620,8 +1626,12 @@ class MCPConnectorProxy:
                                 try:
                                     span.set_status(
                                         Status(
-                                            StatusCode.ERROR if is_error else StatusCode.OK,
-                                            "MCP tool returned an error" if is_error else None,
+                                            StatusCode.ERROR
+                                            if is_error
+                                            else StatusCode.OK,
+                                            "MCP tool returned an error"
+                                            if is_error
+                                            else None,
                                         )
                                     )
                                 except Exception as telemetry_error:
@@ -1817,7 +1827,9 @@ class MCPConnectorProxy:
                                 ):
                                     try:
                                         span.set_status(
-                                            Status(StatusCode.ERROR, "MCP tool call failed")
+                                            Status(
+                                                StatusCode.ERROR, "MCP tool call failed"
+                                            )
                                         )
                                     except Exception as telemetry_error:
                                         logger.debug(
@@ -1843,8 +1855,12 @@ class MCPConnectorProxy:
                                 try:
                                     span.set_status(
                                         Status(
-                                            StatusCode.ERROR if is_error else StatusCode.OK,
-                                            "MCP tool returned an error" if is_error else None,
+                                            StatusCode.ERROR
+                                            if is_error
+                                            else StatusCode.OK,
+                                            "MCP tool returned an error"
+                                            if is_error
+                                            else None,
                                         )
                                     )
                                 except Exception as telemetry_error:
