@@ -1,6 +1,8 @@
 """Start, stop and close "Fix my agent" runs, and make a candidate the default."""
 
+import io
 import math
+import tempfile
 from collections.abc import Collection, Sequence
 from copy import deepcopy
 from decimal import Decimal
@@ -1547,36 +1549,84 @@ def ships_only_with_a_reason(candidate: AgentFixCandidate) -> bool:
     )
 
 
+def _archive_tree_digest(
+    organization_id: Any, archive_artifact_id: Any
+) -> str | None:
+    """The content digest of an uploaded archive, from its stored metadata or by
+    reading the archive when metadata has none. Returns None when the upload cannot
+    be read or hashed."""
+    from simulate.services.harness_versioning.archives import get_archive
+    from simulate.services.hosted_harness_gateway import (
+        _source_object_key,
+        stored_upload_fingerprint,
+    )
+    from simulate.services.source_fingerprint import (
+        NoFingerprint,
+        archive_fingerprint,
+        unpack,
+    )
+
+    digest = stored_upload_fingerprint(organization_id, archive_artifact_id)
+    if digest:
+        return digest
+    try:
+        raw = get_archive(
+            _source_object_key(organization_id, str(archive_artifact_id))
+        )
+    except Exception:  # noqa: BLE001 - missing/unreadable upload falls back to id
+        return None
+    limit = getattr(settings, "ALK_HOSTED_SOURCE_MAX_BYTES", 256 * 1024 * 1024)
+    try:
+        with tempfile.SpooledTemporaryFile(max_size=16 << 20) as room:
+            unpack(io.BytesIO(raw), room, limit)
+            return archive_fingerprint(room)
+    except (NoFingerprint, OSError):
+        return None
+
+
 def refuse_outside_the_epoch(
     *,
     organization_id: Any,
     agent_version_id: Any = None,
     archive_artifact_id: Any = None,
+    source_fingerprint: str | None = None,
 ) -> None:
     """Refuse to make the default, anywhere but its Epoch's ship route, a version that is
     an Epoch candidate the Epoch would not ship without a reason, or an upload of the
-    same archive. Only the winner ships without one. A candidate only its must-pass check
+    same tree. Only the winner ships without one. A candidate only its must-pass check
     refused ships in its Epoch, on a person's reason; any other refused one never does.
 
     Only the organization's own Epochs are matched: uploads are stored per organization,
-    so the same archive id elsewhere is another upload, and its Epoch is never named."""
+    so the same archive id or tree elsewhere is another upload, and its Epoch is never
+    named."""
     match = Q(pk__in=[])
+    fingerprint = (source_fingerprint or "").strip() or None
     if agent_version_id is not None:
         match |= Q(agent_version_id=agent_version_id)
-        source = (
+        row = (
             HarnessAgentVersionRuntime.no_workspace_objects.filter(
                 agent_version_id=agent_version_id
             )
-            .values_list("source", flat=True)
+            .values_list("source", "source_fingerprint")
             .first()
         )
-        archive_artifact_id = (source or {}).get("archive_artifact_id")
+        if row is not None:
+            source, runtime_fingerprint = row
+            archive_artifact_id = (source or {}).get("archive_artifact_id")
+            if not fingerprint:
+                fingerprint = (runtime_fingerprint or "").strip() or None
+        else:
+            archive_artifact_id = None
+    elif archive_artifact_id and not fingerprint:
+        fingerprint = _archive_tree_digest(organization_id, archive_artifact_id)
     if archive_artifact_id:
         match |= Q(
             agent_version__harness_runtime__source__archive_artifact_id=str(
                 archive_artifact_id
             )
         )
+    if fingerprint:
+        match |= Q(agent_version__harness_runtime__source_fingerprint=fingerprint)
     candidates = list(
         AgentFixCandidate.no_workspace_objects.filter(
             match, fix_run__organization_id=organization_id
