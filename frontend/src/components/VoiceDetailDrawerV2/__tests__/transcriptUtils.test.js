@@ -86,9 +86,7 @@ describe("enrichTurns", () => {
         mediaConnectedOffsetMs: 12_000,
       }).timeToFirstWord,
     ).toBe(1.2);
-    expect(
-      computeCallMetrics(turns, { ttfwMs: 0 }).timeToFirstWord,
-    ).toBe(0);
+    expect(computeCallMetrics(turns, { ttfwMs: 0 }).timeToFirstWord).toBe(0);
     expect(
       computeCallMetrics(turns, { mediaConnectedOffsetMs: 12_000 })
         .timeToFirstWord,
@@ -121,11 +119,21 @@ describe("enrichTurns", () => {
     const turns = enrichTurns([
       { role: "user", content: "question", start: 0, duration: 2 },
       { role: "assistant", content: "Let me check.", start: 4, duration: 1 },
-      { role: "assistant", content: "Thanks for waiting", start: 10, duration: 1 },
+      {
+        role: "assistant",
+        content: "Thanks for waiting",
+        start: 10,
+        duration: 1,
+      },
       { role: "assistant", content: "Just to recap", start: 21.6, duration: 1 },
     ]);
 
-    expect(turns.map((t) => t.slowResponse)).toEqual([false, false, true, true]);
+    expect(turns.map((t) => t.slowResponse)).toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
   });
 });
 
@@ -134,7 +142,12 @@ describe("computeCallMetrics worstAgentLatency", () => {
     const turns = enrichTurns([
       { role: "user", content: "question", start: 0, duration: 2 },
       { role: "assistant", content: "Let me check.", start: 4, duration: 1 },
-      { role: "assistant", content: "Thanks for waiting", start: 10, duration: 1 },
+      {
+        role: "assistant",
+        content: "Thanks for waiting",
+        start: 10,
+        duration: 1,
+      },
       { role: "assistant", content: "Just to recap", start: 21.6, duration: 1 },
       { role: "user", content: "ok", start: 40, duration: 1 },
     ]);
@@ -161,11 +174,31 @@ describe("computeCallMetrics worstAgentLatency", () => {
 
   it("with skipSystemRows, other turns match the call without the system row", () => {
     const rows = [
-      { role: "system", content: "internal note", start: 1700000000, duration: 1 },
+      {
+        role: "system",
+        content: "internal note",
+        start: 1700000000,
+        duration: 1,
+      },
       { role: "user", content: "question", start: 1700000010, duration: 2 },
-      { role: "assistant", content: "Quick answer", start: 1700000012.5, duration: 1 },
-      { role: "system", content: "another note", start: 1700000014, duration: 1 },
-      { role: "assistant", content: "After system", start: 1700000030, duration: 1 },
+      {
+        role: "assistant",
+        content: "Quick answer",
+        start: 1700000012.5,
+        duration: 1,
+      },
+      {
+        role: "system",
+        content: "another note",
+        start: 1700000014,
+        duration: 1,
+      },
+      {
+        role: "assistant",
+        content: "After system",
+        start: 1700000030,
+        duration: 1,
+      },
     ];
     const withSystem = enrichTurns(rows, { skipSystemRows: true }).filter(
       (t) => t.role !== "system",
@@ -173,7 +206,11 @@ describe("computeCallMetrics worstAgentLatency", () => {
     const without = enrichTurns(rows.filter((r) => r.role !== "system"));
     const pick = (t) => [t.start, t.end, t.silenceBefore, t.overlapsPrev];
     expect(withSystem.map(pick)).toEqual(without.map(pick));
-    expect(withSystem.map((t) => t.slowResponse)).toEqual([false, false, false]);
+    expect(withSystem.map((t) => t.slowResponse)).toEqual([
+      false,
+      false,
+      false,
+    ]);
     expect(without.map((t) => t.slowResponse)).toEqual([false, false, true]);
   });
 
