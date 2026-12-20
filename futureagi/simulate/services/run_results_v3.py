@@ -1105,6 +1105,38 @@ def _errored_reason(outcome: str, error_message: str | None) -> str | None:
     return reason[:1].upper() + reason[1:] or None
 
 
+def _background_noise_fields(
+    call: CallExecution, harness_scenario: HostedHarnessScenario | None
+) -> dict[str, Any]:
+    """Return ``background_noise``, ``background_noise_label``, and
+    ``background_noise_on`` for one call row."""
+    if (
+        call.simulation_call_type == CallExecution.SimulationCallType.TEXT
+        or harness_scenario is None
+    ):
+        return {
+            "background_noise": None,
+            "background_noise_label": None,
+            "background_noise_on": None,
+        }
+    raw = str(getattr(harness_scenario, "background_noise", "") or "").strip()
+    if not raw:
+        return {
+            "background_noise": None,
+            "background_noise_label": None,
+            "background_noise_on": None,
+        }
+    from simulate.services.harness_scenarios import NOISE_LABELS, level_label
+
+    key = raw.lower()
+    label = NOISE_LABELS.get(key) or NOISE_LABELS.get(raw) or level_label(raw)
+    return {
+        "background_noise": raw,
+        "background_noise_label": label or None,
+        "background_noise_on": key != "quiet line",
+    }
+
+
 def build_call_rows(
     execution: TestExecution,
     calls: list[CallExecution] | None = None,
@@ -1300,6 +1332,7 @@ def build_call_rows(
                 "source_scenario_key": metadata.get("harness_scenario_key"),
                 "trial_index": metadata.get("harness_trial_index"),
                 "modality": call.simulation_call_type,
+                **_background_noise_fields(call, harness_scenario),
                 "provider": call_agent_provider(call),
                 "started_at": call.started_at,
                 "completed_at": call.completed_at,

@@ -1,0 +1,143 @@
+"""Unit tests for per-call background noise fields in run_results_v3."""
+
+from __future__ import annotations
+
+import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from simulate.models.call_execution import CallExecution
+from simulate.services.run_results_v3 import _background_noise_fields, build_call_rows
+
+pytestmark = pytest.mark.unit
+
+
+def _fake_call(*, call_type: str = CallExecution.SimulationCallType.VOICE):
+    return SimpleNamespace(
+        id=uuid.uuid4(),
+        simulation_call_type=call_type,
+        status=CallExecution.CallStatus.COMPLETED,
+        call_metadata={"harness_scenario_key": "s1"},
+        scenario=None,
+        scenario_id=None,
+        conversation_metrics_data={},
+        avg_agent_latency_ms=None,
+        avg_stop_time_after_interruption_ms=None,
+        ai_interruption_count=None,
+        started_at=None,
+        completed_at=None,
+        duration_seconds=12.0,
+        customer_cost_cents=None,
+        stt_cost_cents=None,
+        llm_cost_cents=None,
+        tts_cost_cents=None,
+        storage_cost_cents=None,
+        ended_reason=None,
+        error_message=None,
+        test_execution=SimpleNamespace(agent_definition=None),
+    )
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected_label", "expected_on"),
+    [
+        ("street", "Street", True),
+        ("vehicle", "In a car", True),
+        ("quiet line", "Off", False),
+        ("cafe_chatter", "Cafe chatter", True),
+    ],
+)
+def test_background_noise_fields_for_voice_calls(
+    stored: str, expected_label: str, expected_on: bool
+) -> None:
+    call = _fake_call(call_type=CallExecution.SimulationCallType.VOICE)
+    scenario = SimpleNamespace(background_noise=stored)
+
+    assert _background_noise_fields(call, scenario) == {
+        "background_noise": stored,
+        "background_noise_label": expected_label,
+        "background_noise_on": expected_on,
+    }
+
+
+def test_background_noise_fields_null_for_chat_or_missing_scenario() -> None:
+    chat_call = _fake_call(call_type=CallExecution.SimulationCallType.TEXT)
+    scenario = SimpleNamespace(background_noise="street")
+    expected_null = {
+        "background_noise": None,
+        "background_noise_label": None,
+        "background_noise_on": None,
+    }
+    assert _background_noise_fields(chat_call, scenario) == expected_null
+
+    voice_call = _fake_call(call_type=CallExecution.SimulationCallType.VOICE)
+    assert _background_noise_fields(voice_call, None) == expected_null
+    assert (
+        _background_noise_fields(voice_call, SimpleNamespace(background_noise=""))
+        == expected_null
+    )
+
+
+def test_build_call_rows_includes_background_noise_fields() -> None:
+    voice_call = _fake_call(call_type=CallExecution.SimulationCallType.VOICE)
+    chat_call = _fake_call(call_type=CallExecution.SimulationCallType.TEXT)
+    execution = SimpleNamespace(run_test_id=uuid.uuid4())
+    scenarios = {
+        str(voice_call.id): SimpleNamespace(
+            background_noise="vehicle",
+            name="Car caller",
+            instruction="Call from car",
+            tests="Resolve",
+            persona=None,
+            sub_goals=[],
+            branch=None,
+        ),
+        str(chat_call.id): SimpleNamespace(
+            background_noise="quiet line",
+            name="Chat user",
+            instruction="Chat",
+            tests="Resolve",
+            persona=None,
+            sub_goals=[],
+            branch=None,
+        ),
+    }
+
+    with (
+        patch(
+            "simulate.services.run_results_v3._authored_branches",
+            return_value={},
+        ),
+        patch(
+            "simulate.services.run_results_v3.call_agent_provider",
+            return_value="livekit",
+        ),
+        patch(
+            "simulate.services.run_results_v3.compute_call_scoring",
+            return_value=SimpleNamespace(
+                status="scored", csat_status="scored", csat_reason=None
+            ),
+        ),
+    ):
+        rows, _ = build_call_rows(
+            execution,
+            calls=[voice_call, chat_call],
+            columns=[],
+            live_eval_ids=set(),
+            live_evals={},
+            runnable_ids=set(),
+            scenario_sources=(scenarios, {}),
+        )
+
+    by_id = {row["id"]: row for row in rows}
+    voice_row = by_id[str(voice_call.id)]
+    assert voice_row["background_noise"] == "vehicle"
+    assert voice_row["background_noise_label"] == "In a car"
+    assert voice_row["background_noise_on"] is True
+
+    chat_row = by_id[str(chat_call.id)]
+    assert chat_row["background_noise"] is None
+    assert chat_row["background_noise_label"] is None
+    assert chat_row["background_noise_on"] is None
