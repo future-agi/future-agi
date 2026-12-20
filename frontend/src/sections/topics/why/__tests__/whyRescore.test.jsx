@@ -350,7 +350,9 @@ describe("What the re-score found", () => {
     expect(drawn.map((line) => [line.name, line.role])).toEqual([
       ["Overall", "overall"],
       ["Tone v3", RULER_ROLES.OLD],
-      ["Tone v4", RULER_ROLES.NEW],
+      // The new version's ruler is the number re-scored, as the design
+      // names it.
+      ["Tone v4 (re-scored)", RULER_ROLES.NEW],
     ]);
     // Each drawn point takes its UTC day's score; a day not re-scored has
     // none.
@@ -392,7 +394,7 @@ describe("What the re-score found", () => {
       ),
     );
     expect(screen.getByTestId("why-rulers-legend")).toHaveTextContent(
-      "Tone v3 91%Tone v4 79%Reported 79%",
+      "Tone v3 91%Tone v4 (re-scored) 79%Reported 79%",
     );
     expect(screen.getByTestId("why-rulers-caption")).toHaveTextContent(
       RULERS_CAPTION,
