@@ -688,7 +688,9 @@ describe("Build dataset", () => {
     mount();
     fireEvent.click(tile("Build dataset"));
     const view = await drawer(`Dataset “${DATASET}”`);
-    expect(view).toHaveTextContent("Building… the rows appear when it finishes");
+    expect(view).toHaveTextContent(
+      "Building… the rows appear when it finishes",
+    );
   });
 
   it("undoes the dataset", async () => {
