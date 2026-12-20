@@ -94,6 +94,9 @@ fi_collector_usage_events_enabled 1
 # HELP fi_collector_start_time_seconds Start time of the collector process since the Unix epoch, in seconds.
 # TYPE fi_collector_start_time_seconds gauge
 fi_collector_start_time_seconds 1700000000
+# HELP fi_collector_quota_checks_failed_open_total Quota checks admitted without enforcing usage caps because the Redis usage counter store did not answer, since the process started.
+# TYPE fi_collector_quota_checks_failed_open_total counter
+fi_collector_quota_checks_failed_open_total 0
 # HELP fi_collector_session_id_non_scalar_total Span session.id values that were a list or a map and were read as no session since the process started.
 # TYPE fi_collector_session_id_non_scalar_total counter
 fi_collector_session_id_non_scalar_total 0
@@ -170,6 +173,7 @@ func TestMetricsGolden(t *testing.T) {
 	want := map[string]parsedMetric{
 		"fi_collector_usage_events_enabled":                        {kind: "gauge", value: 1},
 		"fi_collector_start_time_seconds":                          {kind: "gauge", value: 1700000000},
+		"fi_collector_quota_checks_failed_open_total":              {kind: "counter", value: 0},
 		"fi_collector_session_id_non_scalar_total":                 {kind: "counter", value: 0},
 		"fi_collector_writer_dead_letter_write_failures_total":     {kind: "counter", value: 2},
 		"fi_collector_writer_rows_lost_total":                      {kind: "counter", value: 9},
