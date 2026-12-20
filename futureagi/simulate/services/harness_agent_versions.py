@@ -6801,15 +6801,13 @@ def ensure_environment_agent(
             preflighted_at=now,
             preflight_report=merged_report,
         )
-    if (
-        runtime.preflight_status == Status.PENDING
-        and getattr(check, "required_variable_names", None) is not None
-    ):
+    checked_required = getattr(check, "required_variable_names", None)
+    if runtime.preflight_status == Status.PENDING and checked_required is not None:
         # A reading may have listed names already: the check adds its own, never erases.
         required, own_payload = merge_required_names(
             getattr(runtime, "required_variable_names", None),
             stored,
-            getattr(check, "required_variable_names", None),
+            checked_required,
             pending=True,
         )
         finished["required_variable_names"] = required
