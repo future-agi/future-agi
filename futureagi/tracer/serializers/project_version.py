@@ -93,9 +93,7 @@ class ProjectVersionSerializer(serializers.ModelSerializer):
         if not request:
             return
 
-        project_field = cast(
-            serializers.PrimaryKeyRelatedField, self.fields["project"]
-        )
+        project_field = cast(serializers.PrimaryKeyRelatedField, self.fields["project"])
         annotations_field = cast(
             serializers.PrimaryKeyRelatedField, self.fields["annotations"]
         )
