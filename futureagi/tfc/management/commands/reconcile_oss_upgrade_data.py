@@ -725,7 +725,7 @@ def _guardrail_secret_blob_count(using: str) -> int | None:
         if Policy is None:
             return None
         with transaction.atomic(using=using):
-            return (
+            return int(
                 Policy._base_manager.using(using)
                 .filter(encrypted_check_configs__isnull=False)
                 .exclude(encrypted_check_configs=b"")
