@@ -197754,7 +197754,7 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
             total_tokens: zod.number().nullish(),
             prompt_tokens: zod.number().nullish(),
             completion_tokens: zod.number().nullish(),
-            tags: zod.array(zod.string().nullable()).nullish(),
+            tags: jsonValueSchema.nullish().describe("Any valid JSON value."),
             input: jsonValueSchema.nullish().describe("Any valid JSON value."),
             output: jsonValueSchema.nullish().describe("Any valid JSON value."),
           })

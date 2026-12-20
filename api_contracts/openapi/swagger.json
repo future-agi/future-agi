@@ -391546,12 +391546,11 @@
                     "x-nullable": true
                 },
                 "tags": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "x-nullable": true
-                    },
-                    "x-nullable": true
+                    "title": "Tags",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
                 },
                 "input": {
                     "title": "Input",

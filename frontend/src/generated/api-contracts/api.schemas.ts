@@ -85360,6 +85360,11 @@ export interface TraceListTopicQueryApi {
 /**
  * Any valid JSON value.
  */
+export type TraceListTableRowApiTags = JsonValueApi;
+
+/**
+ * Any valid JSON value.
+ */
 export type TraceListTableRowApiInput = JsonValueApi;
 
 /**
@@ -85386,7 +85391,8 @@ export interface TraceListTableRowApi {
   total_tokens?: number | null;
   prompt_tokens?: number | null;
   completion_tokens?: number | null;
-  tags?: (string | null)[] | null;
+  /** Any valid JSON value. */
+  tags?: TraceListTableRowApiTags | null;
   /** Any valid JSON value. */
   input?: TraceListTableRowApiInput | null;
   /** Any valid JSON value. */
