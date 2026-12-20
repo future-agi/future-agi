@@ -140,14 +140,18 @@ def _mark_refused(api_call_log_row, reason):
     api_call_log_row.save(update_fields=["config", "status"])
 
 
-def _emit_external_eval_usage(config: ExternalEvalConfig, *, eval_template=None):
-    """The up-front usage event for a non-Jev external eval run."""
+def _emit_external_eval_usage(
+    config: ExternalEvalConfig,
+    *,
+    eval_template=None,
+    api_call_type: str | None = None,
+):
+    """Emit the usage event for a non-Jev external eval run."""
     log_config = config.config if config.config else {}
     template_for_keys = (
         eval_template if eval_template is not None else config.eval_template
     )
-    # Can only remove the Jev label from what the column gives.
-    api_call_type = _without_unconfigured_jev_label(
+    resolved_api_call_type = api_call_type or _without_unconfigured_jev_label(
         _get_api_call_type(
             config.model,
             runtime_config=config.config,
@@ -180,7 +184,7 @@ def _emit_external_eval_usage(config: ExternalEvalConfig, *, eval_template=None)
             emit(
                 UsageEvent(
                     org_id=str(config.organization.id),
-                    event_type=api_call_type,
+                    event_type=resolved_api_call_type,
                     properties={
                         "source": "tracer",
                         "source_id": str(config.id),
@@ -367,44 +371,75 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         # nothing; otherwise a binding that names no Jev model is billed up
         # front, as it always was.
         if not is_jev_model(model) and jev_error_message(exc) is None:
-            _emit_external_eval_usage(config)
+            _emit_external_eval_usage(config, eval_template=eval_template)
         if getattr(exc, "code", None) == "DECISION_MODEL_CONFLICT":
             _mark_refused(api_call_log_row, jev_error_message(exc) or str(exc))
         raise
     # Billed by the evaluator that runs, not by a second copy of the engine's
-    # model rule: a Jev run emits nothing until it succeeds, and any other run
-    # keeps its up-front event.
+    # model rule: a Jev run emits nothing until it succeeds, and a non-Jev run
+    # reconciles APICallLog and UsageEvent to the evaluator's actual model once
+    # execution finishes (falling back to the pre-run type if execution raises).
     jev = _is_jev_evaluator(eval_instance)
-    if not jev:
-        _emit_external_eval_usage(config, eval_template=eval_template)
 
-    param_keys = []
-    param_values = []
+    run_model_used: str | None = None
+    try:
+        param_keys = []
+        param_values = []
 
-    if config.mapping is not None:
-        for key, value in config.mapping.items():
-            param_keys.append(key)
-            param_values.append(value)
+        if config.mapping is not None:
+            for key, value in config.mapping.items():
+                param_keys.append(key)
+                param_values.append(value)
 
-    run_params = runner.map_fields(required_field=param_keys, mapping=param_values)
-    eval_result = _run_external_platform_evaluation(
-        run_params=run_params,
-        eval_model=eval_template,
-        eval_instance=eval_instance,
-        external_eval_config=config,
-        runner=runner,
-    )
-    if not jev and api_call_log_row is not None:
-        logged_type = getattr(
-            getattr(api_call_log_row, "api_call_type", None), "name", None
+        run_params = runner.map_fields(required_field=param_keys, mapping=param_values)
+        eval_result = _run_external_platform_evaluation(
+            run_params=run_params,
+            eval_model=eval_template,
+            eval_instance=eval_instance,
+            external_eval_config=config,
+            runner=runner,
         )
-        if isinstance(logged_type, str) and logged_type:
-            _reconcile_turing_api_call_type(
-                logged_type,
-                config.model,
+        raw_model = eval_result.get("model")
+        if isinstance(raw_model, str):
+            run_model_used = raw_model
+    finally:
+        if not jev:
+            logged_type = getattr(
+                getattr(api_call_log_row, "api_call_type", None), "name", None
+            )
+            base_type = (
+                _without_unconfigured_jev_label(
+                    logged_type,
+                    config.model,
+                    config.eval_template,
+                    config.config,
+                )
+                if isinstance(logged_type, str) and logged_type
+                else _without_unconfigured_jev_label(
+                    _get_api_call_type(
+                        config.model,
+                        runtime_config=config.config,
+                        mappings=config.mapping,
+                        required_keys=_template_required_keys(
+                            eval_template, config.config
+                        ),
+                    ),
+                    config.model,
+                    config.eval_template,
+                    config.config,
+                )
+            )
+            reconciled_type = _reconcile_turing_api_call_type(
+                base_type,
+                model or config.model,
                 evaluator=eval_instance,
-                model_used=eval_result.get("model"),
+                model_used=run_model_used,
                 api_call_log_row=api_call_log_row,
+            )
+            _emit_external_eval_usage(
+                config,
+                eval_template=eval_template,
+                api_call_type=reconciled_type,
             )
     if jev:
         try:

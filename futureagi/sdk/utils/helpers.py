@@ -279,8 +279,26 @@ def _reconcile_turing_api_call_type(
 
                 new_type = APICallType.objects.get(name=resolved_type)
                 api_call_log_row.api_call_type = new_type
+                update_fields = ["api_call_type"]
+                try:
+                    from ee.usage.utils.usage_entries import get_eval_api_call_price
+
+                    new_price = get_eval_api_call_price(
+                        new_type,
+                        organization=getattr(api_call_log_row, "organization", None),
+                    )
+                    if new_price is not None:
+                        api_call_log_row.cost = float(new_price)
+                        update_fields.append("cost")
+                except Exception:
+                    logger.warning(
+                        "turing_api_call_log_cost_reconcile_failed",
+                        expected_type=resolved_type,
+                        logged_type=logged_name,
+                        exc_info=True,
+                    )
                 if hasattr(api_call_log_row, "save"):
-                    api_call_log_row.save(update_fields=["api_call_type"])
+                    api_call_log_row.save(update_fields=update_fields)
             except Exception:
                 logger.warning(
                     "turing_api_call_log_reconcile_failed",

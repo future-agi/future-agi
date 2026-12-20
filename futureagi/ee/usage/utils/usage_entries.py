@@ -1844,6 +1844,33 @@ def log_and_deduct_cost_for_resource_request(
             logger.debug("emit_resource_event_failed", api_call_type=api_call_type)
 
 
+def get_eval_api_call_price(
+    api_call_type_instance,
+    organization=None,
+    organization_subscription=None,
+):
+    """Return the per-call price for an evaluation APICallType, or None."""
+    pricing = None
+    if organization is not None:
+        sub = organization_subscription
+        if sub is None:
+            sub = (
+                OrganizationSubscription.objects.select_related("subscription_tier")
+                .filter(organization=organization)
+                .first()
+            )
+        tier = getattr(sub, "subscription_tier", None)
+        if getattr(tier, "name", None) == SubscriptionTierChoices.CUSTOM.value:
+            pricing = Pricing.objects.filter(
+                api_call_type=api_call_type_instance, organization=organization
+            ).first()
+    if pricing is None:
+        pricing = Pricing.objects.filter(
+            api_call_type=api_call_type_instance, organization=None
+        ).first()
+    return pricing.price_per_call if pricing is not None else None
+
+
 # Function to deduct cost for api call or resource request
 def deduct_cost_for_request(
     organization,
@@ -2029,21 +2056,12 @@ def deduct_cost_for_request(
             "protect_evaluator",
             "protect_flash_evaluator",
         ]:
-            pricing = None
-            cost = 0
-
-            if (
-                organization_subscription.subscription_tier.name
-                == SubscriptionTierChoices.CUSTOM.value
-            ):
-                pricing = Pricing.objects.filter(
-                    api_call_type=api_call_type_instance, organization=organization
-                ).first()
-            if pricing is None:
-                pricing = Pricing.objects.filter(
-                    api_call_type=api_call_type_instance, organization=None
-                ).first()
-            cost += pricing.price_per_call
+            price = get_eval_api_call_price(
+                api_call_type_instance,
+                organization=organization,
+                organization_subscription=organization_subscription,
+            )
+            cost = price if price is not None else 0
 
         elif (
             api_call_type == "error_localizer"

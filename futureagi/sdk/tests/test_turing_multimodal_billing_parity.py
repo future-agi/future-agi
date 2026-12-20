@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -206,26 +207,53 @@ def test_get_billing_event_type_keeps_flash_when_not_routed():
 
 @pytest.mark.requires_ee
 @pytest.mark.parametrize(
-    ("initial_type", "effective_model", "expected_type"),
+    (
+        "initial_type",
+        "initial_cost",
+        "effective_model",
+        "expected_type",
+        "expected_price",
+    ),
     [
-        ("turing_flash_evaluator", "turing_large", "turing_large_evaluator"),
-        ("turing_large_evaluator", "turing_flash", "turing_flash_evaluator"),
+        (
+            "turing_flash_evaluator",
+            0.001,
+            "turing_large",
+            "turing_large_evaluator",
+            Decimal("0.01"),
+        ),
+        (
+            "turing_large_evaluator",
+            0.01,
+            "turing_flash",
+            "turing_flash_evaluator",
+            Decimal("0.001"),
+        ),
     ],
 )
 def test_reconcile_turing_api_call_type_updates_log_and_event_to_actual_model(
-    initial_type, effective_model, expected_type
+    initial_type, initial_cost, effective_model, expected_type, expected_price
 ):
     pytest.importorskip("ee.usage.models.usage")
+    org = SimpleNamespace(id="org-1")
     expected_obj = SimpleNamespace(name=expected_type)
     log_row = SimpleNamespace(
+        organization=org,
         api_call_type=SimpleNamespace(name=initial_type),
+        cost=initial_cost,
         save=Mock(),
     )
     evaluator = SimpleNamespace(_effective_model=effective_model)
 
-    with patch(
-        "ee.usage.models.usage.APICallType.objects.get", return_value=expected_obj
-    ) as get_type:
+    with (
+        patch(
+            "ee.usage.models.usage.APICallType.objects.get", return_value=expected_obj
+        ) as get_type,
+        patch(
+            "ee.usage.utils.usage_entries.get_eval_api_call_price",
+            return_value=expected_price,
+        ) as get_price,
+    ):
         reconciled = _reconcile_turing_api_call_type(
             initial_type,
             "turing_flash",
@@ -235,8 +263,58 @@ def test_reconcile_turing_api_call_type_updates_log_and_event_to_actual_model(
 
     assert reconciled == expected_type
     get_type.assert_called_once_with(name=expected_type)
+    get_price.assert_called_once_with(expected_obj, organization=org)
     assert log_row.api_call_type is expected_obj
-    log_row.save.assert_called_once_with(update_fields=["api_call_type"])
+    assert log_row.cost == pytest.approx(float(expected_price))
+    log_row.save.assert_called_once_with(update_fields=["api_call_type", "cost"])
+
+
+@pytest.mark.requires_ee
+def test_get_eval_api_call_price_resolves_custom_and_default_pricing():
+    usage_entries = pytest.importorskip("ee.usage.utils.usage_entries")
+    org = SimpleNamespace(id="org-1")
+    call_type_obj = SimpleNamespace(name="turing_large_evaluator")
+    custom_sub = SimpleNamespace(
+        subscription_tier=SimpleNamespace(
+            name=usage_entries.SubscriptionTierChoices.CUSTOM.value
+        )
+    )
+    free_sub = SimpleNamespace(
+        subscription_tier=SimpleNamespace(
+            name=usage_entries.SubscriptionTierChoices.FREE.value
+        )
+    )
+
+    def _filter_pricing(*, api_call_type, organization):
+        if organization is org:
+            return SimpleNamespace(
+                first=lambda: SimpleNamespace(price_per_call=Decimal("0.025"))
+            )
+        return SimpleNamespace(
+            first=lambda: SimpleNamespace(price_per_call=Decimal("0.01"))
+        )
+
+    with patch.object(
+        usage_entries.Pricing.objects, "filter", side_effect=_filter_pricing
+    ):
+        custom_price = usage_entries.get_eval_api_call_price(
+            call_type_obj, organization=org, organization_subscription=custom_sub
+        )
+        free_price = usage_entries.get_eval_api_call_price(
+            call_type_obj, organization=org, organization_subscription=free_sub
+        )
+    assert custom_price == Decimal("0.025")
+    assert free_price == Decimal("0.01")
+
+    with patch.object(
+        usage_entries.Pricing.objects,
+        "filter",
+        return_value=SimpleNamespace(first=lambda: None),
+    ):
+        missing_price = usage_entries.get_eval_api_call_price(
+            call_type_obj, organization=org, organization_subscription=free_sub
+        )
+    assert missing_price is None
 
 
 @pytest.mark.requires_ee
@@ -999,3 +1077,668 @@ def test_tracer_emit_eval_billing_preserves_configured_model_when_not_routed(
     assert len(emitted) == 1
     assert emitted[0].event_type == api_call_type
     assert emitted[0].properties["model"] == model
+
+
+_MISMATCH_CASES = [
+    (
+        {"recording": "https://cdn.example/stream?id=1"},
+        "turing_flash_evaluator",
+        0.001,
+        "turing_large",
+        "turing_large_evaluator",
+        Decimal("0.01"),
+    ),
+    (
+        {"recording": "https://cdn.example/a.png?f=x.wav"},
+        "turing_large_evaluator",
+        0.01,
+        "turing_flash",
+        "turing_flash_evaluator",
+        Decimal("0.001"),
+    ),
+]
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    (
+        "mappings",
+        "pre_run_type",
+        "initial_cost",
+        "effective_model",
+        "expected_type",
+        "expected_price",
+    ),
+    _MISMATCH_CASES,
+)
+def test_playground_run_eval_func_reconciles_log_and_event_on_mismatch(
+    mappings,
+    pre_run_type,
+    initial_cost,
+    effective_model,
+    expected_type,
+    expected_price,
+):
+    pytest.importorskip("ee.usage.services.metering")
+    from model_hub.views.utils import evals as evals_module
+
+    template = SimpleNamespace(
+        id="tmpl-1",
+        name="custom_audio_eval",
+        eval_type="llm",
+        model="turing_flash",
+        config={"output": "Pass/Fail", "required_keys": ["recording"]},
+    )
+    org = SimpleNamespace(id="org-1")
+    runner = Mock()
+    runner.map_fields.side_effect = lambda required_field, mapping, **_kw: dict(
+        zip(required_field, mapping, strict=False)
+    )
+    runner.format_output.return_value = "Passed"
+
+    eval_instance = SimpleNamespace(
+        _effective_model=effective_model,
+        cost={"total_cost": 0.001},
+        token_usage={},
+        run=Mock(
+            return_value=SimpleNamespace(
+                eval_results=[
+                    {
+                        "data": "Pass",
+                        "failure": False,
+                        "reason": "ok",
+                        "runtime": 10,
+                        "model": effective_model,
+                        "metrics": [],
+                        "metadata": {},
+                    }
+                ]
+            )
+        ),
+    )
+
+    log_rows: list[SimpleNamespace] = []
+
+    def _fake_log(*_args, **kwargs):
+        row = SimpleNamespace(
+            log_id="log-1",
+            organization=org,
+            status="processing",
+            config=json.dumps({}),
+            api_call_type=SimpleNamespace(name=kwargs["api_call_type"]),
+            cost=initial_cost,
+            save=Mock(),
+        )
+        log_rows.append(row)
+        return row
+
+    emitted = []
+    billing_cfg = Mock()
+    billing_cfg.get_eval_per_run_fee.return_value = 0.0005
+    billing_cfg.calculate_ai_credits.side_effect = lambda usd: float(usd) * 100
+
+    with (
+        patch.object(
+            evals_module,
+            "_prepare_eval_template_for_call",
+            return_value=(template, None, False),
+        ),
+        patch.object(
+            evals_module,
+            "_build_eval_setup",
+            return_value=(runner, eval_instance, "CustomPromptEvaluator", False),
+        ),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
+        patch.object(
+            evals_module,
+            "log_and_deduct_cost_for_api_request",
+            side_effect=_fake_log,
+        ) as logged,
+        patch(
+            "ee.usage.models.usage.APICallType.objects.get",
+            side_effect=lambda name: SimpleNamespace(name=name),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.get_eval_api_call_price",
+            return_value=expected_price,
+        ),
+        patch("model_hub.utils.eval_input_validation.validate_eval_inputs") as val_in,
+        patch.object(evals_module, "validate_eval_configuration"),
+        patch.object(evals_module, "_emit_jev_usage_billed", return_value=None),
+        patch("ee.usage.services.config.BillingConfig.get", return_value=billing_cfg),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        patch.object(
+            evals_module,
+            "_canonical_playground_output",
+            return_value={"output": "Passed"},
+        ),
+    ):
+        val_in.side_effect = lambda _t, kw: (None, kw)
+        evals_module.run_eval_func(
+            config={},
+            mappings=dict(mappings),
+            template=template,
+            org=org,
+            model="turing_flash",
+            with_examples=False,
+        )
+
+    assert logged.call_args.kwargs["api_call_type"] == pre_run_type
+    assert len(log_rows) == 1
+    assert log_rows[0].api_call_type.name == expected_type
+    assert log_rows[0].cost == pytest.approx(float(expected_price))
+    log_rows[0].save.assert_any_call(update_fields=["api_call_type", "cost"])
+    assert len(emitted) == 1
+    assert emitted[0].event_type == expected_type
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    (
+        "inputs",
+        "pre_run_type",
+        "initial_cost",
+        "effective_model",
+        "expected_type",
+        "expected_price",
+    ),
+    _MISMATCH_CASES,
+)
+def test_sdk_run_eval_reconciles_log_and_event_on_mismatch(
+    inputs,
+    pre_run_type,
+    initial_cost,
+    effective_model,
+    expected_type,
+    expected_price,
+):
+    pytest.importorskip("ee.usage.services.metering")
+    from sdk.utils import evaluations as sdk_evals
+
+    user = SimpleNamespace(id="user-1")
+    org = SimpleNamespace(id="org-1")
+    workspace = SimpleNamespace(id="ws-1")
+    template = SimpleNamespace(
+        id="tmpl-1",
+        name="sdk_audio_eval",
+        template_type="single",
+        eval_type="llm",
+        model="turing_flash",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "required_keys": ["recording"],
+        },
+    )
+    log_rows: list[SimpleNamespace] = []
+
+    def _fake_log(*_args, **kwargs):
+        row = SimpleNamespace(
+            log_id="log-1",
+            organization=org,
+            status="processing",
+            config=json.dumps({}),
+            api_call_type=SimpleNamespace(name=kwargs["api_call_type"]),
+            cost=initial_cost,
+            save=Mock(),
+        )
+        log_rows.append(row)
+        return row
+
+    engine_result = SimpleNamespace(
+        data="Pass",
+        failure=False,
+        reason="ok",
+        runtime=10,
+        model_used=effective_model,
+        metrics=[],
+        metadata={},
+        output_type="Pass/Fail",
+        value="Passed",
+        cost={"total_cost": 0.0},
+        token_usage={},
+        evaluator=SimpleNamespace(_effective_model=effective_model),
+    )
+
+    emitted = []
+    billing_cfg = Mock()
+    billing_cfg.get_eval_per_run_fee.return_value = 0.0005
+    billing_cfg.calculate_ai_credits.side_effect = lambda usd: float(usd) * 100
+
+    with (
+        patch(
+            "evaluations.engine.version_switch.build_from_version_enabled",
+            return_value=False,
+        ),
+        patch(
+            "model_hub.services.knowledge_base_scope.validate_scoped_knowledge_bases"
+        ),
+        patch(
+            "model_hub.utils.eval_input_validation.validate_eval_inputs",
+            side_effect=lambda _t, kw, **_k: (None, kw),
+        ),
+        patch(
+            "model_hub.services.ground_truth_service.GroundTruthService.inject_context"
+        ),
+        patch.object(
+            sdk_evals,
+            "_validate_protect_standalone_template",
+            side_effect=lambda _t, _m, _c, gt, **_k: gt,
+        ),
+        patch.object(sdk_evals, "_claim_standalone_eval_charge", return_value=True),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
+        patch.object(
+            sdk_evals,
+            "log_and_deduct_cost_for_api_request",
+            side_effect=_fake_log,
+        ) as logged,
+        patch("evaluations.engine.run_eval", return_value=engine_result),
+        patch(
+            "ee.usage.models.usage.APICallType.objects.get",
+            side_effect=lambda name: SimpleNamespace(name=name),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.get_eval_api_call_price",
+            return_value=expected_price,
+        ),
+        patch("ee.usage.services.config.BillingConfig.get", return_value=billing_cfg),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+    ):
+        sdk_evals._run_eval(
+            eval_template=template,
+            inputs=dict(inputs),
+            model="turing_flash",
+            user=user,
+            workspace=workspace,
+            organization=org,
+        )
+
+    assert logged.call_args.kwargs["api_call_type"] == pre_run_type
+    assert len(log_rows) == 1
+    assert log_rows[0].api_call_type.name == expected_type
+    assert log_rows[0].cost == pytest.approx(float(expected_price))
+    log_rows[0].save.assert_any_call(update_fields=["api_call_type", "cost"])
+    assert len(emitted) == 1
+    assert emitted[0].event_type == expected_type
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    (
+        "run_params",
+        "pre_run_type",
+        "initial_cost",
+        "effective_model",
+        "expected_type",
+        "expected_price",
+    ),
+    _MISMATCH_CASES,
+)
+def test_tracer_execute_evaluation_reconciles_log_and_event_on_mismatch(
+    run_params,
+    pre_run_type,
+    initial_cost,
+    effective_model,
+    expected_type,
+    expected_price,
+):
+    pytest.importorskip("ee.usage.services.metering")
+    from tracer.utils import eval as tracer_eval
+
+    org = SimpleNamespace(id="org-1")
+    workspace = SimpleNamespace(id="ws-1")
+    project = SimpleNamespace(id="proj-1", organization=org, workspace=workspace)
+    span = SimpleNamespace(
+        id="span-1",
+        project_id="proj-1",
+        project=project,
+        trace=SimpleNamespace(id="trace-1"),
+    )
+    eval_template = SimpleNamespace(
+        id="tmpl-1",
+        name="tracer_audio_eval",
+        template_type="single",
+        eval_type="llm",
+        model="turing_flash",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["recording"],
+        },
+        choices=None,
+    )
+    custom_cfg = SimpleNamespace(
+        id="cfg-1",
+        name="tracer_cfg",
+        eval_template=eval_template,
+        model="turing_flash",
+        config={},
+        kb_id=None,
+    )
+    log_rows: list[SimpleNamespace] = []
+
+    def _fake_log(*_args, **kwargs):
+        row = SimpleNamespace(
+            log_id="log-1",
+            organization=org,
+            status="processing",
+            config=json.dumps({}),
+            api_call_type=SimpleNamespace(name=kwargs["api_call_type"]),
+            cost=initial_cost,
+            save=Mock(),
+        )
+        log_rows.append(row)
+        return row
+
+    engine_result = SimpleNamespace(
+        data="Pass",
+        failure=False,
+        reason="ok",
+        runtime=10,
+        model_used=effective_model,
+        metrics=[],
+        metadata={},
+        output_type="Pass/Fail",
+        value="Passed",
+        start_time=0.0,
+        end_time=1.0,
+        duration=1.0,
+        cost={"total_cost": 0.0},
+        token_usage={},
+        evaluator=SimpleNamespace(_effective_model=effective_model),
+    )
+
+    emitted = []
+    billing_cfg = Mock()
+    billing_cfg.get_eval_per_run_fee.return_value = 0.0005
+    billing_cfg.calculate_ai_credits.side_effect = lambda usd: float(usd) * 100
+
+    with (
+        patch.object(
+            tracer_eval, "_load_scoped_custom_eval_config", return_value=custom_cfg
+        ),
+        patch.object(tracer_eval, "_require_span_trace_in_organization"),
+        patch.object(
+            tracer_eval, "_resolve_run_version", return_value=(None, eval_template)
+        ),
+        patch.object(
+            tracer_eval,
+            "_prepare_tracer_eval_template",
+            return_value=(eval_template, None),
+        ),
+        patch.object(
+            tracer_eval, "_inject_ground_truth", side_effect=lambda p, *_a, **_kw: p
+        ),
+        patch.object(tracer_eval, "_collect_run_warnings", return_value=[]),
+        patch.object(tracer_eval, "_stamp_eval_version"),
+        patch.object(tracer_eval, "span_eval_contexts", return_value={}),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
+        patch.object(
+            tracer_eval,
+            "log_and_deduct_cost_for_api_request",
+            side_effect=_fake_log,
+        ) as logged,
+        patch("evaluations.engine.run_eval", return_value=engine_result),
+        patch(
+            "ee.usage.models.usage.APICallType.objects.get",
+            side_effect=lambda name: SimpleNamespace(name=name),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.get_eval_api_call_price",
+            return_value=expected_price,
+        ),
+        patch("ee.usage.services.config.BillingConfig.get", return_value=billing_cfg),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        patch.object(tracer_eval.transaction, "atomic", return_value=nullcontext()),
+        patch(
+            "tracer.services.eval_tasks.entries.in_engine_write_mode", return_value=True
+        ),
+        patch.object(tracer_eval, "_persist_eval_logger", return_value=None),
+        patch(
+            "model_hub.services.error_localizer_service.error_localizer_enabled",
+            return_value=False,
+        ),
+    ):
+        tracer_eval._execute_evaluation(
+            observation_span_id="span-1",
+            custom_eval_config_id="cfg-1",
+            eval_task_id="task-1",
+            type="observe",
+            run_params=dict(run_params),
+            observation_span=span,
+        )
+
+    assert logged.call_args.kwargs["api_call_type"] == pre_run_type
+    assert len(log_rows) == 1
+    assert log_rows[0].api_call_type.name == expected_type
+    assert log_rows[0].cost == pytest.approx(float(expected_price))
+    log_rows[0].save.assert_any_call(update_fields=["api_call_type", "cost"])
+    assert len(emitted) == 1
+    assert emitted[0].event_type == expected_type
+    assert emitted[0].properties["model"] == effective_model
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    (
+        "pre_run_type",
+        "initial_cost",
+        "effective_model",
+        "expected_type",
+        "expected_price",
+    ),
+    [
+        (
+            "turing_flash_evaluator",
+            0.001,
+            "turing_large",
+            "turing_large_evaluator",
+            Decimal("0.01"),
+        ),
+        (
+            "turing_large_evaluator",
+            0.01,
+            "turing_flash",
+            "turing_flash_evaluator",
+            Decimal("0.001"),
+        ),
+    ],
+)
+def test_dataset_runner_emit_cell_usage_reconciles_log_and_event_on_mismatch(
+    pre_run_type, initial_cost, effective_model, expected_type, expected_price
+):
+    pytest.importorskip("ee.usage.services.emitter")
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    config = Mock()
+    config.get_eval_per_run_fee.return_value = 0.0005
+    config.calculate_ai_credits.side_effect = lambda usd: float(usd) * 100
+
+    org = SimpleNamespace(id="org-1")
+    run = EvaluationRunner.__new__(EvaluationRunner)
+    run.user_eval_metric = SimpleNamespace(
+        id="metric-1",
+        model="turing_flash",
+        config={},
+        template=SimpleNamespace(id="template-1"),
+        organization=org,
+    )
+    run.organization_id = "org-1"
+    run.eval_template = SimpleNamespace(eval_type="llm", config={}, model=None)
+    run.source = "dataset"
+    run.source_id = "dataset-1"
+    run.replace_column_id = "column-1"
+
+    instance = SimpleNamespace(
+        cost={"total_cost": 0.0},
+        token_usage={},
+        _effective_model=effective_model,
+    )
+    log_row = SimpleNamespace(
+        log_id="log-1",
+        organization=org,
+        api_call_type=SimpleNamespace(name=pre_run_type),
+        cost=initial_cost,
+        save=Mock(),
+    )
+    emitted = []
+    with (
+        patch("ee.usage.services.config.BillingConfig.get", return_value=config),
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch(
+            "ee.usage.models.usage.APICallType.objects.get",
+            side_effect=lambda name: SimpleNamespace(name=name),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.get_eval_api_call_price",
+            return_value=expected_price,
+        ),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+    ):
+        run._emit_cell_usage(instance, log_row, SimpleNamespace(id="row-1"))
+
+    assert log_row.api_call_type.name == expected_type
+    assert log_row.cost == pytest.approx(float(expected_price))
+    log_row.save.assert_called_once_with(update_fields=["api_call_type", "cost"])
+    assert len(emitted) == 1
+    assert emitted[0].event_type == expected_type
+
+
+@pytest.mark.requires_ee
+@pytest.mark.parametrize(
+    (
+        "mapping",
+        "pre_run_type",
+        "initial_cost",
+        "effective_model",
+        "expected_type",
+        "expected_price",
+    ),
+    _MISMATCH_CASES,
+)
+def test_external_eval_execute_reconciles_log_and_event_on_mismatch(
+    mapping,
+    pre_run_type,
+    initial_cost,
+    effective_model,
+    expected_type,
+    expected_price,
+):
+    pytest.importorskip("ee.usage.services.metering")
+    from tracer.utils import external_eval as ext_eval
+
+    org = SimpleNamespace(id="org-1")
+    workspace = SimpleNamespace(id="ws-1")
+    template = SimpleNamespace(
+        id="tmpl-1",
+        name="ext_audio_eval",
+        template_type="single",
+        eval_type="llm",
+        model="turing_flash",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "Pass/Fail",
+            "required_keys": ["recording"],
+        },
+    )
+    config = SimpleNamespace(
+        id="ext-1",
+        organization=org,
+        workspace=workspace,
+        model="turing_flash",
+        eval_template=template,
+        config={},
+        mapping=dict(mapping),
+        platform="langfuse",
+        credentials={},
+        eval_results=None,
+        save=Mock(),
+    )
+    log_rows: list[SimpleNamespace] = []
+
+    def _fake_log(*_args, **kwargs):
+        row = SimpleNamespace(
+            log_id="log-1",
+            organization=org,
+            status="processing",
+            config=json.dumps({}),
+            api_call_type=SimpleNamespace(name=kwargs["api_call_type"]),
+            cost=initial_cost,
+            save=Mock(),
+        )
+        log_rows.append(row)
+        return row
+
+    eval_instance = SimpleNamespace(
+        _effective_model=effective_model,
+        run=Mock(
+            return_value=SimpleNamespace(
+                eval_results=[
+                    {
+                        "data": "Pass",
+                        "failure": False,
+                        "reason": "ok",
+                        "runtime": 10,
+                        "model": effective_model,
+                        "metrics": [],
+                        "metadata": {},
+                    }
+                ]
+            )
+        ),
+    )
+    runner = Mock()
+    runner._create_eval_instance.return_value = eval_instance
+    runner.map_fields.side_effect = lambda required_field, mapping, **_kw: dict(
+        zip(required_field, mapping, strict=False)
+    )
+    runner.format_output.return_value = "Passed"
+
+    emitted = []
+    with (
+        patch.object(ext_eval, "_validate_external_platform_destination"),
+        patch(
+            "evaluations.engine.version_switch.build_from_version_enabled",
+            return_value=False,
+        ),
+        patch("evaluations.engine.instance.reject_unknown_jev_model"),
+        patch(
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True, reason=""),
+        ),
+        patch.object(
+            ext_eval,
+            "log_and_deduct_cost_for_api_request",
+            side_effect=_fake_log,
+        ) as logged,
+        patch.object(ext_eval, "EvaluationRunner", return_value=runner),
+        patch("evaluations.engine.registry.get_eval_class", return_value=Mock()),
+        patch.object(ext_eval, "_is_jev_evaluator", return_value=False),
+        patch(
+            "ee.usage.models.usage.APICallType.objects.get",
+            side_effect=lambda name: SimpleNamespace(name=name),
+        ),
+        patch(
+            "ee.usage.utils.usage_entries.get_eval_api_call_price",
+            return_value=expected_price,
+        ),
+        patch("ee.usage.services.emitter.emit", side_effect=emitted.append),
+        patch.object(ext_eval, "_send_eval_result"),
+    ):
+        ext_eval._execute_evaluation_on_external_platform(config)
+
+    assert logged.call_args.kwargs["api_call_type"] == pre_run_type
+    assert len(log_rows) == 1
+    assert log_rows[0].api_call_type.name == expected_type
+    assert log_rows[0].cost == pytest.approx(float(expected_price))
+    log_rows[0].save.assert_called_once_with(update_fields=["api_call_type", "cost"])
+    assert len(emitted) == 1
+    assert emitted[0].event_type == expected_type
