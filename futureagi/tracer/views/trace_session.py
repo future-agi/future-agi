@@ -1489,77 +1489,91 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
 
         from tracer.services.analysis_retention import retire_analysis_sources
 
-        # Commit the local marker and analysis cleanup together before publishing
-        # the ClickHouse marker. Keep any existing overlay in its original project.
-        with transaction.atomic():
-            list(
-                Project._base_manager.select_for_update(no_key=True)
-                .filter(pk=project_id)
-                .values_list("pk", flat=True)
-            )
-            pg_session = (
-                TraceSession._base_manager.using("default")
-                .select_for_update()
-                .filter(pk=canonical_session_id)
-                .first()
-            )
-            if pg_session is not None:
-                if str(pg_session.project_id) != str(project_id):
-                    raise ValidationError(
-                        "Session ownership changed; refresh and retry."
-                    )
-            overlay, _ = self._load_or_create_owned_overlay(
-                canonical_session_id,
-                project_id=project_id,
-            )
-            now = timezone.now()
-            TraceSessionOverlay._base_manager.filter(
-                pk=overlay.pk, project_id=project_id
-            ).update(
-                deleted=True,
-                deleted_at=now,
-                display_name=None,
-                bookmarked=False,
-                updated_at=now,
-            )
-            retire_analysis_sources(
-                project_id=project_id, session_ids=[canonical_session_id]
-            )
-
-        # Mark as deleted in the CH trace_sessions RMT: INSERT a row with
-        # is_deleted=1 and a newer version so FINAL picks it up.
         from tracer.services.clickhouse.v2.curated_writer import (
             _TRACE_SESSION_COLUMNS,
             _get_client,
             _reset_client,
         )
 
+        class _ChDeleteMarkerError(Exception):
+            pass
+
+        # Keep the local overlay update, analysis cleanup, and ClickHouse delete
+        # marker write atomic with respect to the local transaction: if the
+        # ClickHouse marker fails, roll back local state and return 503 so the
+        # delete remains retryable without losing saved session labels.
         try:
-            client = _get_client()
-            now = datetime.now(UTC)
-            row = [
-                str(project_id),
-                str(canonical_session_id),
-                session_fields.get("external_session_id", ""),
-                session_fields.get("first_seen", now),
-                now,  # version — newer than the live row
-                1,  # is_deleted
-            ]
-            client.insert(
-                "trace_sessions", [row], column_names=list(_TRACE_SESSION_COLUMNS)
+            with transaction.atomic():
+                list(
+                    Project._base_manager.select_for_update(no_key=True)
+                    .filter(pk=project_id)
+                    .values_list("pk", flat=True)
+                )
+                pg_session = (
+                    TraceSession._base_manager.using("default")
+                    .select_for_update()
+                    .filter(pk=canonical_session_id)
+                    .first()
+                )
+                if pg_session is not None:
+                    if str(pg_session.project_id) != str(project_id):
+                        raise ValidationError(
+                            "Session ownership changed; refresh and retry."
+                        )
+                overlay, _ = self._load_or_create_owned_overlay(
+                    canonical_session_id,
+                    project_id=project_id,
+                )
+                now = timezone.now()
+                TraceSessionOverlay._base_manager.filter(
+                    pk=overlay.pk, project_id=project_id
+                ).update(
+                    deleted=True,
+                    deleted_at=now,
+                    display_name=None,
+                    bookmarked=False,
+                    updated_at=now,
+                )
+                retire_analysis_sources(
+                    project_id=project_id, session_ids=[canonical_session_id]
+                )
+                # Mark as deleted in the CH trace_sessions RMT: INSERT a row with
+                # is_deleted=1 and a newer version so FINAL picks it up.
+                try:
+                    client = _get_client()
+                    marker_now = datetime.now(UTC)
+                    row = [
+                        str(project_id),
+                        str(canonical_session_id),
+                        session_fields.get("external_session_id", ""),
+                        session_fields.get("first_seen", marker_now),
+                        marker_now,  # version — newer than the live row
+                        1,  # is_deleted
+                    ]
+                    client.insert(
+                        "trace_sessions",
+                        [row],
+                        column_names=list(_TRACE_SESSION_COLUMNS),
+                    )
+                except Exception as e:
+                    _reset_client()
+                    logger.warning(
+                        "ch_only_session_delete_marker_failed",
+                        trace_session_id=str(canonical_session_id),
+                        error=str(e)[:200],
+                    )
+                    raise _ChDeleteMarkerError from e
+        except _ChDeleteMarkerError:
+            return self._gm.custom_error_response(
+                drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Session deletion is temporarily unavailable. Please retry.",
+                code="service_unavailable",
             )
-        except Exception as e:
-            _reset_client()
-            logger.warning(
-                "ch_only_session_delete_marker_failed",
-                trace_session_id=str(canonical_session_id),
-                error=str(e)[:200],
-            )
+
         from tracer.services.attachments.retention import run_deletion_hook
         from tracer.services.attachments.session_deletion import sweep_deleted_sessions
 
-        # The committed PG marker denies existing grants, regardless of CH availability.
-        # Queue bounded erasure now; the lifecycle sweep retries outages and the tail.
+        # Queue bounded erasure once both local and ClickHouse markers succeeded.
         run_deletion_hook(sweep_deleted_sessions, project_id=project_id)
 
         return Response(status=drf_status.HTTP_204_NO_CONTENT)

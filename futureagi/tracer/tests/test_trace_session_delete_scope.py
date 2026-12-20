@@ -520,3 +520,55 @@ def test_session_delete_takes_project_lock_before_child_writes(tree):
     assert blocked_query and "FOR NO KEY UPDATE" in blocked_query
     assert not any(before)
     assert all(deleted(obj) for obj in [tree.session, tree.trace, tree.span])
+def test_ch_delete_rolls_back_overlay_and_returns_503_when_marker_write_fails(tree):
+    from tracer.models.trace_session import TraceSessionOverlay
+    from tracer.views.trace_session import TraceSessionView
+
+    session_id = uuid.uuid4()
+    overlay = TraceSessionOverlay._base_manager.create(
+        trace_session_id=session_id,
+        project_id=tree.project.pk,
+        display_name="Important Session",
+        bookmarked=True,
+    )
+    view = TraceSessionView()
+    view.kwargs = {"pk": str(session_id)}
+    with (
+        patch(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            return_value={"project_id": tree.project.pk},
+        ),
+        patch("tracer.services.clickhouse.v2.curated_writer._get_client") as client,
+        patch("tracer.services.clickhouse.v2.curated_writer._reset_client") as reset,
+        patch(
+            "tracer.services.attachments.retention.run_deletion_hook"
+        ) as deletion_hook,
+    ):
+        client.return_value.insert.side_effect = RuntimeError("clickhouse down")
+        resp = view._destroy_ch_only_session(SimpleNamespace())
+
+    assert resp.status_code == 503
+    assert resp.data.get("code") == "service_unavailable"
+    reset.assert_called_once()
+    deletion_hook.assert_not_called()
+    overlay.refresh_from_db()
+    assert overlay.deleted is False
+    assert overlay.display_name == "Important Session"
+    assert overlay.bookmarked is True
+
+    # Retry succeeds once ClickHouse recovers.
+    with (
+        patch(
+            "tracer.views.trace_session._resolve_ch_session_fields",
+            return_value={"project_id": tree.project.pk},
+        ),
+        patch("tracer.services.clickhouse.v2.curated_writer._get_client") as client,
+    ):
+        retry_resp = view._destroy_ch_only_session(SimpleNamespace())
+
+    assert retry_resp.status_code == 204
+    client.return_value.insert.assert_called_once()
+    overlay.refresh_from_db()
+    assert overlay.deleted is True
+    assert overlay.display_name is None
+    assert overlay.bookmarked is False
