@@ -19,7 +19,6 @@ from django.conf import settings
 from django.db import DatabaseError, connection, transaction
 from django.http import Http404
 from django.utils import timezone
-from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -50,7 +49,7 @@ from tracer.serializers.dashboard import (
     DashboardQueryApiResponseSerializer,
     DashboardReadFilterQuerySerializer,
     DashboardRefreshQuerySerializer,
-    DashboardResolveWorkspaceSerializer,
+    DashboardResolveWorkspaceResponseSerializer,
     DashboardSampleOptInSerializer,
     DashboardSerializer,
     DashboardWidgetSerializer,
@@ -6409,7 +6408,12 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
 
         return self._gm.success_response({"agents": result})
 
-    @swagger_auto_schema(responses={200: DashboardResolveWorkspaceSerializer})
+    @validated_request(
+        responses={
+            200: DashboardResolveWorkspaceResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
     @action(detail=True, methods=["get"], url_path="resolve-workspace")
     def resolve_workspace(self, request, pk=None):
         """Return the workspace that owns this dashboard, if the user has access.

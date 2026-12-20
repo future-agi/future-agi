@@ -1527,3 +1527,8 @@ class DashboardResolveWorkspaceSerializer(serializers.Serializer):
 
     workspace_id = serializers.UUIDField()
     workspace_name = serializers.CharField(allow_blank=True)
+
+
+class DashboardResolveWorkspaceResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField(default=True)
+    result = DashboardResolveWorkspaceSerializer()
