@@ -134,11 +134,16 @@ CONFIG_KEY_FIELDS = ("id", "updated_at", "config", "eval_template__updated_at")
 # CSAT and other per-call metrics can still land after the run completes
 # without moving anything in the cache key, so a cached pass stays short-lived.
 CACHE_TIMEOUT = 5 * 60
-LIVE_CACHE_TIMEOUT = 5
-TERMINAL_FACETS_CACHE_TIMEOUT = 60 * 60
-TERMINAL_CACHEABLE_STATUSES = frozenset(
+FACETS_CACHE_TIMEOUT = 60 * 60
+# FAILED and CANCELLED runs can still have calls in flight. Once none are, they
+# are cached like a completed run, keyed on a cheap call watermark so a call that
+# settles, is added or is removed misses. The same late per-call writes (CSAT,
+# metrics) that leave updated_at alone can sit stale up to CACHE_TIMEOUT, as for
+# completed runs. Running, cancelling and evaluating runs are never cached: many
+# writes that feed the page skip updated_at, so a watermark cannot prove a live
+# page is current.
+WATERMARK_CACHED_STATUSES = frozenset(
     {
-        TestExecution.ExecutionStatus.COMPLETED,
         TestExecution.ExecutionStatus.FAILED,
         TestExecution.ExecutionStatus.CANCELLED,
     }
@@ -224,24 +229,19 @@ def _run_call_watermarks(executions: list[TestExecution]) -> dict[Any, CallWater
     }
 
 
-def _is_settled_terminal(
-    execution: TestExecution, watermark: CallWatermark | None = None
-) -> bool:
-    if execution.status == TestExecution.ExecutionStatus.COMPLETED:
-        return True
-    if execution.status in TERMINAL_CACHEABLE_STATUSES:
-        return watermark is not None and watermark.active == 0
-    return False
+def _keys_on_watermark(execution: TestExecution) -> bool:
+    """Whether the run's cache entries key on its call watermark."""
+    return execution.status in WATERMARK_CACHED_STATUSES
 
 
-def _cache_timeout(
-    execution: TestExecution, watermark: CallWatermark | None = None
-) -> int:
-    return (
-        CACHE_TIMEOUT
-        if _is_settled_terminal(execution, watermark)
-        else LIVE_CACHE_TIMEOUT
-    )
+def _settled_watermark(
+    execution: TestExecution, watermark: CallWatermark | None
+) -> CallWatermark | None:
+    """The watermark of a settled FAILED/CANCELLED run, else None (not cacheable)."""
+    if not _keys_on_watermark(execution):
+        return None
+    wm = watermark if watermark is not None else run_call_watermark(execution)
+    return wm if wm.active == 0 else None
 
 
 def facets_cache_spec(
@@ -249,34 +249,28 @@ def facets_cache_spec(
     *,
     total: int | None = None,
     watermark: CallWatermark | None = None,
-) -> tuple[str, int]:
-    """Return ``(cache_key, timeout)`` for a run's whole-run facets."""
+) -> tuple[str | None, int]:
+    """``(cache_key, timeout)`` for a run's whole-run facets; no key when live."""
     version = execution.completed_at or execution.updated_at
     if execution.status == TestExecution.ExecutionStatus.COMPLETED:
         count = (
             total
             if total is not None
-            else (
-                watermark.total
-                if watermark is not None
-                else CallExecution.objects.filter(test_execution=execution).count()
-            )
+            else CallExecution.objects.filter(test_execution=execution).count()
         )
+        # A deleted call moves the run's total and nothing else in this key.
         return (
-            f"simulate:v3:facets:outcomes-v6:{execution.id}:{version.timestamp()}:{count}",
-            TERMINAL_FACETS_CACHE_TIMEOUT,
+            f"simulate:v3:facets:outcomes-v7:{GRADING_RULES_VERSION}:{execution.id}"
+            f":{version.timestamp()}:{count}",
+            FACETS_CACHE_TIMEOUT,
         )
-    wm = watermark if watermark is not None else run_call_watermark(execution)
-    if _is_settled_terminal(execution, wm):
-        return (
-            f"simulate:v3:facets:outcomes-v6:{execution.id}:{execution.status}"
-            f":{version.timestamp()}:{wm.token}",
-            CACHE_TIMEOUT,
-        )
+    wm = _settled_watermark(execution, watermark)
+    if wm is None:
+        return None, FACETS_CACHE_TIMEOUT
     return (
-        f"simulate:v3:facets:live:outcomes-v6:{execution.id}:{execution.status}"
-        f":{version.timestamp()}:{wm.token}",
-        LIVE_CACHE_TIMEOUT,
+        f"simulate:v3:facets:outcomes-v7:{GRADING_RULES_VERSION}:{execution.id}"
+        f":{execution.status}:{version.timestamp()}:{wm.token}",
+        CACHE_TIMEOUT,
     )
 
 
@@ -402,12 +396,19 @@ def _cache_key(
     watermark: CallWatermark | None = None,
     shape: str = ROWS_SHAPE,
 ) -> str | None:
-    """Cache key for a run's rows, run summary and trial pass.
+    """Cache key for a finished run's rows, run summary and trial pass.
 
-    Completed runs and settled FAILED/CANCELLED runs (no active calls) use the
-    terminal key; active or settling runs key on a cheap call watermark with a
-    short TTL so repeated polls avoid full-run rescans when nothing changed.
+    Grading writes must reopen the run and settle it again: the settle stamps a new
+    ``completed_at``. A write that changes a call's ``eval_outputs`` without that
+    leaves the cached rows, summary and trial pass stale.
+
+    Settled FAILED/CANCELLED runs (no call in flight) also key on their call
+    watermark. Any other run gets no key and is read fresh on every request.
     """
+    is_completed = execution.status == TestExecution.ExecutionStatus.COMPLETED
+    wm = None if is_completed else _settled_watermark(execution, watermark)
+    if not is_completed and wm is None:
+        return None
     version = execution.completed_at or execution.updated_at
     if configs is None:
         # The live configs by content, not by their latest updated_at: a removal
@@ -420,19 +421,11 @@ def _cache_key(
             .order_by("id")
             .values_list(*CONFIG_KEY_FIELDS)
         )
-    is_completed = execution.status == TestExecution.ExecutionStatus.COMPLETED
-    wm: CallWatermark | None = watermark
-    if is_completed:
-        if calls is None:
-            calls = (
-                wm.total
-                if wm is not None
-                else CallExecution.objects.filter(test_execution=execution).count()
-            )
-    else:
-        if wm is None:
-            wm = run_call_watermark(execution)
+    if wm is not None:
         calls = wm.total
+    elif calls is None:
+        # A call leaves a finished run only by deletion, which moves nothing else here.
+        calls = CallExecution.objects.filter(test_execution=execution).count()
 
     payload: dict[str, Any] = {
         "subset": subset,
@@ -440,7 +433,7 @@ def _cache_key(
         "configs": configs,
         "calls": calls,
     }
-    if not is_completed and wm is not None:
+    if wm is not None:
         payload["watermark"] = wm.token
 
     fingerprint = hashlib.sha1(
@@ -456,13 +449,8 @@ def _cache_key(
     # other entry must miss.
     if is_completed:
         return f"simulate:v3:{shape}:{execution.id}:{version.timestamp()}:{fingerprint}"
-    if _is_settled_terminal(execution, wm):
-        return (
-            f"simulate:v3:{shape}:{execution.id}:{execution.status}"
-            f":{version.timestamp()}:{fingerprint}"
-        )
     return (
-        f"simulate:v3:live:{shape}:{execution.id}:{execution.status}"
+        f"simulate:v3:{shape}:{execution.id}:{execution.status}"
         f":{version.timestamp()}:{fingerprint}"
     )
 
@@ -517,12 +505,9 @@ def cached_run_values(
     again, and each run's stamp goes in ``stamps``.
     """
     configs, calls = key_inputs or _run_key_inputs(executions)
-    non_completed = [
-        execution
-        for execution in executions
-        if execution.status != TestExecution.ExecutionStatus.COMPLETED
-    ]
-    watermarks = _run_call_watermarks(non_completed)
+    watermarks = _run_call_watermarks(
+        [execution for execution in executions if _keys_on_watermark(execution)]
+    )
     keys = {
         execution.id: _cache_key(
             execution,
@@ -530,19 +515,8 @@ def cached_run_values(
             (columns_by_run or {}).get(execution.id, []),
             configs=configs.get(execution.run_test_id, []),
             calls=calls.get(execution.id, 0),
-            watermark=watermarks.get(execution.id, CallWatermark())
-            if execution.status != TestExecution.ExecutionStatus.COMPLETED
-            else None,
+            watermark=watermarks.get(execution.id, CallWatermark()),
             shape=shape,
-        )
-        for execution in executions
-    }
-    timeouts = {
-        execution.id: _cache_timeout(
-            execution,
-            watermarks.get(execution.id, CallWatermark())
-            if execution.status != TestExecution.ExecutionStatus.COMPLETED
-            else None,
         )
         for execution in executions
     }
@@ -551,7 +525,7 @@ def cached_run_values(
         wanted += [_stamp_key(key) for key in wanted]
     try:
         cached = cache.get_many(wanted) if wanted else {}
-    except Exception:
+    except Exception:  # noqa: BLE001 - a cache outage reads every run fresh
         logger.warning("Could not read cached %s", shape, exc_info=True)
         cached = {}
     values = {
@@ -573,27 +547,23 @@ def cached_run_values(
     if missed:
         fresh = read(missed)
         values.update(fresh)
-        by_timeout: dict[int, dict[str, Any]] = {}
+        to_cache = {}
         for execution_id, value in fresh.items():
             if stamps is not None:
                 stamps[execution_id] = uuid.uuid4().hex
             if key := keys.get(execution_id):
-                bucket = by_timeout.setdefault(
-                    timeouts.get(execution_id, CACHE_TIMEOUT), {}
-                )
-                bucket[key] = value
+                to_cache[key] = value
                 if stamps is not None:
-                    bucket[_stamp_key(key)] = stamps[execution_id]
-        for timeout, to_cache in by_timeout.items():
-            try:
-                # django-redis sends set_many as one MULTI/EXEC, so no reader sees new
-                # rows under the old stamp; other backends (e.g. LocMem) may tear it.
-                cache.set_many(to_cache, timeout=timeout)
-            except Exception:
-                # The values are already read; a refused write must not fail the page.
-                logger.warning(
-                    "Could not cache %s runs' %s", len(to_cache), shape, exc_info=True
-                )
+                    to_cache[_stamp_key(key)] = stamps[execution_id]
+        try:
+            # django-redis sends set_many as one MULTI/EXEC, so no reader sees new
+            # rows under the old stamp; other backends (e.g. LocMem) may tear it.
+            cache.set_many(to_cache, timeout=CACHE_TIMEOUT)
+        except Exception:
+            # The values are already read; a refused write must not fail the page.
+            logger.warning(
+                "Could not cache %s runs' %s", len(to_cache), shape, exc_info=True
+            )
     return values
 
 
@@ -636,17 +606,11 @@ def _cached_call_values(
     watermark: CallWatermark | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """The rows, and whether they were read now rather than served from cache."""
-    wm = (
-        watermark
-        if watermark is not None
-        or execution.status == TestExecution.ExecutionStatus.COMPLETED
-        else run_call_watermark(execution)
-    )
-    key = _cache_key(execution, subset, columns, watermark=wm)
+    key = _cache_key(execution, subset, columns, watermark=watermark)
     if key:
         try:
             cached = cache.get(key)
-        except Exception:
+        except Exception:  # noqa: BLE001 - a cache outage reads the rows fresh
             logger.warning(
                 "Could not read cached calls of run %s", execution.id, exc_info=True
             )
@@ -660,7 +624,7 @@ def _cached_call_values(
             # One MULTI/EXEC on django-redis, as above.
             cache.set_many(
                 {key: rows, **({} if subset else {_stamp_key(key): uuid.uuid4().hex})},
-                timeout=_cache_timeout(execution, wm),
+                timeout=CACHE_TIMEOUT,
             )
         except Exception:
             # The rows are already read; a refused write must not fail the page.
@@ -735,43 +699,40 @@ def run_outcome_summaries(
 ) -> dict[Any, dict[str, Any]]:
     """Each run's graded summary, counted as the v3 calls page counts it.
 
-    A completed run's summary is cached under the page's own invalidation inputs.
+    A completed run's summary, and a settled FAILED/CANCELLED run's, is cached
+    under the page's own invalidation inputs.
     """
     cacheable = [
         execution
         for execution in executions
-        if execution.status in TERMINAL_CACHEABLE_STATUSES and not exclude_call_ids
+        if (
+            execution.status == TestExecution.ExecutionStatus.COMPLETED
+            or _keys_on_watermark(execution)
+        )
+        and not exclude_call_ids
     ]
     keys: dict[Any, str | None] = {}
     if cacheable:
         configs, calls = _run_key_inputs(cacheable)
-        non_completed = [
-            execution
-            for execution in cacheable
-            if execution.status != TestExecution.ExecutionStatus.COMPLETED
-        ]
-        watermarks = _run_call_watermarks(non_completed)
-        for execution in cacheable:
-            wm = (
-                watermarks.get(execution.id, CallWatermark())
-                if execution.status != TestExecution.ExecutionStatus.COMPLETED
-                else None
-            )
-            if not _is_settled_terminal(execution, wm):
-                continue
-            keys[execution.id] = _cache_key(
+        watermarks = _run_call_watermarks(
+            [execution for execution in cacheable if _keys_on_watermark(execution)]
+        )
+        keys = {
+            execution.id: _cache_key(
                 execution,
                 {},
                 [],
                 configs=configs.get(execution.run_test_id, []),
                 calls=calls.get(execution.id, 0),
-                watermark=wm,
+                watermark=watermarks.get(execution.id, CallWatermark()),
                 shape=RUN_SUMMARY_SHAPE,
             )
+            for execution in cacheable
+        }
     cache_keys = [key for key in keys.values() if key]
     try:
         cached = cache.get_many(cache_keys) if cache_keys else {}
-    except Exception:
+    except Exception:  # noqa: BLE001 - a cache outage counts every run fresh
         logger.warning("Could not read cached run summaries", exc_info=True)
         cached = {}
     summaries = {
@@ -984,11 +945,8 @@ def run_calls_page(
 ) -> dict[str, Any]:
     scores = functools.cache(lambda: _score_expressions(execution, columns, live_evals))
     ordering = _scan_ordering(query)
-    watermark = (
-        None
-        if execution.status == TestExecution.ExecutionStatus.COMPLETED
-        else run_call_watermark(execution)
-    )
+    # One aggregate, shared by every cache key and the facets key of this page.
+    watermark = run_call_watermark(execution) if _keys_on_watermark(execution) else None
     rows, rows_fresh = _cached_call_values(
         execution,
         _subset(query),
