@@ -66,7 +66,10 @@ def _is_access_token(token) -> bool:
 def close_sockets_when_token_turned_off(sender, instance, created, **kwargs):
     """Sockets opened with an access token close once it is saved inactive
     or deleted. ``AuthToken.delete()`` marks the row deleted and saves it, so
-    a single delete (the admin's delete button) arrives here."""
+    a single delete (the admin's delete button) arrives here. Bulk deletes
+    notify once per user in ``AuthTokenQuerySet.delete()``, and cascade
+    deletes from a deleted user are covered by membership ``post_delete``
+    and delivery revalidation."""
 
     if created or not _is_access_token(instance):
         return

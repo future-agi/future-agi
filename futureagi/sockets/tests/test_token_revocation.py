@@ -27,6 +27,7 @@ from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     PASSWORD_RESET_PURPOSE,
     AuthToken,
+    AuthTokenQuerySet,
     AuthTokenType,
 )
 from accounts.services.token_service import issue_tokens
@@ -1108,12 +1109,21 @@ def test_undecryptable_token_names_no_access_row():
     assert _access_token_id("synthetic-undecryptable-token") is None
 
 
-def test_authtoken_bulk_delete_uses_fast_delete_and_notifies_once_per_user():
+@pytest.mark.parametrize(
+    "manager_name", ["objects", "all_objects", "no_workspace_objects"]
+)
+def test_authtoken_bulk_delete_uses_fast_delete_and_notifies_once_per_user(
+    manager_name,
+):
     from django.db import connection
-    from django.db.models.signals import post_delete
+    from django.db.models.signals import post_delete, pre_delete
     from django.test.utils import CaptureQueriesContext
 
+    assert not pre_delete.has_listeners(AuthToken)
     assert not post_delete.has_listeners(AuthToken)
+
+    manager = getattr(AuthToken, manager_name)
+    assert isinstance(manager.all(), AuthTokenQuerySet)
 
     _, user, _, _ = create_organization()
     for _ in range(5):
@@ -1127,7 +1137,7 @@ def test_authtoken_bulk_delete_uses_fast_delete_and_notifies_once_per_user():
         patch("sockets.membership.revalidate_user_sockets") as mock_revalidate,
         CaptureQueriesContext(connection) as queries,
     ):
-        deleted_count, _ = AuthToken.objects.filter(user=user).delete()
+        deleted_count, _ = manager.filter(user=user).delete()
 
     assert deleted_count == 5
     mock_revalidate.assert_called_once_with(user.pk)
@@ -1144,6 +1154,7 @@ def test_logout_sends_single_socket_close_notice():
     with (
         patch("sockets.membership.close_sockets_for_tokens") as mock_close,
         patch("sockets.membership.revalidate_user_sockets") as mock_revalidate,
+        patch("sockets.signals.revalidate_user_sockets") as mock_signal_revalidate,
     ):
         resp = api_client().post(
             "/accounts/logout/",
@@ -1153,3 +1164,4 @@ def test_logout_sends_single_socket_close_notice():
     assert resp.status_code == 200
     assert mock_close.call_count == 1
     assert mock_revalidate.call_count == 0
+    assert mock_signal_revalidate.call_count == 0
