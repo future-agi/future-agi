@@ -1501,8 +1501,7 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
             f"CREATE TABLE IF NOT EXISTS {table} ("
             f"batch_seq UInt64, span_id String, patch_map {map_type}, "
             f"extra String, extra_changed UInt8, version UInt64"
-            f") ENGINE=MergeTree ORDER BY (batch_seq,span_id) "
-            f"TTL toDateTime(intDiv(version,1000000000))+INTERVAL 90 DAY DELETE"
+            f") ENGINE=MergeTree ORDER BY (batch_seq,span_id)"
         )
         ch.insert(
             table,
