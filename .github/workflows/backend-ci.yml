@@ -217,6 +217,8 @@ jobs:
         run: python3 -I .github/scripts/test_e2e_images.py
       - name: Test CI asset verification and failure paths
         run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
+      - name: Scale checker gates, baselines and drain adapter on constructed run bundles
+        run: python3 -I -m unittest discover -s load/scale_check -p 'test_*.py' -v
 
   changes:
     needs: queue-pool
