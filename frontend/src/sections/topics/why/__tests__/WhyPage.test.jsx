@@ -2477,14 +2477,14 @@ describe("The verdict's action", () => {
     expect(action()).toHaveTextContent("Test each change");
   });
 
-  it("restores the release before an agent release that made it worse", async () => {
+  it("restores the release before an agent release that made it worse", () => {
     // The project's newest releases, which the button reads for a recorded
     // rollback: none yet. Other reads stay offline.
-    const get = vi.spyOn(axios, "get").mockImplementation((path) =>
+    const reads = (path) =>
       String(path).includes("/tracer/why/markers/")
         ? Promise.resolve({ data: { result: { markers: [] } } })
-        : Promise.reject(new Error("offline")),
-    );
+        : Promise.reject(new Error("offline"));
+    const get = vi.spyOn(axios, "get").mockImplementation(reads);
     const base = explanation();
     state.query = loaded(
       explanation({
