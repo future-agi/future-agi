@@ -5,7 +5,9 @@
   a live project with the map on whose Topics landing was read in the last
   7 days;
 - All projects for the hour (``org_overview.warm``), for every set of
-  projects it was read for in the last 7 days.
+  projects it was read for in the last 7 days;
+- the topic pages read lately without filters (``detail_warm.warm``), so
+  a topic opened again after the hour turns is not read cold.
 
 Each runs at most every EVERY_S per project (maps) or organization (All
 projects): the sweep asks ``maps_due`` and ``org_due`` before it starts a
@@ -26,6 +28,7 @@ logger = structlog.get_logger(__name__)
 EVERY_S = 300
 MAPS_PREFIX = "topics-map-warmed:v1"
 ORG_PREFIX = "topics-org-warmed:v1"
+DETAILS_PREFIX = "topics-detail-warmed:v1"
 LIVE = "live"
 
 
@@ -35,6 +38,10 @@ def _maps_key(project_id) -> str:
 
 def _org_key(organization_id) -> str:
     return f"{ORG_PREFIX}:{organization_id}"
+
+
+def _details_key(project_id) -> str:
+    return f"{DETAILS_PREFIX}:{project_id}"
 
 
 def _free(key: str) -> bool:
@@ -76,10 +83,18 @@ def org_due(project) -> bool:
     return _free(_org_key(organization_id)) and bool(org_overview.seen(organization_id))
 
 
+def details_due(project) -> bool:
+    """Whether the project's topic pages read lately should be read ahead
+    now (``detail_warm``)."""
+    from tracer.services.topics import detail_warm
+
+    return bool(detail_warm.seen(project)) and _free(_details_key(project.pk))
+
+
 def due(project, config) -> bool:
-    """Whether either read ahead is due. Never raises."""
+    """Whether any read ahead is due. Never raises."""
     try:
-        return maps_due(project, config) or org_due(project)
+        return maps_due(project, config) or org_due(project) or details_due(project)
     except Exception:  # noqa: BLE001 - only the warm is skipped
         logger.warning(
             "topics_warm_ahead_check_failed",
@@ -90,9 +105,9 @@ def due(project, config) -> bool:
 
 
 def warm_ahead(project, config, now: datetime) -> int:
-    """Reads the project's maps and its organization's All projects ahead
-    when due; how many reads were kept."""
-    from tracer.services.topics import map_read, org_overview
+    """Reads the project's maps, its organization's All projects and its
+    topic pages read lately ahead when due; how many reads were kept."""
+    from tracer.services.topics import detail_warm, map_read, org_overview
 
     kept = 0
     if maps_due(project, config) and _claim(_maps_key(project.pk), now):
@@ -102,4 +117,6 @@ def warm_ahead(project, config, now: datetime) -> int:
     organization_id = project.organization_id
     if org_due(project) and _claim(_org_key(organization_id), now):
         kept += org_overview.warm(organization_id, now)
+    if details_due(project) and _claim(_details_key(project.pk), now):
+        kept += detail_warm.warm(project, now)
     return kept

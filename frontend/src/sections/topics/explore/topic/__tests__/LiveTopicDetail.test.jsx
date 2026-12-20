@@ -2043,16 +2043,10 @@ describe("live topic chart", () => {
           {
             date: "2026-11-22",
             label: "Tone v4 · marked as expected",
-            name: "Tone v4",
             release: true,
             expected: true,
           },
-          {
-            date: "2026-11-24",
-            label: "Prompt v2.4",
-            name: "Prompt v2.4",
-            release: true,
-          },
+          { date: "2026-11-24", label: "Prompt v2.4", release: true },
         ],
       }),
     ).toMatchObject({ date: "2026-11-24", label: "Prompt v2.4" });

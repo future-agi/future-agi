@@ -272,11 +272,10 @@ function releaseMarker(markers, series, opener = () => null) {
     releases.push({
       date: day,
       label: expected ? expectedLabel(item.name) : item.name || "Release",
-      // The release's own name, for the chart head's caption.
-      name: item.name || "Release",
       // A recorded release: its label names its day, not when a sample
       // first saw it.
       release: true,
+      // Drawn as a break, never credited for the move in the caption.
       ...(expected ? { expected: true } : {}),
       ...(onOpen ? { onOpen } : {}),
     });

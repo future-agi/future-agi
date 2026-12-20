@@ -115,14 +115,13 @@ export function chartPeriod(cell, against, release = null) {
 }
 
 // The release the chart head's caption credits: the first release this
-// topic is clearly worse on, under its own name. A change marked as
-// expected is drawn as a break but never credited for the move.
+// topic is clearly worse on, under its own name (its label). A change
+// marked as expected is drawn as a break but never credited for the move.
 export function captionRelease(marker) {
   const found = (marker?.cohorts ?? [])
     .slice(1)
     .find((group) => group?.release && !group.expected);
-  if (!found) return null;
-  return { ...found, label: found.name || found.label };
+  return found ?? null;
 }
 
 // The chart's one-word legend for its line: the project's word for

@@ -36,7 +36,7 @@ from tracer.serializers.topics_topic import (
     TopicUnitsQuerySerializer,
     TopicUnitsResponseSerializer,
 )
-from tracer.services.topics import topic_detail
+from tracer.services.topics import detail_warm, topic_detail
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
@@ -130,17 +130,26 @@ class TopicDetailView(_TopicReadView):
             )
         except _Refused as refused:
             return refused.response
-        return self._gm.success_response(
-            topic_detail.detail(
-                project,
-                topic,
-                window=window,
-                compare=compare,
-                measure_id=measure_id,
-                unit_ids=unit_ids,
-                part=data.get("part") or topic_detail.PART_ALL,
-            )
+        result = topic_detail.detail(
+            project,
+            topic,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+            part=data.get("part") or topic_detail.PART_ALL,
         )
+        # Read ahead for the next hour by the sweep, so the page is not cold
+        # again once the hour turns.
+        detail_warm.note_read(
+            project,
+            topic,
+            window=window,
+            compare=compare,
+            measure_id=measure_id,
+            unit_ids=unit_ids,
+        )
+        return self._gm.success_response(result)
 
 
 class TopicConcentrationView(_TopicReadView):
