@@ -23,9 +23,12 @@ from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
 from agent_playground.services import node_crud
-from agent_playground.services.node_crud import create_node, update_node
+from agent_playground.services.node_crud import (
+    _create_ports_from_fe_array,
+    create_node,
+    update_node,
+)
 from agent_playground.utils.reference_locks import lock_reference_graphs
-from agent_playground.utils.version_content import create_port
 from tfc.utils.error_codes import get_error_message
 
 
@@ -938,6 +941,9 @@ def test_create_port_enforces_owner_scope_like_granular_writes(
     with pytest.raises(
         ValidationError, match=f"Referenced port '{other_port.id}' not found"
     ):
-        create_port(parent, _fe_port(other_port.id), skip_validation=True)
+        owner = parent.graph_version.graph
+        _create_ports_from_fe_array(
+            parent, [_fe_port(other_port.id)], owner.organization, owner.workspace
+        )
 
     assert not Port.all_objects.filter(ref_port=other_port).exists()

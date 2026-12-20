@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/policy.mjs";
 import {
+  API_KEY_DIGEST_LIMIT_DEFAULTS,
   bucketsFor,
   createApiKeyDigestLimiter,
   createMemoryStore,
@@ -22,6 +23,7 @@ import {
 import { compileRoutePolicy, loadRoutePolicy } from "../src/route-policy.mjs";
 import { rateClassOf } from "../src/rate-class.mjs";
 import {
+  claimsOf,
   cloudEnv,
   fixtureManifest,
   mintKeyAssertion,
@@ -770,4 +772,333 @@ test("in-process mock 20-worker API-key loopback load sustains >= 25 exec/s with
     p50Ms < 500,
     `expected p50 < 500ms in-process loopback, measured ${p50Ms.toFixed(1)}ms`,
   );
+});
+
+const bearerTokenOf = (init) => {
+  const headers = init?.headers ?? {};
+  const entries =
+    typeof headers.entries === "function"
+      ? [...headers.entries()]
+      : Object.entries(headers);
+  for (const [, value] of entries) {
+    const match = /omega_delegate_[A-Za-z0-9_.-]+/.exec(String(value));
+    if (match) return match[0];
+  }
+  return null;
+};
+
+test("API-key calls against a one-use-jti upstream receive a fresh unique jti per request across sequential and 20 concurrent workers", async (t) => {
+  const consumedJtis = new Set();
+  let replayed = 0;
+  let simulateDelayMs = 0;
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: createRateLimiter({ store: createMemoryStore() }),
+    handler: {
+      exchange: async () => {
+        if (simulateDelayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, simulateDelayMs));
+        }
+        return new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              plan: "pro",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      },
+      upstream: (_url, init) => {
+        const token = bearerTokenOf(init);
+        if (!token) {
+          return new Response(JSON.stringify({ code: "assertion_invalid" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        const { jti } = claimsOf(token);
+        if (!jti || consumedJtis.has(jti)) {
+          replayed += 1;
+          return new Response(JSON.stringify({ code: "assertion_replayed" }), {
+            status: 401,
+            headers: { "content-type": "application/json" },
+          });
+        }
+        consumedJtis.add(jti);
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    },
+  });
+
+  // 1. 6 sequential API-key calls: every call mints and forwards a fresh single-use jti.
+  const sequentialStatuses = [];
+  for (let i = 0; i < 6; i += 1) {
+    const res = await fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "one-use-seq-key",
+        "x-secret-key": "one-use-seq-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+    sequentialStatuses.push(res.status);
+    await res.arrayBuffer();
+  }
+  assert.deepEqual(sequentialStatuses, [200, 200, 200, 200, 200, 200]);
+  assert.equal(consumedJtis.size, 6);
+  assert.equal(replayed, 0);
+  assert.equal(gateway.calls.exchange.length, 6);
+  assert.equal(gateway.calls.upstream.length, 6);
+
+  // 2. 20 concurrent cold workers on one API key: cold-key identity singleflight still
+  // gives every admitted worker its own fresh single-use assertion (20/20 200, 0 replays).
+  simulateDelayMs = 20;
+  const concurrentStatuses = await Promise.all(
+    Array.from({ length: 20 }, async () => {
+      const res = await fetch(`${gateway.base}${EXEC_PATH}`, {
+        method: "POST",
+        headers: {
+          "x-api-key": "one-use-concurrent-key",
+          "x-secret-key": "one-use-concurrent-secret",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ command: "echo ok" }),
+      });
+      await res.arrayBuffer();
+      return res.status;
+    }),
+  );
+  assert.deepEqual(
+    concurrentStatuses,
+    Array.from({ length: 20 }, () => 200),
+    `expected all 20 concurrent workers to get 200 with fresh jtis, got ${JSON.stringify(concurrentStatuses)}`,
+  );
+  assert.equal(replayed, 0);
+  assert.equal(consumedJtis.size, 26);
+  assert.equal(gateway.calls.exchange.length, 26);
+  assert.equal(gateway.calls.upstream.length, 26);
+});
+
+test("aligned pre-exchange digest limiter returns 429 with 0 FA exchanges even when identity cache is cold/evicted or non-key headers vary", async (t) => {
+  const backingCache = new Map();
+  let cacheLookups = 0;
+  const spyCache = {
+    get(key) {
+      cacheLookups += 1;
+      return backingCache.get(key);
+    },
+    set: (k, v) => backingCache.set(k, v),
+    delete: (k) => backingCache.delete(k),
+    clear: () => backingCache.clear(),
+    keys: () => backingCache.keys(),
+    get size() {
+      return backingCache.size;
+    },
+  };
+  const tightLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [{ scope: "user", capacity: 2, perSecond: 0.001 }],
+    },
+  });
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: tightLimiter,
+    apiKeyIdentityCache: spyCache,
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              plan: "pro",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+
+  const call = (extraHeaders = {}) =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "parity-exhaust-key",
+        "x-secret-key": "parity-exhaust-secret",
+        "content-type": "application/json",
+        ...extraHeaders,
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Exhaust the 2-token sandbox-exec limit.
+  assert.equal((await call()).status, 200);
+  assert.equal((await call()).status, 200);
+  const exchangesBeforeExhausted = gateway.calls.exchange.length;
+  assert.equal(exchangesBeforeExhausted, 2);
+
+  // Evict the identity cache to simulate cold/evicted state.
+  spyCache.clear();
+  const lookupsBeforeRefused = cacheLookups;
+
+  // Call 3 (cold/evicted cache) must 429 on sandbox-exec with 0 exchanges and 0 cache lookups.
+  const r3 = await call();
+  assert.equal(r3.status, 429);
+  assert.ok(Number(r3.headers.get("retry-after")) >= 1);
+  const body3 = await r3.json();
+  assert.equal(body3.error, "omega_rate_limited");
+  assert.equal(body3.rateClass, "sandbox-exec");
+  assert.equal(body3.plan, "pro");
+  assert.deepEqual(body3.limit, {
+    scope: "user",
+    perSecond: 0.001,
+    burst: 2,
+  });
+  assert.equal(gateway.calls.exchange.length, exchangesBeforeExhausted);
+  assert.equal(cacheLookups, lookupsBeforeRefused);
+
+  // Call 4 (varying x-workspace-id and x-organization-id headers) must also 429 with 0 exchanges.
+  const r4 = await call({
+    "x-workspace-id": "99999999-9999-4999-8999-999999999999",
+    "x-organization-id": "88888888-8888-4888-8888-888888888888",
+  });
+  assert.equal(r4.status, 429);
+  const body4 = await r4.json();
+  assert.equal(body4.rateClass, "sandbox-exec");
+  assert.equal(body4.plan, "pro");
+  assert.equal(gateway.calls.exchange.length, exchangesBeforeExhausted);
+  assert.equal(cacheLookups, lookupsBeforeRefused);
+  assert.equal(gateway.calls.upstream.length, 2);
+});
+
+test("allowed API key within its sandbox-exec limit is not double-counted across pre-exchange and identity limiters", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const exactLimiter = createRateLimiter({
+    store: createMemoryStore(),
+    classes: {
+      ...RATE_CLASSES,
+      "sandbox-exec": [
+        { scope: "user", capacity: 50, perSecond: 50 },
+        { scope: "workspace", capacity: 150, perSecond: 150 },
+      ],
+    },
+  });
+  const gateway = await startGateway(t, {
+    config: configFor(t),
+    manifest,
+    routePolicy,
+    rateLimiter: exactLimiter,
+    handler: {
+      exchange: () =>
+        new Response(
+          JSON.stringify({
+            accessToken: mintKeyAssertion({
+              sub: IDENTITY.sub,
+              org_id: IDENTITY.orgId,
+              workspace_id: IDENTITY.workspaceId,
+              role: "member",
+              plan: "pro",
+              products: { sandboxes: "active" },
+            }),
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  });
+
+  const call = () =>
+    fetch(`${gateway.base}${EXEC_PATH}`, {
+      method: "POST",
+      headers: {
+        "x-api-key": "no-double-count-key",
+        "x-secret-key": "no-double-count-secret",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ command: "echo ok" }),
+    });
+
+  // Full 50-request burst at t=0 must all succeed (not throttled at 25).
+  for (let i = 0; i < 50; i += 1) {
+    assert.equal((await call()).status, 200, `call ${i + 1}/50 must succeed`);
+  }
+  assert.equal(gateway.calls.exchange.length, 50);
+
+  // 51st call at t=0 hits 429 with 0 extra exchanges.
+  const over = await call();
+  assert.equal(over.status, 429);
+  assert.equal((await over.json()).rateClass, "sandbox-exec");
+  assert.equal(gateway.calls.exchange.length, 50);
+
+  // After 1 second (50/s refill), another full 50 requests succeed cleanly.
+  t.mock.timers.tick(1_000);
+  for (let i = 0; i < 50; i += 1) {
+    assert.equal(
+      (await call()).status,
+      200,
+      `refilled call ${i + 1}/50 must succeed`,
+    );
+  }
+  assert.equal(gateway.calls.upstream.length, 100);
+  assert.equal(gateway.calls.exchange.length, 100);
+});
+
+test("loadConfig parses and bounds apiKeyDigestLimit env overrides, and digest defaults align to sandbox-exec", (t) => {
+  assert.equal(
+    API_KEY_DIGEST_LIMIT_DEFAULTS.capacity,
+    RATE_CLASSES["sandbox-exec"][0].capacity,
+  );
+  assert.equal(
+    API_KEY_DIGEST_LIMIT_DEFAULTS.perSecond,
+    RATE_CLASSES["sandbox-exec"][0].perSecond,
+  );
+
+  const defaults = loadConfig(cloudEnv(t));
+  assert.deepEqual(defaults.apiKeyDigestLimit, {
+    maxEntries: API_KEY_DIGEST_LIMIT_DEFAULTS.maxEntries,
+    capacity: undefined,
+    perSecond: undefined,
+  });
+
+  const custom = loadConfig({
+    ...cloudEnv(t),
+    OMEGA_GATEWAY_API_KEY_DIGEST_MAX_ENTRIES: "500",
+    OMEGA_GATEWAY_API_KEY_DIGEST_CAPACITY: "80",
+    OMEGA_GATEWAY_API_KEY_DIGEST_PER_SECOND: "40",
+  });
+  assert.deepEqual(custom.apiKeyDigestLimit, {
+    maxEntries: 500,
+    capacity: 80,
+    perSecond: 40,
+  });
+
+  const aligned = createApiKeyDigestLimiter();
+  assert.equal(aligned.aligned, true);
+  assert.deepEqual(aligned.descriptor("sandbox-exec"), {
+    scope: "user",
+    perSecond: 50,
+    burst: 100,
+  });
+  assert.deepEqual(aligned.descriptor("write"), {
+    scope: "user",
+    perSecond: 5,
+    burst: 10,
+  });
 });

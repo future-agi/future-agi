@@ -2,9 +2,35 @@
 
 import json
 import math
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from typing import Any
 
+import structlog
+from django.core.cache import cache
 from django.utils import timezone as django_timezone
+
+from tfc.constants.api_calls import APICallStatusChoices
+
+logger = structlog.get_logger(__name__)
+
+DENIAL_CODE_KEY = "denial_code"
+
+# Emit a structured warning when an organization hits sustained evaluation
+# 429 rate-limit denials within a rolling window, gated by a cooldown key
+# so operators can alert on stuck orgs without log flooding.
+SUSTAINED_RATE_LIMIT_WINDOW_SECONDS = 3600
+SUSTAINED_RATE_LIMIT_THRESHOLD = 50
+SUSTAINED_RATE_LIMIT_ALERT_COOLDOWN_SECONDS = 3600
+_RATE_LIMIT_COUNTER_KEY_PREFIX = "eval_rate_limit_denials"
+_RATE_LIMIT_COOLDOWN_KEY_PREFIX = "eval_rate_limit_sustained_alert"
+
+_PLAN_REFUSAL_STATUSES = frozenset(
+    {
+        APICallStatusChoices.RATE_LIMITED.value,
+        APICallStatusChoices.INSUFFICIENT_CREDITS.value,
+    }
+)
 
 
 class EvaluationDenied(Exception):
@@ -94,6 +120,78 @@ def _parse_reset_at(value):
     return parsed.astimezone(UTC)
 
 
+def _extract_organization_id(api_call_log: object) -> str | None:
+    org_id = getattr(api_call_log, "organization_id", None)
+    if org_id is None:
+        org = getattr(api_call_log, "organization", None)
+        org_id = getattr(org, "id", None)
+    return str(org_id) if org_id is not None else None
+
+
+def _increment_rate_limit_counter(counter_key: str) -> int | None:
+    try:
+        added = cache.add(
+            counter_key,
+            1,
+            timeout=SUSTAINED_RATE_LIMIT_WINDOW_SECONDS,
+        )
+        if added:
+            return 1
+        incremented = cache.incr(counter_key)
+        return int(incremented)
+    except ValueError:
+        try:
+            cache.add(
+                counter_key,
+                1,
+                timeout=SUSTAINED_RATE_LIMIT_WINDOW_SECONDS,
+            )
+            return 1
+        except Exception:  # noqa: BLE001
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _record_rate_limit_denial(
+    api_call_log: object,
+    details: Mapping[str, Any],
+) -> None:
+    organization_id = _extract_organization_id(api_call_log)
+    if organization_id is None:
+        return
+
+    raw_window = details.get("window")
+    window = raw_window if isinstance(raw_window, str) and raw_window else "unknown"
+    counter_key = f"{_RATE_LIMIT_COUNTER_KEY_PREFIX}:{organization_id}:{window}"
+    denial_count = _increment_rate_limit_counter(counter_key)
+    if denial_count is None or denial_count < SUSTAINED_RATE_LIMIT_THRESHOLD:
+        return
+
+    cooldown_key = f"{_RATE_LIMIT_COOLDOWN_KEY_PREFIX}:{organization_id}:{window}"
+    try:
+        should_warn = bool(
+            cache.add(
+                cooldown_key,
+                1,
+                timeout=SUSTAINED_RATE_LIMIT_ALERT_COOLDOWN_SECONDS,
+            )
+        )
+    except Exception:  # noqa: BLE001
+        return
+
+    if should_warn:
+        logger.warning(
+            "evaluation_rate_limit_sustained",
+            organization_id=organization_id,
+            window=window,
+            limit=details.get("limit"),
+            reset_at=details.get("reset_at"),
+            denial_count=denial_count,
+            window_seconds=SUSTAINED_RATE_LIMIT_WINDOW_SECONDS,
+        )
+
+
 def raise_if_rate_limited(api_call_log):
     """Only a confirmed denial row is a rate limit; missing/error rows are not."""
     if api_call_log is not None and api_call_log.status == "rate_limited":
@@ -103,9 +201,23 @@ def raise_if_rate_limited(api_call_log):
                 raw_config = json.loads(raw_config)
             except (TypeError, ValueError):
                 raw_config = {}
-        raise EvaluationRateLimited(
-            details=raw_config if isinstance(raw_config, dict) else {}
-        )
+        details = raw_config if isinstance(raw_config, dict) else {}
+        _record_rate_limit_denial(api_call_log, details)
+        raise EvaluationRateLimited(details=details)
+
+
+def api_call_refusal_status(error: BaseException) -> str | None:
+    """The plan refusal status of an ``API call not allowed`` error, or None."""
+    if (
+        isinstance(error, ValueError)
+        and len(error.args) > 1
+        and isinstance(error.args[0], str)
+        and error.args[0].startswith("API call not allowed")
+    ):
+        status = str(error.args[1]).lower()
+        if status in _PLAN_REFUSAL_STATUSES:
+            return status
+    return None
 
 
 def raise_if_evaluation_denied(result):

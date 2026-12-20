@@ -97,7 +97,7 @@ def _check_source(
     if source.get("kind") == "github":
         from simulate.services.harness_github import take_workspace_read
 
-        take_workspace_read(workspace_id)
+        take_workspace_read(workspace_id, organization_id=organization_id)
     checked = dict(source)
     if source.get("kind") == "github" and source.get("visibility") != "private":
         checked.pop("repository_id", None)

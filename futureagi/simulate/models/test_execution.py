@@ -599,6 +599,10 @@ class CallExecution(BaseModel):
         "eval_dispatch_failed",
         "processing_skipped",
         "processing_skip_reason",
+        "eval_only_rerun_id",
+        "eval_only_prior_status",
+        "eval_only_staged_at",
+        "system_engine_costs_verified",
         ENDED_REASON_SOURCE_KEY,
     )
 

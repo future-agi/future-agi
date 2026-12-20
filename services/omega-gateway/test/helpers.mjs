@@ -205,6 +205,9 @@ export async function startGateway(
     rateLimiter,
     apiKeyPreExchangeLimiter,
     apiKeyIdentityCache,
+    apiKeyAssertionPool,
+    apiKeyRevocationTracker,
+    revocationRedisClient,
     log = quiet,
     manifest,
     exportFetch,
@@ -222,6 +225,9 @@ export async function startGateway(
     rateLimiter: rateLimiter ?? createRateLimiter(),
     ...(apiKeyPreExchangeLimiter ? { apiKeyPreExchangeLimiter } : {}),
     ...(apiKeyIdentityCache ? { apiKeyIdentityCache } : {}),
+    ...(apiKeyAssertionPool !== undefined ? { apiKeyAssertionPool } : {}),
+    ...(apiKeyRevocationTracker !== undefined ? { apiKeyRevocationTracker } : {}),
+    ...(revocationRedisClient !== undefined ? { revocationRedisClient } : {}),
     log,
     // The fixture manifest unless the test compiled its own: never fetched from an EE.
     manifest: manifest ?? fixtureManifest((raw) => raw, routePolicy),
@@ -261,6 +267,7 @@ export async function startGateway(
       server.closeAllConnections();
       await new Promise((resolve) => server.close(() => resolve()));
     }
+    gateway.revocationTracker?.close?.();
     gateway.rateLimiter.close();
     await gateway.exporter.shutdown?.();
   });

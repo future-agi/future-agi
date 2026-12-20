@@ -23,11 +23,11 @@ import {
   useRemovalHolds,
 } from "../removal-hold";
 import { ACCOUNT_TOOLS_QUERY_KEY } from "./useAccountTools";
+import { isGatewayControlHidden } from "../../shell/page-status";
 import { MY_CONNECTIONS_QUERY_KEY } from "./useMyConnections";
 import { recordAppliedCatalogAdd } from "./useAppliedCatalogReadiness";
 import { withOAuthSwitchRead } from "./useMCPSwitch";
 import { mcpSwitch } from "../mcp-turn-on";
-import { enrichFallbackCatalogApp } from "../managed-pricing";
 import { registerCatalogHostSelectors } from "../tool-router-client";
 
 // The connector catalog API and the MCP credential vault. The
@@ -52,7 +52,7 @@ async function fetchCatalog({ onPartial, signal } = {}) {
   if (signal?.aborted) {
     return { apps: [], catalog: first.catalog || null };
   }
-  const apps = [...(first.results || []).map(enrichFallbackCatalogApp)];
+  const apps = [...(first.results || [])];
   let catalog = first.catalog || null;
   registerCatalogHostSelectors(apps);
 
@@ -80,7 +80,7 @@ async function fetchCatalog({ onPartial, signal } = {}) {
       const responses = await Promise.all(batch.map((p) => fetchPage(p)));
       if (signal?.aborted) break;
       for (const data of responses) {
-        const pageApps = (data.results || []).map(enrichFallbackCatalogApp);
+        const pageApps = data.results || [];
         apps.push(...pageApps);
         registerCatalogHostSelectors(pageApps);
         catalog = data.catalog || catalog;
@@ -97,7 +97,7 @@ async function fetchCatalog({ onPartial, signal } = {}) {
     if (signal?.aborted) break;
     const data = await fetchPage(page);
     if (signal?.aborted) break;
-    const pageApps = (data.results || []).map(enrichFallbackCatalogApp);
+    const pageApps = data.results || [];
     apps.push(...pageApps);
     registerCatalogHostSelectors(pageApps);
     catalog = data.catalog || catalog;
@@ -225,7 +225,7 @@ export function useConnectorCatalogSearch({
       const config = { params: { limit: PAGE_SIZE, page: 1, q: debounced } };
       if (signal) config.signal = signal;
       const { data } = await axios.get(endpoints.gateway.connectorCatalog, config);
-      const apps = (data.results || []).map(enrichFallbackCatalogApp);
+      const apps = data.results || [];
       registerCatalogHostSelectors(apps);
       return { apps, catalog: data.catalog || null };
     },
@@ -338,11 +338,12 @@ function useSubmitAdd(gatewayId, onResult, setPending) {
           endpoints.gateway.connectorAdd(appId),
           body,
         );
+        const result = data?.result ?? null;
         // Record the write outcome before refreshing inventory; a saved row
         // alone cannot establish whether this write reached the gateway.
-        onResult?.(data.result);
+        onResult?.(result);
         // Reflect the saved switch before the inventories are read again.
-        await markMCPOnFromSave(queryClient, data.result);
+        await markMCPOnFromSave(queryClient, result);
         recordAppliedCatalogAdd(
           queryClient,
           {
@@ -351,9 +352,9 @@ function useSubmitAdd(gatewayId, onResult, setPending) {
             appId,
             providerId: body.provider,
           },
-          data.result,
+          result,
         );
-        return data.result;
+        return result;
       } finally {
         try {
           await refresh();
@@ -419,6 +420,16 @@ export function useRemoveConnector(gatewayId) {
         serverIds,
       });
       if (!hold) throw new Error(REMOVAL_NOT_SENT);
+      if (typeof endpoints.gateway?.connectorAdd !== "function") {
+        settleRemovalHold(hold, {
+          error: new Error(
+            "Connector catalog routes are not available on this deployment.",
+          ),
+        });
+        throw new Error(
+          "Connector catalog routes are not available on this deployment.",
+        );
+      }
       try {
         const { data } = await axios.delete(
           endpoints.gateway.connectorAdd(appId),
@@ -431,18 +442,16 @@ export function useRemoveConnector(gatewayId) {
         );
         const outcome = settleRemovalHold(hold, { data });
         if (outcome !== "removed") return undefined;
+        const removedServers = Array.isArray(data?.result?.removed_servers)
+          ? data.result.removed_servers
+          : [];
         clearRemovedKeyReceipts(queryClient, {
           orgId,
           gatewayId,
           appId,
-          serverIds: data.result.removed_servers,
+          serverIds: removedServers,
         });
-        forgetAccountTools(
-          queryClient,
-          orgId,
-          viewer,
-          data.result.removed_servers,
-        );
+        forgetAccountTools(queryClient, orgId, viewer, removedServers);
         return data.result;
       } catch (error) {
         settleRemovalHold(hold, { error });
@@ -606,8 +615,13 @@ export function useUpdateConnectionScope() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ appId, connectionScope }) => {
-      if (typeof endpoints.gateway?.connectorConnection !== "function") {
-        throw new Error("Connector connection routes are not available on this deployment.");
+      if (
+        isGatewayControlHidden("connectorConnection") ||
+        typeof endpoints.gateway?.connectorConnection !== "function"
+      ) {
+        throw new Error(
+          "Connector connection routes are not available on this deployment.",
+        );
       }
       const { data } = await axios.patch(
         endpoints.gateway.connectorConnection(appId),

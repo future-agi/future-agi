@@ -265,6 +265,21 @@ def _pool(issue: TraceErrorGroup) -> list[tuple[str, PickReason]]:
     return list(pool.items())
 
 
+def _clickhouse_read_errors() -> tuple[type[Exception], ...]:
+    errors: list[type[Exception]] = [TimeoutError]
+    from tracer.services.clickhouse.client import CLICKHOUSE_AVAILABLE, CHError
+
+    if CLICKHOUSE_AVAILABLE:
+        errors.append(CHError)
+    try:
+        from clickhouse_connect.driver.exceptions import ClickHouseError
+    except ImportError:
+        pass
+    else:
+        errors.append(ClickHouseError)
+    return tuple(errors)
+
+
 def member_units(
     issue: TraceErrorGroup, member_ids: list[str]
 ) -> dict[str, tuple[SampleUnit, str, str | None]]:
@@ -277,8 +292,22 @@ def member_units(
         return {member: ("session", member, None) for member in member_ids}
     from tracer.services.clickhouse.v2 import get_reader
 
-    with get_reader() as reader:
-        roots = reader.trace_units(member_ids, project_id=str(issue.project_id))
+    try:
+        with get_reader() as reader:
+            roots = reader.trace_units(member_ids, project_id=str(issue.project_id))
+    except _clickhouse_read_errors() as exc:
+        logger.warning(
+            "agent_fix_issue_member_units_read_failed",
+            issue=str(issue.id),
+            project_id=str(issue.project_id),
+            exc_info=True,
+        )
+        raise HostedHarnessError(
+            "fix_traces_unreadable",
+            "Could not read this issue's traces; try again.",
+            status_code=503,
+            retryable=True,
+        ) from exc
     units: dict[str, tuple[SampleUnit, str, str | None]] = {}
     for trace_id, root in roots.items():
         unit: SampleUnit
@@ -292,21 +321,40 @@ def member_units(
     return units
 
 
-def sources_in_review(environment: HostedHarnessJob) -> set[tuple[str, str]]:
+def sources_in_review(
+    environment: HostedHarnessJob,
+    *,
+    candidates: Iterable[tuple[str, str]] | None = None,
+) -> set[tuple[str, str]]:
     """The Observe sources the environment's other imports still draft or review: a new
-    import of one becomes their repeat, which cannot join the suite until they do."""
-    return set(
-        EvidenceImportCase.no_workspace_objects.filter(
-            evidence_import__environment=environment,
-            evidence_import__deleted=False,
-            evidence_import__source_kind__in=_OBSERVE_KINDS,
-            status__in=(
-                EvidenceImportCase.Status.PENDING,
-                EvidenceImportCase.Status.DRAFTED,
-            ),
-            duplicate_of__isnull=True,
-        ).values_list("evidence_import__source_kind", "source_id")
+    import of one becomes their repeat, which cannot join the suite until they do.
+    When ``candidates`` is given, only those ``(source_kind, source_id)`` pairs are
+    checked."""
+    qs = EvidenceImportCase.no_workspace_objects.filter(
+        evidence_import__environment=environment,
+        evidence_import__deleted=False,
+        evidence_import__source_kind__in=_OBSERVE_KINDS,
+        status__in=(
+            EvidenceImportCase.Status.PENDING,
+            EvidenceImportCase.Status.DRAFTED,
+        ),
+        duplicate_of__isnull=True,
     )
+    if candidates is not None:
+        by_kind: dict[str, set[str]] = {}
+        for kind, source_id in candidates:
+            if kind in _OBSERVE_KINDS:
+                by_kind.setdefault(kind, set()).add(source_id)
+        if not by_kind:
+            return set()
+        candidate_q = Q()
+        for kind, source_ids in by_kind.items():
+            candidate_q |= Q(
+                evidence_import__source_kind=kind,
+                source_id__in=source_ids,
+            )
+        qs = qs.filter(candidate_q)
+    return set(qs.values_list("evidence_import__source_kind", "source_id"))
 
 
 def issue_sample(
@@ -322,7 +370,12 @@ def issue_sample(
     out. The rest beyond ``picks`` are the alternates offered to swap one for."""
     pool = _pool(issue)
     units = member_units(issue, [member for member, _ in pool])
-    busy = sources_in_review(environment) if environment is not None else set()
+    candidates = {(kind, source) for kind, source, _ in units.values()}
+    busy = (
+        sources_in_review(environment, candidates=candidates)
+        if environment is not None
+        else set()
+    )
     chosen: list[SamplePick] = []
     unit: SampleUnit | None = None
     seen: set[str] = set()
@@ -716,7 +769,7 @@ def issue_view(issue: TraceErrorGroup | None) -> dict[str, Any] | None:
     return {
         "cluster_id": issue.cluster_id,
         "project_id": issue.project_id,
-        "title": issue.title,
+        "title": issue.title or None,
     }
 
 

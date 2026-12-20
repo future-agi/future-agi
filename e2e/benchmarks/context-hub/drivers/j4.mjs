@@ -221,8 +221,11 @@ export async function createDriver({ jobId, runId, registration }) {
           await op.fill(admin.getByPlaceholder('Search by name or email'), input.reviewer.name, 'find-reviewer');
           const row = admin.locator('.ag-row', { hasText: input.reviewer.name }).first();
           await expect(admin.locator('.ag-center-cols-container .ag-row')).toHaveCount(1);
-          await op.click(row.locator('.ag-group-contracted:visible').first(), 'expand-reviewer-workspaces');
-          await expect(admin.locator('.ag-details-row, .ag-full-width-row').first()).toBeVisible();
+          // Without a licence key the Members grid runs on AG Grid Community: its master cell is a
+          // "Show details" button and the detail opens under the grid (components/ag-grid/AgGridReact.jsx).
+          const expand = row.locator('.ag-group-contracted:visible').or(row.getByRole('button', { name: 'Show details', exact: true }));
+          await op.click(expand.first(), 'expand-reviewer-workspaces');
+          await expect(admin.locator('.ag-details-row, .ag-full-width-row, .ag-community-detail').first()).toBeVisible();
           await op.click(admin.getByRole('combobox').filter({ hasText: 'Workspace Viewer' }), 'open-workspace-role');
           const roleResponse = admin.waitForResponse((res) => /members\/role\/$/.test(new URL(res.url()).pathname) && res.request().method() === 'POST');
           await op.click(admin.getByRole('option', { name: 'Workspace Admin', exact: true }), 'grant-workspace-admin');

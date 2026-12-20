@@ -643,7 +643,7 @@ function RowsPicker({
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" size="small" onClick={heldRead.retry}>
+              <Button variant="outlined" color="inherit" size="small" onClick={heldRead.retry}>
                 {DATASET_COPY.retry}
               </Button>
             }
@@ -790,6 +790,7 @@ function RowsPicker({
       ) : read.rows.length < shown ? (
         <Box sx={{ p: 1, textAlign: "center" }}>
           <LoadingButton
+            variant="outlined"
             size="small"
             loading={read.isFetchingMore}
             onClick={() => setPages((n) => n + 1)}

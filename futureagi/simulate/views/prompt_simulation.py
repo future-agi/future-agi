@@ -48,6 +48,7 @@ from simulate.views.run_test import (
     _run_test_read_queryset,
     _run_test_response_data,
 )
+from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.base_viewset import limit_to_readable_workspace
@@ -119,6 +120,7 @@ class PromptSimulationListCreateView(APIView):
             run_tests = _run_test_read_queryset(
                 limit_to_readable_workspace(
                     RunTest.objects.filter(
+                        run_test_workspace_filter(request),
                         prompt_template=prompt_template,
                         source_type="prompt",
                         organization=user_organization,
@@ -359,6 +361,8 @@ class PromptSimulationListCreateView(APIView):
                     _run_test_response_data(run_test), status=status.HTTP_201_CREATED
                 )
 
+        except Http404:
+            return self.gm.not_found("Prompt template or related resource not found")
         except Exception as e:
             logger.exception("Error creating prompt simulation", error=str(e))
             return self.gm.internal_server_error_response("Failed to create simulation")
@@ -407,6 +411,7 @@ class PromptSimulationDetailView(APIView):
                 _run_test_read_queryset(
                     limit_to_readable_workspace(
                         RunTest.objects.filter(
+                            run_test_workspace_filter(request),
                             prompt_template=prompt_template,
                             source_type="prompt",
                             organization=user_organization,
@@ -457,6 +462,7 @@ class PromptSimulationDetailView(APIView):
             # Get the run test
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 prompt_template=prompt_template,
                 source_type="prompt",
@@ -540,6 +546,7 @@ class PromptSimulationDetailView(APIView):
             # Get the run test
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 prompt_template=prompt_template,
                 source_type="prompt",
@@ -559,6 +566,8 @@ class PromptSimulationDetailView(APIView):
 
             return self.gm.success_response("Simulation run deleted successfully")
 
+        except Http404:
+            return self.gm.not_found("Simulation not found")
         except Exception as e:
             logger.exception("Error deleting prompt simulation", error=str(e))
             return self.gm.internal_server_error_response("Failed to delete simulation")
@@ -616,6 +625,7 @@ class ExecutePromptSimulationView(APIView):
             # Get the run test
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 prompt_template=prompt_template,
                 source_type="prompt",
@@ -713,6 +723,8 @@ class ExecutePromptSimulationView(APIView):
             else:
                 return self.gm.bad_request(result["error"])
 
+        except Http404:
+            return self.gm.not_found("Simulation not found")
         except Exception as e:
             logger.exception("Error executing prompt simulation", error=str(e))
             return self.gm.internal_server_error_response(

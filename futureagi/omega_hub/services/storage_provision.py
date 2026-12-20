@@ -17,12 +17,19 @@ object lock (bundles are written under a GOVERNANCE retention). GCS buckets are 
 Terraform, as for the rest of the platform (tfc.utils.storage_client.ensure_bucket); the S3 interop
 API has no object lock there, so the Hub verifies the bucket and its versioning and the retention
 is the bucket's own retention policy.
+
+The object store bundled in the Standalone image (VersityGW, `storage_client.BUNDLED_VERSITYGW`)
+has object lock and versioning but no bucket lifecycle: it answers NotImplemented. On that store,
+and only there, the raw lifecycle rule is run by the app instead (`expire_noncurrent_raw`, from the
+nightly `omega_hub_retention`), and a bucket that predates the Hub's settings (one the object store
+migration copied over) gets object lock added, which that store allows once versioning is on.
 """
 
 from __future__ import annotations
 
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
@@ -33,6 +40,12 @@ from omega_hub import conf
 logger = structlog.get_logger(__name__)
 
 RAW_LIFECYCLE_RULE_ID = "omega-hub-raw-noncurrent-expiry"
+RAW_PREFIX = "raw/"
+RAW_NONCURRENT_DAYS = 1
+# How the raw rule is carried out (status()["rawRetention"]): by the bucket's lifecycle, or by the
+# app's nightly sweep where the bundled store has no lifecycle.
+RETENTION_LIFECYCLE = "lifecycle"
+RETENTION_APP = "app"
 BOOTSTRAP_TIMEOUT_SECONDS = 60
 RECONCILE_TIMEOUT_SECONDS = 30
 # The last verdict on the bucket, shared by every process through the cache: the operations check
@@ -130,6 +143,19 @@ def _code(exc: Exception) -> str:
     return getattr(exc, "code", "") or exc.__class__.__name__
 
 
+def bundled_store() -> bool:
+    """The Standalone image's own object store (VersityGW), not an operator's S3 or MinIO."""
+    from tfc.utils import storage_client
+
+    return bool(getattr(storage_client, "BUNDLED_VERSITYGW", False))
+
+
+def _lifecycle_unsupported(exc: Exception) -> bool:
+    """The bundled store says it has no bucket lifecycle. Any other store, or any other answer,
+    is not this case: an external S3 that refuses lifecycle stays not ready."""
+    return _code(exc) == "NotImplemented" and bundled_store()
+
+
 def status(client, bucket: str) -> dict[str, Any]:
     """Read-only view of the bucket: what is configured and what is missing."""
     from minio.error import S3Error
@@ -142,6 +168,7 @@ def status(client, bucket: str) -> dict[str, Any]:
         "versioning": False,
         "objectLock": None,
         "rawLifecycle": None,
+        "rawRetention": None,
         "problems": [],
     }
     if not client.bucket_exists(bucket):
@@ -163,15 +190,26 @@ def status(client, bucket: str) -> dict[str, Any]:
                 raise
             result["objectLock"] = False
             result["problems"].append("object lock is not enabled")
-        lifecycle = client.get_bucket_lifecycle(bucket)
-        rules = list(getattr(lifecycle, "rules", None) or [])
-        result["rawLifecycle"] = any(
-            getattr(rule, "rule_id", None) == RAW_LIFECYCLE_RULE_ID for rule in rules
-        )
-        if not result["rawLifecycle"]:
-            result["problems"].append(
-                f"lifecycle rule {RAW_LIFECYCLE_RULE_ID} is missing"
+        try:
+            lifecycle = client.get_bucket_lifecycle(bucket)
+        except S3Error as exc:
+            if not _lifecycle_unsupported(exc):
+                raise
+            # The bundled store: the nightly retention run expires raw versions instead.
+            result["rawLifecycle"] = False
+            result["rawRetention"] = RETENTION_APP
+        else:
+            rules = list(getattr(lifecycle, "rules", None) or [])
+            result["rawLifecycle"] = any(
+                getattr(rule, "rule_id", None) == RAW_LIFECYCLE_RULE_ID
+                for rule in rules
             )
+            if result["rawLifecycle"]:
+                result["rawRetention"] = RETENTION_LIFECYCLE
+            else:
+                result["problems"].append(
+                    f"lifecycle rule {RAW_LIFECYCLE_RULE_ID} is missing"
+                )
     result["ready"] = not result["problems"]
     return result
 
@@ -184,15 +222,18 @@ def _raw_rule():
     # are excluded so a pin can be restored from any retained version.
     return Rule(
         ENABLED,
-        rule_filter=Filter(prefix="raw/"),
+        rule_filter=Filter(prefix=RAW_PREFIX),
         rule_id=RAW_LIFECYCLE_RULE_ID,
-        noncurrent_version_expiration=NoncurrentVersionExpiration(noncurrent_days=1),
+        noncurrent_version_expiration=NoncurrentVersionExpiration(
+            noncurrent_days=RAW_NONCURRENT_DAYS
+        ),
     )
 
 
 def provision(client, bucket: str) -> dict[str, Any]:
     """Create or complete the bucket's configuration; idempotent; writes only what is missing."""
     from minio.lifecycleconfig import LifecycleConfig
+    from minio.objectlockconfig import ObjectLockConfig
     from minio.versioningconfig import ENABLED, VersioningConfig
 
     current = status(client, bucket)
@@ -207,6 +248,14 @@ def provision(client, bucket: str) -> dict[str, Any]:
         client.make_bucket(bucket, object_lock=True)
         logger.info("omega_hub_bucket_created", bucket=bucket)
         current = status(client, bucket)
+    if current["objectLock"] is False and bundled_store():
+        # A bucket the object store migration copied over (it creates buckets plainly). The
+        # bundled store enables object lock on a versioned bucket, as S3 and MinIO do not.
+        if not current["versioning"]:
+            client.set_bucket_versioning(bucket, VersioningConfig(ENABLED))
+        client.set_object_lock_config(bucket, ObjectLockConfig(None, None, None))
+        logger.info("omega_hub_bucket_object_lock_enabled", bucket=bucket)
+        current = status(client, bucket)
     if current["objectLock"] is False:
         raise StorageNotProvisioned(
             f"Omega Hub bucket {bucket} exists without object lock, and S3 and MinIO enable object lock only "
@@ -215,7 +264,7 @@ def provision(client, bucket: str) -> dict[str, Any]:
         )
     if not current["versioning"]:
         client.set_bucket_versioning(bucket, VersioningConfig(ENABLED))
-    if not current["rawLifecycle"]:
+    if not current["rawLifecycle"] and current["rawRetention"] != RETENTION_APP:
         existing = client.get_bucket_lifecycle(bucket)
         rules = [
             rule
@@ -230,6 +279,80 @@ def provision(client, bucket: str) -> dict[str, Any]:
         )
     logger.info("omega_hub_bucket_ready", bucket=bucket, backend=final["backend"])
     return final
+
+
+_EPOCH = datetime.fromtimestamp(0, UTC)
+
+
+def _is_latest(item) -> bool:
+    return str(getattr(item, "is_latest", "")).lower() == "true"
+
+
+def expire_noncurrent_raw(
+    client, bucket: str, *, now: datetime | None = None, dry_run: bool = False
+) -> dict[str, Any]:
+    """The raw lifecycle rule (`_raw_rule`), run by the app on a store without lifecycle: delete
+    every version under raw/ that has been noncurrent for RAW_NONCURRENT_DAYS, that is, whose next
+    newer version (or delete marker) was written that long ago. Current versions and delete
+    markers stay, as the rule keeps them; bundles are never listed. One version's error is logged
+    and counted, and the rest still run."""
+    from minio.error import S3Error
+
+    now = now or datetime.now(UTC)
+    cutoff = now - timedelta(days=RAW_NONCURRENT_DAYS)
+    by_key: dict[str, list] = {}
+    for item in client.list_objects(
+        bucket, prefix=RAW_PREFIX, recursive=True, include_version=True
+    ):
+        if item.object_name.startswith(RAW_PREFIX):
+            by_key.setdefault(item.object_name, []).append(item)
+    expired = failed = 0
+    for key, items in by_key.items():
+        # Newest first: the current version, then the others by the time they were written.
+        items.sort(
+            key=lambda item: (_is_latest(item), item.last_modified or _EPOCH),
+            reverse=True,
+        )
+        for newer, item in zip(items, items[1:], strict=False):
+            if (
+                _is_latest(item)
+                or getattr(item, "is_delete_marker", False)
+                or not item.version_id
+                or newer.last_modified is None
+                or newer.last_modified > cutoff
+            ):
+                continue
+            if dry_run:
+                expired += 1
+                continue
+            try:
+                client.remove_object(bucket, key, version_id=item.version_id)
+            except S3Error as exc:
+                failed += 1
+                logger.error(
+                    "omega_hub_raw_version_expiry_failed",
+                    key=key,
+                    error=f"{_code(exc)}: {exc}"[:300],
+                )
+                continue
+            expired += 1
+    return {"expired": expired, "failed": failed}
+
+
+def sweep_raw_versions(store, *, now=None, dry_run: bool = False) -> dict[str, Any]:
+    """`omega_hub_retention`'s step for a bucket whose raw rule the app runs (status()
+    rawRetention "app"); a no-op anywhere else."""
+    client = getattr(store, "client", None)
+    bucket = getattr(store, "bucket", None)
+    if client is None or not bucket or not bundled_store():
+        return {"applies": False, "expired": 0, "failed": 0}
+    current = status(client, bucket)
+    if current.get("rawRetention") != RETENTION_APP:
+        return {"applies": False, "expired": 0, "failed": 0}
+    return {
+        "applies": True,
+        **expire_noncurrent_raw(client, bucket, now=now, dry_run=dry_run),
+    }
 
 
 def _bounded(fn, timeout: float):

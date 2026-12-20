@@ -22,6 +22,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import EPOCH_COMPLETION
+from tracer.services.feed_alerts.events import notify_issue_epoch_ended
 from webhooks.core import ids as webhook_ids
 from webhooks.core.payloads import canonical as canonical_webhook_json
 from webhooks.publish import publish as publish_webhook
@@ -317,6 +318,67 @@ def _publish_epoch_webhooks(
             )
 
 
+def _root_fix_run_id(fix_run: AgentFixRun) -> Any:
+    """Walk ``retried_from`` and ``attempt_of`` links back to the root fix run ID."""
+    current_id = fix_run.id
+    parent_id = getattr(fix_run, "retried_from_id", None) or getattr(
+        fix_run, "attempt_of_id", None
+    )
+    seen: set[Any] = {current_id}
+    while parent_id and parent_id not in seen and len(seen) < 32:
+        seen.add(parent_id)
+        current_id = parent_id
+        row = (
+            AgentFixRun.no_workspace_objects.filter(id=current_id)
+            .values("retried_from_id", "attempt_of_id")
+            .first()
+        )
+        if not row:
+            break
+        parent_id = row.get("retried_from_id") or row.get("attempt_of_id")
+    return current_id
+
+
+def _notify_issue_slack_thread(
+    fix_run: AgentFixRun, *, status_label: str, number: int
+) -> bool:
+    """Post a one-line Slack notice on the Error Feed issue's alert thread, if any."""
+    try:
+        root_run_id = _root_fix_run_id(fix_run)
+        issue_job = (
+            AgentFixIssueJob.no_workspace_objects.select_related(
+                "evidence_import__source_issue__project"
+            )
+            .filter(fix_run_id=root_run_id)
+            .first()
+        )
+        if issue_job is None or not issue_job.evidence_import_id:
+            return False
+        issue = issue_job.evidence_import.source_issue
+        if issue is None:
+            return False
+        pr_url = next(
+            (
+                cand.pull_request_url
+                for cand in fix_run.candidates.all()
+                if cand.outcome == AgentFixCandidate.Outcome.WINNER
+                and cand.pull_request_url
+            ),
+            "",
+        )
+        epoch_label = f"Epoch {number}" if number else "Epoch"
+        return notify_issue_epoch_ended(
+            cluster=issue,
+            ending=status_label,
+            epoch_url=_epoch_url(fix_run),
+            pr_url=pr_url,
+            epoch_label=epoch_label,
+        )
+    except Exception:  # noqa: BLE001 - Slack notice never blocks completion emails
+        logger.exception("agent_fix_slack_notify_failed", fix_run=str(fix_run.id))
+        return False
+
+
 def notify_fix_run_completed(fix_run_id: Any) -> int:
     """Send completion webhooks and opt-in email(s) for a terminal Epoch at most once.
 
@@ -388,6 +450,11 @@ def notify_fix_run_completed(fix_run_id: Any) -> int:
                 has_winner=has_winner,
                 env_name=env_name,
                 agent_name=agent_name,
+            )
+            transaction.on_commit(
+                lambda: _notify_issue_slack_thread(
+                    fix_run, status_label=status_label, number=number
+                )
             )
 
         subscribers = _dedupe_ids(fix_run.notify_user_ids or [])

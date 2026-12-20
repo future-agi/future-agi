@@ -9,6 +9,10 @@ import { renderMcp } from "../testing/renderMcp";
 import ServedToolsPanel from "./ServedToolsPanel";
 import AccessControl from "../../connectors/components/AccessControl";
 
+vi.mock("../../shell/page-status", async (importOriginal) => ({
+  ...(await importOriginal()),
+  isGatewayControlHidden: () => false,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn() },
   endpoints: {

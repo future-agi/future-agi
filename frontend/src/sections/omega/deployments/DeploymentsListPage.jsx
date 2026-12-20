@@ -23,6 +23,7 @@ import DeploymentsFrame from "./components/DeploymentsFrame";
 import SessionGate, { LoadingRows } from "./components/SessionGate";
 import StatePanel from "./components/StatePanel";
 import { newDeploymentPath, secretsPath } from "./lib/links";
+import { isDeploymentsOff } from "./lib/engineHint";
 import { errorWithoutData } from "./lib/queryState";
 import DeploymentsTable from "./list/DeploymentsTable";
 
@@ -225,11 +226,18 @@ function ListBody() {
     previewState !== "empty" &&
     (deployments.length > 0 || (list.error && list.data != null));
 
+  const needsEngineSetup = errorWithoutData(list) && isDeploymentsOff(list.error);
+  const frameBadge = needsEngineSetup
+    ? "Set up"
+    : deployments.length > 0 && previewState !== "empty"
+      ? deployments.length
+      : null;
+
   return (
     <DeploymentsFrame
       testId="omega-tab-deployments"
       title="Deployments"
-      badge={deployments.length > 0 && previewState !== "empty" ? deployments.length : null}
+      badge={frameBadge}
       description={description(words)}
       action={
         <>

@@ -31,6 +31,11 @@ from tracer.serializers.filters import (
 from tracer.serializers.project import validate_project_move
 from tracer.serializers.trace import RUN_SCOPE_KEYS, RunScopeQueryMixin
 from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.utils.skill_files_read import (
+    events_as_sent,
+    stored_events,
+    stored_file_attributes,
+)
 
 
 class ProjectScopeQueryParamField(serializers.CharField):
@@ -419,6 +424,13 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
                 }
             )
 
+        # Create and update store the same bounded file-read evidence as
+        # bulk_create: no file names or other emitter text in event attributes.
+        # Events without it are kept as sent, and text stays text, so redaction
+        # reads them in the form they were sent.
+        if attrs.get("span_events") is not None:
+            attrs["span_events"] = events_as_sent(attrs["span_events"])
+
         destination = attrs.get("project")
         validate_project_move(instance, destination)
         _validate_span_eval_config_move(instance, destination)
@@ -469,27 +481,33 @@ class ObservationSpanSerializer(serializers.ModelSerializer):
         """
         Return span_attributes as the canonical source.
         Falls back to eval_attributes for old data.
-        Neither serves attachment references (``without_attachment_attributes``).
+        Neither serves attachment references (``without_attachment_attributes``)
+        nor skill file-read evidence (``stored_file_attributes``).
         """
         from simulate.utils.recording_visibility import without_attachment_attributes
 
         if obj.span_attributes and obj.span_attributes != {}:
-            return without_attachment_attributes(obj.span_attributes)
-        return without_attachment_attributes(obj.eval_attributes or {})
+            attributes = without_attachment_attributes(obj.span_attributes)
+        else:
+            attributes = without_attachment_attributes(obj.eval_attributes or {})
+        return stored_file_attributes(attributes)
 
     # Span content this serializer serves with no attachment reference in it.
     _CONTENT_FIELDS = ("input", "output", "metadata", "span_events")
 
     def to_representation(self, instance):
         """The span as stored, with no attachment reference in its content
-        (``without_attachment_references``): attachments are served only by
-        the trace and voice detail reads, beside their authorized projection.
+        (``without_attachment_references``) and no skill file-read evidence in
+        its events (``stored_events``): attachments are served only by the
+        trace and voice detail reads, beside their authorized projection.
         """
         from simulate.utils.recording_visibility import (
             without_attachment_references,
         )
 
         data = super().to_representation(instance)
+        if data.get("span_events"):
+            data["span_events"] = stored_events(data["span_events"])
         for field in self._CONTENT_FIELDS:
             if field in data:
                 data[field] = without_attachment_references(data[field])

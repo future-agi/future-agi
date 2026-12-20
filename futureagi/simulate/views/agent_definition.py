@@ -76,10 +76,12 @@ from simulate.services.agent_tracing_pr import agent_tracing_setup
 from simulate.services.agent_versions import (
     connected_payload,
     document_prompt,
+    endpoint_version,
     manual_version,
     store_provider_document,
 )
 from simulate.services.configured_agent import ensure_configured_document
+from simulate.services.connected_agent_config import is_chat_endpoint
 from simulate.services.harness_agent_changes import poll_interval_seconds
 from simulate.services.harness_agent_versions import (
     configured_prompt,
@@ -91,6 +93,7 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.harness_provider import request_workspace
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_runner import TARGET_API_KEY_ENV
 from simulate.services.production_project import (
     ProductionProjectConflict,
     ProductionProjectError,
@@ -147,6 +150,7 @@ from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
 from tracer.services.observability_switch import (
+    PROVIDER_IMPORT_DISABLED,
     ObservabilityProjectError,
     ObservabilityRefused,
     lock_org_project_links,
@@ -253,6 +257,10 @@ def _text(value) -> str:
     return str(value or "").strip()
 
 
+def _endpoint_of(agent) -> tuple[str, str, str]:
+    return _text(agent.websocket_url), _text(agent.model), _text(agent.api_key)
+
+
 def _connected_kind(validated) -> str | None:
     provider = _text(validated.get("provider"))
     voice = validated.get("agent_type") == AgentDefinition.AgentTypeChoices.VOICE
@@ -260,7 +268,16 @@ def _connected_kind(validated) -> str | None:
         provider, _text(validated.get("assistant_id")), _text(validated.get("api_key"))
     ):
         return "retell_chat" if provider == "retell" and not voice else provider
-    return configured_connector(validated)
+    connector = configured_connector(validated)
+    if connector:
+        return connector
+    if is_chat_endpoint(
+        validated.get("provider"),
+        validated.get("agent_type"),
+        validated.get("websocket_url"),
+    ):
+        return "http"
+    return None
 
 
 def _provider_key(validated):
@@ -356,6 +373,8 @@ def _connect_secrets(connector: str, validated) -> dict[str, str]:
         }
     elif connector in CONNECTOR_PROVIDERS:
         values = {CONNECTOR_ALIASES[connector][0]: validated.get("api_key")}
+    elif connector == "http":
+        values = {TARGET_API_KEY_ENV: validated.get("api_key")}
     else:
         values = {}
     return {name: _text(value) for name, value in values.items() if _text(value)}
@@ -366,6 +385,8 @@ def _connect_target(connector: str, validated) -> str:
         return _text(validated.get("livekit_agent_name"))
     if connector == "phone":
         return _text(validated.get("contact_number"))
+    if connector == "http":
+        return _text(validated.get("websocket_url"))
     return _text(validated.get("assistant_id"))
 
 
@@ -390,6 +411,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
             speaks_first=validated.get("target_speaks_first"),
             prompt=description,
             livekit_url=_text(validated.get("livekit_url")),
+            model=_text(validated.get("model")),
         ),
         secret_values=_connect_secrets(connector, validated) or None,
         trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
@@ -400,7 +422,7 @@ def _connect_version(request, agent, validated, connector, creds_input, document
         # call preparation reads it from the version's snapshot.
         label = (
             creds_input.provider
-            if connector == "livekit"
+            if connector in ("livekit", "http")
             else CONNECTOR_PROVIDERS.get(connector, connector)
         )
         sync_provider_credentials(
@@ -501,10 +523,17 @@ class AgentDefinitionView(APIView):
                         default=models.Value(1),
                         output_field=models.IntegerField(),
                     )
-                ).order_by("_pin_order", "-created_at", "-id")
+                ).order_by("_pin_order", "-updated_at", "-created_at", "-id")
             else:
-                agents = agents.order_by("-created_at", "-id")
+                agents = agents.order_by("-updated_at", "-created_at", "-id")
 
+            # The order is total (the last use, then creation, then id), so two
+            # requests at the same moment never repeat or drop a row. Paging is
+            # by page number because clients ask for a page by number (the
+            # agents grid sends ?page=N); an agent used between two page
+            # requests moves up to page 1 and can show twice or be skipped on
+            # the next page. That is inherent to a recency order and lasts until
+            # the next load; a cursor would change the contract those clients use.
             paginator = ExtendedPageNumberPagination()
             result_page = paginator.paginate_queryset(agents, request)
 
@@ -679,6 +708,14 @@ class CreateAgentDefinitionView(APIView):
                         raise _ChecksOnly()
                 except _ChecksOnly:
                     pass
+                except ObservabilityRefused as error:
+                    # Validate the provider assistant/key via connect_document before
+                    # refusing on deployment-wide provider-import disablement so an
+                    # unknown assistant or rejected key still surfaces its 422 error;
+                    # the real create() below enforces PROVIDER_IMPORT_DISABLED on
+                    # valid connects.
+                    if error.missing != (PROVIDER_IMPORT_DISABLED,):
+                        raise
                 document = connect_document(
                     provider or "",
                     assistant_id=assistant_id or "",
@@ -1319,6 +1356,7 @@ class EditAgentDefinitionView(APIView):
                         agent.websocket_headers,
                     )
                 )
+                endpoint = _endpoint_of(agent)
                 with edit_binding(
                     agent,
                     validated,
@@ -1357,6 +1395,8 @@ class EditAgentDefinitionView(APIView):
                         agent.save(update_fields=[*changed_fields, "updated_at"])
                     elif constraints_updated:
                         agent.save(update_fields=["updated_at"])
+                if _endpoint_of(agent) != endpoint:
+                    endpoint_version(agent, user=request.user)
                 if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,

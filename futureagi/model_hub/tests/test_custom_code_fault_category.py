@@ -563,8 +563,11 @@ def test_local_fallback_python_classifies_script_skip_bad_return_and_valid_falsy
 ):
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
-    monkeypatch.setattr(sandbox, "_call_executor_service", lambda *a, **kw: None)
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
 
     # Runtime exception -> confirmed script fault.
     res_err = sandbox.execute_sandboxed_python(
@@ -619,8 +622,11 @@ def test_local_fallback_javascript_honours_status_pipe_and_nonzero_exit(
 ):
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
-    monkeypatch.setattr(sandbox, "_call_executor_service", lambda *a, **kw: None)
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
     monkeypatch.setattr(
         sandbox.os.path, "isfile", lambda path: path == "/usr/local/bin/node"
     )
@@ -634,7 +640,7 @@ def test_local_fallback_javascript_honours_status_pipe_and_nonzero_exit(
                 args=cmd, returncode=returncode, stdout=stdout, stderr=""
             )
 
-        monkeypatch.setattr(sandbox.subprocess, "run", _fake_run)
+        monkeypatch.setattr(subprocess, "run", _fake_run)
         return sandbox.execute_sandboxed_javascript(USER_JS_CODE, {}, timeout=5)
 
     # Confirmed JS script error.
@@ -907,7 +913,11 @@ def test_confirmed_user_script_fault_on_fallback_path_logs_warning_and_persists(
     rows = _record_call_rows(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor:8060")
     monkeypatch.setattr(
         urllib.request,
@@ -1088,9 +1098,12 @@ def test_nonzero_exit_with_parseable_stdout_on_fallback_stays_error(
     rows = _record_call_rows(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor:8060")
-    monkeypatch.setattr(sandbox, "_call_executor_service", lambda *a, **kw: None)
 
     def _nonzero_run(cmd, **kwargs):
         (status_fd,) = kwargs["pass_fds"]
@@ -1108,7 +1121,7 @@ def test_nonzero_exit_with_parseable_stdout_on_fallback_stays_error(
             stderr="",
         )
 
-    monkeypatch.setattr(sandbox.subprocess, "run", _nonzero_run)
+    monkeypatch.setattr(subprocess, "run", _nonzero_run)
     template = _make_template(
         user,
         workspace,
@@ -1155,9 +1168,12 @@ def test_valid_false_and_zero_user_code_evals_succeed_end_to_end(
     rows = _record_call_rows(monkeypatch)
     settings.CLOUD_DEPLOYMENT = ""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    monkeypatch.setattr(sandbox, "_local_fallback_allowed", lambda _lang: True)
+    from agentic_eval.core_evals.fi_utils.tests._local_sandbox_harness import (
+        patch_local_executor,
+    )
+
+    patch_local_executor(monkeypatch)
     monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor:8060")
-    monkeypatch.setattr(sandbox, "_call_executor_service", lambda *a, **kw: None)
 
     template = _make_template(
         user,
