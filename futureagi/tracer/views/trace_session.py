@@ -1488,7 +1488,6 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
         )
 
         from tracer.services.analysis_retention import retire_analysis_sources
-
         from tracer.services.clickhouse.v2.curated_writer import (
             _TRACE_SESSION_COLUMNS,
             _get_client,

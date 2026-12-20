@@ -520,6 +520,8 @@ def test_session_delete_takes_project_lock_before_child_writes(tree):
     assert blocked_query and "FOR NO KEY UPDATE" in blocked_query
     assert not any(before)
     assert all(deleted(obj) for obj in [tree.session, tree.trace, tree.span])
+
+
 def test_ch_delete_rolls_back_overlay_and_returns_503_when_marker_write_fails(tree):
     from tracer.models.trace_session import TraceSessionOverlay
     from tracer.views.trace_session import TraceSessionView
