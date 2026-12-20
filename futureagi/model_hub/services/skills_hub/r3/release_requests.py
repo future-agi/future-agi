@@ -651,9 +651,7 @@ def get_release_receipt(*, principal: SkillPrincipal, request_id: UUID) -> dict:
     return result
 
 
-def _closed_request_detail(
-    request: HubSkillReleaseRequest, subject_kind: str
-) -> dict:
+def _closed_request_detail(request: HubSkillReleaseRequest, subject_kind: str) -> dict:
     return {
         "request_id": str(request.pk),
         "revision": request.revision,
