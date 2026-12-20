@@ -363,7 +363,7 @@ def test_signature_and_written_names_match_the_contract():
         "fi.simulation.run_test_id=t,fi.simulation.test_execution_id=e",
         "FI_SIMULATION_EXPORT": "our_keys",
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://c.example/v1/traces",
-        "FI_BASE_URL": "https://c.example",
+        "FI_TRACES_URL": "https://c.example",
     }
     assert RESOURCE_MARK_KEY.startswith("fi.simulation.")
     assert _attribute_keys(result)[1] == RESOURCE_MARK_KEY

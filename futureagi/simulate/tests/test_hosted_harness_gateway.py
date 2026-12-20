@@ -12775,9 +12775,10 @@ def test_an_empty_dictionary_from_the_function_passes_and_is_not_logged(
         ({}, True),
         ({"OTEL_RESOURCE_ATTRIBUTES": "a=b"}, True),
         (
-            {"FI_SIMULATION_EXPORT": "our_keys", "FI_BASE_URL": "https://x.example"},
+            {"FI_SIMULATION_EXPORT": "our_keys", "FI_TRACES_URL": "https://x.example"},
             True,
         ),
+        ({"FI_BASE_URL": "https://x.example"}, False),
         ({f"OTEL_NAME_{n}": "v" for n in range(10)}, True),
         ({f"OTEL_NAME_{n}": "v" for n in range(11)}, False),
         ({"OTEL_X": "a" * 2048}, True),
