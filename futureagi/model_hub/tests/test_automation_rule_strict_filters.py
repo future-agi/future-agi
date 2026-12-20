@@ -32,7 +32,7 @@ UNSUPPORTED_FILTER = {
     "filter_config": {
         "col_type": "NORMAL",
         "filter_type": "text",
-        "filter_op": "equals",
+        "filter_op": "unsupported_operator",
         "filter_value": "boom",
     },
 }
@@ -158,10 +158,9 @@ class TestAutomationRuleStrictDispatch:
             name="Strict Filter Rule",
             queue=queue,
             organization=organization,
-            workspace=workspace,
-            is_active=True,
+            enabled=True,
             source_type=QueueItemSourceType.TRACE.value,
-            filters={
+            conditions={
                 "mode": "filter",
                 "project_id": str(project.id),
                 "filters": [UNSUPPORTED_FILTER],

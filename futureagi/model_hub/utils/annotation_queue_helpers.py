@@ -5548,6 +5548,7 @@ def _evaluate_filter_mode_rule(
             if queue_scope_locked and queue.project_id
             else scope_project_id or queue.project_id
         )
+    resolver: Any = None
     if source_type == QueueItemSourceType.TRACE.value:
         from model_hub.services.bulk_selection import resolve_filtered_trace_ids
 
