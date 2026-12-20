@@ -93952,6 +93952,8 @@ export type DatasetResultColumnValuesAgg =
 export const DatasetResultColumnValuesAgg = {
   mean: "mean",
   median: "median",
+  lowest: "lowest",
+  highest: "highest",
   na_rate: "na_rate",
   mode: "mode",
   max: "max",
@@ -94143,6 +94145,8 @@ export type DatasetResultsReadAgg =
 export const DatasetResultsReadAgg = {
   mean: "mean",
   median: "median",
+  lowest: "lowest",
+  highest: "highest",
   na_rate: "na_rate",
   mode: "mode",
   max: "max",

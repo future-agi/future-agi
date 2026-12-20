@@ -1463,6 +1463,8 @@ const RunResultsView = ({
       ...[
         ["avg", "Average"],
         ["median", "Median"],
+        ["lowest", "Minimum"],
+        ["highest", "Maximum"],
         // L7c g6 (agg:basic, HIDE): `Pass rate` read a second pass rate
         // (ties counted as passes, CI in score units) that disagreed with
         // the leaderboard on multi-try runs; Average is the pass rate of a
@@ -1478,7 +1480,15 @@ const RunResultsView = ({
       ].map(([agg, label]) => ({
         id: `results.agg.${agg}`,
         label: `Header numbers: ${label}`,
-        keywords: ["aggregate", "average", "median", "pass rate", "header"],
+        keywords: [
+          "aggregate",
+          "average",
+          "median",
+          "minimum",
+          "maximum",
+          "pass rate",
+          "header",
+        ],
         icon: "solar:chart-square-linear",
         // One this build's results read does not answer stays listed with
         // the shared line, and running it changes nothing.

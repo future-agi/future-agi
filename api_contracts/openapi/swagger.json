@@ -41085,6 +41085,8 @@
                         "enum": [
                             "mean",
                             "median",
+                            "lowest",
+                            "highest",
                             "na_rate",
                             "mode",
                             "max",
@@ -41493,6 +41495,8 @@
                         "enum": [
                             "mean",
                             "median",
+                            "lowest",
+                            "highest",
                             "na_rate",
                             "mode",
                             "max",
