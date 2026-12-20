@@ -555,8 +555,11 @@ def _trial_outcomes(
 
 
 def _rollup_outcome(row: Mapping[str, Any]) -> str | None:
+    outcome = row["result_outcome"]
+    if not isinstance(outcome, str):
+        return None
     return rollup_trial_outcome(
-        row["result_outcome"],
+        outcome,
         environment_error=bool(row.get("result_environment_error")),
     )
 
