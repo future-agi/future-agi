@@ -628,6 +628,32 @@ describe("All changes", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("gives no count while the project's two weeks are being read", () => {
+    const draw = (recent) => (
+      <ThemeProvider theme={theme}>
+        <ChangeMarkers
+          result={many()}
+          from={RANGE.from}
+          to={RANGE.to}
+          recent={recent}
+        />
+      </ThemeProvider>
+    );
+    const { rerender } = render(
+      draw({ events: null, range: null, loading: true }),
+    );
+    // The run's own five would turn into the project's count on arrival.
+    expect(
+      screen.getByRole("button", { name: "All changes" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /All changes \(/ })).toBeNull();
+    // A read that failed or was never made leaves the run's own count.
+    rerender(draw({ events: null, range: null, loading: false }));
+    expect(
+      screen.getByRole("button", { name: "All changes (5)" }),
+    ).toBeInTheDocument();
+  });
+
   it("opens the list, each change with its lane, day and what the run found", () => {
     renderMarkers(many());
     fireEvent.click(screen.getByRole("button", { name: "All changes (5)" }));

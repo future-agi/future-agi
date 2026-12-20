@@ -138,10 +138,11 @@ export async function fetchRecentChanges(projectId, range, signal) {
 }
 
 /**
- * `{ events, range }`: the last two weeks' changes, or null
+ * `{ events, range, loading }`: the last two weeks' changes, or null
  * events when they are not to be shown (not read, still reading, the read
  * failed, or a source could not be read). Null events once the read is done
- * mean whether there were changes is not known.
+ * mean whether there were changes is not known. `loading` is true while
+ * they are being read, so a count of them is not given early.
  */
 export function useRecentChanges(projectId, { enabled = true } = {}) {
   const on = enabled && Boolean(projectId);
@@ -163,6 +164,7 @@ export function useRecentChanges(projectId, { enabled = true } = {}) {
   return {
     events: read ? query.data : null,
     range,
+    loading: on && query.status === "pending",
   };
 }
 

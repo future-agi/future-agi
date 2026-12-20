@@ -655,7 +655,7 @@ ChangeRow.propTypes = {
 // counts), or, until that is read, every change the explanation collected,
 // in a popover. A change with a row on the page opens it (`onOpenRow`).
 const AllChangesButton = React.forwardRef(function AllChangesButton(
-  { changes, right = 0, days = "", onOpenRow },
+  { changes, right = 0, days = "", counted = true, onOpenRow },
   ref,
 ) {
   const [anchor, setAnchor] = useState(null);
@@ -699,7 +699,7 @@ const AllChangesButton = React.forwardRef(function AllChangesButton(
           "& .MuiButton-startIcon": { mr: 0.5 },
         }}
       >
-        {`All changes (${changes.length})`}
+        {counted ? `All changes (${changes.length})` : "All changes"}
       </Button>
       <Popover
         open={open}
@@ -772,6 +772,8 @@ AllChangesButton.propTypes = {
   right: PropTypes.number,
   /** The two weeks' days ("Nov 18 – Dec 1") when it lists them. */
   days: PropTypes.string,
+  /** False while the two weeks are read: the button gives no count yet. */
+  counted: PropTypes.bool,
   /** (eventId) opens the change's row on the page. */
   onOpenRow: PropTypes.func.isRequired,
 };
@@ -820,6 +822,9 @@ export default function ChangeMarkers({
   const listed = projectChanges(result, recent?.events);
   const changes = listed ?? allChanges(result);
   const days = listed ? windowText(recent?.range) : "";
+  // While the two weeks are read the run's own count would change under
+  // the reader's eyes (6, then 7), so the button gives no count yet.
+  const counted = Boolean(listed) || !recent?.loading;
   // A change's row opens, scrolls into view and takes the focus when the
   // page can (`onOpenRow`); else it scrolls into view.
   const openRow = (eventId) => {
@@ -939,6 +944,7 @@ export default function ChangeMarkers({
             changes={changes}
             right={right}
             days={days}
+            counted={counted}
             onOpenRow={openRow}
           />
         )}
@@ -972,6 +978,7 @@ ChangeMarkers.propTypes = {
   recent: PropTypes.shape({
     events: PropTypes.array,
     range: PropTypes.object,
+    loading: PropTypes.bool,
   }),
   /** (eventId) opens a change's row on the page, as the strip does. */
   onOpenRow: PropTypes.func,
