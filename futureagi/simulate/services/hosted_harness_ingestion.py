@@ -6037,7 +6037,7 @@ def _backfill_missing_receipts(attempt: HostedHarnessAttempt) -> None:
             status=status,
             body=body,
         )
-        _apply_receipt_to_call(allocation, body, attempt=attempt)
+        _apply_receipt_to_call(allocation, body)
 
 
 def _json_ready(value: object) -> object:
