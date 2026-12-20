@@ -74,6 +74,14 @@ def _note_missing_admin_token(token):
 _note_missing_admin_token(AGENTCC_ADMIN_TOKEN)
 
 
+_GATEWAY_PUBLIC_MESSAGES = {
+    "decisions_not_supported": (
+        "This gateway version doesn't list decision models. "
+        "Update the gateway to use them."
+    ),
+}
+
+
 class GatewayClientError(Exception):
     def __init__(
         self, message, status_code=None, error_code=None, plain_error_code=None
@@ -89,7 +97,9 @@ class GatewayClientError(Exception):
 
     @property
     def public_message(self):
-        return "The gateway service is temporarily unavailable."
+        return _GATEWAY_PUBLIC_MESSAGES.get(
+            self.error_code, "The gateway service is temporarily unavailable."
+        )
 
 
 class GatewayClient:
@@ -613,6 +623,34 @@ class GatewayClient:
         """GET /-/orgs/{org_id}/models -- enriched models visible to the org."""
         encoded_org = quote(str(org_id), safe="")
         return self._request("GET", f"/-/orgs/{encoded_org}/models")
+
+    def get_decision_models(self, org_id):
+        """The org's BYOK decision catalog, using the gateway's public projection.
+
+        An internal key cannot list /v1/decisions/models: that route needs a
+        customer key. The admin sibling reads the same catalog for this org
+        without creating a key or falling back to node-wide providers.
+        """
+        encoded_org = quote(str(org_id), safe="")
+        try:
+            listing = self._request("GET", f"/-/orgs/{encoded_org}/decisions/models")
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise GatewayClientError("Invalid gateway response.", 502) from error
+        except GatewayClientError as error:
+            if error.status_code == 404 and error.error_code == "not_found":
+                raise GatewayClientError(
+                    "Gateway has no decision-model listing.",
+                    501,
+                    "decisions_not_supported",
+                ) from error
+            raise
+        if (
+            not isinstance(listing, dict)
+            or listing.get("object") != "list"
+            or not isinstance(listing.get("data"), list)
+        ):
+            raise GatewayClientError("Invalid gateway response.", 502)
+        return listing
 
     def get_catalog(self):
         return self._request("GET", "/-/catalog")
