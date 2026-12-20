@@ -203,12 +203,17 @@ class CompositeEvaluationRunner:
         if template is not None:
             data_type = infer_eval_result_column_data_type(template)
         else:
+            from rest_framework.exceptions import ValidationError
+
             from model_hub.services.jury_versions import jury_result_column_type
 
-            data_type = jury_result_column_type(
-                user_eval_metric,
-                infer_eval_result_column_data_type(user_eval_metric.template),
-            )
+            data_type = infer_eval_result_column_data_type(user_eval_metric.template)
+            try:
+                data_type = jury_result_column_type(user_eval_metric, data_type)
+            except ValidationError:
+                # An unavailable jury version is refused when the run starts;
+                # pre-creation keeps the live type, as before.
+                pass
 
         return {
             "name": name,

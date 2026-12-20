@@ -9121,8 +9121,13 @@ class StartEvalsProcess(APIView):
             if {str(metric.id) for metric in eval_metrics} != requested_eval_ids:
                 return self._gm.not_found("Eval not found")
 
+            from model_hub.services.jury_versions import jury_result_column_type
             from model_hub.utils.eval_validators import validate_metric_required_mapping
 
+            # Result column type per metric, resolved before any write: a jury
+            # binding uses the aggregation of the jury version it runs, and an
+            # unavailable jury version is refused here.
+            result_types = {}
             for metric in eval_metrics:
                 if metric.column_deleted:
                     return self._gm.bad_request(
@@ -9132,6 +9137,12 @@ class StartEvalsProcess(APIView):
                     validate_metric_required_mapping(metric)
                 except ValueError as err:
                     return self._gm.bad_request(str(err))
+                try:
+                    result_types[metric.id] = jury_result_column_type(
+                        metric, infer_eval_result_column_data_type(metric.template)
+                    )
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
 
             # Update status for all specified evals
             updated = UserEvalMetric.objects.filter(
@@ -9160,15 +9171,8 @@ class StartEvalsProcess(APIView):
             column_config = dataset.column_config or {}
             column_order_changed = False
 
-            from model_hub.services.jury_versions import jury_result_column_type
-
             for user_eval_metric in eval_metrics:
-                # A jury binding precreates its result column with the
-                # aggregation of the jury version it runs.
-                data_type = jury_result_column_type(
-                    user_eval_metric,
-                    infer_eval_result_column_data_type(user_eval_metric.template),
-                )
+                data_type = result_types[user_eval_metric.id]
 
                 source_id = str(user_eval_metric.id)
                 column = existing_columns.get(str(source_id))
