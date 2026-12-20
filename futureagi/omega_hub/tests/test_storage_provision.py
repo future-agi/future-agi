@@ -578,7 +578,10 @@ class BundledS3(FakeS3):
         super().set_bucket_versioning(bucket, config)
 
     def get_bucket_lifecycle(self, bucket):
-        raise s3_error("NotImplemented", "A header you provided implies functionality that is not implemented")
+        raise s3_error(
+            "NotImplemented",
+            "A header you provided implies functionality that is not implemented",
+        )
 
     def set_bucket_lifecycle(self, bucket, config):
         raise s3_error("NotImplemented")
@@ -598,7 +601,9 @@ def bundled(monkeypatch, settings):
     return BundledS3()
 
 
-def test_the_bundled_store_is_ready_without_lifecycle_and_the_app_runs_the_rule(bundled):
+def test_the_bundled_store_is_ready_without_lifecycle_and_the_app_runs_the_rule(
+    bundled,
+):
     result = storage_provision.reconcile(client=bundled)
     assert result["ready"] is True, result
     assert result["versioning"] is True
@@ -607,7 +612,9 @@ def test_the_bundled_store_is_ready_without_lifecycle_and_the_app_runs_the_rule(
     assert bundled.writes == [("make_bucket", True)]
 
 
-def test_a_migrated_bucket_on_the_bundled_store_gets_versioning_and_object_lock(bundled):
+def test_a_migrated_bucket_on_the_bundled_store_gets_versioning_and_object_lock(
+    bundled,
+):
     # The object store migration creates buckets plainly: no versioning, no lock.
     bucket = storage_provision.conf.bucket()
     bundled.buckets = {bucket: {"lock": False, "versioning": False, "rules": []}}
@@ -645,7 +652,9 @@ def test_an_external_bucket_without_object_lock_is_still_refused(s3):
     s3.set_object_lock_config = lambda *args, **kwargs: s3.writes.append(
         ("set_object_lock_config",)
     )
-    with pytest.raises(storage_provision.StorageNotProvisioned, match="without object lock"):
+    with pytest.raises(
+        storage_provision.StorageNotProvisioned, match="without object lock"
+    ):
         storage_provision.provision(s3, "omega-hub")
     assert s3.writes == []
 
@@ -712,7 +721,9 @@ def test_a_locked_bundle_put_carries_a_checksum_header(s3, monkeypatch):
     store.put("bundles/a.tgz", io.BytesIO(b"bundle"))
     assert ("put_object", "bundles/a.tgz", True) in s3.writes
     assert s3.put_metadata == {
-        "x-amz-checksum-sha256": base64.b64encode(hashlib.sha256(b"bundle").digest()).decode()
+        "x-amz-checksum-sha256": base64.b64encode(
+            hashlib.sha256(b"bundle").digest()
+        ).decode()
     }
     store.put("raw/a.zip", io.BytesIO(b"raw"))
     assert s3.put_metadata is None

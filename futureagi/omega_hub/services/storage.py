@@ -173,7 +173,7 @@ class ObjectStore:
         _verify(data, sha256)
         object_name = _check_key(key)
         retention = None
-        metadata = None
+        metadata: dict[str, str | list[str] | tuple[str]] | None = None
         if (
             object_name.startswith("bundles/")
             and storage_provision.object_lock_supported()
