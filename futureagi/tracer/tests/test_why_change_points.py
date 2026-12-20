@@ -295,6 +295,15 @@ def test_the_normal_band_reads_the_same_weekday_of_four_weeks_before():
     assert band["lo"] < 10 and 13 < band["hi"] < 50
 
 
+def test_the_normal_band_never_goes_below_zero_for_a_number_that_never_does():
+    near_zero = hourly([0, 0, 4, 0, 0, 3, 0, 0, 5, 0, 0, 2])
+    band = change_points.detect(near_zero)["normal_band"]
+    assert band["lo"] == 0.0 and band["hi"] > 3
+    # A number that does read below zero keeps the band its spread gives.
+    signed = hourly([-1, 1, -2, 2, -1, 1, -2, 2])
+    assert change_points.detect(signed)["normal_band"]["lo"] < -2
+
+
 def test_the_normal_band_leaves_out_points_from_the_onset_on():
     values = [50 + WIGGLE[i % 8] for i in range(20)]
     values += [80 + WIGGLE[i % 8] for i in range(20, 29)]

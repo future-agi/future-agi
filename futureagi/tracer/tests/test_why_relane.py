@@ -313,6 +313,68 @@ def test_a_change_recorded_in_the_window_is_read_by_saved_explanations(
     assert [event["label"] for event in after["events"]] == ["Prompt v2.4"]
 
 
+def _saved_empty(project):
+    """A completed explanation of a window with nothing measured in it."""
+    start, _, end = _times()
+    change = {
+        "onset": None,
+        "segments": [],
+        "normal_band": {"lo": None, "hi": None, "method": "none"},
+        "is_noise": True,
+    }
+    sources = lanes.source_states({"prompt": "from Prompts"})
+    answer = explain.explain(change, sources, [], {}, metric="error rate", unit="%")
+    answer = {**answer, **explanations._no_data(answer)}
+    metric = {"type": "system_metric", "id": "error_rate"}
+    result = {
+        **answer,
+        "series": {"points": [], "unit": "%"},
+        "change": change,
+        "events": [],
+        "lanes": sources,
+        "comparisons": {},
+    }
+    return WhyExplanation.no_workspace_objects.create(
+        project=project,
+        organization_id=project.organization_id,
+        workspace_id=project.workspace_id,
+        status=COMPLETED,
+        request=explanations.request_for(metric, "Error rate", start, end, "hour"),
+        result=explanations.plain(result),
+    )
+
+
+@pytest.mark.django_db
+def test_a_window_with_no_data_still_reads_a_change_recorded_in_it(
+    observe_project, monkeypatch
+):
+    """The toast promises every saved explanation re-checks a marked change
+    within a minute: one with nothing measured shows the change in its lane
+    rows too, and still says there is no data."""
+    monkeypatch.setattr(gate, "enabled_for", lambda organization, user=None: True)
+    saved = _saved_empty(observe_project)
+    start, _, _ = _times()
+    marker = ChangeMarker.no_workspace_objects.create(
+        project=observe_project,
+        organization_id=observe_project.organization_id,
+        workspace_id=observe_project.workspace_id,
+        name="Agent 4.2",
+        at=start + 2 * HOUR,
+    )
+    assert explanations.recheck_recorded(observe_project, marker.at) == 1
+    after = WhyExplanation.no_workspace_objects.get(pk=saved.pk).result
+    states = {row["source"]: (row["state"], row["origin"]) for row in after["lanes"]}
+    assert states["agent"] == (lanes.CONNECTED, agent.FROM_MARKERS)
+    assert [event["label"] for event in after["events"]] == ["Agent 4.2"]
+    rows = {row["source"]: row for row in after["sources"]}
+    assert rows["agent"]["state"] != lanes.NOT_CONNECTED
+    assert after["verdict"]["headline"] == explanations.NO_DATA_HEADLINE
+    assert after["confidence"] is None
+    assert explanations.LANES_READ_AT in after
+    # Spans are never read again for a window with no data.
+    assert not explanations.relane(str(saved.pk), spans=True)
+
+
 @pytest.mark.django_db
 def test_a_recorded_release_keeps_the_rollout_its_snapshot_holds(
     observe_project, monkeypatch
