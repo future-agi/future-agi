@@ -157,7 +157,7 @@ export default function EvaluateMenu({
         >
           {action.detail}
           {/* The tooltip's words, for a reader that never hovers. */}
-          {hub && (
+          {hub && action.tip && (
             <Box component="span" sx={visuallyHidden}>
               {`. ${action.tip}`}
             </Box>
