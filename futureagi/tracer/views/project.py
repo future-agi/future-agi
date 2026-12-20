@@ -751,6 +751,21 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     update_fields.append("sampling_contact_attribute")
                 project.save(update_fields=update_fields)
                 self._invalidate_pii_cache(project, [old_name, new_name])
+                if old_name != new_name and project.trace_type == "experiment":
+                    project_ids = [str(project.id)]
+                    org_id = (
+                        str(project.organization_id)
+                        if project.organization_id
+                        else None
+                    )
+                    ws_id = str(project.workspace_id) if project.workspace_id else None
+                    transaction.on_commit(
+                        lambda: project_deletion.publish_project_invalidation(
+                            project_ids,
+                            organization_id=org_id,
+                            workspace_id=ws_id,
+                        )
+                    )
 
                 response_message = "Project name updated successfully"
                 response_data = {

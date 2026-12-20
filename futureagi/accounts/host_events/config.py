@@ -24,6 +24,7 @@ Omega EE's trigger admission requests are signed with this channel's secret and 
 (503) unless the channel is ``ready`` (``accounts.views.omega_trigger_admission``).
 """
 
+import json
 import os
 import ssl
 from dataclasses import dataclass, field
@@ -53,7 +54,7 @@ class EventChannelConfig:
     problem: str = ""
 
 
-def _read_secret(path):
+def _read_private_bytes(path):
     if not os.path.isabs(path):
         raise ValueError("secret_path_not_absolute")
     try:
@@ -74,10 +75,52 @@ def _read_secret(path):
             material = handle.read(_MAX_SECRET_BYTES + 1)
     except OSError as exc:
         raise ValueError("secret_file_unreadable") from exc
-    secret = material.strip()
-    if len(material) > _MAX_SECRET_BYTES or len(secret) < MIN_SECRET_BYTES:
+    if len(material) > _MAX_SECRET_BYTES:
+        raise ValueError("secret_length")
+    return material
+
+
+def _read_secret(path):
+    secret = _read_private_bytes(path).strip()
+    if len(secret) < MIN_SECRET_BYTES:
         raise ValueError("secret_length")
     return secret
+
+
+def _read_keyring_secret(path: str, preferred_key_id: str = "") -> tuple[str, bytes]:
+    raw = _read_private_bytes(path)
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError("secret_file_unreadable") from exc
+    keys = parsed.get("keys") if isinstance(parsed, dict) else None
+    if not isinstance(keys, list) or not keys:
+        raise ValueError("secret_file_unreadable")
+    if preferred_key_id:
+        if not KEY_ID.fullmatch(preferred_key_id):
+            raise ValueError("key_id_invalid")
+        entry = next(
+            (
+                item
+                for item in keys
+                if isinstance(item, dict) and item.get("keyId") == preferred_key_id
+            ),
+            None,
+        )
+    elif len(keys) == 1 and isinstance(keys[0], dict):
+        entry = keys[0]
+    else:
+        entry = None
+    if not isinstance(entry, dict):
+        raise ValueError("key_id_invalid")
+    key_id = str(entry.get("keyId") or "").strip()
+    secret_text = entry.get("secret")
+    if not KEY_ID.fullmatch(key_id) or not isinstance(secret_text, str):
+        raise ValueError("secret_file_unreadable")
+    secret = secret_text.strip().encode("utf-8")
+    if len(secret) < MIN_SECRET_BYTES:
+        raise ValueError("secret_length")
+    return key_id, secret
 
 
 def _check_ca_file(path):
@@ -140,7 +183,8 @@ def load_config(environ=None):
 
 def load_shared_secret(environ=None) -> tuple[str, bytes] | None:
     """Return ``(key_id, secret)`` from ``OMEGA_HOST_EVENTS_KEY_ID`` /
-    ``OMEGA_HOST_EVENTS_SECRET_FILE``, or ``None`` if unset or invalid.
+    ``OMEGA_HOST_EVENTS_SECRET_FILE`` (or the JSON keyring
+    ``OMEGA_HOST_EVENTS_SECRETS_FILE``), or ``None`` if unset or invalid.
 
     Used by internal gateway-to-Django HMAC checks without requiring the
     outbound EE ``OMEGA_HOST_EVENTS_URL`` channel to be configured.
@@ -148,10 +192,21 @@ def load_shared_secret(environ=None) -> tuple[str, bytes] | None:
     environ = os.environ if environ is None else environ
     key_id = environ.get("OMEGA_HOST_EVENTS_KEY_ID", "").strip()
     secret_path = environ.get("OMEGA_HOST_EVENTS_SECRET_FILE", "").strip()
-    if not key_id or not secret_path or not KEY_ID.fullmatch(key_id):
+    if secret_path:
+        if not key_id or not KEY_ID.fullmatch(key_id):
+            return None
+        try:
+            secret = _read_secret(secret_path)
+        except ValueError:
+            return None
+        return key_id, secret
+    keyring_path = environ.get("OMEGA_HOST_EVENTS_SECRETS_FILE", "").strip()
+    if not keyring_path:
         return None
+    preferred_key_id = (
+        key_id or environ.get("OMEGA_GATEWAY_HOST_EVENTS_KEY_ID", "").strip()
+    )
     try:
-        secret = _read_secret(secret_path)
+        return _read_keyring_secret(keyring_path, preferred_key_id)
     except ValueError:
         return None
-    return key_id, secret

@@ -597,8 +597,10 @@ links: agent code under `agent-fix/`, `harness-sources/`, `code-archives/`,
 `harness-releases/` and `harness-diagnostics/`; environment source files and
 design documents under `environment-source-imports/`,
 `environment-source-snapshots/` and `harness-design-documents/`; trial
-screenshots and replay videos under `harness-trial-media/`; and knowledge base
-files under `knowledge-base/`. Those stay private to the app's own
+screenshots and replay videos under `harness-trial-media/`; knowledge base
+files under `knowledge-base/`; RL training logs and environment contracts under
+`rl-logs/` and `environment-contracts/`; and dataset comparison snapshots under
+`compare/`. Those stay private to the app's own
 credentials: models read knowledge base files through short-lived signed
 links, and users download them through the app. Nobody can list or write
 without the app's keys.
@@ -640,7 +642,10 @@ with your bucket's name in place of `futureagi`. If it already has a
     "arn:aws:s3:::futureagi/environment-source-snapshots/*",
     "arn:aws:s3:::futureagi/harness-design-documents/*",
     "arn:aws:s3:::futureagi/harness-trial-media/*",
-    "arn:aws:s3:::futureagi/knowledge-base/*"
+    "arn:aws:s3:::futureagi/knowledge-base/*",
+    "arn:aws:s3:::futureagi/rl-logs/*",
+    "arn:aws:s3:::futureagi/environment-contracts/*",
+    "arn:aws:s3:::futureagi/compare/*"
   ],
   "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
 }
@@ -2202,7 +2207,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `omega.gateway.jwks.key` | `"jwks.json"` | Key of the JWKS in the ConfigMap or Secret. |
 | `omega.gateway.rateLimitRedis.existingSecret` | `""` | Existing Secret with the rate-limit store's URL, `redis://` or `rediss://` with a database 0-15 [OMEGA_GATEWAY_RATE_LIMIT_REDIS_URL]. Required: limits must hold across replicas. If Redis fails, reads fall back to per-replica limits and writes and model starts are refused (owner decision OD-07). |
 | `omega.gateway.rateLimitRedis.key` | `"url"` | Key of the URL in `existingSecret`. |
-| `omega.gateway.authRevocationRedis.existingSecret` | `""` | Optional existing Secret with Django's revocation Redis URL, `rediss://` (or `redis://` when `omega.gateway.extraEnv.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on`) [OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL]. Empty: defaults to the stack Redis DB 0 URL (`futureagi.redis.url`) only when it uses `rediss://` or `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` is set; otherwise left unset so assertion pooling stays off on non-TLS stack Redis. Set `extraEnv.OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ""` to disable assertion pooling explicitly. |
+| `omega.gateway.authRevocationRedis.existingSecret` | `""` | Optional existing Secret with Django's revocation Redis URL, `rediss://` (or `redis://` when `omega.gateway.extraEnv.OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on`) [OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL]. Empty: defaults to the stack Redis DB 0 URL (`futureagi.redis.url`) so API-key assertion pooling is on by default (also setting `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` when stack Redis is non-TLS unless explicitly set to `off`). Set `extraEnv.OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ""` to disable assertion pooling explicitly. |
 | `omega.gateway.authRevocationRedis.key` | `"url"` | Key of the URL in `existingSecret`. |
 | `omega.gateway.allowedOrigins` | `[]` | [OMEGA_ALLOWED_ORIGINS] HTTPS browser origins allowed to call the gateway. Empty: the UI's URL (`urls.app`, else the ingress or Gateway API host). |
 | `omega.gateway.trustedProxyHops` | `1` | [OMEGA_GATEWAY_TRUSTED_PROXY_HOPS] Proxies in front of the gateway whose X-Forwarded-For entries are believed, 0-5 (an ingress controller in front is 1; add one per load balancer that appends to it). |

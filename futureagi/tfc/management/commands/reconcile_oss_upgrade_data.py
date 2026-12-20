@@ -460,14 +460,18 @@ def reconcile_model_hub_credentials(
 ) -> dict[str, Any]:
     """Idempotently encrypt any legacy Model Hub provider, secret, and custom model credentials.
 
-    Runs only after rolling deploy completes (or in standalone upgrades) and
-    skips when an ephemeral per-process local key is active.
+    Runs in the post-rollout (or standalone ``all``) phase, after every pod can
+    read ``enc::``. Fernet is the default; it is skipped only when the operator
+    set ``FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false``, when the integration key
+    is ephemeral, or when no persistent, valid key is configured. A row that
+    cannot be converted keeps its readable stored value and is reported in
+    ``failed_rows``; the step never logs or returns credential values.
     """
     from model_hub.utils.credential_encryption import (
         backfill_provider_credentials,
         count_pending_provider_credentials,
+        fernet_writes_opted_out,
         has_persistent_encryption_key,
-        should_write_fernet_credentials,
     )
 
     pending = count_pending_provider_credentials(using=using)
@@ -479,39 +483,44 @@ def reconcile_model_hub_credentials(
             "custom_models_encrypted": 0,
         }
 
-    if not should_write_fernet_credentials():
-        return {
-            "status": "skipped_write_fernet_disabled",
-            "pending_rows": pending["total"],
-            "api_keys_encrypted": 0,
-            "secrets_encrypted": 0,
-            "custom_models_encrypted": 0,
-        }
+    skipped = {
+        "pending_rows": pending["total"],
+        "api_keys_encrypted": 0,
+        "secrets_encrypted": 0,
+        "custom_models_encrypted": 0,
+    }
+    if fernet_writes_opted_out():
+        return {"status": "skipped_write_fernet_disabled", **skipped}
 
     if _is_ephemeral_integration_key():
-        return {
-            "status": "skipped_ephemeral_key",
-            "pending_rows": pending["total"],
-            "api_keys_encrypted": 0,
-            "secrets_encrypted": 0,
-            "custom_models_encrypted": 0,
-        }
+        return {"status": "skipped_ephemeral_key", **skipped}
 
-    if not has_persistent_encryption_key():
-        return {
-            "status": "skipped_no_encryption_key",
-            "pending_rows": pending["total"],
-            "api_keys_encrypted": 0,
-            "secrets_encrypted": 0,
-            "custom_models_encrypted": 0,
-        }
+    try:
+        key_ok = has_persistent_encryption_key()
+    except ValueError:
+        key_ok = False
+    if not key_ok:
+        logger.warning(
+            "model_hub_credentials_reencrypt_skipped",
+            reason="no_persistent_valid_encryption_key",
+            pending_rows=pending["total"],
+        )
+        return {"status": "skipped_no_encryption_key", **skipped}
 
-    counts = backfill_provider_credentials(using=using)
+    counts = backfill_provider_credentials(using=using, continue_on_error=True)
+    failed = counts.get("failed", 0)
+    if failed:
+        logger.warning(
+            "model_hub_credentials_reencrypt_partial",
+            failed_rows=failed,
+            encrypted_rows=counts["encrypted"],
+        )
     return {
-        "status": "encrypted",
+        "status": "partial" if failed else "encrypted",
         "api_keys_encrypted": counts["api_keys_encrypted"],
         "secrets_encrypted": counts["secrets_encrypted"],
         "custom_models_encrypted": counts["custom_models_encrypted"],
+        "failed_rows": failed,
     }
 
 

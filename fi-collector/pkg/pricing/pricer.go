@@ -98,6 +98,12 @@ func (p *Pricer) tokenCost(
 		if !catalogued && fromDotted {
 			_, catalogued = table.Cost(alias, promptTokens, completionTokens)
 		}
+		if !catalogued {
+			_, catalogued = table.ProviderPrefixedCostAt(model, promptTokens, completionTokens, at)
+		}
+		if !catalogued && fromDotted {
+			_, catalogued = table.ProviderPrefixedCostAt(alias, promptTokens, completionTokens, at)
+		}
 		perMillion := catalogued || types[projectID] == auth.ProjectTypeObserve
 		lookupCtx := ctx
 		if pricingname.SavedNamesFrom(ctx).Redacts(projectID) {

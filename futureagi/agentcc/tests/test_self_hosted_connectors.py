@@ -266,7 +266,19 @@ def test_catalog_api_keeps_self_managed_apps_connectable_with_their_url_field(
         assert url_part["source"] == "customer"
 
 
-def test_self_hosted_rest_apps_are_active_and_require_valid_customer_url(monkeypatch):
+_TEMPLATE_SUNSET_APPS = (
+    "akeneo",
+    "backstage-spotify",
+    "harbor-registry",
+    "moodle-lms",
+    "orthanc-dicom",
+    "prometheus-api",
+)
+
+
+def test_six_template_rest_apps_are_sunset_and_not_active_in_catalog(monkeypatch):
+    import gzip
+    import json
     from types import SimpleNamespace
     from unittest.mock import patch
 
@@ -280,58 +292,57 @@ def test_self_hosted_rest_apps_are_active_and_require_valid_customer_url(monkeyp
     monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
     monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
 
-    parts = connector_catalog_parts.load(catalog_views._DEFAULT_GZ_BUNDLE_PATH)
-    assert parts is not None
+    raw_bundle = json.loads(
+        gzip.decompress(catalog_views._DEFAULT_GZ_BUNDLE_PATH.read_bytes())
+    )
+    apps_by_id = {app["id"]: app for app in raw_bundle.get("apps", [])}
+    for app_id in _TEMPLATE_SUNSET_APPS:
+        assert app_id in apps_by_id, f"missing {app_id} in shipped catalog bundle"
+        assert apps_by_id[app_id].get("lifecycle", {}).get("status") == "sunset", (
+            app_id,
+            apps_by_id[app_id].get("lifecycle"),
+        )
 
     factory = APIRequestFactory()
-    org = SimpleNamespace(id="org-self-hosted-active")
+    org = SimpleNamespace(id="org-template-sunset-regression")
     user = SimpleNamespace(
         is_authenticated=True,
-        id="user-self-hosted",
+        id="user-template-sunset",
         get_membership_level=lambda _org: 10,
         can_access_organization=lambda _org: True,
     )
 
-    for app_id, header_name, customer_url in _SELF_HOSTED_APPS:
-        req = factory.get(f"/agentcc/connectors/catalog/{app_id}/")
-        force_authenticate(req, user=user)
-        req.organization = org
-        with patch(
-            "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
-        ):
+    with patch(
+        "agentcc.views.connector_catalog._connected_app_ids", return_value=set()
+    ):
+        for app_id in _TEMPLATE_SUNSET_APPS:
+            req = factory.get(f"/agentcc/connectors/catalog/{app_id}/")
+            force_authenticate(req, user=user)
+            req.organization = org
             resp = catalog_views.ConnectorCatalogAppView.as_view()(req, app_id=app_id)
-        assert resp.status_code == 200, (app_id, resp.status_code, resp.data)
-        result = resp.data["result"]
-        assert result.get("unavailable_reason") is None, (app_id, result)
-        assert result["default_provider"] == "futureagi-rest", app_id
+            assert resp.status_code == 404, (app_id, resp.status_code, resp.data)
 
-        version, declared = parts.credential_parts(app_id, "futureagi-rest")
-        # Valid customer custom base URL succeeds.
-        assert (
-            _catalog_secret_problem(
-                parts, app_id, version, declared, {header_name: customer_url}
-            )
-            is None
-        ), (app_id, customer_url)
-        # Missing, blank, demo, placeholder, HTTP, and private/IP URLs fail closed.
-        for bad_parts in (
-            {},
-            {header_name: ""},
-            {header_name: "https://demo.goharbor.io"},
-            {header_name: "https://demo.akeneo.com"},
-            {header_name: "https://demo.promlabs.com"},
-            {header_name: "https://demo.backstage.io"},
-            {header_name: "https://demo.orthanc-server.com"},
-            {header_name: "https://sandbox.moodledemo.net"},
-            {header_name: "https://169.254.169.254"},
-            {header_name: "https://10.0.0.1"},
-            {header_name: "http://instance.acme-corp.com"},
-        ):
-            problem = _catalog_secret_problem(
-                parts, app_id, version, declared, bad_parts
-            )
-            assert problem is not None and problem[0] == "part_values", (
+        for app_id in _TEMPLATE_SUNSET_APPS:
+            list_req = factory.get("/agentcc/connectors/catalog/", {"q": app_id})
+            force_authenticate(list_req, user=user)
+            list_req.organization = org
+            list_resp = catalog_views.ConnectorCatalogListView.as_view()(list_req)
+            assert list_resp.status_code == 200, (
                 app_id,
-                bad_parts,
-                problem,
+                list_resp.status_code,
+                list_resp.data,
             )
+            active_ids = {item["id"] for item in list_resp.data["results"]}
+            assert app_id not in active_ids, (
+                f"sunset template app {app_id} leaked into active catalog"
+            )
+
+        # Non-template connectors remain active.
+        for active_app_id in ("github", "slack", "stripe"):
+            req = factory.get(f"/agentcc/connectors/catalog/{active_app_id}/")
+            force_authenticate(req, user=user)
+            req.organization = org
+            resp = catalog_views.ConnectorCatalogAppView.as_view()(
+                req, app_id=active_app_id
+            )
+            assert resp.status_code == 200, (active_app_id, resp.status_code, resp.data)
