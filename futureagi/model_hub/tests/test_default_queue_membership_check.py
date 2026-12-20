@@ -1,0 +1,129 @@
+"""Membership checks for default-queue role assignment helpers."""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
+from accounts.models.workspace import WorkspaceMembership
+from model_hub.models.annotation_queues import (
+    FULL_ACCESS_QUEUE_ROLES,
+    AnnotationQueue,
+    AnnotationQueueAnnotator,
+)
+from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
+from model_hub.tests.annotation_queue_auth import create_workspace_member
+from model_hub.utils.annotation_queue_helpers import (
+    _ensure_default_queue_annotator,
+    _ensure_default_queue_member_can_manage,
+)
+
+pytestmark = pytest.mark.django_db
+
+
+def _create_default_queue(organization, workspace, created_by):
+    suffix = uuid.uuid4().hex[:8]
+    return AnnotationQueue.no_workspace_objects.create(
+        is_default=True,
+        name=f"Default - Membership Test {suffix}",
+        description="Default queue for membership check tests",
+        status=AnnotationQueueStatusChoices.ACTIVE.value,
+        organization=organization,
+        workspace=workspace,
+        created_by=created_by,
+    )
+
+
+def test_former_org_member_not_granted_or_restored_default_queue_role(
+    organization, workspace, user
+):
+    member = create_workspace_member(
+        organization, workspace, email_prefix="former-org-member"
+    )
+    queue = _create_default_queue(organization, workspace, created_by=user)
+
+    OrganizationMembership.no_workspace_objects.filter(
+        user=member, organization=organization
+    ).update(is_active=False)
+    member = User.objects.get(pk=member.pk)
+
+    assert _ensure_default_queue_member_can_manage(queue, member) is None
+    assert _ensure_default_queue_annotator(queue, member) is None
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue=queue, user=member
+    ).exists()
+
+    soft_deleted = AnnotationQueueAnnotator.all_objects.create(
+        queue=queue,
+        user=member,
+        role=AnnotatorRole.ANNOTATOR.value,
+        roles=[AnnotatorRole.ANNOTATOR.value],
+        deleted=True,
+    )
+
+    assert _ensure_default_queue_member_can_manage(queue, member) is None
+    assert _ensure_default_queue_annotator(queue, member) is None
+    soft_deleted.refresh_from_db()
+    assert soft_deleted.deleted is True
+    assert soft_deleted.role == AnnotatorRole.ANNOTATOR.value
+
+
+def test_removed_workspace_member_not_granted_or_restored_default_queue_role(
+    organization, workspace, user
+):
+    member = create_workspace_member(
+        organization, workspace, email_prefix="removed-ws-member"
+    )
+    queue = _create_default_queue(organization, workspace, created_by=user)
+
+    WorkspaceMembership.no_workspace_objects.filter(
+        user=member, workspace=workspace
+    ).update(is_active=False)
+    member = User.objects.get(pk=member.pk)
+
+    assert _ensure_default_queue_member_can_manage(queue, member) is None
+    assert _ensure_default_queue_annotator(queue, member) is None
+    assert not AnnotationQueueAnnotator.all_objects.filter(
+        queue=queue, user=member
+    ).exists()
+
+    soft_deleted = AnnotationQueueAnnotator.all_objects.create(
+        queue=queue,
+        user=member,
+        role=AnnotatorRole.ANNOTATOR.value,
+        roles=[AnnotatorRole.ANNOTATOR.value],
+        deleted=True,
+    )
+
+    assert _ensure_default_queue_member_can_manage(queue, member) is None
+    assert _ensure_default_queue_annotator(queue, member) is None
+    soft_deleted.refresh_from_db()
+    assert soft_deleted.deleted is True
+    assert soft_deleted.role == AnnotatorRole.ANNOTATOR.value
+
+
+def test_active_org_and_workspace_member_granted_default_queue_roles(
+    organization, workspace, user
+):
+    manager_member = create_workspace_member(
+        organization, workspace, email_prefix="active-queue-mgr"
+    )
+    annotator_member = create_workspace_member(
+        organization, workspace, email_prefix="active-queue-ann"
+    )
+    queue = _create_default_queue(organization, workspace, created_by=user)
+
+    manager_row = _ensure_default_queue_member_can_manage(queue, manager_member)
+    assert manager_row is not None
+    assert manager_row.deleted is False
+    assert manager_row.role == AnnotatorRole.MANAGER.value
+    assert manager_row.normalized_roles == FULL_ACCESS_QUEUE_ROLES
+
+    annotator_row = _ensure_default_queue_annotator(queue, annotator_member)
+    assert annotator_row is not None
+    assert annotator_row.deleted is False
+    assert annotator_row.role == AnnotatorRole.ANNOTATOR.value
+    assert annotator_row.roles == [AnnotatorRole.ANNOTATOR.value]

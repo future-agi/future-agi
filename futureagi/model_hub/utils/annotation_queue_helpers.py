@@ -635,6 +635,28 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     return queue
 
 
+def _is_current_queue_scope_member(queue, user) -> bool:
+    """Return whether *user* is a current member of *queue*'s org and workspace."""
+    if getattr(user, "is_active", True) is False:
+        return False
+
+    organization = getattr(queue, "organization", None)
+    if organization is None:
+        return False
+
+    can_access_org = getattr(user, "can_access_organization", None)
+    if not callable(can_access_org) or not can_access_org(organization):
+        return False
+
+    workspace = getattr(queue, "workspace", None)
+    if workspace is not None:
+        can_access_ws = getattr(user, "can_access_workspace", None)
+        if not callable(can_access_ws) or not can_access_ws(workspace):
+            return False
+
+    return True
+
+
 def _ensure_default_queue_annotator(queue, user):
     """Add *user* to an existing default queue as an annotator.
 
@@ -642,6 +664,8 @@ def _ensure_default_queue_annotator(queue, user):
     downgraded and a plain member is never promoted.
     """
     if not queue or not user or not getattr(queue, "is_default", False):
+        return None
+    if not _is_current_queue_scope_member(queue, user):
         return None
 
     from model_hub.models.annotation_queues import AnnotationQueueAnnotator
@@ -686,6 +710,8 @@ def _ensure_default_queue_member_can_manage(queue, user):
     create annotations but cannot manage the resulting default queue.
     """
     if not queue or not user or not getattr(queue, "is_default", False):
+        return None
+    if not _is_current_queue_scope_member(queue, user):
         return None
 
     from model_hub.models.annotation_queues import (
