@@ -1627,16 +1627,28 @@ def _counted_parts(project, lens, focus: dict, topic_id: str, window) -> None:
         .order_by()
         .values("fact_id")
     )
+    # One grouped count per paired grouping (not one per part), so a cold
+    # build of the hub adds a query per topic with such parts at most.
+    wanted: dict[str, set[str]] = defaultdict(set)
+    for lobe in linked:
+        rule = lobe["rule"]
+        wanted[str(rule.get("key"))].add(str(rule.get("v")))
+    found: dict[tuple[str, str], int] = {}
+    for key, values in wanted.items():
+        rows = (
+            store.assignments(project, key, window=window, include_other=False)
+            .filter(topic_id__in=sorted(values), fact_id__in=mine)
+            .order_by()
+            .values("topic_id")
+            .annotate(n=Count("id"))
+        )
+        for row in rows:
+            found[(key, str(row["topic_id"]))] = int(row["n"])
     counted = {}
     for lobe in linked:
         rule = lobe["rule"]
-        counted[lobe.get("id")] = (
-            store.assignments(
-                project, str(rule.get("key")), window=window, include_other=False
-            )
-            .filter(topic_id=rule.get("v"), fact_id__in=mine)
-            .count()
-        )
+        pair = (str(rule.get("key")), str(rule.get("v")))
+        counted[lobe.get("id")] = found.get(pair, 0)
     # New dicts: the build these came from may be the hour's kept one. The
     # part's outcome mix is scaled to the counted size, so its "N% failed"
     # is taken on the same sessions as its count.
