@@ -905,6 +905,6 @@ def test_dockerfile_heredoc_indented_from_and_subfolder_ancestor_manifest():
             "packages/agent/main.py": "print('agent')\n",
         }
     )
-    sub_res = inspect_source(subfolder_ancestor, folder="packages/agent")
+    sub_res = inspect_source(subfolder_ancestor, subfolder="packages/agent")
     assert sub_res.has_blocker is False
     assert _finding(sub_res, "source.language").status == "pass"
