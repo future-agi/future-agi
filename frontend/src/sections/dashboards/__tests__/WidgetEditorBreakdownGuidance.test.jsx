@@ -160,8 +160,16 @@ describe("WidgetEditorView breakdown inline guidance", () => {
                   ],
                 },
               ],
+              query_complete: true,
+              query_status: "complete",
+              query_exact: true,
+              query_sampled: false,
             },
           ],
+          query_complete: true,
+          query_status: "complete",
+          query_exact: true,
+          query_sampled: false,
         },
       });
     });
@@ -209,8 +217,16 @@ describe("WidgetEditorView breakdown inline guidance", () => {
                   ],
                 },
               ],
+              query_complete: true,
+              query_status: "complete",
+              query_exact: true,
+              query_sampled: false,
             },
           ],
+          query_complete: true,
+          query_status: "complete",
+          query_exact: true,
+          query_sampled: false,
         },
       });
     });
