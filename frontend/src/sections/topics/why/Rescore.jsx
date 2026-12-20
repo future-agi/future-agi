@@ -221,6 +221,8 @@ RulersLegend.propTypes = {
         new: PropTypes.number.isRequired,
       }),
     ).isRequired,
+    /** true while the original scores are shown, not the re-scored ruler. */
+    original: PropTypes.bool,
   }).isRequired,
   /** The explanation's snapshot: its series is the reported line. */
   result: PropTypes.object,

@@ -42,7 +42,9 @@ import { useWhyExplainerFlag } from "./whyExplainerFlag";
 // The saved explanation's cause and how sure, from its list row:
 // "Cancel subscription · Likely".
 function causeLine(row) {
-  const cause = String(row?.headline ?? "").split(" · ")[0].trim();
+  const cause = String(row?.headline ?? "")
+    .split(" · ")[0]
+    .trim();
   const sure = CONFIDENCE_WORD[row?.confidence] ?? "";
   return [cause, sure].filter(Boolean).join(" · ");
 }
