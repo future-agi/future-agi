@@ -144,7 +144,7 @@ class ReferenceAssertionTests(unittest.TestCase):
         # recorded in full from the program that family runs.
         for family, program, models in FAMILY_PROGRAMS:
             name, shapes = next(iter(models.items()))
-            field = sorted({n for names in shapes.values() for n in names})[0]
+            field = min(n for names in shapes.values() for n in names)
             for message in (
                 family + "_reference: field inventory drift " + name,
                 family
