@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "heroku-mcp"
+version: "1.0.0"
+name: "Heroku Platform MCP"
+description: "Official Heroku MCP server for scaling dynos, inspecting releases, and managing add-ons."
+vendor:
+  name: "Salesforce"
+  domains:
+    - "heroku.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "cloud-compute"
+  - "mcp"
+tags:
+  - "heroku"
+  - "dynos"
+  - "addons"
+  - "mcp"
+docsUrl: "https://devcenter.heroku.com/articles/heroku-mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://devcenter.heroku.com/articles/heroku-mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

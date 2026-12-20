@@ -1,0 +1,607 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.aws.amazon.com/sns/latest/api/",
+    "sha256": "f2345507faa93dc29a0c9e007b860c0fbc19a314f89203989a219be688f54d7f"
+  },
+  "tools": [
+    {
+      "name": "list_sns_topics",
+      "title": "List Amazon SNS sns topics",
+      "description": "Retrieve a paginated list of sns topics from Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sns topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sns_topic",
+      "title": "Get Amazon SNS sns topic",
+      "description": "Fetch full details for one Amazon SNS sns topic by topic_arn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/topics/{topic_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_arn": {
+            "type": "string",
+            "description": "Amazon SNS sns topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "topic_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sns_topic",
+      "title": "Create Amazon SNS sns topic",
+      "description": "Create a new sns topic record in Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "SNS topic name"
+          },
+          "FifoTopic": {
+            "type": "boolean",
+            "description": "FIFO ordering flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "Name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sns_topic",
+      "title": "Update Amazon SNS sns topic",
+      "description": "Update fields on an existing Amazon SNS sns topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/topics/{topic_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_arn": {
+            "type": "string",
+            "description": "Amazon SNS sns topic identifier"
+          },
+          "Name": {
+            "type": "string",
+            "description": "SNS topic name"
+          },
+          "FifoTopic": {
+            "type": "boolean",
+            "description": "FIFO ordering flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "topic_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sns_topic",
+      "title": "Delete Amazon SNS sns topic",
+      "description": "Permanently delete a sns topic from Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/topics/{topic_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_arn": {
+            "type": "string",
+            "description": "Amazon SNS sns topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "topic_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sns_subscriptions",
+      "title": "List Amazon SNS sns subscriptions",
+      "description": "Retrieve a paginated list of sns subscriptions from Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sns subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sns_subscription",
+      "title": "Get Amazon SNS sns subscription",
+      "description": "Fetch full details for one Amazon SNS sns subscription by subscription_arn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/subscriptions/{subscription_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_arn": {
+            "type": "string",
+            "description": "Amazon SNS sns subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "subscription_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sns_subscription",
+      "title": "Create Amazon SNS sns subscription",
+      "description": "Create a new sns subscription record in Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "TopicArn": {
+            "type": "string",
+            "description": "SNS topic ARN"
+          },
+          "Protocol": {
+            "type": "string",
+            "description": "sqs, lambda, https, or email"
+          },
+          "Endpoint": {
+            "type": "string",
+            "description": "Delivery endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "TopicArn",
+          "Protocol",
+          "Endpoint"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sns_subscription",
+      "title": "Delete Amazon SNS sns subscription",
+      "description": "Permanently delete a sns subscription from Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/subscriptions/{subscription_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_arn": {
+            "type": "string",
+            "description": "Amazon SNS sns subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "subscription_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sns_platform_apps",
+      "title": "List Amazon SNS sns platform apps",
+      "description": "Retrieve a paginated list of sns platform apps from Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/platform-applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sns platform apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sns_platform_app",
+      "title": "Get Amazon SNS sns platform app",
+      "description": "Fetch full details for one Amazon SNS sns platform app by platform_app_arn.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/platform-applications/{platform_app_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "platform_app_arn": {
+            "type": "string",
+            "description": "Amazon SNS sns platform app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "platform_app_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sns_platform_app",
+      "title": "Create Amazon SNS sns platform app",
+      "description": "Create a new sns platform app record in Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/platform-applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Mobile push app name"
+          },
+          "Platform": {
+            "type": "string",
+            "description": "APNS or GCM"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "Name",
+          "Platform"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sns_platform_app",
+      "title": "Delete Amazon SNS sns platform app",
+      "description": "Permanently delete a sns platform app from Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/platform-applications/{platform_app_arn}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "platform_app_arn": {
+            "type": "string",
+            "description": "Amazon SNS sns platform app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "platform_app_arn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sns_origination_ids",
+      "title": "List Amazon SNS sns origination ids",
+      "description": "Retrieve a paginated list of sns origination ids from Amazon SNS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sms/origination-numbers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sns origination ids per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sns_origination_id",
+      "title": "Get Amazon SNS sns origination id",
+      "description": "Fetch full details for one Amazon SNS sns origination id by phone_number.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/sms/origination-numbers/{phone_number}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "Amazon SNS sns origination id identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_sns_message",
+      "title": "Publish Amazon SNS message",
+      "description": "Broadcast a message payload to all subscribers of an Amazon SNS topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/topics/{topic_arn}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_arn": {
+            "type": "string",
+            "description": "Target SNS topic ARN"
+          },
+          "Message": {
+            "type": "string",
+            "description": "Message body payload"
+          },
+          "Subject": {
+            "type": "string",
+            "description": "Optional email subject"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "topic_arn",
+          "Message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_sns_subscription",
+      "title": "Confirm SNS subscription",
+      "description": "Verify an HTTP/HTTPS SNS subscription using its confirmation token.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/subscriptions/confirm"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "TopicArn": {
+            "type": "string",
+            "description": "SNS topic ARN"
+          },
+          "Token": {
+            "type": "string",
+            "description": "Confirmation token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sns.us-east-1.amazonaws.com",
+        "required": [
+          "TopicArn",
+          "Token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

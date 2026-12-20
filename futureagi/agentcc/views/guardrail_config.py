@@ -6,6 +6,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import GenericViewSet
 
+from agentcc.permissions import GatewaySettingsWritePermissionMixin
 from agentcc.serializers.contracts import (
     MAX_CEL_EXPRESSION_LENGTH,
     AgentccErrorResponseSerializer,
@@ -109,7 +110,11 @@ TOPIC_CATEGORIES = [
 ]
 
 
-class AgentccGuardrailConfigViewSet(BaseModelViewSetMixinWithUserOrg, GenericViewSet):
+class AgentccGuardrailConfigViewSet(
+    GatewaySettingsWritePermissionMixin,
+    BaseModelViewSetMixinWithUserOrg,
+    GenericViewSet,
+):
     """Reference data and utilities for guardrail configuration."""
 
     permission_classes = [IsAuthenticated]

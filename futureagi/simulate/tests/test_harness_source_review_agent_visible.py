@@ -12,9 +12,9 @@ _VISIBLE = {"tested_agent": True, "participant_ids": []}
 
 def _all_hidden():
     return {
-        "record_reviews": [{"audience": _HIDDEN}],
-        "policy_reviews": [{"audience": _HIDDEN, "rules": []}],
-        "reference_reviews": [{"audience": _HIDDEN}],
+        "record_reviews": [{"source_id": "rec", "audience": _HIDDEN}],
+        "policy_reviews": [{"source_id": "pol", "audience": _HIDDEN, "rules": []}],
+        "reference_reviews": [{"source_id": "ref", "audience": _HIDDEN}],
     }
 
 
@@ -61,12 +61,20 @@ def _row(owner_kind):
     saved = []
     row = SimpleNamespace(
         id="review-id",
+        pk="review-id",
         state=reviews.State.READY,
-        owner=object(),
+        owner=SimpleNamespace(pk="owner-id", organization_id="org-id"),
         owner_kind=owner_kind,
         revision=3,
         draft_digest="draft",
         staged_digest="staged",
+        preview={
+            "sources": [
+                {"pin": {"source_id": "rec"}},
+                {"pin": {"source_id": "pol"}},
+                {"pin": {"source_id": "ref"}},
+            ]
+        },
         acceptance=None,
         acceptance_key=None,
         acceptance_digest=None,
@@ -86,6 +94,12 @@ def started(monkeypatch):
     monkeypatch.setattr(reviews, "_read_staging", lambda _row: {})
     monkeypatch.setattr(harness_sources, "_checked_review", lambda *_: {})
     monkeypatch.setattr(
+        generation, "require_environment_generation_capacity", lambda *a, **kw: None
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring", lambda _org: None
+    )
+    monkeypatch.setattr(
         reviews, "_start_after_commit", lambda *args: started.append(args)
     )
     return started
@@ -103,7 +117,19 @@ def _accept(row, decisions):
     )
 
 
-def test_environment_accept_of_an_all_hidden_import_queues_the_acceptance(started):
+def test_environment_accept_of_an_all_hidden_import_queues_the_acceptance(
+    started, monkeypatch
+):
+    checked = []
+    monkeypatch.setattr(
+        generation,
+        "require_environment_generation_capacity",
+        lambda *a, **kw: checked.append("capacity"),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring",
+        lambda _org: checked.append("authoring"),
+    )
     row = _row(reviews.Owner.ENVIRONMENT)
 
     _accept(row, _all_hidden())
@@ -112,12 +138,32 @@ def test_environment_accept_of_an_all_hidden_import_queues_the_acceptance(starte
     assert row.state == reviews.State.ACCEPTING
     assert row.acceptance["decisions"] == _all_hidden()
     assert len(started) == 1
+    assert checked == []
 
 
-def test_environment_accept_with_a_visible_source_queues_the_acceptance(started):
+def test_environment_accept_with_a_visible_source_queues_the_acceptance(
+    started, monkeypatch
+):
+    checked = []
+    monkeypatch.setattr(
+        generation,
+        "require_environment_generation_capacity",
+        lambda *a, **kw: checked.append("capacity"),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.require_harness_authoring",
+        lambda _org: checked.append("authoring"),
+    )
     row = _row(reviews.Owner.ENVIRONMENT)
 
-    _accept(row, {**_all_hidden(), "reference_reviews": [{"audience": _VISIBLE}]})
+    _accept(
+        row,
+        {
+            **_all_hidden(),
+            "reference_reviews": [{"source_id": "ref", "audience": _VISIBLE}],
+        },
+    )
 
     assert row.state == reviews.State.ACCEPTING
     assert len(started) == 1
+    assert checked == ["capacity", "authoring"]

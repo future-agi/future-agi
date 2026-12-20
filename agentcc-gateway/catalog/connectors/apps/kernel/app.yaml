@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: kernel
+version: 1.0.0
+name: Kernel
+description: "Launch and control Kernel cloud browsers, run Playwright code and invoke apps for agents."
+vendor:
+  name: Kernel
+  domains: [kernel.sh, onkernel.com]
+eeCategory: developer
+group: other
+categories: [browser-automation, developer-tools]
+tags: [browser, playwright, automation]
+docsUrl: https://www.kernel.sh/docs/reference/mcp-server.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://www.kernel.sh/docs/reference/mcp-server.md
+    fetchedAt: 2026-11-21

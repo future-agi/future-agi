@@ -147,11 +147,8 @@ def test_resolve_org_for_stop_returns_none_without_raising_when_workspace_missin
     assert org_id is None
 
 
-def test_resolve_org_for_stop_skips_the_access_check(monkeypatch):
-    """Stop is best-effort — even a user who fails can_access_workspace still
-    gets the org back, so the caller can write the Redis stop flag. Only
-    `resolve()` (used by execute paths) enforces access.
-    """
+def test_resolve_org_for_stop_enforces_workspace_access_check(monkeypatch):
+    """Stop handlers must verify current workspace access before returning an org."""
     user = MagicMock()
     user.can_access_workspace = MagicMock(return_value=False)
     workspace_obj = MagicMock(organization_id="org-a")
@@ -165,5 +162,9 @@ def test_resolve_org_for_stop_skips_the_access_check(monkeypatch):
     )
     org_id = asyncio.run(gate.resolve_org_for_stop())
 
-    assert org_id == "org-a"
-    user.can_access_workspace.assert_not_called()
+    assert org_id is None
+    user.can_access_workspace.assert_called_once_with(workspace_obj)
+
+    user.can_access_workspace.return_value = True
+    allowed_org_id = asyncio.run(gate.resolve_org_for_stop())
+    assert allowed_org_id == "org-a"

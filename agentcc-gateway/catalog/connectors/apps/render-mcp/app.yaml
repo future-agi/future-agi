@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "render-mcp"
+version: "1.0.0"
+name: "Render MCP Server"
+description: "Official Render hosted MCP server for creating services, reading deploy logs, and querying DBs."
+vendor:
+  name: "Render"
+  domains:
+    - "render.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "cloud-compute"
+  - "mcp"
+tags:
+  - "render"
+  - "services"
+  - "deploys"
+  - "mcp"
+docsUrl: "https://render.com/docs/mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://render.com/docs/mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

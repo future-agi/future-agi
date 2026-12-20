@@ -111,8 +111,8 @@ var keyAdapterContentPrefixes = []string{
 //
 // A key is content when any of the following holds:
 //   - it starts with one of the adapter content prefixes (case-sensitive);
-//   - its lower-cased form is one of the exact content names, or span.input
-//     or span.output;
+//   - its lower-cased form is one of the exact content names, span.input,
+//     span.output, or a dotted child of user.metadata;
 //   - its lower-cased form does not end with a structural suffix (.role,
 //     .name, .model, ...) and contains a content substring (input.value,
 //     message, prompt, ...).
@@ -127,6 +127,12 @@ func IsContentKey(key string) bool {
 		}
 	}
 	lower := keyLower(key)
+	// Flattened end-user metadata arrives under dotted attribute names where
+	// even a structural suffix such as .name is free text (whole user.metadata
+	// is covered by IsWholeValueKey).
+	if strings.HasPrefix(lower, "user.metadata.") {
+		return true
+	}
 	if _, ok := keyContentExact[lower]; ok {
 		return true
 	}
@@ -195,6 +201,31 @@ func IsWholeValueKey(key string) bool {
 		}
 	}
 	return false
+}
+
+// keyIdentifierExact holds the whole-value keys that carry a model id or a
+// provider name. They are compared with the lower-cased key.
+var keyIdentifierExact = map[string]struct{}{
+	"llm.model_name":                  {},
+	"gen_ai.request.model":            {},
+	"gen_ai.response.model":           {},
+	"llm.request.model":               {},
+	"langfuse.observation.model.name": {},
+	"gen_ai.provider.name":            {},
+	"llm.system":                      {},
+	"gen_ai.system":                   {},
+	"llm.vendor":                      {},
+	"llm.provider":                    {},
+}
+
+// keyIsIdentifier reports whether the attribute named key holds a model id
+// or a provider name. Its single-token text leaves skip the phone shape
+// matcher (see valueIsIdentifierToken), so the date in a dated model id such
+// as o1-2024-12-17 is kept, as the backend keeps it. The key is matched in
+// any letter case.
+func keyIsIdentifier(key string) bool {
+	_, ok := keyIdentifierExact[keyLower(key)]
+	return ok
 }
 
 // isScrubbedAttributeKey selects the span and resource attributes whose

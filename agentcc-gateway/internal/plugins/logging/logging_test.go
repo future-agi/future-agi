@@ -215,6 +215,44 @@ func TestBuildRecord_ResponseMetrics(t *testing.T) {
 	}
 }
 
+func TestBuildRecord_AndEmit_NativeFinishReason(t *testing.T) {
+	handler, cleanup := installCapturingLogger()
+	defer cleanup()
+
+	cfg := enabledCfg()
+	cfg.BufferSize = 10
+	cfg.Workers = 1
+	plugin := New(cfg, nil)
+
+	rc := newRC()
+	rc.Response = &models.ChatCompletionResponse{
+		Choices: []models.Choice{{
+			FinishReason:       "error",
+			NativeFinishReason: "MALFORMED_FUNCTION_CALL",
+		}},
+	}
+
+	rec := buildRecord(rc, cfg)
+	if rec.NativeFinishReason != "MALFORMED_FUNCTION_CALL" {
+		t.Fatalf("NativeFinishReason = %q, want MALFORMED_FUNCTION_CALL", rec.NativeFinishReason)
+	}
+
+	plugin.ProcessResponse(context.Background(), rc)
+	plugin.Close()
+
+	for i := 0; i < handler.count(); i++ {
+		entry := handler.get(i)
+		if entry.Message != "request.trace" {
+			continue
+		}
+		if value, ok := findAttr(entry, "native_finish_reason"); !ok || value.String() != "MALFORMED_FUNCTION_CALL" {
+			t.Fatalf("native_finish_reason attr = %v (ok=%v), want MALFORMED_FUNCTION_CALL", value, ok)
+		}
+		return
+	}
+	t.Fatal("expected request.trace log record")
+}
+
 func TestBuildRecord_AuthMetadata(t *testing.T) {
 	rc := newRC()
 	rc.Metadata["auth_key_id"] = "key-abc"
@@ -270,6 +308,36 @@ func TestBuildRecord_GenericError(t *testing.T) {
 	}
 }
 
+func TestBuildRecord_ClientCanceled(t *testing.T) {
+	rc := newRC()
+	rc.Errors = []error{context.Canceled}
+
+	rec := buildRecord(rc, enabledCfg())
+
+	if rec.StatusCode != 499 {
+		t.Errorf("StatusCode = %d, want 499", rec.StatusCode)
+	}
+	if rec.ErrorCode != "client_cancelled" {
+		t.Errorf("ErrorCode = %q, want client_cancelled", rec.ErrorCode)
+	}
+}
+
+func TestBuildRecord_MidStreamClientCanceled(t *testing.T) {
+	rc := newRC()
+	rc.IsStream = true
+	rc.Response = &models.ChatCompletionResponse{}
+	rc.Metadata["stream_outcome"] = "cancelled"
+
+	rec := buildRecord(rc, enabledCfg())
+
+	if rec.StatusCode != 499 {
+		t.Errorf("StatusCode = %d, want 499", rec.StatusCode)
+	}
+	if rec.ErrorCode != "client_cancelled" {
+		t.Errorf("ErrorCode = %q, want client_cancelled", rec.ErrorCode)
+	}
+}
+
 // A provider's error text can quote the request's provider key; the request
 // log records the message without it.
 func TestBuildRecord_ErrorMessageOmitsProviderKey(t *testing.T) {
@@ -318,7 +386,6 @@ func TestBuildRecord_ErrorMessageOmitsConfiguredKey(t *testing.T) {
 		}
 	}
 }
-
 func TestBuildRecord_Timeout(t *testing.T) {
 	rc := newRC()
 	rc.Flags.Timeout = true

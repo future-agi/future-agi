@@ -15,6 +15,16 @@ import { z } from "zod";
 const nullableGraphPoint = TracerTraceGetGraphMethodsResponse.shape.result.shape.data.element.extend({
   value: z.number().nullable(),
   primary_traffic: z.number().nullable().optional(),
+  count: z.number().int().nonnegative().optional(),
+  scored_count: z.number().int().nonnegative().optional(),
+  unscored_count: z.number().int().nonnegative().optional(),
+  completed_count: z.number().int().nonnegative().optional(),
+  error_count: z.number().int().nonnegative().optional(),
+  pending_count: z.number().int().nonnegative().optional(),
+  running_count: z.number().int().nonnegative().optional(),
+  skipped_count: z.number().int().nonnegative().optional(),
+  failed_count: z.number().int().nonnegative().optional(),
+  error_rate: z.number().nullable().optional(),
 });
 // The generated point requires a non-empty timestamp. A list of points takes
 // any string instead, so a point whose timestamp is blank still has all of its

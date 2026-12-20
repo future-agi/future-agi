@@ -1,0 +1,756 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+  within,
+} from "src/utils/test-utils";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+// Pricing V2 display on the Plans page, fed the reply shapes ee sends:
+// billing_v2_views._v2_plans_and_addons_catalog (tiers / addons / pricing)
+// and pricing_v2.CatalogV2.public_dict (pricing_v2), with the billing.yaml
+// values for Developer / Team / Business / Enterprise.
+
+const mockGet = vi.fn();
+const mockPost = vi.fn();
+const mockPut = vi.fn();
+
+vi.mock("src/utils/axios", () => ({
+  default: {
+    get: (...args) => mockGet(...args),
+    post: (...args) => mockPost(...args),
+    put: (...args) => mockPut(...args),
+  },
+  endpoints: {
+    settings: {
+      v2: {
+        plansAndAddons: "/usage/v2/plans-and-addons/",
+        upgradeToPayg: "/usage/v2/upgrade-to-payg/",
+        addAddon: "/usage/v2/add-addon/",
+        removeAddon: "/usage/v2/remove-addon/",
+      },
+    },
+  },
+}));
+
+vi.mock("src/utils/format-number", () => ({
+  fCurrency: (val, compact) => `$${Number(val || 0).toFixed(compact ? 4 : 2)}`,
+}));
+
+vi.mock("notistack", () => ({
+  enqueueSnackbar: vi.fn(),
+}));
+
+const SECURITY_PACK_FEATURES = [
+  "saml_sso",
+  "hipaa_baa",
+  "audit_logs",
+  "data_masking",
+  "custom_roles",
+  "ip_allowlist",
+  "zdr_attestation",
+  "siem_export",
+];
+
+const CATALOG_PLANS = [
+  {
+    key: "developer",
+    display_name: "Developer",
+    rank: 0,
+    self_serve: true,
+    monthly_usd: 0,
+    annual_usd: 0,
+    annual_monthly_equivalent_usd: null,
+    default_hard_cap_usd: null,
+    usage_minimum_usd: 0,
+    workspaces: 1,
+    sandbox_concurrency: 20,
+    sandbox_elastic_concurrency: 20,
+    gpu_concurrency: 1,
+    max_session_hours: 1,
+    gateway_rpm: 500,
+    mcp_servers_limit: 5,
+    intervals: [],
+    retention: { included_days: 14, windows: [14], contract: false },
+  },
+  {
+    key: "team",
+    display_name: "Team",
+    rank: 1,
+    self_serve: true,
+    monthly_usd: 29,
+    annual_usd: 312,
+    annual_monthly_equivalent_usd: 26,
+    default_hard_cap_usd: 87,
+    usage_minimum_usd: 29,
+    workspaces: 3,
+    sandbox_concurrency: 100,
+    sandbox_elastic_concurrency: 250,
+    gpu_concurrency: 8,
+    max_session_hours: 8,
+    gateway_rpm: 2500,
+    mcp_servers_limit: 25,
+    intervals: ["annual", "monthly"],
+    retention: { included_days: 30, windows: [30, 90], contract: false },
+  },
+  {
+    key: "business",
+    display_name: "Business",
+    rank: 2,
+    self_serve: true,
+    monthly_usd: 150,
+    annual_usd: 1620,
+    annual_monthly_equivalent_usd: 135,
+    default_hard_cap_usd: 450,
+    usage_minimum_usd: 150,
+    workspaces: 10,
+    sandbox_concurrency: 1000,
+    sandbox_elastic_concurrency: 2500,
+    gpu_concurrency: 32,
+    max_session_hours: 24,
+    gateway_rpm: 10000,
+    mcp_servers_limit: -1,
+    intervals: ["annual", "monthly"],
+    retention: { included_days: 90, windows: [90, 180, 365], contract: false },
+  },
+  {
+    key: "enterprise",
+    display_name: "Enterprise",
+    rank: 3,
+    self_serve: false,
+    monthly_usd: null,
+    annual_usd: null,
+    annual_monthly_equivalent_usd: null,
+    contract_floor_annual_usd: 30000,
+    default_hard_cap_usd: null,
+    usage_minimum_usd: 0,
+    workspaces: -1,
+    sandbox_concurrency: 10000,
+    sandbox_elastic_concurrency: null,
+    gpu_concurrency: -1,
+    max_session_hours: -1,
+    gateway_rpm: -1,
+    mcp_servers_limit: -1,
+    intervals: [],
+    retention: { included_days: 365, windows: [], contract: true },
+  },
+];
+
+const PRICING_V2 = {
+  version: 2,
+  currency: "usd",
+  plans: CATALOG_PLANS,
+  burst_pack_sandboxes: 50,
+  warm_pool_microvms_per_pack: 50,
+  addons: [
+    {
+      key: "security_pack",
+      display_name: "Security Pack",
+      monthly_usd: 250,
+      eligible_plans: ["business"],
+      included_plans: ["enterprise"],
+      max_quantity: 1,
+      sandboxes_per_pack: null,
+      warm_pool_microvms_per_pack: null,
+      sku_role: null,
+      features: SECURITY_PACK_FEATURES,
+      enterprise_only_features: ["scim", "audit_logs_1yr"],
+      scim_implemented: false,
+    },
+    {
+      key: "sandbox_burst",
+      display_name: "Dedicated Warm Pool",
+      monthly_usd: 200,
+      eligible_plans: ["team", "business"],
+      included_plans: ["enterprise"],
+      max_quantity: 20,
+      sandboxes_per_pack: 50,
+      warm_pool_microvms_per_pack: 50,
+      sku_role: "warm_pool",
+      features: [],
+      enterprise_only_features: [],
+      scim_implemented: null,
+    },
+  ],
+};
+
+function v2Tier(plan, currentPlan, securityPackOn) {
+  const sec =
+    plan.key === "enterprise" || (plan.key === "business" && securityPackOn);
+  return {
+    key: plan.key,
+    display_name: plan.display_name,
+    platform_fee_monthly: Number(plan.monthly_usd || 0),
+    is_current: plan.key === currentPlan,
+    features: {
+      workspaces: plan.workspaces,
+      sandbox_concurrency: plan.sandbox_concurrency,
+      sandbox_elastic_concurrency:
+        plan.sandbox_elastic_concurrency ?? plan.sandbox_concurrency,
+      gpu_concurrency: plan.gpu_concurrency,
+      max_session_hours: plan.max_session_hours,
+      gateway_rpm: plan.gateway_rpm,
+      mcp_servers_limit: plan.mcp_servers_limit,
+      retention_included_days: plan.retention.included_days,
+      has_saml_sso: sec,
+      has_scim: plan.key === "enterprise",
+      has_audit_logs: sec,
+      has_data_masking: sec,
+      has_custom_roles: sec,
+      has_hipaa_baa: sec,
+    },
+  };
+}
+
+function v2Reply({
+  plan = "business",
+  securityPack = false,
+  warmPools = 0,
+  interval = "monthly",
+} = {}) {
+  return {
+    data: {
+      result: {
+        current_plan: plan,
+        plan_v2: plan,
+        billing_interval: interval,
+        security_pack_enabled: securityPack,
+        burst_packs: warmPools,
+        warm_pools: warmPools,
+        allow_self_serve_addons: true,
+        allow_plan_change: true,
+        signup_credit_eligible: true,
+        hard_cap_usd: 450,
+        plan_minimum_usd: 150,
+        addon_fees_usd: securityPack ? 250 : 0,
+        pricing_v2: PRICING_V2,
+        tiers: CATALOG_PLANS.map((p) => v2Tier(p, plan, securityPack)),
+        addons: [
+          {
+            key: "security_pack",
+            display_name: "Security Pack",
+            platform_fee_monthly: 250,
+            is_current: securityPack,
+            features: {
+              eligible_plans: ["business"],
+              included_plans: ["enterprise"],
+              max_quantity: 1,
+              sku_role: null,
+              warm_pool_microvms_per_pack: null,
+              purchase_enabled: true,
+              included_features: SECURITY_PACK_FEATURES,
+              enterprise_only_features: ["scim", "audit_logs_1yr"],
+              scim_implemented: false,
+            },
+          },
+          {
+            key: "sandbox_burst",
+            display_name: "Dedicated Warm Pool",
+            platform_fee_monthly: 200,
+            is_current: warmPools > 0,
+            features: {
+              eligible_plans: ["team", "business"],
+              included_plans: ["enterprise"],
+              max_quantity: 20,
+              sku_role: "warm_pool",
+              warm_pool_microvms_per_pack: 50,
+              purchase_enabled: true,
+              included_features: [],
+              enterprise_only_features: [],
+              scim_implemented: null,
+            },
+          },
+        ],
+        pricing: {
+          deployment_edge_requests: {
+            display_name: "Deployment Edge Requests",
+            display_unit: "request",
+            free_allowance: 10000000,
+            free_by_plan: { developer: 100000, team: 1000000, business: 10000000 },
+            free_pool: null,
+            plan_usd: {},
+            tiers: [{ up_to: null, price_per_unit: 0.0000004 }],
+          },
+          memory_dreaming_tokens: {
+            display_name: "Memory Dreaming Tokens",
+            display_unit: "token",
+            free_allowance: 0,
+            free_by_plan: {},
+            free_pool: null,
+            plan_usd: {},
+            tiers: [{ up_to: null, price_per_unit: 0.0000005 }],
+          },
+          kv_commands: {
+            display_name: "KV Commands",
+            display_unit: "command",
+            free_allowance: 0,
+            free_by_plan: {},
+            free_pool: null,
+            plan_usd: {},
+            tiers: [{ up_to: null, price_per_unit: 0.0000015 }],
+          },
+        },
+      },
+    },
+  };
+}
+
+function renderWithQuery(ui) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+async function renderPage(reply) {
+  mockGet.mockResolvedValue(reply);
+  const { default: PricingPage } = await import("../PricingPage");
+  renderWithQuery(<PricingPage />);
+  await screen.findByText("Choose your tier");
+}
+
+describe("PricingPage with the Pricing V2 reply", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPost.mockResolvedValue({ data: { result: {} } });
+  });
+
+  it("states the catalog's ~10% annual saving on the plans and never discounts add-ons", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    const toggleBox = screen.getByTestId("annual-billing-toggle");
+    expect(within(screen.getByTestId("pricing-tiers")).getByTestId(
+      "annual-billing-toggle",
+    )).toBe(toggleBox);
+    // 1 - 312 / (29 x 12) = 10.3%; 1 - 1620 / (150 x 12) = 10%.
+    expect(within(toggleBox).getByText("Save ~10%")).toBeInTheDocument();
+    expect(toggleBox).toHaveTextContent(
+      "Billed yearly: Team $312.00/yr, Business $1620.00/yr. Add-ons stay monthly.",
+    );
+    expect(screen.queryByText(/Save 20%/)).not.toBeInTheDocument();
+    // The switch no longer sits in the Add-ons header.
+    expect(
+      within(screen.getByTestId("plans-addons")).queryByRole("checkbox"),
+    ).not.toBeInTheDocument();
+
+    const team = screen.getByTestId("v2-plan-card-team");
+    const business = screen.getByTestId("v2-plan-card-business");
+    const securityCard = screen.getByTestId("addon-card-security_pack");
+    const warmPoolCard = screen.getByTestId("addon-card-sandbox_burst");
+    expect(team).toHaveTextContent("$29.00/mo minimum");
+    expect(business).toHaveTextContent("$150.00/mo minimum");
+    expect(securityCard).toHaveTextContent("$250.00/mo");
+    expect(warmPoolCard).toHaveTextContent("$200.00/mo per pack");
+
+    fireEvent.click(within(toggleBox).getByRole("checkbox"));
+
+    expect(team).toHaveTextContent("$26.00/mo minimum");
+    expect(team).toHaveTextContent("Billed yearly: $312.00/yr");
+    expect(business).toHaveTextContent("$135.00/mo minimum");
+    expect(business).toHaveTextContent("Billed yearly: $1620.00/yr");
+    // Add-ons have one monthly price: no 20% (or any) annual cut.
+    expect(securityCard).toHaveTextContent("$250.00/mo");
+    expect(securityCard).not.toHaveTextContent("$200.00");
+    expect(warmPoolCard).toHaveTextContent("$200.00/mo per pack");
+    expect(warmPoolCard).not.toHaveTextContent("$160.00");
+    expect(screen.queryByText(/billed annually/i)).not.toBeInTheDocument();
+  });
+
+  it("skips plan/preview for Security Pack and keeps confirm enabled", async () => {
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.reject({
+          response: { status: 400, data: { result: "Invalid plan." } },
+        });
+      }
+      return Promise.resolve({
+        data: { result: { plan: "security_pack" } },
+      });
+    });
+    await renderPage(v2Reply({ plan: "business" }));
+
+    fireEvent.click(
+      within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
+
+    expect(await screen.findByTestId("addon-preview-fallback")).toBeInTheDocument();
+    const confirmBtn = screen.getByRole("button", { name: "Add for $250.00/mo" });
+    expect(confirmBtn).toBeEnabled();
+    expect(mockPost).not.toHaveBeenCalledWith(
+      "/usage/v2/plan/preview/",
+      expect.anything(),
+    );
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
+        plan: "security_pack",
+      });
+    });
+  });
+
+  it("skips plan/preview for Dedicated Warm Pool and keeps confirm enabled", async () => {
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.reject({
+          response: { status: 400, data: { result: "Invalid plan." } },
+        });
+      }
+      return Promise.resolve({
+        data: { result: { plan: "sandbox_burst" } },
+      });
+    });
+    await renderPage(v2Reply({ plan: "business" }));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add Dedicated Warm Pool" }),
+    );
+
+    expect(await screen.findByTestId("addon-preview-fallback")).toBeInTheDocument();
+    const confirmBtn = screen.getByRole("button", { name: "Add for $200.00/mo" });
+    expect(confirmBtn).toBeEnabled();
+    expect(mockPost).not.toHaveBeenCalledWith(
+      "/usage/v2/plan/preview/",
+      expect.anything(),
+    );
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/add-addon/", {
+        plan: "sandbox_burst",
+      });
+    });
+  });
+
+  it("calls plan/preview for a Developer -> Team upgrade and disables confirm on HTTP 400", async () => {
+    mockPost.mockImplementation((url) => {
+      if (url === "/usage/v2/plan/preview/") {
+        return Promise.reject({
+          response: { status: 400, data: { result: "Invalid plan transition." } },
+        });
+      }
+      return Promise.resolve({ data: { result: {} } });
+    });
+    await renderPage(v2Reply({ plan: "developer" }));
+
+    const teamCard = screen.getByTestId("v2-plan-card-team");
+    fireEvent.click(within(teamCard).getByRole("button", { name: "Upgrade to Team" }));
+
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
+        plan: "team",
+        billing_interval: "monthly",
+      });
+    });
+    expect(await screen.findByText("Invalid plan transition.")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Confirm upgrade" }),
+    ).toBeDisabled();
+  });
+
+  it("previews a Team -> Business upgrade at the annual interval when Annual billing is on", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    fireEvent.click(
+      within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Business" }));
+
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
+        plan: "business",
+        billing_interval: "annual",
+      });
+    });
+  });
+
+  it("renders the V2 plans with their minimums, caps and actions instead of Free/PAYG copy", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    expect(
+      screen.getByText(
+        "Start on Developer for $0, or move to Team, Business or Enterprise. Add the Security Pack or a Dedicated Warm Pool when you need them.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Add Boost, Scale, or Enterprise/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no usage caps/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Upgrade to PAYG/i })).not.toBeInTheDocument();
+
+    const developer = screen.getByTestId("v2-plan-card-developer");
+    expect(within(developer).getByRole("button", { name: "Switch to Developer" })).toBeEnabled();
+
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(within(team).getByText("Current")).toBeInTheDocument();
+    expect(within(team).getByRole("button", { name: "Current plan" })).toBeDisabled();
+    expect(team).toHaveTextContent("Default spend cap $87.00/mo, editable.");
+
+    const business = screen.getByTestId("v2-plan-card-business");
+    expect(business).toHaveTextContent("The minimum applies 100% to eligible usage.");
+    expect(business).toHaveTextContent("Default spend cap $450.00/mo, editable.");
+    expect(within(business).getByRole("button", { name: "Upgrade to Business" })).toBeEnabled();
+
+    // Enterprise is not self-serve: its contract floor and a sales link,
+    // never the upgrade dialog.
+    expect(screen.queryByTestId("v2-plan-card-enterprise")).not.toBeInTheDocument();
+    const enterprise = screen.getByTestId("sales-plan-card-enterprise");
+    expect(enterprise).toHaveTextContent("Custom");
+    // fCurrency is mocked above as $<value>.00.
+    expect(enterprise).toHaveTextContent("From $30000.00/yr");
+    const sales = within(enterprise).getByRole("link", { name: "Talk to sales" });
+    expect(sales).toHaveAttribute(
+      "href",
+      "https://futureagi.com/talk-to-human/?topic=Enterprise+pricing",
+    );
+    expect(within(enterprise).queryByRole("button", { name: /Upgrade/ })).not.toBeInTheDocument();
+
+    // The banner names the plan, not "Pay-as-you-go".
+    expect(screen.getByText(/Current:\s*Team/)).toBeInTheDocument();
+    expect(screen.queryByText(/Current:\s*Pay-as-you-go/)).not.toBeInTheDocument();
+  });
+
+  it("shows the yearly price in the Current banner for a plan billed annually", async () => {
+    await renderPage(v2Reply({ plan: "team", interval: "annual" }));
+
+    const banner = screen.getByText(/Current:\s*Team/);
+    expect(banner).toHaveTextContent("$312.00/yr");
+    expect(banner).not.toHaveTextContent("$29.00/mo");
+    expect(screen.getByText(/Billed annual/)).toBeInTheDocument();
+  });
+
+  it("keeps legacy Free/PAYG cards and add-ons truthful when the reply also carries the V2 catalog", async () => {
+    // ee sends pricing_v2 to every org; legacy orgs keep their own tiers.
+    await renderPage({
+      data: {
+        result: {
+          current_plan: "free",
+          plan_v2: "developer",
+          billing_interval: "monthly",
+          pricing_v2: PRICING_V2,
+          tiers: [
+            { key: "free", display_name: "Free", platform_fee_monthly: 0, features: {} },
+            { key: "payg", display_name: "Pay-as-you-go", platform_fee_monthly: 0, features: {} },
+          ],
+          addons: [
+            { key: "boost", display_name: "Boost", platform_fee_monthly: 250, features: {} },
+          ],
+        },
+      },
+    });
+
+    // Legacy copy and actions are untouched.
+    expect(screen.getByRole("button", { name: "Upgrade to PAYG" })).toBeEnabled();
+    expect(screen.queryByTestId("v2-plan-card-team")).not.toBeInTheDocument();
+    // The switch states the catalog's saving for the plan an upgrade lands on.
+    expect(
+      within(screen.getByTestId("annual-billing-toggle")).getByText("Save ~10%"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox"),
+    );
+    // Add-ons keep their monthly price.
+    expect(screen.getByTestId("addon-card-boost")).toHaveTextContent("$250.00/mo");
+    // The matrix reads the catalog's limits; nothing renders as "not included"
+    // for a missing key.
+    const workspaces = screen
+      .getAllByRole("row")
+      .find((row) => row.firstChild?.textContent === "Workspaces");
+    expect(
+      within(workspaces)
+        .getAllByRole("cell")
+        .slice(1)
+        .map((c) => c.textContent),
+    ).toEqual(["1", "3", "10", "Unlimited"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to PAYG" }));
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
+        plan: "payg",
+        billing_interval: "annual",
+      });
+    });
+  });
+
+  it("offers Team as a switch, not an upgrade, to a Business org and names Business in the banner with the pack on", async () => {
+    await renderPage(v2Reply({ plan: "business", securityPack: true }));
+
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(within(team).getByRole("button", { name: "Switch to Team" })).toBeEnabled();
+    expect(screen.getByText(/Current:\s*Business/)).toBeInTheDocument();
+    expect(screen.queryByText(/Current:\s*Security Pack/)).not.toBeInTheDocument();
+  });
+
+  it("lists every Security Pack feature that turns off when removing it, without raw keys or SCIM", async () => {
+    await renderPage(v2Reply({ plan: "business", securityPack: true }));
+
+    const securityCard = screen.getByTestId("addon-card-security_pack");
+    fireEvent.click(within(securityCard).getByRole("button", { name: "Remove add-on" }));
+
+    const notice = await screen.findByTestId("addon-remove-timing-notice");
+    expect(notice).toHaveTextContent(
+      "Removing Security Pack turns off SAML SSO, HIPAA BAA, audit-log export, PII masking, custom roles, IP allow-listing, ZDR attestation and SIEM/data-lake export immediately. Unused time is prorated on your next invoice.",
+    );
+    expect(notice.textContent).not.toMatch(/SCIM/i);
+    expect(screen.queryByText("purchase_enabled")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/at the end of your billing period/i),
+    ).not.toBeInTheDocument();
+  });
+
+  it("falls back to the full Security Pack list when the reply omits included_features", async () => {
+    const reply = v2Reply({ plan: "business", securityPack: true });
+    const result = reply.data.result;
+    result.addons = result.addons.map((a) =>
+      a.key === "security_pack" ? { ...a, features: { has_saml_sso: true } } : a,
+    );
+    result.pricing_v2 = { ...PRICING_V2, addons: [] };
+    await renderPage(reply);
+
+    fireEvent.click(
+      within(screen.getByTestId("addon-card-security_pack")).getByRole("button", {
+        name: "Remove add-on",
+      }),
+    );
+    const notice = await screen.findByTestId("addon-remove-timing-notice");
+    for (const label of [
+      "SAML SSO",
+      "HIPAA BAA",
+      "audit-log export",
+      "PII masking",
+      "custom roles",
+      "ZDR attestation",
+      "SIEM/data-lake export",
+    ]) {
+      expect(notice).toHaveTextContent(label);
+    }
+    expect(notice.textContent).not.toMatch(/IP allow-listing/);
+  });
+
+  it("shows what each V2 add-on contains on its card and in the add dialog", async () => {
+    await renderPage(v2Reply({ plan: "business" }));
+
+    const securityCard = screen.getByTestId("addon-card-security_pack");
+    expect(securityCard).toHaveTextContent("HIPAA BAA");
+    expect(securityCard).toHaveTextContent("ZDR attestation");
+    expect(securityCard).not.toHaveTextContent(/scim/i);
+    expect(screen.getByTestId("addon-card-sandbox_burst")).toHaveTextContent(
+      "Reserves 50 always-warm microVMs per pack",
+    );
+
+    fireEvent.click(within(securityCard).getByRole("button", { name: "Add Security Pack" }));
+    const contents = await screen.findByTestId("security-pack-contents");
+    expect(contents).toHaveTextContent(
+      "Turns on SAML SSO, HIPAA BAA, audit-log export, PII masking, custom roles, IP allow-listing, ZDR attestation and SIEM/data-lake export.",
+    );
+    expect(screen.queryByText("purchase_enabled")).not.toBeInTheDocument();
+  });
+
+  it("compares the V2 plans on the limits ee sends, never reading a missing key as not included", async () => {
+    await renderPage(v2Reply({ plan: "business" }));
+
+    // Matrix rows by their first cell (labels such as "HIPAA BAA" also
+    // appear on the add-on cards and in the rate table).
+    const matrixRow = (label) =>
+      screen
+        .getAllByRole("row")
+        .find((row) => row.firstChild?.textContent === label);
+    const rowCells = (label) =>
+      within(matrixRow(label))
+        .getAllByRole("cell")
+        .slice(1)
+        .map((c) => c.textContent);
+
+    expect(rowCells("Workspaces")).toEqual(["1", "3", "10", "Unlimited"]);
+    expect(rowCells("Concurrent sandboxes")).toEqual([
+      "20",
+      "100 (burst 250)",
+      "1,000 (burst 2,500)",
+      "10,000",
+    ]);
+    expect(rowCells("Concurrent GPUs")).toEqual(["1", "8", "32", "Custom"]);
+    expect(rowCells("Max session length")).toEqual(["1 h", "8 h", "24 h", "Unlimited"]);
+    expect(rowCells("AI Gateway rate limit")).toEqual([
+      "500 RPM",
+      "2,500 RPM",
+      "10,000 RPM",
+      "Custom",
+    ]);
+    expect(rowCells("MCP servers")).toEqual(["5", "25", "Unlimited", "Unlimited"]);
+    expect(rowCells("Included retention")).toEqual([
+      "14 days",
+      "30 days",
+      "90 days",
+      "1 year+",
+    ]);
+    // Business gets the Security Pack as an add-on; Enterprise includes it.
+    expect(rowCells("HIPAA BAA")[2]).toBe("Security Pack");
+    // Legacy rows keyed on legacy entitlements are gone for V2 plans.
+    expect(screen.queryByText("Trace Retention")).not.toBeInTheDocument();
+    expect(screen.queryByText("Max Concurrency")).not.toBeInTheDocument();
+    expect(matrixRow("Voice Simulation")).toBeTruthy();
+  });
+
+  it("moves the Team price on the plan card and the Compare plans header together when the catalog price changes", async () => {
+    const reply = v2Reply({ plan: "developer" });
+    // Only the catalog changes; the tiers still carry the old $29 fee.
+    reply.data.result.pricing_v2 = {
+      ...PRICING_V2,
+      plans: CATALOG_PLANS.map((p) =>
+        p.key === "team" ? { ...p, monthly_usd: 49, usage_minimum_usd: 49 } : p,
+      ),
+    };
+    await renderPage(reply);
+
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(team).toHaveTextContent("$49.00/mo minimum");
+    expect(team).not.toHaveTextContent("$29.00");
+    expect(screen.getByText("Team ($49.00/mo)")).toBeInTheDocument();
+    expect(screen.queryByText("Team ($29.00/mo)")).not.toBeInTheDocument();
+  });
+
+  it("shows which V2 plans get monitors and alerts, RBAC, SSO and audit logs", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    const matrixRow = (label) =>
+      screen
+        .getAllByRole("row")
+        .find((row) => row.firstChild?.textContent === label);
+    const planCells = (label) =>
+      within(matrixRow(label)).getAllByRole("cell").slice(1);
+
+    // On every plan (billing.yaml turns them on for all plans): a check in
+    // each of the four plan columns.
+    ["Monitors & alerts", "Project RBAC", "OAuth SSO"].forEach((label) => {
+      const cells = planCells(label);
+      expect(cells).toHaveLength(4);
+      cells.forEach((cell) => {
+        expect(cell.querySelector(".component-iconify")).not.toBeNull();
+        expect(cell.textContent).toBe("");
+      });
+    });
+    // Security Pack features: an add-on on Business, included on Enterprise.
+    ["SAML SSO", "Audit Logs"].forEach((label) => {
+      const cells = planCells(label);
+      expect(cells.map((c) => c.textContent)).toEqual([
+        "",
+        "",
+        "Security Pack",
+        "",
+      ]);
+    });
+    // The legacy numeric rows keyed on monitors / alerts are not shown.
+    expect(matrixRow("Alert Rules")).toBeUndefined();
+  });
+
+  it("shows sub-micro usage rates in the All usage rates drawer instead of $0.00", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawer = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawer).toHaveTextContent("$0.0000004 / request ($0.40 per 1M)");
+    expect(drawer).toHaveTextContent("$0.0000005 / token ($0.50 per 1M)");
+    expect(drawer).toHaveTextContent("$0.0000015 / command ($1.50 per 1M)");
+    expect(drawer).not.toHaveTextContent("$0.00 / request");
+    expect(drawer).not.toHaveTextContent("$0.000002 /");
+  });
+});

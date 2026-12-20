@@ -10,6 +10,7 @@ from django.db.models.query import QuerySet
 from accounts.models.organization import Organization
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace
+from accounts.services.org_api_key_secret import verify_org_api_secret_hash
 from simulate.models.agent_definition import AgentDefinition
 from tfc.middleware.workspace_context import clear_workspace_context, workspace_context
 from tracer.services.collector_ingest import (
@@ -26,10 +27,11 @@ from tracer.services.collector_ingest import (
 # collector's query changes, this copy will not, and these tests stay green.
 COLLECTOR_VALIDATE_KEY_SQL = """
     SELECT k.organization_id, k.workspace_id, k.user_id, k.type,
-           k.simulation_agent_id, a.organization_id, a.deleted
+           k.simulation_agent_id, a.organization_id, a.deleted,
+           k.secret_key, COALESCE(k.secret_key_hash, '')
     FROM accounts_orgapikey k
     LEFT JOIN simulate_agent_definition a ON a.id = k.simulation_agent_id
-    WHERE k.api_key = %s AND k.secret_key = %s
+    WHERE k.api_key = %s
       AND k.enabled = true AND k.deleted = false
     LIMIT 1
 """
@@ -369,7 +371,7 @@ def test_collector_validate_key_query_accepts_the_ingest_row(
     with connection.cursor() as cursor:
         cursor.execute(
             COLLECTOR_VALIDATE_KEY_SQL,
-            [credentials.api_key, credentials.secret_key],
+            [credentials.api_key],
         )
         rows = cursor.fetchall()
 
@@ -382,7 +384,11 @@ def test_collector_validate_key_query_accepts_the_ingest_row(
         agent_id,
         agent_organization_id,
         agent_deleted,
+        raw_secret,
+        secret_hash,
     ) = rows[0]
+    assert raw_secret != credentials.secret_key
+    assert verify_org_api_secret_hash(secret_hash, credentials.secret_key)
     assert str(organization_id) == str(organization.id)
     assert str(workspace_id) == str(workspace.id)
     assert user_id is None
@@ -420,12 +426,24 @@ def test_collector_validate_key_query_keeps_the_row_of_a_hard_deleted_agent(
     with connection.cursor() as cursor:
         cursor.execute(
             COLLECTOR_VALIDATE_KEY_SQL,
-            [credentials.api_key, credentials.secret_key],
+            [credentials.api_key],
         )
         rows = cursor.fetchall()
 
     assert len(rows) == 1
-    _, _, _, key_type, agent_id, agent_organization_id, agent_deleted = rows[0]
+    (
+        _,
+        _,
+        _,
+        key_type,
+        agent_id,
+        agent_organization_id,
+        agent_deleted,
+        raw_secret,
+        secret_hash,
+    ) = rows[0]
+    assert raw_secret != credentials.secret_key
+    assert verify_org_api_secret_hash(secret_hash, credentials.secret_key)
     assert key_type == "ingest"
     assert str(agent_id) == str(agent.id)
     assert agent_organization_id is None

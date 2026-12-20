@@ -19,6 +19,7 @@ import {
   useCreateOrganizationModal,
 } from "../states";
 import { useAuthContext } from "src/auth/hooks";
+import { signOutToSignIn } from "src/auth/sign-out";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import PropTypes from "prop-types";
@@ -216,6 +217,8 @@ const WorkspaceSwitcher = ({ collapsed }) => {
   const [orgPopperAnchorEl, setOrgPopperAnchorEl] = useState(null);
   const [themePopperOpen, setThemePopperOpen] = useState(false);
   const [themePopperAnchorEl, setThemePopperAnchorEl] = useState(null);
+  // Opened by a click, the Theme submenu stays open when the pointer leaves.
+  const [themePinned, setThemePinned] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [inviteUser, setInviteUser] = useState(false);
   const [inviteFormMounted, setInviteFormMounted] = useState(false);
@@ -253,9 +256,8 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     ) || allowedToInvite.includes(currentOrganizationRole);
 
   const onLogoutClick = () => {
-    logout();
     trackEvent(Events.logoutConfirmed, { [PropertyName.click]: "click" });
-    navigate("/", { replace: true });
+    signOutToSignIn(logout, navigate);
   };
 
   // Close all sub-poppers
@@ -264,6 +266,18 @@ const WorkspaceSwitcher = ({ collapsed }) => {
     setOrgPopperOpen(false);
     setThemePopperOpen(false);
   };
+
+  useEffect(() => {
+    if (!themePopperOpen) setThemePinned(false);
+  }, [themePopperOpen]);
+
+  // Every way the menu closes takes its submenus with it, a pinned one too.
+  useEffect(() => {
+    if (open) return;
+    setWsPopperOpen(false);
+    setOrgPopperOpen(false);
+    setThemePopperOpen(false);
+  }, [open]);
 
   // Cleanup timeouts on unmount
   useEffect(() => {
@@ -586,6 +600,17 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           }
           title="Theme"
           hasSubmenu
+          onClick={(e) => {
+            if (themePopperTimeoutRef.current) {
+              clearTimeout(themePopperTimeoutRef.current);
+              themePopperTimeoutRef.current = null;
+            }
+            setThemePopperAnchorEl(e.currentTarget);
+            setThemePopperOpen(true);
+            setThemePinned(true);
+            setWsPopperOpen(false);
+            setOrgPopperOpen(false);
+          }}
           onMouseEnter={(e) => {
             if (themePopperTimeoutRef.current) {
               clearTimeout(themePopperTimeoutRef.current);
@@ -597,6 +622,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
             setOrgPopperOpen(false);
           }}
           onMouseLeave={() => {
+            if (themePinned) return;
             themePopperTimeoutRef.current = setTimeout(
               () => setThemePopperOpen(false),
               100,
@@ -640,6 +666,7 @@ const WorkspaceSwitcher = ({ collapsed }) => {
         open={themePopperOpen}
         anchorEl={themePopperAnchorEl}
         setOpen={setThemePopperOpen}
+        pinned={themePinned}
         ref={themePopperTimeoutRef}
       />
 

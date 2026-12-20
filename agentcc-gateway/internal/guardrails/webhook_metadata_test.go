@@ -34,7 +34,7 @@ func TestOrgWebhookReceivesOnlyCallerDimensionsAndIDs(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	raw := `{"checks":{"hook":{"enabled":true,"action":"block","confidence_threshold":0.5}}}`
-	hook := webhook.New("hook", map[string]interface{}{"url": srv.URL})
+	hook := webhook.New("hook", map[string]interface{}{"url": srv.URL}, egressTestDialer)
 	p := acceptancePlugin(t, false, raw, map[string]g.Guardrail{"hook": hook})
 
 	rc := acceptanceRC()

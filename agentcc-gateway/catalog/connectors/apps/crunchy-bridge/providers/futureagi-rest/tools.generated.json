@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.crunchybridge.com/api/",
+    "sha256": "333634bdf32cc6cec89bd6c4dd26ca69faf707074957cde5e11091c753d65fee"
+  },
+  "tools": [
+    {
+      "name": "list_crunchy_clusters",
+      "title": "List Crunchy Bridge crunchy clusters",
+      "description": "Retrieve a paginated list of crunchy clusters from Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crunchy clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crunchy_cluster",
+      "title": "Get Crunchy Bridge crunchy cluster",
+      "description": "Fetch full details for one Crunchy Bridge crunchy cluster by cluster_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Crunchy Bridge crunchy cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crunchy_cluster",
+      "title": "Create Crunchy Bridge crunchy cluster",
+      "description": "Create a new crunchy cluster record in Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "aws, gcp, or azure"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Instance plan slug"
+          },
+          "storage": {
+            "type": "integer",
+            "description": "Storage GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "name",
+          "provider_id",
+          "region_id",
+          "plan_id",
+          "storage"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_crunchy_cluster",
+      "title": "Update Crunchy Bridge crunchy cluster",
+      "description": "Update fields on an existing Crunchy Bridge crunchy cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Crunchy Bridge crunchy cluster identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cluster name"
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "aws, gcp, or azure"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "Region code"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Instance plan slug"
+          },
+          "storage": {
+            "type": "integer",
+            "description": "Storage GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crunchy_cluster",
+      "title": "Delete Crunchy Bridge crunchy cluster",
+      "description": "Permanently delete a crunchy cluster from Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/clusters/{cluster_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Crunchy Bridge crunchy cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crunchy_firewalls",
+      "title": "List Crunchy Bridge crunchy firewalls",
+      "description": "Retrieve a paginated list of crunchy firewalls from Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clusters/{cluster_id}/firewall"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crunchy firewalls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crunchy_firewall",
+      "title": "Create Crunchy Bridge crunchy firewall",
+      "description": "Create a new crunchy firewall record in Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/clusters/{cluster_id}/firewall"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "rule": {
+            "type": "string",
+            "description": "IPv4/IPv6 CIDR rule"
+          },
+          "description": {
+            "type": "string",
+            "description": "Rule description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id",
+          "rule"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crunchy_firewall",
+      "title": "Delete Crunchy Bridge crunchy firewall",
+      "description": "Permanently delete a crunchy firewall from Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/clusters/{cluster_id}/firewall/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "Crunchy Bridge crunchy firewall identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id",
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crunchy_backups",
+      "title": "List Crunchy Bridge crunchy backups",
+      "description": "Retrieve a paginated list of crunchy backups from Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clusters/{cluster_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crunchy backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crunchy_backup",
+      "title": "Get Crunchy Bridge crunchy backup",
+      "description": "Fetch full details for one Crunchy Bridge crunchy backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clusters/{cluster_id}/backups/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Crunchy Bridge crunchy backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crunchy_backup",
+      "title": "Create Crunchy Bridge crunchy backup",
+      "description": "Create a new crunchy backup record in Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/clusters/{cluster_id}/backups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crunchy_roles",
+      "title": "List Crunchy Bridge crunchy roles",
+      "description": "Retrieve a paginated list of crunchy roles from Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clusters/{cluster_id}/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crunchy roles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crunchy_role",
+      "title": "Get Crunchy Bridge crunchy role",
+      "description": "Fetch full details for one Crunchy Bridge crunchy role by role_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clusters/{cluster_id}/roles/{role_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "role_name": {
+            "type": "string",
+            "description": "Crunchy Bridge crunchy role identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id",
+          "role_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crunchy_role",
+      "title": "Create Crunchy Bridge crunchy role",
+      "description": "Create a new crunchy role record in Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/clusters/{cluster_id}/roles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "PostgreSQL role name"
+          },
+          "flavor": {
+            "type": "string",
+            "description": "application or readonly"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crunchy_role",
+      "title": "Delete Crunchy Bridge crunchy role",
+      "description": "Permanently delete a crunchy role from Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/clusters/{cluster_id}/roles/{role_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "role_name": {
+            "type": "string",
+            "description": "Crunchy Bridge crunchy role identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id",
+          "role_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fork_crunchy_cluster",
+      "title": "Fork Crunchy Bridge cluster",
+      "description": "Clone a Crunchy Bridge Postgres cluster at a specific PITR timestamp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/clusters/{cluster_id}/forks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Source cluster ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Fork cluster name"
+          },
+          "target": {
+            "type": "string",
+            "description": "ISO recovery timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "upgrade_crunchy_cluster",
+      "title": "Upgrade Crunchy Postgres version",
+      "description": "Schedule or trigger a major PostgreSQL version upgrade on Crunchy Bridge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/clusters/{cluster_id}/upgrade"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          },
+          "postgres_version_id": {
+            "type": "integer",
+            "description": "Target PG major version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id",
+          "postgres_version_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enable_crunchy_ha",
+      "title": "Toggle Crunchy Bridge HA",
+      "description": "Enable or disable multi-AZ high availability standby on a cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/clusters/{cluster_id}/actions/enable-ha"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_id": {
+            "type": "string",
+            "description": "Cluster ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crunchybridge.com",
+        "required": [
+          "cluster_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

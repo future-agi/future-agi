@@ -795,7 +795,10 @@ def test_eval_tasks_by_id_follow_the_mark(rows):
         )
         assert tasks | shared <= _ids(scoped)
         selected = eval_tasks_in_scope(
-            EvalTask.objects.all(), organization=rows.org, workspace=None
+            EvalTask.objects.all(),
+            organization=rows.org,
+            workspace=None,
+            reads_every_workspace=True,
         )
         assert tasks | shared <= _ids(selected)
 
@@ -1241,7 +1244,10 @@ def test_reads_with_no_request_or_mark_are_unchanged(rows):
         assert expected <= ids, name
 
     tasks = eval_tasks_in_scope(
-        EvalTask.objects.all(), organization=org, workspace=None
+        EvalTask.objects.all(),
+        organization=org,
+        workspace=None,
+        reads_every_workspace=True,
     )
     assert {str(rows.a.eval_task.id), str(rows.b.eval_task.id)} <= _ids(tasks)
     task_scope = SimpleNamespace(organization=org, workspace=None)

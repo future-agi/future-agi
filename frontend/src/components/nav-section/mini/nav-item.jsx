@@ -15,6 +15,15 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 
 // ----------------------------------------------------------------------
 
+// Match vertical navigation: the anchor owns keyboard focus, not its visual row.
+const NAV_LINK_FOCUS = {
+  outline: "none",
+  "&:focus-visible": {
+    outline: (theme) => `2px solid ${theme.palette.primary.main}`,
+    outlineOffset: "-2px",
+  },
+};
+
 /**
  * @typedef {Object} NavItemProps
  * @property {string} title
@@ -48,11 +57,13 @@ const NavItem = forwardRef(
       disabled,
       disabledTooltip,
       caption,
+      tooltip,
       roles,
       //
       open,
       depth,
       active,
+      "aria-current": ariaCurrent,
       hasChild,
       externalLink,
       currentRole = "admin",
@@ -62,6 +73,10 @@ const NavItem = forwardRef(
     ref,
   ) => {
     const subItem = depth !== 1;
+    // The icon-only item's tooltip names it; a `tooltip` follows the title
+    // there, and the link keeps the title alone as its name, described by
+    // the tooltip.
+    const linkTooltip = tooltip ? `${title} · ${tooltip}` : title;
 
     const renderContent = (
       <StyledNavItem
@@ -75,6 +90,7 @@ const NavItem = forwardRef(
           }
         }}
         {...other}
+        {...(!disabled && { tabIndex: -1, role: "presentation" })}
         sx={{
           /* Design system: the current item is grey (bg.selected), never purple. */
           backgroundColor: active ? "action.selected" : "transparent",
@@ -166,6 +182,7 @@ const NavItem = forwardRef(
               width: 1,
               minHeight: "24px",
               height: "24px",
+              ...NAV_LINK_FOCUS,
               ...(disabled && {
                 cursor: "default",
               }),
@@ -177,16 +194,25 @@ const NavItem = forwardRef(
       );
 
     return (
-      <CustomTooltip title={title} show={true} placement="right" arrow>
+      <CustomTooltip
+        title={linkTooltip}
+        show={true}
+        describeChild={Boolean(tooltip)}
+        placement="right"
+        arrow
+      >
         <Link
           component={RouterLink}
           href={path}
+          aria-current={ariaCurrent || (active ? "page" : undefined)}
           color="inherit"
           underline="none"
+          {...(tooltip && { "aria-label": title })}
           sx={{
             width: 1,
             minHeight: "24px",
             height: "24px",
+            ...NAV_LINK_FOCUS,
             ...(disabled && {
               cursor: "default",
             }),
@@ -202,6 +228,7 @@ const NavItem = forwardRef(
 NavItem.propTypes = {
   open: PropTypes.bool,
   active: PropTypes.bool,
+  "aria-current": PropTypes.string,
   path: PropTypes.string,
   depth: PropTypes.number,
   icon: PropTypes.element,
@@ -211,6 +238,7 @@ NavItem.propTypes = {
   disabledTooltip: PropTypes.string,
   hasChild: PropTypes.bool,
   caption: PropTypes.string,
+  tooltip: PropTypes.string,
   externalLink: PropTypes.bool,
   currentRole: PropTypes.string,
   roles: PropTypes.arrayOf(PropTypes.string),

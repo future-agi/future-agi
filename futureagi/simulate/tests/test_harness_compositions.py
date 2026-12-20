@@ -47,8 +47,9 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.services.hosted_harness_ingestion import receipt_outcome_status
 from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.services.run_results_v3 import call_outcome
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_conversation import _payload
-from simulate.tests.test_hosted_harness_gateway import _Daytona
+from simulate.tests.test_hosted_harness_gateway import _Daytona, _exited_gateway
 
 JOBS = "/simulate/api/harness-jobs/"
 ENVIRONMENTS = "/simulate/api/harness-environments/"
@@ -705,7 +706,10 @@ class TestReleases:
         with releases._owned_by(None):
             shared = _environment(None, letter="3")
 
-        listed = {one["digest"] for one in releases.list_releases(organization)}
+        listed = {
+            one["digest"]
+            for one in releases.list_releases(organization, releases.ANY_WORKSPACE)
+        }
 
         # A system release of the same name is another release.
         assert listed == {later.digest, shared.digest}
@@ -714,7 +718,7 @@ class TestReleases:
             releases._visible(HarnessEnvironmentRelease, organization, earlier.digest)
             == earlier
         )
-        assert releases.visible_suite(organization, suite.id) == suite
+        assert releases.visible_suite(organization, suite.id, workspace) == suite
         assert _run(composition, "a").payload["metadata"]["run_manifest"]
 
 
@@ -749,15 +753,15 @@ class TestEnvironmentList:
 
         assert identifier in self._ids(auth_client)
 
-    def test_only_an_adaptation_in_review_is_listed(
+    def test_review_and_pending_automatic_adaptations_are_listed(
         self, auth_client, organization, workspace
     ):
         review = self._job(organization, workspace, adaptation={"mode": "review"})
-        for hidden in ({"mode": "run"}, {}):
-            self._job(organization, workspace, adaptation=hidden)
+        automatic = self._job(organization, workspace, adaptation={"mode": "run"})
+        self._job(organization, workspace, adaptation={})
         self._job(organization, workspace, "completed", adaptation={"mode": "review"})
 
-        assert self._ids(auth_client) == {review}
+        assert self._ids(auth_client) == {review, automatic}
 
 
 # --- settling an adaptation ---------------------------------------------------------------------
@@ -919,6 +923,22 @@ class TestSettled:
 
 @pytest.mark.django_db
 class TestRunMode:
+    def test_worker_launches_once_without_browser_polling_or_approval(
+        self, organization, composed, output, dispatched, runs
+    ):
+        # Only worker completion runs here: no HTTP requests, browser polling,
+        # or second approval is needed after the original Run choice.
+        job = _adaptation(organization, mode="run")
+        finished = releases.complete_adaptation(job, output)
+        child = runs.get()
+        assert dispatched == [str(child.id)]
+        assert finished.payload["metadata"]["adaptation_result"]["run"][
+            "job_id"
+        ] == str(child.id)
+        releases.complete_adaptation(job, output)
+        assert runs.count() == 1
+        assert dispatched == [str(child.id)]
+
     def test_a_run_created_but_not_started_is_started(
         self, organization, composed, output, dispatched, runs, monkeypatch
     ):
@@ -1094,16 +1114,10 @@ class TestOutputArchive:
         attempt = _attempted(job)
         too_large = hosted_harness_gateway._ADAPTATION_TOO_LARGE_EXIT
 
-        class Files:
-            def download_file(self, path, timeout):
-                assert "adaptation.tar.gz" not in path
-                raise SandboxNotFoundError(path)
-
         sandbox = SimpleNamespace(
-            fs=Files(),
             process=SimpleNamespace(
-                exec=lambda *args, **kwargs: SimpleNamespace(
-                    exit_code=too_large, result=""
+                exec=reading_exec(
+                    {}, lambda *a, **kw: SimpleNamespace(exit_code=too_large, result="")
                 )
             ),
         )
@@ -1115,6 +1129,33 @@ class TestOutputArchive:
 
         assert settled.state == HostedHarnessJob.State.FAILED
         assert settled.failure["code"] == "adaptation_result_missing"
+
+    @pytest.mark.django_db
+    def test_one_streaming_past_the_limit_fails_and_its_sandbox_is_deleted(
+        self, organization, monkeypatch
+    ):
+        monkeypatch.setattr(hosted_harness_gateway, "_ADAPTATION_MAX_BYTES", 1024)
+        job = _adaptation(organization, mode="review")
+        attempt = _attempted(job)
+        client = _Daytona()
+        streamed = []
+
+        def download_file_stream(path, timeout=None):
+            # Larger than the size checked when it was packed.
+            streamed.append(path)
+            yield b"\0" * 1025
+
+        client.sandbox.fs.download_file_stream = download_file_stream
+
+        settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+
+        assert streamed == ["/tmp/adaptation.tar.gz"]
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == "adaptation_result_missing"
+        attempt.refresh_from_db()
+        assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+        assert attempt.cleanup_verified_at is not None
+        assert client.lifecycle == ["delete"]
 
 
 # --- a suite edited in the chat -----------------------------------------------------------------
@@ -1206,6 +1247,37 @@ class TestSuiteEdits:
         assert updated["suite"]["digest"] == suite["digest"]
         assert updated["binding_proof"] == proof
         assert [one["scenario_key"] for one in personas] == ["kept"]
+
+    @pytest.mark.parametrize("scoped", [True, False], ids=["workspace", "org-wide"])
+    def test_an_edited_suite_stays_in_its_environments_workspace(
+        self, edit, organization, user, scoped
+    ):
+        from accounts.models.workspace import Workspace
+
+        environment = HarnessEnvironmentRelease.no_workspace_objects.get(
+            organization=organization, digest=_sha("e")
+        )
+        workspace = None
+        if scoped:
+            workspace = Workspace.objects.create(
+                name="Workspace A",
+                organization=organization,
+                is_default=False,
+                is_active=True,
+                created_by=user,
+            )
+        HarnessEnvironmentRelease.no_workspace_objects.filter(id=environment.id).update(
+            workspace=workspace
+        )
+
+        (updated, _, _), _ = edit()
+
+        stored = HarnessSuiteRelease.no_workspace_objects.get(
+            organization=organization, digest=updated["suite"]["digest"]
+        )
+        # The edited suite is the environment's: a composition chat in workspace A
+        # never seals a suite another workspace can build on by id.
+        assert stored.workspace_id == (workspace.id if workspace else None)
 
     @pytest.mark.parametrize(
         "sealed",

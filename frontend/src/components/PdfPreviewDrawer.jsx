@@ -1,3 +1,4 @@
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import { Box, Drawer, Typography, IconButton, Stack } from "@mui/material";
 import Section from "src/components/section";
 import { LoadingScreen } from "src/components/loading-screen";
@@ -173,7 +174,8 @@ const PdfPreviewDrawer = () => {
           <div style={{ position: "relative", height: "100%" }}>
             {/* The viewer address holds the document URL, so replay records
                 the frame as a blocked box. */}
-            <iframe
+            <ExternalContentFrame
+              title="Office document preview"
               {...replayBlockProps()}
               src={`https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(fileUrl)}`}
               style={{ width: "100%", height: "100%", border: "none" }}

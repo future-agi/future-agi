@@ -135,6 +135,17 @@ def test_configure_view_preserves_provider_credentials(monkeypatch, eval_templat
     response = evaluations.ConfigureEvaluationsView().post(request)
     assert response.status_code == 200, response.data
     create.assert_called_once()
-    assert create.call_args.kwargs["credentials"] == credentials
-    # The model's provider credential checks also accept these existing values.
-    evaluations.ExternalEvalConfig(platform="langfuse", credentials=credentials).clean()
+    expected_credentials = {
+        "langfuse_secret_key": "test-secret",
+        "langfuse_public_key": "test-public",
+        "langfuse_host": "https://example.invalid",
+    }
+    assert create.call_args.kwargs["credentials"] == expected_credentials
+    # Undeclared top-level extras are accepted by the OpenAPI schema without 400
+    # but stripped before persistence so arbitrary caller fields are not stored.
+    for undeclared in ("metadata", "optional", "retries", "enabled", "labels"):
+        assert undeclared not in create.call_args.kwargs["credentials"]
+    # The model's provider credential checks also accept the allowlisted values.
+    evaluations.ExternalEvalConfig(
+        platform="langfuse", credentials=expected_credentials
+    ).clean()

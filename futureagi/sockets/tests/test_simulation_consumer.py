@@ -136,9 +136,17 @@ class TestSimulationUpdateConsumer:
 
     @patch("sockets.simulation_consumer.aioredis")
     @patch.object(
+        SimulationUpdateConsumer,
+        "_authorize_test_subscription",
+        new_callable=AsyncMock,
+        return_value=(True, None, False),
+    )
+    @patch.object(
         SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
     )
-    async def test_accepts_valid_connection(self, mock_get_org, mock_aioredis):
+    async def test_accepts_valid_connection(
+        self, mock_get_org, mock_auth_test, mock_aioredis
+    ):
         """Should accept connection with valid auth, org, and test_id."""
         mock_get_org.return_value = "org-123"
 
@@ -162,9 +170,17 @@ class TestSimulationUpdateConsumer:
 
     @patch("sockets.simulation_consumer.aioredis")
     @patch.object(
+        SimulationUpdateConsumer,
+        "_authorize_test_subscription",
+        new_callable=AsyncMock,
+        return_value=(True, None, False),
+    )
+    @patch.object(
         SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
     )
-    async def test_subscribes_to_org_scoped_channel(self, mock_get_org, mock_aioredis):
+    async def test_subscribes_to_org_scoped_channel(
+        self, mock_get_org, mock_auth_test, mock_aioredis
+    ):
         """Should subscribe to 'simulation_updates:{org_id}:{test_id}'."""
         mock_get_org.return_value = "org-456"
 
@@ -225,9 +241,17 @@ class TestSimulationUpdateConsumer:
 
     @patch("sockets.simulation_consumer.aioredis")
     @patch.object(
+        SimulationUpdateConsumer,
+        "_authorize_test_subscription",
+        new_callable=AsyncMock,
+        return_value=(True, None, False),
+    )
+    @patch.object(
         SimulationUpdateConsumer, "_get_organization_id", new_callable=AsyncMock
     )
-    async def test_cleans_up_redis_on_disconnect(self, mock_get_org, mock_aioredis):
+    async def test_cleans_up_redis_on_disconnect(
+        self, mock_get_org, mock_auth_test, mock_aioredis
+    ):
         """Should unsubscribe and close Redis on disconnect."""
         mock_get_org.return_value = "org-123"
 

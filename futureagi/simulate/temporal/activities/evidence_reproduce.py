@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from asgiref.sync import sync_to_async
 from temporalio import activity
 
+from simulate.temporal.activities.hosted_runner import _run_db
 from simulate.temporal.types.evidence_reproduce import (
     EvidenceReproduceInput,
     EvidenceReproduceLook,
@@ -15,7 +15,5 @@ async def advance_evidence_reproduce(
 ) -> EvidenceReproduceLook:
     from simulate.services.evidence_reproduce import advance_reproduce
 
-    done = await sync_to_async(advance_reproduce, thread_sensitive=True)(
-        input.evidence_import_id
-    )
+    done = await _run_db(advance_reproduce, input.evidence_import_id)
     return EvidenceReproduceLook(done=done)

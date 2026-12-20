@@ -13,11 +13,21 @@ func TestReadyHandler_StateStoreDurabilityDetail(t *testing.T) {
 	s := &Server{}
 	s.ready.Store(true)
 
-	// Without durability probe set: preserves legacy minimal response.
+	// Without durability probe set: ready with no state_store field.
 	w := httptest.NewRecorder()
 	s.readyHandler(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
-	if w.Code != http.StatusOK || w.Body.String() != `{"status":"ready"}` {
-		t.Fatalf("default /readyz = %d %q", w.Code, w.Body.String())
+	if w.Code != http.StatusOK {
+		t.Fatalf("default /readyz status = %d, want 200 (body=%q)", w.Code, w.Body.String())
+	}
+	var minimal map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &minimal); err != nil {
+		t.Fatalf("decode default /readyz: %v (body=%q)", err, w.Body.String())
+	}
+	if minimal["status"] != "ready" {
+		t.Fatalf("default /readyz status field = %v, want ready (body=%q)", minimal["status"], w.Body.String())
+	}
+	if _, hasStateStore := minimal["state_store"]; hasStateStore {
+		t.Fatalf("default /readyz should omit state_store when unset (body=%q)", w.Body.String())
 	}
 
 	// With durability probe set: includes state_store detail and preserves readiness status code.

@@ -396,6 +396,24 @@ describe("Report header", () => {
     ).toBe(true);
   });
 
+  it("makes Run now an outlined secondary action beside Edit in the hub", () => {
+    renderHeader({ hub: true });
+    const runNow = screen.getByRole("button", { name: "Run now" });
+    expect(runNow).toHaveClass("MuiButton-outlined");
+    expect(runNow).not.toHaveClass("MuiButton-contained");
+    expect(runNow).not.toHaveClass("MuiButton-containedPrimary");
+    expect(screen.getByRole("button", { name: "Edit" })).toHaveClass(
+      "MuiButton-outlined",
+    );
+  });
+
+  it("keeps Run now the filled primary action on the Observe page", () => {
+    renderHeader();
+    expect(screen.getByRole("button", { name: "Run now" })).toHaveClass(
+      "MuiButton-containedPrimary",
+    );
+  });
+
   const nameBox = () => screen.queryByRole("textbox", { name: "Report name" });
 
   const rename = (value) => {

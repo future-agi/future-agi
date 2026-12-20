@@ -1,0 +1,79 @@
+# Pendo's MCP server with OAuth from Pendo's own authorization server, which
+# registers clients dynamically or by a client ID metadata document. Pendo
+# hosts one server per data center, so the host is an org setting. A
+# subscription admin must first turn on MCP under AI access. EE reads a
+# pre-registered client from its environment and OSS cannot register one, so
+# neither receives it.
+schema: "connector-manifest/v1#provider"
+app: pendo
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://{host}/mcp/v0/shttp
+  urlVariables:
+    host:
+      description: "The host you sign in to Pendo with, one of app.pendo.io, us1.app.pendo.io, app.eu.pendo.io, app.jpn.pendo.io or app.au.pendo.io."
+      pattern: '^(app\.(eu\.|jpn\.|au\.)?pendo\.io|us1\.app\.pendo\.io)$'
+      scope: org
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  help: "A Pendo subscription admin must turn on the MCP server under AI access first. Use the host of your Pendo data center."
+  oauth2:
+    authorizeUrl: https://{host}/oauth/authorize
+    tokenUrl: https://{host}/oauth/v1/token
+    scopes: ["mcp:tools", "mcp:resources"]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    urlVariables:
+      host:
+        description: "The host you sign in to Pendo with, one of app.pendo.io, us1.app.pendo.io, app.eu.pendo.io, app.jpn.pendo.io or app.au.pendo.io."
+        pattern: '^(app\.(eu\.|jpn\.|au\.)?pendo\.io|us1\.app\.pendo\.io)$'
+        scope: org
+    registration: [cimd, dcr]
+    clientGroup: pendo-mcp
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://support.pendo.io/hc/en-us/articles/41102236924955-Connect-to-the-Pendo-MCP-server
+    fetchedAt: 2026-11-19
+  - fact: transport.urlVariables.host
+    url: https://support.pendo.io/hc/en-us/articles/41102236924955-Connect-to-the-Pendo-MCP-server
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://support.pendo.io/hc/en-us/articles/41102236924955-Connect-to-the-Pendo-MCP-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://app.pendo.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://app.pendo.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://app.pendo.io/.well-known/oauth-protected-resource/mcp/v0/shttp
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://app.pendo.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.urlVariables.host
+    url: https://support.pendo.io/hc/en-us/articles/41102236924955-Connect-to-the-Pendo-MCP-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://app.pendo.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://support.pendo.io/hc/en-us/articles/41102236924955-Connect-to-the-Pendo-MCP-server
+    fetchedAt: 2026-11-19
+x-omega: { oss: exclude, ee: exclude }

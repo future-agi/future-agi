@@ -1,17 +1,10 @@
 import PropTypes from "prop-types";
 import { useEffect, useRef, useState } from "react";
-import {
-  Box,
-  Button,
-  IconButton,
-  LinearProgress,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { Box, Button, LinearProgress, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useDropzone } from "react-dropzone";
 import { useAuthContext } from "src/auth/hooks";
-import { useStartScan } from "src/api/agents/agentConnect";
+import { useStartScan, useStopScan } from "src/api/agents/agentConnect";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   prepareSourceFolder,
@@ -21,6 +14,8 @@ import {
   uploadSourceFolder,
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
+import { useReportUpload } from "src/sections/simulate/environments/components/uploadLock";
+import { DraftRow } from "./DraftStrip";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   FOLDER_KIND,
@@ -46,6 +41,7 @@ export default function UploadDropZone({
   const pickerRef = useRef(null);
   const zipRef = useRef(null);
   const startScan = useStartScan();
+  const stopScan = useStopScan();
   const [folder, setFolder] = useState(null);
   const [stage, setStage] = useState("idle");
   const [progress, setProgress] = useState(0);
@@ -86,6 +82,7 @@ export default function UploadDropZone({
       bytes: prepared.totalBytes,
     };
     movedOn.current = false;
+    stopScan(ready?.scanId);
     setReady(null);
     setFolder(summary);
     setProgress(0);
@@ -109,7 +106,10 @@ export default function UploadDropZone({
       { kind: "archive", archive_artifact_id: uploaded.source_id },
       {
         onSuccess: (data) => {
-          if (!mounted.current) return;
+          if (!mounted.current) {
+            stopScan(data.id);
+            return;
+          }
           setStage("idle");
           setFolder(null);
           const result = {
@@ -132,6 +132,8 @@ export default function UploadDropZone({
   };
 
   const busy = stage !== "idle";
+  // Until the scan starts, the upload lives only here.
+  useReportUpload(busy);
   /* The zone stays mounted while it uploads, so a second drop lands here
      (and is ignored) instead of the browser opening the file. */
   const drop = (accepted) => {
@@ -169,6 +171,7 @@ export default function UploadDropZone({
   };
   const dismissReady = (event) => {
     event.stopPropagation();
+    stopScan(ready?.scanId);
     setReady(null);
   };
 
@@ -232,47 +235,22 @@ export default function UploadDropZone({
             />
           </Stack>
         ) : ready ? (
-          <Stack
-            direction="row"
-            alignItems="center"
-            spacing={1.25}
-            data-testid="connect-upload-ready"
-          >
-            <Iconify
-              icon={uploadIconOf(ready.folder)}
-              width={20}
-              sx={{ color: "text.secondary", flexShrink: 0 }}
-            />
-            <Box flex={1} minWidth={0}>
-              <Typography noWrap sx={{ typography: "s1", fontWeight: 500 }}>
-                {ready.folder.name}
-              </Typography>
-              <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-                {`Uploaded and read · ${uploadDetailsOf(ready.folder)}`}
-              </Typography>
-            </Box>
-            <Button
-              size="small"
-              variant="outlined"
-              color="inherit"
-              disabled={disabled}
-              onClick={openReady}
-              sx={{ flexShrink: 0 }}
-            >
-              Open
-            </Button>
-            <IconButton
-              size="small"
-              aria-label={
-                kindOf(ready.folder) === ZIP_KIND
-                  ? "Discard this ZIP"
-                  : "Discard this folder"
-              }
-              onClick={dismissReady}
-            >
-              <Iconify icon="solar:close-linear" width={16} />
-            </IconButton>
-          </Stack>
+          <DraftRow
+            testId="connect-upload-ready"
+            icon={uploadIconOf(ready.folder)}
+            name={ready.folder.name}
+            details={uploadDetailsOf(ready.folder)}
+            scanId={ready.scanId}
+            doneLabel="Uploaded and read"
+            onOpen={openReady}
+            onDiscard={dismissReady}
+            discardLabel={
+              kindOf(ready.folder) === ZIP_KIND
+                ? "Discard this ZIP"
+                : "Discard this folder"
+            }
+            disabled={disabled}
+          />
         ) : (
           <Stack direction="row" alignItems="center" spacing={1.5}>
             <Iconify

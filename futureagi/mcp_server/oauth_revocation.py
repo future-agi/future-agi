@@ -7,20 +7,37 @@ import secrets
 from datetime import UTC, datetime
 from typing import Any
 
+import structlog
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Q, QuerySet
+from django.db.models import F, Q, QuerySet
 from django.utils import timezone
+from django_redis.exceptions import ConnectionInterrupted
+from redis.exceptions import RedisError
 
 from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from mcp_server.models.connection import MCPConnection
 from mcp_server.models.tool_config import MCPToolGroupConfig
 
-# Cache key prefixes for connection disable generations and legacy code bindings.
+logger = structlog.get_logger(__name__)
+
+_CACHE_ERRORS = (
+    ConnectionInterrupted,
+    RedisError,
+    ConnectionError,
+    TimeoutError,
+    OSError,
+)
+
+# Cache key prefixes for connection disable generations, deactivation cutoffs,
+# and legacy code bindings.
 CONNECTION_GENERATION_PREFIX = "mcp_oauth_conn_gen:"
 CONNECTION_DISABLED_AT_PREFIX = "mcp_oauth_conn_disabled_at:"
+USER_REVOKED_BEFORE_PREFIX = "mcp_oauth_user_revoked_before:"
+USER_ORG_REVOKED_BEFORE_PREFIX = "mcp_oauth_user_org_revoked_before:"
+PRINCIPAL_CUTOFF_TTL = 30 * 24 * 3600
 LEGACY_CODE_BINDING_PREFIX = "mcp_oauth_legacy_code:"
 LEGACY_CODE_TTL = 10 * 60
 
@@ -38,19 +55,225 @@ def connection_generation_key(connection_id: Any) -> str:
     return f"{CONNECTION_GENERATION_PREFIX}{connection_id}"
 
 
-def get_connection_generation(connection_id: Any) -> str | None:
-    """Return the current disable generation for ``connection_id``, or None."""
-    value = cache.get(connection_generation_key(connection_id))
-    return value if isinstance(value, str) and value else None
+def sync_connection_revocation_cache(
+    connection_id: Any,
+    generation: str,
+    *,
+    disabled_at: datetime | None = None,
+) -> None:
+    """Write the authoritative DB generation and disabled timestamp to cache.
+
+    Best-effort: Postgres already holds the authoritative revocation state, so a
+    cache outage must not abort or roll back deactivation.
+    """
+    try:
+        cache.set(connection_generation_key(connection_id), generation, timeout=None)
+        if disabled_at is not None:
+            cache.set(
+                f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}",
+                disabled_at.timestamp(),
+                timeout=None,
+            )
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_cache_sync_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
 
 
-def ensure_connection_generation(connection_id: Any) -> str:
-    """Return the connection's current disable generation, creating one if absent."""
+def record_principal_revocation_cutoff(
+    *,
+    user_id: Any = None,
+    organization_id: Any = None,
+    revoked_at: datetime | None = None,
+) -> None:
+    """Record a best-effort deactivation cutoff timestamp in cache."""
+    if user_id is None:
+        return
+    cutoff_ts = (revoked_at or timezone.now()).timestamp()
+    key = (
+        f"{USER_ORG_REVOKED_BEFORE_PREFIX}{user_id}:{organization_id}"
+        if organization_id is not None
+        else f"{USER_REVOKED_BEFORE_PREFIX}{user_id}"
+    )
+    try:
+        existing = cache.get(key)
+        if isinstance(existing, (int, float)):
+            cutoff_ts = max(float(existing), cutoff_ts)
+        cache.set(key, cutoff_ts, timeout=PRINCIPAL_CUTOFF_TTL)
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_revocation_cutoff_cache_error",
+            user_id=str(user_id),
+            organization_id=str(organization_id)
+            if organization_id is not None
+            else None,
+            error_type=type(exc).__name__,
+        )
+
+
+def _parse_issued_ts(issued_at: datetime | str | int | float | None) -> float | None:
+    """Convert an issuance timestamp to POSIX seconds, or None if missing/invalid."""
+    if issued_at is None:
+        return None
+    if isinstance(issued_at, datetime):
+        return issued_at.timestamp()
+    if isinstance(issued_at, (int, float)) and not isinstance(issued_at, bool):
+        return float(issued_at)
+    if isinstance(issued_at, str) and issued_at:
+        try:
+            dt = datetime.fromisoformat(issued_at)
+        except ValueError:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return dt.timestamp()
+    return None
+
+
+def principal_revoked_since(
+    user_id: Any,
+    organization_id: Any,
+    issued_at: datetime | str | int | float | None,
+    *,
+    fail_open_on_cache_error: bool = False,
+) -> bool:
+    """Whether ``user_id`` (globally or in ``organization_id``) was deactivated
+    at or after ``issued_at``."""
+    if user_id is None:
+        return False
+    keys = [f"{USER_REVOKED_BEFORE_PREFIX}{user_id}"]
+    if organization_id is not None:
+        keys.append(f"{USER_ORG_REVOKED_BEFORE_PREFIX}{user_id}:{organization_id}")
+    cutoffs: list[float] = []
+    for key in keys:
+        try:
+            raw = cache.get(key)
+        except _CACHE_ERRORS as exc:
+            if fail_open_on_cache_error:
+                logger.warning(
+                    "mcp_oauth_revocation_cutoff_read_failed",
+                    user_id=str(user_id),
+                    error_type=type(exc).__name__,
+                )
+                return False
+            raise
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            cutoffs.append(float(raw))
+    if not cutoffs:
+        return False
+    issued_ts = _parse_issued_ts(issued_at)
+    if issued_ts is None:
+        return True
+    return max(cutoffs) >= issued_ts
+
+
+def _db_connection_generation(connection_id: Any) -> str | None:
+    """Read ``oauth_generation`` directly from Postgres, or None if missing."""
+    try:
+        db_gen = (
+            _all_connections()
+            .filter(pk=connection_id)
+            .values_list("oauth_generation", flat=True)
+            .first()
+        )
+    except (ValueError, ValidationError):
+        return None
+    if db_gen is None:
+        return None
+    gen_str = str(db_gen)
+    try:
+        cache.set(connection_generation_key(connection_id), gen_str, timeout=None)
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_generation_cache_write_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
+    return gen_str
+
+
+def _db_connection_disabled_ts(connection_id: Any) -> float | None:
+    """Read ``oauth_disabled_at`` directly from Postgres, or None if unset."""
+    try:
+        disabled_at = (
+            _all_connections()
+            .filter(pk=connection_id)
+            .values_list("oauth_disabled_at", flat=True)
+            .first()
+        )
+    except (ValueError, ValidationError):
+        return None
+    if disabled_at is None:
+        return None
+    ts = disabled_at.timestamp()
+    try:
+        cache.set(f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}", ts, timeout=None)
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_disabled_ts_cache_write_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
+    return ts
+
+
+def get_connection_generation(
+    connection_id: Any,
+    *,
+    connection: MCPConnection | None = None,
+) -> str | None:
+    """Return the current disable generation for ``connection_id``, or None.
+
+    Postgres ``MCPConnection.oauth_generation`` is the source of truth so
+    grants survive cache evictions and standalone Redis restarts. Cache is used
+    only as a read-through accelerator when the caller has not already loaded
+    the row.
+    """
+    if connection is not None:
+        gen_str = str(connection.oauth_generation)
+        try:
+            if cache.get(connection_generation_key(connection_id)) != gen_str:
+                cache.set(
+                    connection_generation_key(connection_id), gen_str, timeout=None
+                )
+        except _CACHE_ERRORS as exc:
+            logger.warning(
+                "mcp_oauth_connection_generation_cache_sync_failed",
+                connection_id=str(connection_id),
+                error_type=type(exc).__name__,
+            )
+        return gen_str
+    try:
+        value = cache.get(connection_generation_key(connection_id))
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_generation_cache_read_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
+        value = None
+    if isinstance(value, str) and value:
+        return value
+    return _db_connection_generation(connection_id)
+
+
+def ensure_connection_generation(
+    connection_id: Any,
+    *,
+    connection: MCPConnection | None = None,
+) -> str:
+    """Return the connection's current disable generation, backed by Postgres."""
+    existing = get_connection_generation(connection_id, connection=connection)
+    if existing is not None:
+        return existing
+    # Fallback only for synthetic non-database IDs in isolated unit tests.
     key = connection_generation_key(connection_id)
     for _ in range(5):
-        existing = cache.get(key)
-        if isinstance(existing, str) and existing:
-            return existing
+        cached = cache.get(key)
+        if isinstance(cached, str) and cached:
+            return cached
         candidate = secrets.token_urlsafe(16)
         if cache.add(key, candidate, timeout=None):
             return candidate
@@ -60,45 +283,93 @@ def ensure_connection_generation(connection_id: Any) -> str:
 
 
 def bump_connection_generation(connection_id: Any) -> str:
-    """Advance the disable generation for ``connection_id`` to end earlier grants."""
+    """Advance the disable generation for ``connection_id`` in Postgres and cache."""
+    now = timezone.now()
+    updated = 0
+    try:
+        updated = (
+            _all_connections()
+            .filter(pk=connection_id)
+            .update(
+                oauth_generation=F("oauth_generation") + 1,
+                oauth_disabled_at=now,
+            )
+        )
+    except (ValueError, ValidationError):
+        updated = 0
+
+    if updated:
+        db_gen = _db_connection_generation(connection_id)
+        if db_gen is not None:
+            sync_connection_revocation_cache(connection_id, db_gen, disabled_at=now)
+            return db_gen
+
     new_generation = secrets.token_urlsafe(16)
-    cache.set(connection_generation_key(connection_id), new_generation, timeout=None)
-    cache.set(
-        f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}",
-        timezone.now().timestamp(),
-        timeout=None,
-    )
+    sync_connection_revocation_cache(connection_id, new_generation, disabled_at=now)
     return new_generation
 
 
 def connection_generation_matches(
     connection_id: Any,
     expected_generation: Any,
+    *,
+    connection: MCPConnection | None = None,
 ) -> bool:
     """Whether ``expected_generation`` matches the connection's current generation."""
-    if not isinstance(expected_generation, str) or not expected_generation:
+    if isinstance(expected_generation, bool) or not isinstance(
+        expected_generation, (str, int)
+    ):
         return False
-    current = get_connection_generation(connection_id)
+    expected_str = str(expected_generation)
+    if not expected_str:
+        return False
+    current = get_connection_generation(connection_id, connection=connection)
     if current is None:
         return False
-    return _tokens_equal(current, expected_generation)
+    return _tokens_equal(current, expected_str)
 
 
 def connection_disabled_since(
     connection_id: Any,
     issued_at: datetime | float | None,
+    *,
+    connection: MCPConnection | None = None,
 ) -> bool:
     """Whether ``connection_id`` was disabled at or after ``issued_at``."""
-    disabled_at = cache.get(f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}")
-    if not isinstance(disabled_at, (int, float)):
+    db_ts: float | None = None
+    if connection is not None:
+        if connection.oauth_disabled_at is not None:
+            db_ts = connection.oauth_disabled_at.timestamp()
+    else:
+        db_ts = _db_connection_disabled_ts(connection_id)
+
+    try:
+        cached_raw = cache.get(f"{CONNECTION_DISABLED_AT_PREFIX}{connection_id}")
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_connection_disabled_ts_cache_read_failed",
+            connection_id=str(connection_id),
+            error_type=type(exc).__name__,
+        )
+        cached_raw = None
+    cache_ts = float(cached_raw) if isinstance(cached_raw, (int, float)) else None
+
+    if db_ts is not None and cache_ts is not None:
+        disabled_ts = max(db_ts, cache_ts)
+    elif db_ts is not None:
+        disabled_ts = db_ts
+    elif cache_ts is not None:
+        disabled_ts = cache_ts
+    else:
         return False
+
     if issued_at is None:
         return True
     if isinstance(issued_at, datetime):
         issued_ts = issued_at.timestamp()
     else:
         issued_ts = float(issued_at)
-    return float(disabled_at) >= issued_ts
+    return disabled_ts >= issued_ts
 
 
 def record_legacy_code_binding(code_id: Any, connection: MCPConnection) -> None:
@@ -107,7 +378,9 @@ def record_legacy_code_binding(code_id: Any, connection: MCPConnection) -> None:
         f"{LEGACY_CODE_BINDING_PREFIX}{code_id}",
         {
             "connection_id": str(connection.pk),
-            "connection_generation": ensure_connection_generation(connection.pk),
+            "connection_generation": ensure_connection_generation(
+                connection.pk, connection=connection
+            ),
             "api_key_id": (
                 str(connection.api_key_id)
                 if connection.api_key_id is not None
@@ -133,13 +406,76 @@ def invalidate_connections_for_api_key(api_key_id: Any) -> None:
     )
     if not conn_ids:
         return
+    now = timezone.now()
     _all_connections().filter(pk__in=conn_ids).update(
         oauth_token_encrypted=None,
         oauth_token_expires_at=None,
         oauth_refresh_token_encrypted=None,
+        oauth_generation=F("oauth_generation") + 1,
+        oauth_disabled_at=now,
     )
-    for conn_id in conn_ids:
-        bump_connection_generation(conn_id)
+    for conn_id, generation in (
+        _all_connections().filter(pk__in=conn_ids).values_list("pk", "oauth_generation")
+    ):
+        sync_connection_revocation_cache(conn_id, str(generation), disabled_at=now)
+
+
+def revoke_mcp_oauth_grants(
+    *, user_id: Any = None, organization_id: Any = None
+) -> dict[str, int]:
+    """Revoke DB MCPConnection OAuth tokens and indexed SDK cache grants for a user and/or org."""
+    if user_id is None and organization_id is None:
+        raise ValueError("Provide at least one of user_id or organization_id.")
+
+    qs = _all_connections()
+    if user_id is not None:
+        qs = qs.filter(user_id=user_id)
+    if organization_id is not None:
+        qs = qs.filter(organization_id=organization_id)
+
+    conn_ids = list(qs.values_list("pk", flat=True))
+    now = timezone.now()
+    if conn_ids:
+        _all_connections().filter(pk__in=conn_ids).update(
+            oauth_token_encrypted=None,
+            oauth_token_expires_at=None,
+            oauth_refresh_token_encrypted=None,
+            oauth_generation=F("oauth_generation") + 1,
+            oauth_disabled_at=now,
+        )
+        for conn_id, generation in (
+            _all_connections()
+            .filter(pk__in=conn_ids)
+            .values_list("pk", "oauth_generation")
+        ):
+            sync_connection_revocation_cache(conn_id, str(generation), disabled_at=now)
+
+    record_principal_revocation_cutoff(
+        user_id=user_id,
+        organization_id=organization_id,
+        revoked_at=now,
+    )
+
+    from mcp_server.oauth_provider import purge_indexed_oauth_grants
+
+    cache_grants = 0
+    try:
+        cache_grants = purge_indexed_oauth_grants(
+            user_id=user_id, organization_id=organization_id
+        )
+    except _CACHE_ERRORS as exc:
+        logger.warning(
+            "mcp_oauth_purge_indexed_grants_failed",
+            user_id=str(user_id) if user_id is not None else None,
+            organization_id=str(organization_id)
+            if organization_id is not None
+            else None,
+            error_type=type(exc).__name__,
+        )
+    return {
+        "connections_revoked": len(conn_ids),
+        "cache_grants_revoked": cache_grants,
+    }
 
 
 def _all_connections() -> QuerySet[MCPConnection]:
@@ -322,7 +658,9 @@ def connection_is_usable(
     ):
         return False
     if require_generation or expected_generation is not None:
-        if not connection_generation_matches(connection.pk, expected_generation):
+        if not connection_generation_matches(
+            connection.pk, expected_generation, connection=connection
+        ):
             return False
     if expected_db_token is not None:
         stored = connection.oauth_token_encrypted or ""
@@ -372,10 +710,10 @@ def grant_connection_is_usable(
     ):
         return False
     if expected_generation is not None and not connection_generation_matches(
-        connection.pk, expected_generation
+        connection.pk, expected_generation, connection=connection
     ):
         return False
-    if connection_disabled_since(connection.pk, issued_at):
+    if connection_disabled_since(connection.pk, issued_at, connection=connection):
         return False
     return True
 
@@ -421,7 +759,7 @@ def ensure_active_grant_connection(
             or (
                 expected_generation is not None
                 and not connection_generation_matches(
-                    connection.pk, expected_generation
+                    connection.pk, expected_generation, connection=connection
                 )
             )
         ):
@@ -468,9 +806,16 @@ def ensure_active_grant_connection(
         )
         or (
             expected_generation is not None
-            and not connection_generation_matches(connection.pk, expected_generation)
+            and not connection_generation_matches(
+                connection.pk, expected_generation, connection=connection
+            )
         )
-        or (not created and connection_disabled_since(connection.pk, issued_at))
+        or (
+            not created
+            and connection_disabled_since(
+                connection.pk, issued_at, connection=connection
+            )
+        )
     ):
         return None
 

@@ -44,7 +44,10 @@ from ai_tools.base import ToolContext
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from tfc.constants.roles import OrganizationRoles
-from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    restored_workspace_context,
+)
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.models.trace_error_analysis import (
@@ -447,6 +450,13 @@ def test_missing_scope_returns_nothing_without_a_read(
         assert list(db.get_analyses_for_traces([trace_id], project_id=missing)) == []
         assert db.get_analysis_by_trace_id(trace_id, project_ids=[]) is None
         assert db.get_cluster_trace_ids("KSCOPEA1", project_id=missing) == []
+        assert db.get_cluster_with_access_check("KSCOPEA1", missing) is None
+        assert (
+            db.get_cluster_with_access_check(
+                missing, two_orgs["projects"]["a"].organization_id
+            )
+            is None
+        )
         assert db.ingest_trace_error_embeddings(trace_id, project_id=missing) == 0
         assert list(db.get_error_annotations_for_trace(trace, project_id=missing)) == []
 
@@ -498,6 +508,232 @@ def test_analyze_error_cluster_of_another_org_is_not_found(two_orgs):
     assert result.error_code == "NOT_FOUND"
     for text in _marker_texts("a"):
         assert text not in result.content
+
+
+@pytest.mark.parametrize("side", ["a", "b"])
+def test_cluster_lookup_returns_each_orgs_cluster_when_cluster_id_collides(
+    two_orgs, side
+):
+    """When two organizations hold the same cluster_id, each resolves its own."""
+    from ai_tools.tools.tracing.analyze_error_cluster import AnalyzeErrorClusterTool
+
+    trace_id = two_orgs["trace_id"]
+    shared_clusters = {
+        "a": _make_cluster(two_orgs["projects"]["a"], "KSHARED1", trace_id),
+        "b": _make_cluster(two_orgs["projects"]["b"], "KSHARED1", trace_id),
+    }
+    ctx = two_orgs["contexts"][side]
+    clear_workspace_context()
+
+    found = TraceErrorAnalysisDB().get_cluster_with_access_check(
+        "KSHARED1",
+        ctx.organization_id,
+        workspace_id=ctx.workspace_id,
+    )
+    assert found is not None
+    assert found.id == shared_clusters[side].id
+    assert found.project_id == two_orgs["projects"][side].id
+
+    result = AnalyzeErrorClusterTool().run({"cluster_id": "KSHARED1"}, ctx)
+    assert not result.is_error, result.content
+    data_text = str(result.data)
+    for text in _marker_texts(_other(side)):
+        assert text not in result.content
+        assert text not in data_text
+    assert MARKERS[side]["root_cause"] in result.content
+    assert MARKERS[side]["recommendation"] in result.content
+
+
+def test_cluster_lookup_scopes_by_workspace_within_organization(
+    two_orgs, organization, user
+):
+    """Cluster lookup filters by workspace in the query itself, isolating
+    sibling workspaces while preserving default-workspace legacy access."""
+    from ai_tools.tools.tracing.analyze_error_cluster import AnalyzeErrorClusterTool
+
+    trace_id = two_orgs["trace_id"]
+    workspace_a = two_orgs["workspace_a"]
+    project_a = two_orgs["projects"]["a"]
+
+    legacy = _make_project(organization, workspace_a, user, "Cluster Legacy")
+    Project.no_workspace_objects.filter(id=legacy.id).update(workspace=None)
+
+    workspace_2 = Workspace.objects.create(
+        name="Cluster Workspace 2",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    workspace_3 = Workspace.objects.create(
+        name="Cluster Workspace 3",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    inactive_ws = Workspace.objects.create(
+        name="Cluster Workspace Inactive",
+        organization=organization,
+        is_default=False,
+        is_active=False,
+        created_by=user,
+    )
+    project_2 = _make_project(organization, workspace_2, user, "Cluster Proj 2")
+    project_3 = _make_project(organization, workspace_3, user, "Cluster Proj 3")
+    project_inactive = _make_project(
+        organization, inactive_ws, user, "Cluster Proj Inactive"
+    )
+    deleted_project = _make_project(organization, workspace_a, user, "Cluster Deleted")
+    _make_analysis(trace_id, project_2, "b")
+
+    cluster_def = _make_cluster(project_a, "KWS_DEF", trace_id)
+    cluster_leg = _make_cluster(legacy, "KWS_LEG", trace_id)
+    cluster_ws2 = _make_cluster(project_2, "KWS_TWO", trace_id)
+    cluster_ws3 = _make_cluster(project_3, "KWS_THR", trace_id)
+    cluster_same_a = _make_cluster(project_a, "KWS_SAME", trace_id)
+    cluster_same_2 = _make_cluster(project_2, "KWS_SAME", trace_id)
+    cluster_same_3 = _make_cluster(project_3, "KWS_SAME", trace_id)
+    _make_cluster(project_inactive, "KWS_INA", trace_id)
+    _make_cluster(deleted_project, "KWS_DEL", trace_id)
+    Project.no_workspace_objects.filter(id=deleted_project.id).update(deleted=True)
+
+    db = TraceErrorAnalysisDB()
+    clear_workspace_context()
+
+    # Default workspace sees its own and legacy no-workspace clusters, not siblings.
+    found_def = db.get_cluster_with_access_check(
+        "KWS_DEF", organization.id, workspace_id=workspace_a.id
+    )
+    found_leg = db.get_cluster_with_access_check(
+        "KWS_LEG", organization.id, workspace_id=workspace_a.id
+    )
+    found_same_a = db.get_cluster_with_access_check(
+        "KWS_SAME", organization.id, workspace_id=workspace_a.id
+    )
+    assert found_def is not None and found_def.id == cluster_def.id
+    assert found_leg is not None and found_leg.id == cluster_leg.id
+    assert found_same_a is not None and found_same_a.id == cluster_same_a.id
+    assert (
+        db.get_cluster_with_access_check(
+            "KWS_TWO", organization.id, workspace_id=workspace_a.id
+        )
+        is None
+    )
+    assert (
+        db.get_cluster_with_access_check(
+            "KWS_THR", organization.id, workspace_id=workspace_a.id
+        )
+        is None
+    )
+
+    # Non-default workspaces see only their own clusters, never default or siblings.
+    found_ws2 = db.get_cluster_with_access_check(
+        "KWS_TWO", organization.id, workspace_id=workspace_2.id
+    )
+    found_same_2 = db.get_cluster_with_access_check(
+        "KWS_SAME", organization.id, workspace_id=workspace_2.id
+    )
+    found_same_3 = db.get_cluster_with_access_check(
+        "KWS_SAME", organization.id, workspace_id=workspace_3.id
+    )
+    assert found_ws2 is not None and found_ws2.id == cluster_ws2.id
+    assert found_same_2 is not None and found_same_2.id == cluster_same_2.id
+    assert found_same_3 is not None and found_same_3.id == cluster_same_3.id
+    for denied_id in ("KWS_DEF", "KWS_LEG", "KWS_THR"):
+        assert (
+            db.get_cluster_with_access_check(
+                denied_id, organization.id, workspace_id=workspace_2.id
+            )
+            is None
+        )
+    assert (
+        db.get_cluster_with_access_check(
+            "KWS_TWO", organization.id, workspace_id=workspace_3.id
+        )
+        is None
+    )
+
+    # Cross-org workspace, inactive workspace, and deleted project fail closed.
+    org_b_workspace_id = two_orgs["contexts"]["b"].workspace_id
+    assert (
+        db.get_cluster_with_access_check(
+            "KWS_DEF", organization.id, workspace_id=org_b_workspace_id
+        )
+        is None
+    )
+    assert (
+        db.get_cluster_with_access_check(
+            "KWS_INA", organization.id, workspace_id=inactive_ws.id
+        )
+        is None
+    )
+    assert (
+        db.get_cluster_with_access_check(
+            "KWS_DEL", organization.id, workspace_id=workspace_a.id
+        )
+        is None
+    )
+
+    # Unmarked no-workspace caller stays inside the organization.
+    found_whole_org = db.get_cluster_with_access_check("KWS_THR", organization.id)
+    assert found_whole_org is not None and found_whole_org.id == cluster_ws3.id
+    assert (
+        db.get_cluster_with_access_check(
+            two_orgs["clusters"]["b"].cluster_id, organization.id
+        )
+        is None
+    )
+
+    # End-to-end tool enforcement across sibling workspaces and collisions.
+    ctx_ws2 = ToolContext(user=user, organization=organization, workspace=workspace_2)
+    denied_def = AnalyzeErrorClusterTool().run({"cluster_id": "KWS_DEF"}, ctx_ws2)
+    assert denied_def.is_error and denied_def.error_code == "NOT_FOUND"
+    denied_ws3 = AnalyzeErrorClusterTool().run({"cluster_id": "KWS_THR"}, ctx_ws2)
+    assert denied_ws3.is_error and denied_ws3.error_code == "NOT_FOUND"
+
+    res_ws2 = AnalyzeErrorClusterTool().run({"cluster_id": "KWS_SAME"}, ctx_ws2)
+    assert not res_ws2.is_error, res_ws2.content
+    assert MARKERS["b"]["root_cause"] in res_ws2.content
+    assert MARKERS["a"]["root_cause"] not in res_ws2.content
+
+    res_ws_a = AnalyzeErrorClusterTool().run(
+        {"cluster_id": "KWS_SAME"}, two_orgs["contexts"]["a"]
+    )
+    assert not res_ws_a.is_error, res_ws_a.content
+    assert MARKERS["a"]["root_cause"] in res_ws_a.content
+    assert MARKERS["b"]["root_cause"] not in res_ws_a.content
+
+    # Unmarked no-workspace tool context succeeds without crashing on workspace_id.
+    ctx_no_ws = ToolContext(user=user, organization=organization, workspace=None)
+    res_no_ws = AnalyzeErrorClusterTool().run({"cluster_id": "KWS_TWO"}, ctx_no_ws)
+    assert not res_no_ws.is_error, res_no_ws.content
+    assert MARKERS["b"]["root_cause"] in res_no_ws.content
+
+
+def test_cluster_lookup_withholds_rows_when_no_workspace_access_bound(
+    two_orgs, organization, user, django_assert_num_queries
+):
+    from ai_tools.tools.tracing.analyze_error_cluster import AnalyzeErrorClusterTool
+
+    cluster_id = two_orgs["clusters"]["a"].cluster_id
+    db = TraceErrorAnalysisDB()
+
+    with restored_workspace_context(
+        workspace=None, organization=organization, no_workspace_access=True
+    ):
+        with django_assert_num_queries(0):
+            assert (
+                db.get_cluster_with_access_check(
+                    cluster_id, organization.id, workspace_id=None
+                )
+                is None
+            )
+
+        ctx_no_ws = ToolContext(user=user, organization=organization, workspace=None)
+        result = AnalyzeErrorClusterTool().run({"cluster_id": cluster_id}, ctx_no_ws)
+        assert result.is_error
+        assert result.error_code == "NOT_FOUND"
 
 
 # ---------------------------------------------------------------------------

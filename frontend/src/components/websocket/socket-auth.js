@@ -1,7 +1,7 @@
 import {
   getAccessToken,
-  getRefreshToken,
   getRememberMe,
+  hasRefreshCredential,
 } from "src/auth/context/jwt/utils";
 import axiosInstance, { endpoints } from "src/utils/axios";
 import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
@@ -44,7 +44,7 @@ export const refreshRejectedSocketToken = async (
   let delay = 1000;
   while (isCurrent()) {
     if (getCurrentAccessToken(fallback) !== rejectedToken) return true;
-    if (!getRememberMe() || !getRefreshToken()) return false;
+    if (!getRememberMe() || !hasRefreshCredential()) return false;
     try {
       await axiosInstance.get(endpoints.auth.me);
     } catch (error) {

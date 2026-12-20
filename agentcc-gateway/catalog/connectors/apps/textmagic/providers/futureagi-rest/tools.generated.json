@@ -1,0 +1,753 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.textmagic.com/",
+    "sha256": "db2568ac5a18e955e02bb94aad2aadc259748b3306731488191951be90ad4aea"
+  },
+  "tools": [
+    {
+      "name": "list_tm_messages",
+      "title": "List TextMagic tm messages",
+      "description": "Retrieve a paginated list of tm messages from TextMagic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tm messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tm_message",
+      "title": "Get TextMagic tm message",
+      "description": "Fetch full details for one TextMagic tm message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "TextMagic tm message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tm_message",
+      "title": "Create TextMagic tm message",
+      "description": "Create a new tm message record in TextMagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "SMS text message"
+          },
+          "phones": {
+            "type": "string",
+            "description": "Comma-separated E.164 phones"
+          },
+          "sending_time": {
+            "type": "integer",
+            "description": "Optional Unix schedule time"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "text",
+          "phones"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tm_message",
+      "title": "Delete TextMagic tm message",
+      "description": "Permanently delete a tm message from TextMagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "description": "TextMagic tm message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tm_contacts",
+      "title": "List TextMagic tm contacts",
+      "description": "Retrieve a paginated list of tm contacts from TextMagic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tm contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tm_contact",
+      "title": "Get TextMagic tm contact",
+      "description": "Fetch full details for one TextMagic tm contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "TextMagic tm contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tm_contact",
+      "title": "Create TextMagic tm contact",
+      "description": "Create a new tm contact record in TextMagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "description": "Mobile phone number"
+          },
+          "lists": {
+            "type": "string",
+            "description": "Comma-separated list IDs"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "phone",
+          "lists"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tm_contact",
+      "title": "Update TextMagic tm contact",
+      "description": "Update fields on an existing TextMagic tm contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "TextMagic tm contact identifier"
+          },
+          "phone": {
+            "type": "string",
+            "description": "Mobile phone number"
+          },
+          "lists": {
+            "type": "string",
+            "description": "Comma-separated list IDs"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tm_contact",
+      "title": "Delete TextMagic tm contact",
+      "description": "Permanently delete a tm contact from TextMagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "TextMagic tm contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tm_lists",
+      "title": "List TextMagic tm lists",
+      "description": "Retrieve a paginated list of tm lists from TextMagic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tm lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tm_list",
+      "title": "Get TextMagic tm list",
+      "description": "Fetch full details for one TextMagic tm list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "TextMagic tm list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tm_list",
+      "title": "Create TextMagic tm list",
+      "description": "Create a new tm list record in TextMagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SMS recipient list title"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Share with subaccounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tm_list",
+      "title": "Update TextMagic tm list",
+      "description": "Update fields on an existing TextMagic tm list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "TextMagic tm list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SMS recipient list title"
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Share with subaccounts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tm_list",
+      "title": "Delete TextMagic tm list",
+      "description": "Permanently delete a tm list from TextMagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "TextMagic tm list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tm_templates",
+      "title": "List TextMagic tm templates",
+      "description": "Retrieve a paginated list of tm templates from TextMagic.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tm templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tm_template",
+      "title": "Get TextMagic tm template",
+      "description": "Fetch full details for one TextMagic tm template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "TextMagic tm template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tm_template",
+      "title": "Create TextMagic tm template",
+      "description": "Create a new tm template record in TextMagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SMS template title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Reusable SMS body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "name",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tm_template",
+      "title": "Update TextMagic tm template",
+      "description": "Update fields on an existing TextMagic tm template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "TextMagic tm template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SMS template title"
+          },
+          "content": {
+            "type": "string",
+            "description": "Reusable SMS body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tm_template",
+      "title": "Delete TextMagic tm template",
+      "description": "Permanently delete a tm template from TextMagic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "TextMagic tm template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_textmagic_carrier",
+      "title": "Run TextMagic phone carrier lookup",
+      "description": "Check mobile network carrier, validity, and country code for phone numbers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/lookups/{phone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "description": "Phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_textmagic_chat_history",
+      "title": "Get TextMagic two-way chat messages",
+      "description": "Retrieve chronological inbound and outbound SMS messages for a phone chat.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/chats/{phone}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "description": "Customer phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.textmagic.com",
+        "required": [
+          "phone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

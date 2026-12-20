@@ -1,0 +1,761 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://getstream.io/chat/docs/rest/",
+    "sha256": "44d1e7617e327d404f0239358e23edf04be6a6b75dd6e865705a354bc91faef8"
+  },
+  "tools": [
+    {
+      "name": "list_stream_channels",
+      "title": "List Stream stream channels",
+      "description": "Retrieve a paginated list of stream channels from Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/channels/{channel_type}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_type": {
+            "type": "string",
+            "description": "Stream channel type parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "channel_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_channel",
+      "title": "Get Stream stream channel",
+      "description": "Fetch full details for one Stream stream channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/channels/{channel_type}/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_type": {
+            "type": "string",
+            "description": "Stream channel type parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Stream stream channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "channel_type",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_channel",
+      "title": "Create Stream stream channel",
+      "description": "Create a new stream channel record in Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/channels/{channel_type}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_type": {
+            "type": "string",
+            "description": "Stream channel type parameter"
+          },
+          "created_by_id": {
+            "type": "string",
+            "description": "Creator user ID"
+          },
+          "members": {
+            "type": "array",
+            "description": "Channel member IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "channel_type",
+          "created_by_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stream_channel",
+      "title": "Update Stream stream channel",
+      "description": "Update fields on an existing Stream stream channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/channels/{channel_type}/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_type": {
+            "type": "string",
+            "description": "Stream channel type parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Stream stream channel identifier"
+          },
+          "created_by_id": {
+            "type": "string",
+            "description": "Creator user ID"
+          },
+          "members": {
+            "type": "array",
+            "description": "Channel member IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "channel_type",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stream_channel",
+      "title": "Delete Stream stream channel",
+      "description": "Permanently delete a stream channel from Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/channels/{channel_type}/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_type": {
+            "type": "string",
+            "description": "Stream channel type parameter"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Stream stream channel identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "channel_type",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stream_users",
+      "title": "List Stream stream users",
+      "description": "Retrieve a paginated list of stream users from Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_user",
+      "title": "Get Stream stream user",
+      "description": "Fetch full details for one Stream stream user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Stream stream user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_user",
+      "title": "Create Stream stream user",
+      "description": "Create a new stream user record in Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name"
+          },
+          "role": {
+            "type": "string",
+            "description": "user, admin, or moderator"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_stream_user",
+      "title": "Update Stream stream user",
+      "description": "Update fields on an existing Stream stream user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Stream stream user identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "User ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name"
+          },
+          "role": {
+            "type": "string",
+            "description": "user, admin, or moderator"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stream_user",
+      "title": "Delete Stream stream user",
+      "description": "Permanently delete a stream user from Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "Stream stream user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stream_devices",
+      "title": "List Stream stream devices",
+      "description": "Retrieve a paginated list of stream devices from Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_device",
+      "title": "Get Stream stream device",
+      "description": "Fetch full details for one Stream stream device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Stream stream device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_device",
+      "title": "Create Stream stream device",
+      "description": "Create a new stream device record in Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "FCM/APNs push token"
+          },
+          "push_provider": {
+            "type": "string",
+            "description": "firebase or apn"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Owner user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "id",
+          "push_provider",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stream_device",
+      "title": "Delete Stream stream device",
+      "description": "Permanently delete a stream device from Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Stream stream device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_moderation_bans",
+      "title": "List Stream moderation bans",
+      "description": "Retrieve a paginated list of moderation bans from Stream.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/moderation/ban"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum moderation bans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_moderation_ban",
+      "title": "Get Stream moderation ban",
+      "description": "Fetch full details for one Stream moderation ban by ban_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/moderation/ban/{ban_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ban_id": {
+            "type": "string",
+            "description": "Stream moderation ban identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "ban_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_moderation_ban",
+      "title": "Create Stream moderation ban",
+      "description": "Create a new moderation ban record in Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/moderation/ban"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target_user_id": {
+            "type": "string",
+            "description": "Banned user ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Moderation reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "target_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_moderation_ban",
+      "title": "Delete Stream moderation ban",
+      "description": "Permanently delete a moderation ban from Stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/moderation/ban/{ban_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ban_id": {
+            "type": "string",
+            "description": "Stream moderation ban identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "ban_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_stream_chat_message",
+      "title": "Send Stream Chat message",
+      "description": "Deliver a rich message with attachments or slash command into a Stream channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/channels/{channel_type}/{channel_id}/message"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_type": {
+            "type": "string",
+            "description": "messaging or livestream"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Channel ID"
+          },
+          "message": {
+            "type": "object",
+            "description": "Text and user_id payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "channel_type",
+          "channel_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_stream_channels",
+      "title": "Query Stream Chat channels",
+      "description": "Search and filter user channels by membership, unread count, and custom fields.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_conditions": {
+            "type": "object",
+            "description": "Mongo-style filter query"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max channels",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://chat.stream-io-api.com",
+        "required": [
+          "filter_conditions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

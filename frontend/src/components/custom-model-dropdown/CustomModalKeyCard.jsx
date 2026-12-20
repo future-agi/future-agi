@@ -1,6 +1,16 @@
-import { Box, Button, Typography, useTheme } from "@mui/material";
+import {
+  Alert,
+  Box,
+  Button,
+  TextField,
+  Typography,
+  useTheme,
+} from "@mui/material";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import React, { useState } from "react";
+import React, { useId, useState } from "react";
+import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import axios, { endpoints } from "src/utils/axios";
 import PropTypes from "prop-types";
 import { enqueueSnackbar } from "notistack";
@@ -8,9 +18,158 @@ import { ShowComponent } from "../show";
 import APIKeyReadOnlyView from "./APIKeyReadOnlyView";
 import { Icon } from "@iconify/react";
 import CustomModalAvatar from "./CustomModalAvatar";
+import CustomModelPriceHistory from "./CustomModelPriceHistory";
+import CustomModelPatternFields, {
+  validMatchPattern,
+  validMatchPriority,
+} from "./CustomModelPatternFields";
+
+// This form receives prices and identity only, never a provider configuration.
+const EditPricesForm = ({
+  id,
+  modelName,
+  inputPrice,
+  outputPrice,
+  initialPattern,
+  initialPriority,
+  onClose,
+}) => {
+  const formId = useId();
+  const queryClient = useQueryClient();
+  const [prices, setPrices] = useState({
+    input_token_cost: String(inputPrice ?? ""),
+    output_token_cost: String(outputPrice ?? ""),
+  });
+  // Number inputs expose invalid typed text as an empty value. Keep it distinct
+  // from an intentionally blank optional price using the browser validity flag.
+  const [priceInputErrors, setPriceInputErrors] = useState({});
+  const syncPriceInput = ({
+    target: {
+      name,
+      value,
+      validity: { badInput },
+    },
+  }) => {
+    setPriceInputErrors((current) =>
+      !!current[name] === badInput ? current : { ...current, [name]: badInput },
+    );
+    setPrices((current) =>
+      current[name] === value ? current : { ...current, [name]: value },
+    );
+  };
+  const [matchPattern, setMatchPattern] = useState(initialPattern ?? "");
+  const [matchPriority, setMatchPriority] = useState(initialPriority ?? 0);
+  const isValid =
+    validMatchPattern(matchPattern) &&
+    validMatchPriority(matchPriority) &&
+    !Object.values(priceInputErrors).some(Boolean) &&
+    Object.values(prices).every(
+      (value) =>
+        value.trim() === "" ||
+        (Number.isFinite(Number(value)) && Number(value) >= 0),
+    );
+  const { mutate, isPending, isError, error } = useMutation({
+    mutationFn: () =>
+      // The edit contract takes the row's UUID `id`, not its user_model_id name.
+      axios.patch(endpoints.settings.customModal.editCustomModel, {
+        id,
+        // Omitted prices keep their saved value, including legacy nulls.
+        ...Object.fromEntries(
+          Object.entries(prices)
+            .filter(([, value]) => value.trim() !== "")
+            .map(([field, value]) => [field, Number(value)]),
+        ),
+        match_pattern: matchPattern,
+        match_priority: Number(matchPriority),
+      }),
+    onSuccess: () => {
+      ["model-list", "custom-models", "customModals"].forEach((key) =>
+        queryClient.invalidateQueries({ queryKey: [key] }),
+      );
+      enqueueSnackbar("Model prices updated successfully", {
+        variant: "success",
+      });
+      onClose();
+    },
+  });
+  const serverMessage = error?.response?.data?.message ?? error?.message;
+
+  return (
+    <ModalWrapper
+      open
+      title="Edit prices"
+      subTitle={modelName}
+      onClose={onClose}
+      isValid={isValid}
+      isLoading={isPending}
+      actionBtnTitle="Save prices"
+      actionBtnProps={{ form: formId }}
+    >
+      <Box
+        component="form"
+        id={formId}
+        sx={{ display: "flex", flexDirection: "column", gap: 2 }}
+        onSubmit={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (isValid && !isPending) mutate();
+        }}
+      >
+        {isError && (
+          <Alert severity="error">
+            {typeof serverMessage === "string"
+              ? serverMessage
+              : "Could not update prices. Please try again."}
+          </Alert>
+        )}
+        <CustomModelPatternFields
+          pattern={matchPattern}
+          priority={matchPriority}
+          onPatternChange={setMatchPattern}
+          onPriorityChange={setMatchPriority}
+          disabled={isPending}
+        />
+        {[
+          ["input_token_cost", "Input token cost per million tokens"],
+          ["output_token_cost", "Output token cost per million tokens"],
+        ].map(([field, label]) => (
+          <TextField
+            key={field}
+            label={label}
+            type="number"
+            size="small"
+            fullWidth
+            disabled={isPending}
+            inputProps={{ min: 0, step: "any" }}
+            value={prices[field]}
+            name={field}
+            // React onChange skips input events when both edits expose value="".
+            onInput={syncPriceInput}
+            onChange={syncPriceInput}
+          />
+        ))}
+      </Box>
+      {/* Kept outside the prices form: it has its own submit. */}
+      <CustomModelPriceHistory modelId={id} />
+    </ModalWrapper>
+  );
+};
+
+EditPricesForm.propTypes = {
+  id: PropTypes.string.isRequired,
+  modelName: PropTypes.string,
+  initialPattern: PropTypes.string,
+  initialPriority: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  inputPrice: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  outputPrice: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+  onClose: PropTypes.func.isRequired,
+};
 
 const CustomModalKeyCard = ({ data, onDeleteClick }) => {
   const queryClient = useQueryClient();
+  const { role } = useAuthContext();
+  const canEditPrices = !!RolePermission.API_KEYS[PERMISSIONS.CREATE][role];
+  const [openPrices, setOpenPrices] = useState(false);
   const [openModal, setOpenModal] = useState(false);
   const theme = useTheme();
   const modelName =
@@ -153,6 +312,26 @@ const CustomModalKeyCard = ({ data, onDeleteClick }) => {
           </Button>
         )}
       </Box>
+      <Button
+        variant="outlined"
+        size="small"
+        sx={{ alignSelf: "flex-start" }}
+        disabled={!canEditPrices}
+        onClick={() => setOpenPrices(true)}
+      >
+        Edit prices
+      </Button>
+      {openPrices && canEditPrices && (
+        <EditPricesForm
+          id={data.id}
+          modelName={modelName}
+          inputPrice={inputTokenCost}
+          outputPrice={outputTokenCost}
+          initialPattern={data?.matchPattern ?? data?.match_pattern}
+          initialPriority={data?.matchPriority ?? data?.match_priority}
+          onClose={() => setOpenPrices(false)}
+        />
+      )}
       <ShowComponent condition={hasConfigJson}>
         <APIKeyReadOnlyView
           isJsonKey={true}

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // syncHTTPClient is a shared, reusable HTTP client for control plane sync.
@@ -34,6 +36,8 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		req.Header.Set("Authorization", "Bearer "+adminToken)
 	}
 
+	// Pushes numbered after this may not be in the response (MergeFetched).
+	fetchedAt := store.Generation()
 	resp, err := syncHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("control plane unreachable: %w", err)
@@ -42,7 +46,7 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, endpoint, body)
+		return fmt.Errorf("control plane returned status %d from %s: %s", resp.StatusCode, models.RedactCredentials(endpoint), models.RedactSecrets(string(body)))
 	}
 
 	// Django response format:
@@ -62,10 +66,8 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 	}
 
 	// Build set of all org IDs in the response, including those that fail to
-	// parse here and those the control plane could not build, so that none of
-	// them is removed. An org that fails to parse here keeps its stored entry
-	// as it is; one the control plane could not build keeps its other
-	// settings, without its providers (mergeBulk).
+	// parse here and those the control plane could not build. MergeFetched keeps
+	// the stored entry of every org in this set that has no parsed config.
 	allOrgIDs := make(map[string]struct{}, len(envelope.Result)+len(envelope.UnbuiltOrgIDs))
 	for _, orgID := range envelope.UnbuiltOrgIDs {
 		allOrgIDs[orgID] = struct{}{}
@@ -86,9 +88,15 @@ func SyncFromControlPlane(ctx context.Context, baseURL, adminToken string, store
 		configs[orgID] = &cfg
 	}
 
-	store.mergeBulk(configs, allOrgIDs, envelope.UnbuiltOrgIDs)
+	if err := store.MergeFetched(configs, allOrgIDs, fetchedAt); err != nil {
+		return err
+	}
+	store.SuspendUnbuilt(envelope.UnbuiltOrgIDs, configs, fetchedAt)
+	if envelope.Result != nil && parseErrors == 0 && len(envelope.UnbuiltOrgIDs) == 0 {
+		store.initialSyncComplete.Store(true)
+	}
 	if len(envelope.UnbuiltOrgIDs) > 0 {
-		slog.Warn("control plane sync: control plane could not build some org configs, suspending their providers",
+		slog.Warn("control plane sync: control plane could not build some org configs, keeping existing entries",
 			"org_ids", envelope.UnbuiltOrgIDs,
 		)
 	}

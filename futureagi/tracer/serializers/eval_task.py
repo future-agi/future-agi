@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from typing import cast
 
 from django.conf import settings
 from django.utils.dateparse import parse_datetime
@@ -35,6 +36,7 @@ from tracer.services.filter_principal_context import (
     FilterPrincipalContextError,
     bind_request_my_annotations_principal,
 )
+from tracer.services.user_filter_capabilities import is_native_user_id_filter
 
 EVAL_TASK_USAGE_DEFAULT_PAGE_SIZE = settings.EVAL_TASK_USAGE_DEFAULT_PAGE_SIZE
 EVAL_TASK_USAGE_MAX_PAGE_SIZE = settings.EVAL_TASK_USAGE_MAX_PAGE_SIZE
@@ -389,6 +391,15 @@ class EvalTaskDeleteRequestSerializer(StrictInputSerializer):
 
 class EvalTaskCreateResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
+    matched_status = serializers.ChoiceField(
+        choices=EvalTaskStatus.choices,
+        required=False,
+        allow_null=True,
+        help_text=(
+            "Set only when reuse_existing handed back a matching live task "
+            "instead of saving one: that task's status."
+        ),
+    )
 
 
 class EvalTaskCreateResponseSerializer(serializers.Serializer):
@@ -418,6 +429,27 @@ class EvalTaskUpdateResponseSerializer(serializers.Serializer):
     result = EvalTaskUpdateResultSerializer()
 
 
+def _reject_empty_user_selection(filters):
+    """A User ID filter that must match a user but names none is refused: read
+    as the Sessions view reads it, it would match every row."""
+
+    if not isinstance(filters, dict):
+        return
+    for key in ("filters", "span_attributes_filters"):
+        for item in filters.get(key) or []:
+            if not isinstance(item, dict) or not is_native_user_id_filter(item):
+                continue
+            config = item.get("filter_config") or {}
+            if (config.get("filter_op") or "in") not in ("in", "equals"):
+                continue
+            values = config.get("filter_value")
+            values = values if isinstance(values, list) else [values]
+            if all(value in (None, "") for value in values):
+                raise serializers.ValidationError(
+                    "A User ID filter needs at least one user."
+                )
+
+
 class EvalTaskSerializer(serializers.ModelSerializer):
     project = serializers.PrimaryKeyRelatedField(
         queryset=Project.objects.all(), many=False
@@ -445,10 +477,37 @@ class EvalTaskSerializer(serializers.ModelSerializer):
     # indefinitely and don't have a meaningful "expected" total.
     progress = serializers.SerializerMethodField()
     filters = eval_task_filters_field(required=False, allow_null=True, default=dict)
+    # Create only, never stored: hand back a live task with the same row type,
+    # evaluators, filters and sampling instead of saving a second one.
+    reuse_existing = serializers.BooleanField(required=False, write_only=True)
+
+    def get_fields(self):
+        fields = super().get_fields()
+        # The task view resolves project and evaluator ids in the caller's
+        # scope. The contract checks, the create and the edits all pass the
+        # view here, so an id outside that scope is answered exactly like an
+        # unknown id.
+        view = self.context.get("view")
+        scope_relations = getattr(view, "scope_eval_task_relations", None)
+        if scope_relations is not None:
+            scope_relations(fields)
+            return fields
+        # Without the view there is no caller scope, so no project or
+        # evaluator id resolves. Reading a saved task does not use these
+        # querysets, and neither does a partial edit that omits both fields.
+        if "project" in fields:
+            project = cast(serializers.PrimaryKeyRelatedField, fields["project"])
+            project.queryset = Project.objects.none()
+        if "evals" in fields:
+            # many=True validates through the child, not ManyRelatedField itself.
+            evals = cast(serializers.ManyRelatedField, fields["evals"])
+            evals.child_relation.queryset = CustomEvalConfig.objects.none()
+        return fields
 
     def validate_filters(self, value):
         """Never persist a client-selected principal for user-relative filters."""
 
+        _reject_empty_user_selection(value)
         request = self.context.get("request")
         try:
             return bind_request_my_annotations_principal(request, value)
@@ -477,6 +536,7 @@ class EvalTaskSerializer(serializers.ModelSerializer):
             "evals",
             "failed_spans",
             "progress",
+            "reuse_existing",
         ]
         read_only_fields = ["start_time", "end_time"]
 
@@ -487,9 +547,11 @@ class EvalTaskSerializer(serializers.ModelSerializer):
         # until a future time.
         validated_data.pop("start_time", None)
         validated_data.pop("end_time", None)
+        validated_data.pop("reuse_existing", None)
         return super().create(validated_data)
 
     def update(self, instance, validated_data):
+        validated_data.pop("reuse_existing", None)
         return update_task_configuration(instance, validated_data)
 
     def get_progress(self, obj):
@@ -646,31 +708,16 @@ class EditEvalTaskSerializer(serializers.Serializer):
             "Create a new evaluation task with the desired row_type instead."
         )
 
+    def validate_filters(self, value):
+        _reject_empty_user_selection(value)
+        return value
+
     def validate_evals(self, value):
+        # The view checks each id in the caller's scope and against the task's
+        # project, and answers every id it cannot use with one message.
         if not value:
             raise serializers.ValidationError("At least one eval config is required.")
-        try:
-            eval_objects = list(
-                CustomEvalConfig.objects.using("default").filter(
-                    id__in=value, deleted=False
-                )
-            )
-
-            if len(eval_objects) != len(value):
-                found_ids = [str(obj.id) for obj in eval_objects]
-                missing_ids = [
-                    str(uuid) for uuid in value if str(uuid) not in found_ids
-                ]
-                if missing_ids:
-                    raise serializers.ValidationError(
-                        f"Could not find eval configs with IDs: {', '.join(missing_ids)}"
-                    )
-
-            return value
-        except Exception as e:
-            raise serializers.ValidationError(
-                f"Invalid eval config IDs: {str(e)}"
-            ) from e
+        return value
 
 
 class EvalTaskUpdateRequestSerializer(EditEvalTaskSerializer):

@@ -169,7 +169,7 @@ func TestCatalogueTagSpendParity(t *testing.T) {
 			if tc.name == "reported" && (audit || cost != "0.150000" || rc.Metadata["cost_source"] != "provider_reported") {
 				t.Errorf("unexpected reported metadata: %v", rc.Metadata)
 			}
-			if tc.name == "org-zero" && (present || rc.Metadata["cost_source"] != "") {
+			if tc.name == "org-zero" && (cost != "0.000000" || rc.Metadata["cost_source"] != costplugin.CostSourceOrgCustom) {
 				t.Errorf("org zero: %v", rc.Metadata)
 			}
 			if (tc.name == "alias-zero" || tc.name == "rounded") && cost != "0.000000" {

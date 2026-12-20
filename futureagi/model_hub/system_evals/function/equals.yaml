@@ -1,5 +1,6 @@
 eval_id: 25
 name: equals
+display_name: "Equals"
 description: Compares if two texts are exactly equal
 eval_tags:
 - Output Validation

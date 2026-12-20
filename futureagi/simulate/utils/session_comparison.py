@@ -28,13 +28,17 @@ RECORDING_ATTR_KEYS = {
 }
 
 
+class SessionOutOfScopeError(ValueError):
+    """Raised when a baseline session is outside the caller's authorized scope."""
+
+
 def _scope_uuid(value: object) -> UUID:
     if not isinstance(value, str):
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
     try:
         return UUID(value)
     except ValueError as exc:
-        raise ValueError("Session not found in organization scope") from exc
+        raise SessionOutOfScopeError("Session not found in organization scope") from exc
 
 
 def resolve_session_project_id(
@@ -49,7 +53,7 @@ def resolve_session_project_id(
     if not isinstance(session_id, str) or not session_id:
         raise ValueError("Session ID is required")
     if organization is None:
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
     session_uuid = _scope_uuid(session_id)
 
     if workspace is not None:
@@ -59,14 +63,14 @@ def resolve_session_project_id(
             or not workspace.is_active
             or not user.can_access_workspace(workspace)
         ):
-            raise ValueError("Session not found in organization scope")
+            raise SessionOutOfScopeError("Session not found in organization scope")
         scope = workspace_scope_q(Project, workspace)
     else:
         if not (
             user.can_access_organization(organization)
             and user.has_global_workspace_access(organization)
         ):
-            raise ValueError("Session not found in organization scope")
+            raise SessionOutOfScopeError("Session not found in organization scope")
         scope = Q(workspace__isnull=True) | Q(
             workspace__organization=organization,
             workspace__deleted=False,
@@ -91,7 +95,7 @@ def resolve_session_project_id(
         .first()
     )
     if scenario_source is None:
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
     created_from, source_project_id = scenario_source
     if created_from == "replay_session":
         # The scenario keeps its source project across replay generations.
@@ -112,7 +116,7 @@ def resolve_session_project_id(
             and projects.filter(pk=replay_project_ids[0]).exists()
         ):
             return str(replay_project_ids[0])
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
 
     # Without a matching replay, ingestion's session ID can identify the project.
     traces = Trace.objects.filter(session_id=session_uuid)
@@ -123,7 +127,7 @@ def resolve_session_project_id(
         )[:2]
     )
     if len(owners) != 1:
-        raise ValueError("Session not found in organization scope")
+        raise SessionOutOfScopeError("Session not found in organization scope")
     return str(owners[0])
 
 
@@ -136,8 +140,7 @@ def fetch_base_session_metrics(session_id: str, *, project_id: str):
     raw_id = str(UUID(session_id))
     with get_reader() as reader:
         # The rollup and the tool count use the same survivor within this project.
-        survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
-        canonical_id = survivors.get(raw_id, raw_id)
+        canonical_id = resolve_canonical_session_id(raw_id, reader=reader)
         per_session = reader.aggregate_by_session_ids(
             [canonical_id],
             project_id=project_id,
@@ -258,13 +261,27 @@ def fetch_tool_calls(call_execution: CallExecution, role: ChatRole):
     }
 
 
+def resolve_canonical_session_id(session_id: str, *, reader=None) -> str:
+    """Return the canonical remap-survivor session ID for metrics and transcripts."""
+    raw_id = str(session_id)
+    if reader is not None:
+        survivors = reader.remap_groups("trace_session_id_remap", [raw_id])
+        return str(survivors.get(raw_id, raw_id))
+    from tracer.services.clickhouse.v2 import get_reader
+
+    with get_reader() as ch_reader:
+        survivors = ch_reader.remap_groups("trace_session_id_remap", [raw_id])
+    return str(survivors.get(raw_id, raw_id))
+
+
 def fetch_base_session_transcripts(session_id: str, *, project_id: str):
     if not session_id or not project_id:
         raise ValueError("Session and project IDs are required")
 
+    canonical_id = resolve_canonical_session_id(session_id)
     traces = Trace.objects.filter(
         project_id=UUID(project_id),
-        session_id=UUID(session_id),
+        session_id=UUID(canonical_id),
     ).order_by("created_at")
     base_session_transcripts = convert_trace_to_chat_messages(traces)
     return base_session_transcripts
@@ -497,6 +514,8 @@ def parse_voice_span_transcripts(attrs: dict) -> list[dict]:
     # Final fallback: read from raw_log.messages (full Vapi/Retell response)
     if not transcripts or all(t["role"] == "user" for t in transcripts):
         raw_messages = span_raw_log(attrs).get("messages", [])
+        if not isinstance(raw_messages, list):
+            raw_messages = []
         if raw_messages:
             from_raw = []
             for msg in raw_messages:

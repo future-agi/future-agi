@@ -11,6 +11,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/speech"
 )
 
@@ -39,6 +40,22 @@ type Provider interface {
 // whichever of the two is shorter as x-agentcc-timeout-ms.
 type ClientTimeoutReporter interface {
 	ClientTimeout() time.Duration
+}
+
+// SlotHolder is implemented by the adapters that bound their upstream calls
+// (every HTTP adapter): Admission is the instance's slots, max_concurrent of
+// them with its queue wait.
+type SlotHolder interface {
+	Admission() *admission.Limiter
+}
+
+// UpstreamModelNamer is implemented by adapters that do not send a request's
+// model to their host as they get it: they drop a leading "<prefix>/" segment
+// (the Anthropic, Bedrock, Gemini, Cohere and Azure adapters). UpstreamModelName
+// is the id the adapter sends for model, through the same function its calls
+// use. An adapter without it (the OpenAI adapter) sends the model as it is.
+type UpstreamModelNamer interface {
+	UpstreamModelName(model string) string
 }
 
 // PriceTableNamer is implemented by providers whose models the price table
@@ -173,6 +190,24 @@ type ResponsesProvider interface {
 	// StreamResponse sends a streaming Responses API request.
 	// Returns a reader for the SSE stream and the response status.
 	StreamResponse(ctx context.Context, reqBody []byte) (io.ReadCloser, int, error)
+}
+
+// ResponsesRetriever is an optional capability for polling a response on the
+// exact provider instance that created it, not a newly resolved model route.
+type ResponsesRetriever interface {
+	GetResponse(ctx context.Context, responseID string) ([]byte, int, error)
+}
+
+// ChatViaResponsesProvider is implemented by providers that can carry a chat
+// request over the Responses API, for a model that refuses it on chat
+// completions. openai.Provider's own ChatCompletion and StreamChatCompletion
+// already take that route; callers that check this interface first get the
+// same answer.
+type ChatViaResponsesProvider interface {
+	// ChatNeedsResponses reports whether req must go to the Responses API.
+	ChatNeedsResponses(req *models.ChatCompletionRequest) bool
+	ChatCompletionViaResponses(ctx context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error)
+	StreamChatCompletionViaResponses(ctx context.Context, req *models.ChatCompletionRequest) (<-chan models.StreamChunk, <-chan error)
 }
 
 // TranslationProvider is implemented by providers that support audio translation.

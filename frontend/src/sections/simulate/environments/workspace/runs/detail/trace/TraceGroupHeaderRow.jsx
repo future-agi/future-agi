@@ -37,6 +37,7 @@ import {
   subGoalTooltipAccessibleLabel,
 } from "./subGoalTooltip.constants";
 import ScenarioCounts from "../../ScenarioCounts";
+import { humanizeCategoryLabel } from "../../../../benchmarks/benchmarkCopy";
 
 const DESC_KEYS = [
   "callDetails",
@@ -57,6 +58,8 @@ export function GroupMetricValue({
   suffix = "",
   metric,
   aggregation = "Avg",
+  chatRun = false,
+  isBenchmark = false,
 }) {
   if (value == null) {
     return (
@@ -66,7 +69,10 @@ export function GroupMetricValue({
     );
   }
   const bad = metric
-    ? isBad(metric, typeof value === "number" ? value : Number(value))
+    ? isBad(metric, typeof value === "number" ? value : Number(value), {
+        chatRun,
+        isBenchmark,
+      })
     : false;
   return (
     <Stack alignItems="flex-start" spacing={0.25}>
@@ -105,6 +111,8 @@ GroupMetricValue.propTypes = {
   suffix: PropTypes.string,
   metric: PropTypes.string,
   aggregation: PropTypes.string,
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
 
 function groupEvalSummary(
@@ -423,6 +431,8 @@ export default function TraceGroupHeaderRow({
   loading = false,
   leadingCell = false,
   checkbox = null,
+  chatRun = false,
+  isBenchmark = false,
 }) {
   // Pinned under the head row while its group's calls scroll past; the next
   // group's row slides over it. Opaque for that, so the hover tint layers over
@@ -497,10 +507,14 @@ export default function TraceGroupHeaderRow({
           suffix={suffix}
           metric={metric}
           aggregation={aggregation}
+          chatRun={chatRun}
+          isBenchmark={isBenchmark}
         />
       )}
     </TableCell>
   );
+
+  const displayLabel = humanizeCategoryLabel(group.label);
 
   const label = (
     <Stack
@@ -519,7 +533,7 @@ export default function TraceGroupHeaderRow({
         sx={{ color: "text.subtitle", flexShrink: 0 }}
       />
       <Stack spacing={0.25} sx={{ minWidth: 0, flex: 1 }}>
-        <OverflowTooltip title={group.label || ""}>
+        <OverflowTooltip title={displayLabel || ""}>
           <Typography
             noWrap
             data-testid="trace-group-label"
@@ -530,11 +544,14 @@ export default function TraceGroupHeaderRow({
               minWidth: 0,
             }}
           >
-            {group.label}
+            {displayLabel}
           </Typography>
         </OverflowTooltip>
         {group.scenarioOutcomes && (
-          <ScenarioCounts counts={group.scenarioOutcomes} />
+          <ScenarioCounts
+            counts={group.scenarioOutcomes}
+            unit={isBenchmark ? "task" : "scenario"}
+          />
         )}
       </Stack>
     </Stack>
@@ -565,7 +582,7 @@ export default function TraceGroupHeaderRow({
               // Ticks the group's calls; folding is the rest of the row's job.
               onClick={(e) => e.stopPropagation()}
               onChange={checkbox.onChange}
-              inputProps={{ "aria-label": `Select calls in ${group.label}` }}
+              inputProps={{ "aria-label": `Select calls in ${displayLabel}` }}
               sx={{ p: 0.25, ...neutralCheckboxSx }}
             />
           )}
@@ -625,7 +642,17 @@ export default function TraceGroupHeaderRow({
       {GROUP_METRIC_COLUMNS.map(
         (c) =>
           show(c.key) &&
-          numCell(c.key, a[c.field], c.suffix, c.metric, c.aggregation),
+          numCell(
+            c.key,
+            c.key === "turns"
+              ? a[c.field] > 0
+                ? a[c.field]
+                : null
+              : a[c.field],
+            c.suffix,
+            c.metric,
+            c.aggregation,
+          ),
       )}
       {showEvals &&
         evals.map((e) => {
@@ -671,4 +698,6 @@ TraceGroupHeaderRow.propTypes = {
     indeterminate: PropTypes.bool,
     onChange: PropTypes.func,
   }),
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };

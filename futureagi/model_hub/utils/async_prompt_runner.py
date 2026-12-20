@@ -14,6 +14,7 @@ from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
 )
 from model_hub.utils.column_utils import is_json_response_format
+from model_hub.utils.prompt_config import resolve_prompt_template_format
 from tfc.constants.api_calls import APICallTypeChoices
 
 try:
@@ -35,6 +36,9 @@ async def run_template_async(
     ws_manager,
 ):
     from model_hub.views.prompt_template import (
+        _ensure_prompt_model_available,
+        _messages_have_media,
+        _prepare_result_slots,
         remove_empty_text_from_messages,
         replace_variables,
     )
@@ -74,12 +78,15 @@ async def run_template_async(
         variable_names = execution.variable_names or {}
         max_len = max((len(values) for values in variable_names.values()), default=1)
 
+        if run_index is not None and (run_index < 0 or run_index >= max_len):
+            raise ValueError(
+                f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
+            )
+
         indices_to_process = [run_index] if run_index is not None else range(max_len)
 
-        responses = list(execution.output) if execution.output else [None] * max_len
-        value_infos = (
-            list(execution.metadata) if execution.metadata else [None] * max_len
-        )
+        responses = _prepare_result_slots(execution.output, max_len)
+        value_infos = _prepare_result_slots(execution.metadata, max_len)
 
         for i in indices_to_process:
             variable_combination = {
@@ -88,14 +95,19 @@ async def run_template_async(
             }
             try:
                 prompt_messages = config.get("messages", []).copy()
+                model_name = config.get("configuration", {}).get("model")
+                if is_run == "prompt" and _messages_have_media(prompt_messages):
+                    await database_sync_to_async(_ensure_prompt_model_available)(
+                        model_name,
+                        organization_id=organization_id,
+                        workspace_id=workspace.id if workspace else None,
+                    )
 
                 messages_with_replacement = replace_variables(
                     prompt_messages,
                     variable_combination,
-                    config.get("configuration", {}).get("model"),
-                    template_format=config.get("configuration", {}).get(
-                        "template_format"
-                    ),
+                    model_name,
+                    template_format=resolve_prompt_template_format(config),
                 )
                 messages_with_replacement = remove_empty_text_from_messages(
                     messages_with_replacement

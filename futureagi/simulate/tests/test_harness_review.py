@@ -1023,6 +1023,44 @@ def test_data_beside_a_listed_documents_entries_is_reviewed():
     ]
 
 
+@pytest.mark.parametrize("cleared", [{"limits": {}}, {}], ids=["emptied", "dropped"])
+def test_clearing_set_limits_beside_the_entries_is_still_reviewed(cleared):
+    actors = [{"id": "a"}]
+    default = _tree(**{"actors.json": {"actors": actors, "limits": {"max": 1}}})
+    draft = _tree(**{"actors.json": {"actors": actors, **cleared}})
+
+    assert [one["id"] for one in compute_changes(default, draft)] == [
+        "file:actors.json"
+    ]
+
+
+def test_actors_added_to_a_saved_file_with_empty_limits_are_reviewed_one_by_one():
+    # A built environment saves `limits: {}` and `unresolved: []`; the actors writer leaves empty ones out.
+    caller = {"id": "caller", "role": "customer"}
+    maya = {"id": "maya_chen", "name": "Maya Chen", "role": "takes the phone"}
+    daniel = {"id": "daniel_ortiz", "name": "Daniel Ortiz", "role": "heard nearby"}
+    saved = {
+        "schema": "actors/v1",
+        "actors": [caller],
+        "limits": {},
+        "unresolved": [],
+    }
+    default = _tree(**{"actors.json": saved})
+    draft = _tree(
+        **{"actors.json": {"schema": "actors/v1", "actors": [caller, maya, daniel]}}
+    )
+
+    changes = compute_changes(default, draft)
+    assert [(one["id"], one["action"], one["summary"]) for one in changes] == [
+        ("actor:daniel_ortiz", "added", "Add actor daniel_ortiz"),
+        ("actor:maya_chen", "added", "Add actor maya_chen"),
+    ]
+    assert changes[1]["patch"] == [{"op": "add", "path": "", "value": maya}]
+    decisions = {"actor:maya_chen": "accepted", "actor:daniel_ortiz": "rejected"}
+    composed = compose_accepted(default, draft, changes, decisions)
+    assert json.loads(composed["actors.json"]) == {**saved, "actors": [caller, maya]}
+
+
 def test_accepting_a_removal_while_rejecting_the_scenario_edit_it_needs_is_refused():
     from simulate.services.harness_versioning.references import depends_on
     from simulate.services.harness_versioning.review import check_review

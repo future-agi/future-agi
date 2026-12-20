@@ -8,8 +8,9 @@ names taken from telemetry. Fetches, linked versions and loads stay separate fac
 
 from __future__ import annotations
 
+import hashlib
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -134,6 +135,32 @@ def _changes(before: Mapping, after: Mapping) -> list[dict]:
     return changes
 
 
+def _metric_rank(metric: str):
+    return (metric != "failed_requests", metric != "latency_p95", metric)
+
+
+def decide_verdict(
+    worse: Collection[str], better: Collection[str], *, eligible: bool, complete: bool
+):
+    """The one verdict rule over the metrics that moved for some agent.
+
+    A regression dominates any improvement; failed requests lead, then latency,
+    then evaluations. Returns (verdict, direction, metric). Both the per-agent
+    comparison and the scheduled job's batch-combined counts decide through
+    this function, on the same digested evaluation metric names.
+    """
+    direction = metric = None
+    for candidate, metrics in (("worse", worse), ("better", better)):
+        if metrics:
+            direction, metric = candidate, min(metrics, key=_metric_rank)
+            break
+    if not complete:
+        verdict = "worse_so_far" if direction == "worse" else "watching"
+    else:
+        verdict = direction or ("no_change" if eligible else "not_enough_data")
+    return verdict, direction, metric
+
+
 def regression_verdict(
     before: Mapping[AgentKey, Mapping],
     after: Mapping[AgentKey, Mapping],
@@ -161,30 +188,39 @@ def regression_verdict(
             }
         )
     eligible = any(row["changes"] for row in by_agent)
-    trigger = None
-    direction = None
-    for candidate in ("worse", "better"):
-        metrics = sorted(
-            {
-                change["metric"]
-                for row in by_agent
-                for change in row["changes"]
-                if change["direction"] == candidate
-            },
-            key=lambda metric: (
-                metric != "failed_requests",
-                metric != "latency_p95",
-                metric,
-            ),
+
+    def moved(candidate):
+        return {
+            change["metric"]
+            for row in by_agent
+            for change in row["changes"]
+            if change["direction"] == candidate
+        }
+
+    worse, better = moved("worse"), moved("better")
+    # Decide on the names the batch-combined counts keep, so evaluation
+    # metrics rank by the same digest there and here, and the recorded trigger
+    # names the metric this comparison shows.
+    verdict, direction, chosen = decide_verdict(
+        {_private_metric(name) for name in worse},
+        {_private_metric(name) for name in better},
+        eligible=eligible,
+        complete=complete,
+    )
+    metric = None
+    if direction is not None:
+        metric = min(
+            name
+            for name in (worse if direction == "worse" else better)
+            if _private_metric(name) == chosen
         )
-        if not metrics:
-            continue
-        direction, metric = candidate, metrics[0]
+    trigger = None
+    if direction is not None and (complete or direction == "worse"):
         matches = [
             (row["agent_key"], change)
             for row in by_agent
             for change in row["changes"]
-            if change["direction"] == candidate and change["metric"] == metric
+            if change["direction"] == direction and change["metric"] == metric
         ]
         trigger = {
             "metric": metric,
@@ -196,13 +232,6 @@ def regression_verdict(
                 {"agent_key": key, "value": change["after"]} for key, change in matches
             ],
         }
-        break
-    if not complete:
-        verdict = "worse_so_far" if direction == "worse" else "watching"
-        if direction != "worse":
-            trigger = None
-    else:
-        verdict = direction or ("no_change" if eligible else "not_enough_data")
     return {
         "verdict": verdict,
         "trigger": trigger,
@@ -212,6 +241,70 @@ def regression_verdict(
         if verdict in {"worse", "worse_so_far"}
         else None,
     }
+
+
+def _private_metric(metric: str) -> str:
+    # An evaluation metric names its config; keep only a digest of it.
+    if metric.startswith("eval:"):
+        digest = hashlib.sha256(metric[5:].encode()).hexdigest()[:16]
+        return f"eval:{digest}"
+    return metric
+
+
+def verdict_counts(by_agent: Sequence[Mapping]) -> dict:
+    """One batch's per-agent changes as counts, with no agent or project identity.
+
+    Per moved metric, how many agents moved each way, and whether any agent was
+    eligible. Agents are keyed by project, so counts from batches of disjoint
+    projects add up. Evaluation config ids are replaced by a digest.
+    """
+    counts: dict = {"worse": {}, "better": {}, "eligible": False}
+    for row in by_agent:
+        if row["changes"]:
+            counts["eligible"] = True
+        for change in row["changes"]:
+            if change["direction"] in ("worse", "better"):
+                bucket = counts[change["direction"]]
+                key = _private_metric(change["metric"])
+                bucket[key] = bucket.get(key, 0) + 1
+    return counts
+
+
+COUNT_TOTALS = ("before_traces", "after_traces", "agents")
+
+
+def merge_verdict_counts(total: Mapping | None, part: Mapping) -> dict:
+    """Add one batch's counts (and its trace and agent totals) to a running total."""
+    total = total or {}
+    merged: dict = {
+        "worse": dict(total.get("worse") or {}),
+        "better": dict(total.get("better") or {}),
+        "eligible": bool(total.get("eligible")) or bool(part.get("eligible")),
+    }
+    for direction in ("worse", "better"):
+        for metric, agents in (part.get(direction) or {}).items():
+            merged[direction][metric] = merged[direction].get(metric, 0) + int(agents)
+    for key in COUNT_TOTALS:
+        merged[key] = int(total.get(key) or 0) + int(part.get(key) or 0)
+    return merged
+
+
+def counts_verdict(counts: Mapping, *, complete: bool) -> dict:
+    """The shared verdict rule applied to combined batch counts."""
+    worse, better = counts.get("worse") or {}, counts.get("better") or {}
+    verdict, direction, metric = decide_verdict(
+        list(worse),
+        list(better),
+        eligible=bool(counts.get("eligible")),
+        complete=complete,
+    )
+    trigger = None
+    if direction is not None and (complete or direction == "worse"):
+        trigger = {
+            "metric": metric,
+            "agents": int((worse if direction == "worse" else better)[metric]),
+        }
+    return {"verdict": verdict, "trigger": trigger}
 
 
 def move_windows(

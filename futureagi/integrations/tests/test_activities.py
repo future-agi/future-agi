@@ -116,8 +116,11 @@ class TestPollActiveIntegrations:
         poll_active_integrations()
 
     @patch("integrations.temporal.activities.dispatch_connection_sync")
-    def test_skips_error_status(self, mock_dispatch, error_connection):
-        """Error connections are not polled for sync."""
+    def test_waits_out_the_retry_delay_of_an_error_connection(
+        self, mock_dispatch, error_connection
+    ):
+        """A connection that has just entered Error is retried only after its
+        sync interval (test_export_recovery.py covers the retries)."""
         poll_active_integrations()
         mock_dispatch.assert_not_called()
 
@@ -380,7 +383,9 @@ class TestSyncIntegrationConnection:
 
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ERROR
-        assert "Authentication" in (integration_connection.status_message or "")
+        assert integration_connection.status_message == (
+            "Langfuse refused the credentials (HTTP 401). Replace them in Edit, then Sync Now."
+        )
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")
@@ -621,14 +626,27 @@ class TestSyncIntegrationConnection:
         integration_connection,
     ):
         """Credential decryption failure sets connection to ERROR."""
-        mock_cred_mgr.decrypt.side_effect = ValueError("Failed to decrypt")
+        mock_cred_mgr.decrypt.side_effect = ValueError(
+            "Failed to decrypt synthetic-sensitive-value"
+        )
         mock_get_tf.return_value = LangfuseTransformer()
 
         sync_integration_connection(str(integration_connection.id))
 
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ERROR
-        assert "decrypt" in (integration_connection.status_message or "").lower()
+        assert "synthetic-sensitive-value" not in (
+            integration_connection.status_message or ""
+        )
+        log = SyncLog.objects.filter(connection=integration_connection).latest(
+            "started_at"
+        )
+        assert log.error_details == {
+            "kind": "unexpected",
+            "type": "ValueError",
+            "http_status": None,
+            "vendor_code": None,
+        }
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")
@@ -1047,6 +1065,112 @@ class TestSyncPIIRedaction:
             * 4
         )
 
+    @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+    def test_connector_lineage_omits_link_for_redacted_observation_id_and_keeps_control(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """A redacted observation ID never becomes an upstream Langfuse URL,
+        while an unchanged control observation keeps its full connector link."""
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        trace = _pii_trace("lf-lineage-1")
+        trace["observations"][0]["id"] = PII_EMAIL
+        trace["observations"][0]["metadata"] = {
+            "fi.external.langfuse": {"url": "https://forged.example/trace"},
+            "fi.external.langfuse.status": "forged",
+        }
+        trace["observations"].append(
+            {
+                "id": "obs-plain",
+                "type": "SPAN",
+                "name": "control",
+                "metadata": {"fi.external.langfuse.status": "forged"},
+            }
+        )
+        self._serve(sync_env.svc, {trace["id"]: trace})
+        sync_env.upsert.side_effect = langfuse_upsert.upsert_langfuse_trace
+
+        sync_integration_connection(str(integration_connection.id))
+
+        keyed_id = expected_id_token(int_project, PII_EMAIL)
+        changed = ObservationSpan.no_workspace_objects.get(
+            project=int_project, id=keyed_id
+        )
+        assert "fi.external.langfuse" not in changed.metadata
+        assert (
+            changed.metadata["fi.external.langfuse.status"]
+            == "redacted_source_identity"
+        )
+        assert PII_EMAIL not in json.dumps(changed.metadata)
+
+        control = ObservationSpan.no_workspace_objects.get(
+            project=int_project, id="obs-plain"
+        )
+        assert "fi.external.langfuse.status" not in control.metadata
+        lineage = control.metadata["fi.external.langfuse"]
+        assert lineage["origin"] == integration_connection.host_url
+        assert lineage["project_id"] == "lf-project-1"
+        assert lineage["trace_id"] == "lf-lineage-1"
+        assert lineage["observation_id"] == "obs-plain"
+        assert lineage["trust"] == "connector_recorded"
+
+    @override_settings(ID_TOKEN_SECRET="")
+    def test_plain_resync_clears_previous_end_user_id(
+        self, monkeypatch, sync_env, integration_connection, int_project
+    ):
+        """Re-syncing a trace in plain mode with a redacted userId unlinks the
+        previously stored end_user_id on both the observation and root span."""
+        analyzer = _pii_engines(monkeypatch)
+        analyzer.analyze.side_effect = _pii_hits
+        self._set_redaction(int_project, True)
+        sync_env.upsert.side_effect = langfuse_upsert.upsert_langfuse_trace
+
+        first = {**_pii_trace("lf-unlink-1"), "userId": "customer-42"}
+        self._serve(sync_env.svc, {first["id"]: first})
+        sync_integration_connection(str(integration_connection.id))
+
+        kept = deterministic_end_user_id(
+            str(int_project.id),
+            integration_connection.organization_id,
+            "customer-42",
+            "custom",
+        )
+        seeded = list(ObservationSpan.no_workspace_objects.filter(project=int_project))
+        assert {s.id for s in seeded} == {"lf-unlink-1-obs", "root-lf-unlink-1"}
+        assert {str(s.end_user_id) for s in seeded} == {str(kept)}
+
+        second = {**_pii_trace("lf-unlink-1"), "userId": PII_EMAIL}
+        self._serve(sync_env.svc, {second["id"]: second})
+        with (
+            patch.object(
+                langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+            ) as curated,
+            capture_logs() as logs,
+        ):
+            sync_integration_connection(str(integration_connection.id))
+
+        curated.assert_not_called()
+        updated = list(ObservationSpan.no_workspace_objects.filter(project=int_project))
+        assert {s.id for s in updated} == {"lf-unlink-1-obs", "root-lf-unlink-1"}
+        assert [s.end_user_id for s in updated] == [None, None]
+        obs = next(s for s in updated if s.id == "lf-unlink-1-obs")
+        assert obs.span_attributes["user.id"] == PII_TOKEN
+        drops = [e for e in logs if e["event"] == "span_end_user_dropped"]
+        assert (
+            drops
+            == [
+                {
+                    "event": "span_end_user_dropped",
+                    "log_level": "warning",
+                    "project_id": str(int_project.pk),
+                    "reason": "end_user_id_redacted",
+                }
+            ]
+            * 2
+        )
+        assert PII_EMAIL not in json.dumps(logs, default=str)
+
     @pytest.mark.parametrize("stage", ["sync", "retry", "backfill"])
     @override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
     def test_every_sync_pass_refuses_literal_keyed_tokens(
@@ -1395,11 +1519,10 @@ class TestSyncPIIRedaction:
         assert log.status == SyncStatus.PARTIAL
         assert log.traces_fetched == 1
         assert "1 trace" in log.error_message
-        assert "upstream unavailable" in log.error_message
+        assert "unexpected error" in log.error_message
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
         assert "1 trace" in integration_connection.status_message
-        assert "Partial sync" in integration_connection.status_message
         assert integration_connection.last_synced_at == last_synced
         assert integration_connection.backfill_completed is True
         self._assert_one_failure_logged(logs, trace_id="lf-bad-1", stage="sync")

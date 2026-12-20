@@ -238,6 +238,83 @@ describe("RunDialog", () => {
     });
   });
 
+  it.each([1, 20])(
+    "shows the adapted proof's runnable count and reasons with %s repeats, and submits only those cases",
+    async (trials) => {
+      const user = userEvent.setup();
+      const keys = Array.from({ length: 100 }, (_, index) => `k${index + 1}`);
+      const held = keys.slice(2);
+      state.members = { s3: members(...keys) };
+      state.plans["{}"] = {
+        calls: 2 * trials,
+        trials,
+        scenario_keys: keys.slice(0, 2),
+        held_back: 98,
+        selection: {
+          running: 2,
+          held_back: {
+            count: 98,
+            keys: held,
+            by: { scenario_unscorable: 98 },
+            by_key: Object.fromEntries(
+              held.map((key) => [key, "scenario_unscorable"]),
+            ),
+            reason_by_key: { k3: "The agent has no refund tool" },
+          },
+          reasons: { scenario_unscorable: "Cannot be scored with this agent" },
+        },
+      };
+      const { onSubmit } = renderDialog({
+        env: { ...ENV, composition: { suite: {} } },
+        scenarioIds: undefined,
+        trials,
+      });
+      expect(checklistCount(2)).toHaveTextContent("2 of 100 will run");
+      expect(screen.getByTestId("run-held-back")).toHaveTextContent(
+        "98 scenarios",
+      );
+      expect(runButton()).toHaveTextContent("Run 2 scenarios");
+      expect(useReadiness.mock.lastCall[2].enabled).toBe(false);
+      await user.click(
+        screen.getByRole("button", {
+          name: /Cannot be scored with this agent/,
+        }),
+      );
+      expect(
+        screen.getByText("The agent has no refund tool"),
+      ).toBeInTheDocument();
+      await user.click(runButton());
+      expect(onSubmit.mock.lastCall[1]).toEqual(["k1", "k2"]);
+    },
+  );
+
+  it("disables Run when the adapted proof holds every selected case", () => {
+    state.plans["{}"] = {
+      calls: 0,
+      trials: 1,
+      scenario_keys: [],
+      held_back: 2,
+      runnable: false,
+      blocked_code: "all_cases_blocked",
+      selection: {
+        running: 0,
+        held_back: {
+          count: 2,
+          keys: ["k1", "k2"],
+          by: { scenario_unscorable: 2 },
+          by_key: { k1: "scenario_unscorable", k2: "scenario_unscorable" },
+        },
+        reasons: { scenario_unscorable: "Cannot be scored with this agent" },
+      },
+    };
+    renderDialog({ env: { ...ENV, composition: { suite: {} } } });
+    expect(checklistCount(0)).toHaveTextContent("0 of 3 will run");
+    expect(runButton()).toBeDisabled();
+    expect(screen.getByTestId("run-held-back")).toHaveTextContent(
+      "2 scenarios",
+    );
+  });
+
   it("says in one line that a runnable plan's blocked tool has its calls blocked, with its scenarios under Details", async () => {
     const user = userEvent.setup();
     state.plans["{}"] = {
@@ -1421,11 +1498,14 @@ describe("RunDialog", () => {
   it("sends the seed as typed, with no check of its own", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog();
-    expect(screen.getByRole("textbox", { name: "Seed" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Random seed" })).toBeVisible();
     expect(
-      screen.getByLabelText(
-        "The same seed draws the same personas and variations again",
+      screen.getByText(
+        "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
       ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "About the random seed" }),
     ).toBeInTheDocument();
     await user.type(screen.getByTestId("run-seed"), "abc");
     expect(screen.getByTestId("run-seed")).toHaveValue("");

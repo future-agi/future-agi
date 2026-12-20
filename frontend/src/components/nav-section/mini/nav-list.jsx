@@ -13,6 +13,7 @@ import {
 } from "src/routes/hooks/use-active-link";
 
 import NavItem from "./nav-item";
+import InertNavItem from "../inert-nav-item";
 
 // ----------------------------------------------------------------------
 
@@ -26,6 +27,7 @@ export default function NavList({ data, depth, slotProps }) {
     useActiveLink(
       data.activePath || data.path,
       !!data.children || !!data?.hasChildren,
+      data.activeExcludes,
     ),
     data,
     pathname,
@@ -49,6 +51,12 @@ export default function NavList({ data, depth, slotProps }) {
     }
   }, [data.children]);
 
+  if (data.inert) {
+    return (
+      <InertNavItem title={data.title} icon={data.icon} info={data.info} mini />
+    );
+  }
+
   return (
     <>
       <NavItem
@@ -63,6 +71,9 @@ export default function NavList({ data, depth, slotProps }) {
         info={data.info}
         roles={data.roles}
         caption={data.caption}
+        // The collapsed rail shows no `info` mark on a top-level row, so what
+        // it says (e.g. "Opens AI Gateway") rides on the row's tooltip.
+        tooltip={data.tooltip || data.infoDescription}
         disabled={data.disabled}
         disabledTooltip={data.disabledTooltip}
         //

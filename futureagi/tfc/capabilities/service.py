@@ -119,6 +119,7 @@ def check(
     feature_id: str,
     *,
     org_id: str | None = None,
+    workspace_id: str | None = None,
 ) -> CapabilityDecision:
     """Single entry point for all capability decisions.
 
@@ -144,6 +145,14 @@ def check(
             feature_id=feature_id,
             reason_code=DenialReason.FEATURE_UNKNOWN.value,
         )
+
+    # 1.5 Hosted/self-hosted Omega product -> controlled rollout
+    if feature.rollout_product is not None:
+        return check_rollout(feature, org_id=org_id, workspace_id=workspace_id)
+
+    # 1.6 Omega readiness part -> shown only when ready
+    if feature.readiness_part is not None:
+        return check_readiness_part(feature)
 
     # 2. OSS baseline → allow (quota enforcement is separate)
     if feature.oss_baseline:
@@ -173,14 +182,85 @@ def check(
     return _check_self_hosted_ee(feature, org_id)
 
 
+ROLLOUT_UNREADABLE = object()
+
+
+def check_rollout(
+    feature: FeatureDefinition,
+    *,
+    org_id: str | None,
+    workspace_id: str | None,
+    admission=None,
+) -> CapabilityDecision:
+    from omega_rollout import service as rollout
+    from omega_rollout.store import RolloutUnavailable
+
+    if admission is ROLLOUT_UNREADABLE:
+        return CapabilityDecision(
+            allowed=False,
+            feature_id=feature.id,
+            reason_code=DenialReason.RESOLVER_UNAVAILABLE.value,
+        )
+    if admission is None:
+        assert feature.rollout_product is not None
+        try:
+            admission = rollout.admission(
+                feature.rollout_product,
+                organization_id=org_id,
+                workspace_id=workspace_id,
+            )
+        except RolloutUnavailable:
+            logger.warning("capability_rollout_unavailable", feature=feature.id)
+            return CapabilityDecision(
+                allowed=False,
+                feature_id=feature.id,
+                reason_code=DenialReason.RESOLVER_UNAVAILABLE.value,
+            )
+    if not admission.admitted:
+        return CapabilityDecision(
+            allowed=False,
+            feature_id=feature.id,
+            reason_code=DenialReason.PRODUCT_NOT_ADMITTED.value,
+        )
+    if admission.paused:
+        return CapabilityDecision(
+            allowed=False,
+            feature_id=feature.id,
+            reason_code=DenialReason.PRODUCT_PAUSED.value,
+        )
+    return CapabilityDecision(allowed=True, feature_id=feature.id)
+
+
+def check_readiness_part(feature: FeatureDefinition) -> CapabilityDecision:
+    from omega_rollout import readiness
+
+    assert feature.readiness_part is not None
+    if readiness.part_ready(feature.readiness_part):
+        return CapabilityDecision(allowed=True, feature_id=feature.id)
+    reason = (
+        DenialReason.SERVICE_UNAVAILABLE
+        if feature.readiness_part in readiness.OBSERVED_PARTS
+        else DenialReason.PRODUCT_NOT_ADMITTED
+    )
+    return CapabilityDecision(
+        allowed=False,
+        feature_id=feature.id,
+        reason_code=reason.value,
+    )
+
+
 def check_or_raise(
     feature_id: str,
     *,
     org_id: str | None = None,
+    workspace_id: str | None = None,
     activity: bool = False,
 ) -> CapabilityDecision:
     """check() + raise on denial. Use in views, activities, and tools."""
-    decision = check(feature_id, org_id=org_id)
+    # Pass workspace_id only when a caller gives one, so existing callers keep
+    # calling check(feature_id, org_id=...) exactly as before.
+    extra = {"workspace_id": workspace_id} if workspace_id is not None else {}
+    decision = check(feature_id, org_id=org_id, **extra)
     if not decision.allowed:
         _raise_denied(decision, activity=activity)
     return decision

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: activecampaign
+version: 1.0.0
+name: ActiveCampaign
+description: "Read contacts, lists, tags, deals and campaigns, and create or update contacts."
+vendor:
+  name: ActiveCampaign
+  domains: [api-us1.com]
+eeCategory: productivity
+group: other
+categories: [marketing, crm]
+tags: [email-marketing, automation, crm]
+docsUrl: https://developers.activecampaign.com/reference/overview
+defaultProvider: futureagi-rest
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.activecampaign.com/reference/url
+    fetchedAt: 2026-11-22

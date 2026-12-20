@@ -1,0 +1,12 @@
+{{- if .Values.secrets.existingSecret }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "futureagi.fullname" . }}-admin-env-defaults
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.labels" . | nindent 4 }}
+immutable: true
+data:
+  AGENTCC_ADMIN_TOKEN_PREVIOUS: ""
+{{- end }}

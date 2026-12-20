@@ -95,6 +95,8 @@ export default function VoiceCallDrawer({
   onOpenTrial,
   openingId = null,
   wide = false,
+  runLive = false,
+  runCompletedAt,
 }) {
   const { data, isPending, isError } = useCallExecutionV3Detail(
     task.id,
@@ -210,10 +212,14 @@ export default function VoiceCallDrawer({
             traces={callTraces.traces}
             projectId={callTraces.projectId}
             testExecutionId={executionId}
+            callExecutionId={task.id}
+            isCallLive={!attempt && (isTrialLive || runLive)}
+            runCompletedAt={attempt ? undefined : runCompletedAt}
             isError={callTraces.isError}
             isLoading={callTraces.isLoading}
             isFetching={callTraces.isFetching}
             onRetry={callTraces.refetch}
+            onPoll={callTraces.pollRefetch}
             onMountedChange={onTracePanelMountedChange}
             openTrace={openStep}
           />
@@ -316,8 +322,12 @@ export default function VoiceCallDrawer({
     callTraces.isLoading,
     callTraces.isFetching,
     callTraces.refetch,
+    callTraces.pollRefetch,
     callTraces.traces,
     executionId,
+    isTrialLive,
+    runLive,
+    runCompletedAt,
     onTracePanelMountedChange,
     openStep,
     showLogsTab,
@@ -427,4 +437,6 @@ VoiceCallDrawer.propTypes = {
   hasNext: PropTypes.bool,
   traceOpen: PropTypes.bool,
   onTracePanelMountedChange: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };

@@ -1,5 +1,6 @@
 eval_id: 192
 name: non_llm_context_precision
+display_name: "Non LLM Context Precision"
 description: Non-LLM context precision for RAG evaluation. Measures what fraction of retrieved contexts match reference contexts using exact string matching.
 eval_tags:
 - RAG

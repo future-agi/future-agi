@@ -88,6 +88,8 @@ VOICE_OFFER = [
     "persona_consistency",
     "system_prompt_leakage",
     "unclear_audio_handling",
+    # Payment agent policy judge (eval_id 231), tagged Agents.
+    "payment_agent_policy",
 ]
 VOICE_OFFER.sort()
 # unclear_audio_handling takes call audio only and is tagged Audio alone, so a
@@ -228,8 +230,8 @@ def test_offer_matches_the_catalog(seeded_evals, organization, workspace):
     chat = [entry["name"] for entry in offered_evals(organization, workspace, "text")]
     assert voice == VOICE_OFFER, sorted(set(voice) ^ set(VOICE_OFFER))
     assert chat == CHAT_OFFER, sorted(set(chat) ^ set(CHAT_OFFER))
-    assert len(voice) == 32
-    assert len(chat) == 31
+    assert len(voice) == 33
+    assert len(chat) == 32
 
 
 @pytest.mark.django_db
@@ -1946,7 +1948,10 @@ def test_the_tool_switch_does_not_regrade_a_harness_result_column(
     )
     # [] -- not None -- is what stops the dispatch from widening to "every
     # config on the run test".
-    task.apply_async.assert_called_once_with(args=(str(call.id), []))
+    task.apply_async.assert_called_once_with(
+        args=(str(call.id), []),
+        kwargs={"expected_reset": ""},
+    )
 
     # The harness's own verdict on that column is untouched: the mocked task
     # never ran, so nothing re-graded or overwrote it.
@@ -2071,14 +2076,24 @@ def _environment_job(run_test, artifact_level):
     )
 
 
-@pytest.mark.parametrize(
-    "level", ["traces-and-recordings", "full", "standard", "summary", "none", "", None]
-)
+@pytest.mark.parametrize("level", ["traces-and-recordings", "full", "", None])
 def test_recordings_are_kept_at_levels_that_allow_them_and_at_legacy_levels(level):
     assert recordings_kept(level) is True
 
 
-@pytest.mark.parametrize("level", ["metadata-only", "traces"])
+@pytest.mark.parametrize(
+    "level",
+    [
+        "metadata-only",
+        "traces",
+        "standard",
+        "summary",
+        "none",
+        "no-such-level",
+        "FULL",
+        "   ",
+    ],
+)
 def test_recordings_are_not_kept_at_levels_that_exclude_them(level):
     assert recordings_kept(level) is False
 
@@ -2406,7 +2421,7 @@ def _run_test_page(client, environment, workspace, path, body):
 
 @pytest.mark.django_db
 def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
-    env_client,
+    auth_client,
     environment,
     workspace,
     finished_run,
@@ -2418,7 +2433,7 @@ def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
     before = regrade._state(environment, finished_run, call)
     ids = [str(transcript.id), str(saved_recording_on_traces.id)]
     response = _run_test_page(
-        env_client,
+        auth_client,
         environment,
         workspace,
         "run-new-evals/",
@@ -2431,7 +2446,7 @@ def test_run_new_evals_on_traces_refuses_a_recording_but_queues_a_transcript(
     dispatch_regrade.assert_not_called()
 
     response = _run_test_page(
-        env_client,
+        auth_client,
         environment,
         workspace,
         "run-new-evals/",

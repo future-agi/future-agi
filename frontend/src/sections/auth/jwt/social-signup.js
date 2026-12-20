@@ -12,6 +12,7 @@ export const OAUTH_DENIAL = {
   emailUnverified: "email_unverified",
   accountInactive: "account_inactive",
   accountExists: "account_exists",
+  accountAmbiguous: "account_ambiguous",
   marketplaceExpired: "marketplace_signup_expired",
 };
 
@@ -30,6 +31,8 @@ const OAUTH_DENIAL_MESSAGES = {
   [OAUTH_DENIAL.accountInactive]:
     "Your account is inactive. Please contact your administrator.",
   [OAUTH_DENIAL.accountExists]: "An account with this email already exists",
+  [OAUTH_DENIAL.accountAmbiguous]:
+    "We could not sign you in with this email. Please contact support.",
   [OAUTH_DENIAL.marketplaceExpired]:
     "This Google Cloud Marketplace sign-up link has expired or was already used.",
 };
@@ -55,6 +58,10 @@ const OAUTH_REASON_TEXTS = new Map([
     OAUTH_DENIAL.accountInactive,
   ],
   ["An account with this email already exists", OAUTH_DENIAL.accountExists],
+  [
+    "We could not sign you in with this email. Please contact support.",
+    OAUTH_DENIAL.accountAmbiguous,
+  ],
 ]);
 
 // Refusals the user can fix by starting the same sign-in again.
@@ -94,6 +101,9 @@ export const CONTACT_US_URL = "https://futureagi.com/contact-us";
 export const WORK_ACCOUNT_SOCIAL_NOTICE =
   "Signing up with Google or GitHub needs an account with a work email address. Personal addresses such as Gmail can't be used to create an account.";
 
+export const GITHUB_WORK_EMAIL_HINT =
+  "GitHub sends the primary email on your GitHub account. Set a work email as primary in GitHub, or sign up with your work email here.";
+
 // Next steps on the sign-up page after a refused Google Marketplace sign-up
 // whose onboarding can still finish there.
 export const MARKETPLACE_RESUME_NOTICE =
@@ -110,6 +120,16 @@ export const MARKETPLACE_LINK_NOTICE =
   "To finish your Google Cloud Marketplace sign-up, go back to Google Cloud Marketplace and open your sign-up link again. Signing in here won't finish it.";
 
 const DENIAL_PARAMS = ["denied", "reason", "reason_code"];
+
+// Removes refusal parameters from a URL query while keeping any other
+// parameters (such as returnTo) intact.
+export const stripDenialParams = (search) => {
+  const params = new URLSearchParams(search);
+  if (!DENIAL_PARAMS.some((key) => params.has(key))) return search;
+  DENIAL_PARAMS.forEach((key) => params.delete(key));
+  const query = params.toString();
+  return query ? `?${query}` : "";
+};
 // The Google Marketplace onboarding token. The sign-up page's sign-in link
 // does not carry it: on the login page a Google Marketplace buyer is sent back
 // to their Marketplace link. An AWS Marketplace onboarding token stays in the

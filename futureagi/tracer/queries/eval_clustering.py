@@ -770,8 +770,8 @@ def create_cluster(
                 total_events=1,
                 unique_traces=1,
                 error_count=1,
-                first_seen=timezone.now(),
-                last_seen=timezone.now(),
+                first_seen=at or timezone.now(),
+                last_seen=at or timezone.now(),
             )
             # Create junction entry. Session evals anchor to the session (trace
             # NULL); span/trace evals anchor to the trace. In the same
@@ -912,7 +912,10 @@ def assign_to_cluster(
             )
 
         _refresh_counts(cluster, session=result.target_type == "session")
-        cluster.last_seen = timezone.now()
+        seen_at = at or timezone.now()
+        cluster.last_seen = (
+            max(cluster.last_seen, seen_at) if cluster.last_seen else seen_at
+        )
         fields = [
             "error_count",
             "total_events",

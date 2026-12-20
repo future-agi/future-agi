@@ -1,4 +1,5 @@
 import EmptyState from "src/components/empty-state";
+import { HOST_API } from "src/config-global";
 import React, { useState, useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
@@ -6,6 +7,7 @@ import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import { LoadingScreen } from "src/components/loading-screen";
+import ErrorState from "src/components/error-state";
 import Alert from "@mui/material/Alert";
 import TextField from "@mui/material/TextField";
 import InputAdornment from "@mui/material/InputAdornment";
@@ -80,6 +82,9 @@ export default function ConnectorSettingsPage() {
   const [connectors, setConnectors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  // True when the list loaded but one of its sources failed, so rows may be
+  // missing. Kept apart from `error`: a partial list is not a failed load.
+  const [partial, setPartial] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
@@ -100,8 +105,10 @@ export default function ConnectorSettingsPage() {
       const data = await fetchConnectors();
       const results = data.results || data || [];
       setConnectors(Array.isArray(results) ? results : []);
+      setPartial(data?.partial === true);
       setError(null);
     } catch {
+      setPartial(false);
       setError("Failed to load connectors.");
     } finally {
       if (showSpinner) {
@@ -218,6 +225,7 @@ export default function ConnectorSettingsPage() {
     notice: signInNotice,
     startSignIn,
     continueSignIn,
+    cancelPendingSignIn,
   } = useOAuthPopup({
     onCallback: handleOAuthCallback,
     isSignedIn: isConnectorSignedIn,
@@ -271,6 +279,8 @@ export default function ConnectorSettingsPage() {
     }
   };
 
+  const retryLoad = () => loadConnectors();
+
   if (loading) {
     return <LoadingScreen sx={{ height: "100%", minHeight: "60vh" }} />;
   }
@@ -318,8 +328,29 @@ export default function ConnectorSettingsPage() {
       </Box>
 
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={retryLoad}>
+              Retry
+            </Button>
+          }
+        >
           {error}
+        </Alert>
+      )}
+      {!error && partial && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={retryLoad}>
+              Retry
+            </Button>
+          }
+        >
+          Some connectors could not be loaded, so this list may be incomplete.
         </Alert>
       )}
 
@@ -386,7 +417,13 @@ export default function ConnectorSettingsPage() {
                   fontSize: 12,
                 }}
               >
-                {search ? "No matching connectors" : "No connectors yet"}
+                {search
+                  ? "No matching connectors"
+                  : error
+                    ? "Connectors could not be loaded"
+                    : partial
+                      ? "Some connectors could not be loaded"
+                      : "No connectors yet"}
               </Typography>
             )}
             {filtered.map((conn) => {
@@ -461,8 +498,26 @@ export default function ConnectorSettingsPage() {
               signInNotice={signInNotice}
               onStartSignIn={startSignIn}
               onContinueSignIn={continueSignIn}
+              onCancelSignIn={cancelPendingSignIn}
               signInError={signInErrors[selected.id]}
               onSignInError={setSignInError}
+            />
+          ) : connectors.length === 0 && (error || partial) ? (
+            // A failed or partial load is not an empty account: offering
+            // "Add connector" here would hide connectors the user already has.
+            <ErrorState
+              title={
+                error
+                  ? "Couldn't load connectors"
+                  : "Some connectors couldn't be loaded"
+              }
+              detail={
+                error
+                  ? "The connector list did not load. Your connectors are not shown until it does."
+                  : "Part of the connector list did not load, so connectors you added may be missing."
+              }
+              onRetry={retryLoad}
+              sx={{ pt: 6, pb: 6, justifyContent: "center" }}
             />
           ) : (
             <EmptyState
@@ -511,6 +566,7 @@ function ConnectorDetail({
   signInNotice,
   onStartSignIn,
   onContinueSignIn,
+  onCancelSignIn,
   signInError,
   onSignInError,
 }) {
@@ -610,8 +666,12 @@ function ConnectorDetail({
   };
 
   const handleReauth = async () => {
+    onCancelSignIn?.();
     setFeedback(null);
     onSignInError?.(connector.id, null);
+    const alreadyConnected = Boolean(
+      connector?.is_verified && !connector?.last_error,
+    );
     setReauthing(true);
     try {
       const result = await authenticateConnector(connector.id);
@@ -627,7 +687,7 @@ function ConnectorDetail({
       if (safeAuthUrl) {
         // A blocked popup becomes a notice whose Continue button reuses this
         // url; one that closes without reporting back offers a new sign-in.
-        onStartSignIn(connector.id, safeAuthUrl.href);
+        onStartSignIn(connector.id, safeAuthUrl.href, { alreadyConnected });
       } else if (authUrl) {
         setFeedback({
           severity: "error",
@@ -966,6 +1026,7 @@ ConnectorDetail.propTypes = {
   }),
   onStartSignIn: PropTypes.func,
   onContinueSignIn: PropTypes.func,
+  onCancelSignIn: PropTypes.func,
   signInError: PropTypes.shape({
     message: PropTypes.string,
     serverMessage: PropTypes.string,

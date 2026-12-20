@@ -112,11 +112,27 @@ function scrubBlockedBreadcrumb(payload) {
   return result;
 }
 
+// Sentry's htmlTreeAsString appends [title="..."] unescaped (and may
+// truncate the message at 80 characters, leaving an unclosed [title="...).
+// Strip every [title="..."] attribute segment (closed or truncated) so user
+// text in element titles from non-SafeLink components never reaches Sentry
+// click/UI breadcrumbs, while keeping tag, id, classes, and other attributes.
+const TITLE_ATTR_IN_MESSAGE =
+  /\[title="(?:[^"]|"(?!\](?:\[| > |$)))*(?:"\]|$)/g;
+
+export function stripBreadcrumbTitles(message) {
+  if (typeof message !== "string" || !message.includes('[title="')) {
+    return message;
+  }
+  return message.replace(TITLE_ATTR_IN_MESSAGE, "");
+}
+
 /**
  * beforeBreadcrumb step for the core ui.* breadcrumbs, which reach Sentry
  * inside error events: the message cut as above, judged on the message and
- * on the live element the breadcrumb names (hint.event.target). If the
- * breadcrumb cannot be read, it is kept without its message.
+ * on the live element the breadcrumb names (hint.event.target), with element
+ * title attributes removed. If the breadcrumb cannot be read, it is kept
+ * without its message.
  */
 export function scrubBlockedUiBreadcrumb(breadcrumb, hint) {
   if (
@@ -128,7 +144,9 @@ export function scrubBlockedUiBreadcrumb(breadcrumb, hint) {
   }
   try {
     const cut = blockedBreadcrumbMessage(breadcrumb.message);
-    if (cut !== null) return { ...breadcrumb, message: cut };
+    if (cut !== null) {
+      return { ...breadcrumb, message: stripBreadcrumbTitles(cut) };
+    }
     const target = hint?.event?.target;
     if (
       typeof target?.closest === "function" &&
@@ -136,6 +154,10 @@ export function scrubBlockedUiBreadcrumb(breadcrumb, hint) {
     ) {
       const outermost = breadcrumb.message.match(TAG_AND_CLASSES)[0];
       return { ...breadcrumb, message: outermost };
+    }
+    const stripped = stripBreadcrumbTitles(breadcrumb.message);
+    if (stripped !== breadcrumb.message) {
+      return { ...breadcrumb, message: stripped };
     }
     return breadcrumb;
   } catch {

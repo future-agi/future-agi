@@ -32,6 +32,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.viewsets import ModelViewSet
 
+from common.utils.page_limits import clamp_page_size
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
@@ -62,7 +63,7 @@ from tracer.services.analysis_retention import (
     fence_analysis_sources,
     retire_instant_tasks_for_spans,
 )
-from tracer.services.clickhouse.v2 import get_reader
+from tracer.services.clickhouse.v2 import get_reader, span_writer
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.bounded_csv import escape_csv_formula
 from tracer.utils.filters import ColType, FilterEngine
@@ -78,6 +79,21 @@ logger = structlog.get_logger(__name__)
 _VERSION_SPAN_BATCH_SIZE = 1000
 
 ## TODO: need a major revamp. queries are wrong.
+
+
+def _parse_zero_based_pagination(
+    raw_page_number: int | str | None,
+    raw_page_size: int | str | None,
+    *,
+    default_page_size: int = 30,
+) -> tuple[int, int]:
+    """Parse zero-based ``page_number`` and clamp ``page_size`` to API bounds."""
+    try:
+        page_number = max(0, int(raw_page_number)) if raw_page_number is not None else 0
+    except (TypeError, ValueError):
+        page_number = 0
+    page_size = clamp_page_size(raw_page_size, default=default_page_size)
+    return page_number, page_size
 
 
 def _get_request_organization(request):
@@ -205,9 +221,18 @@ def _soft_delete_project_version_tree(project_versions):
             # Span and trace version FKs are independently nullable. Preserve
             # the direct version cascade even for spans outside its trace set.
             # Spans of another project keep their own lifecycle.
-            project_version.observation_spans.filter(
+            version_spans = project_version.observation_spans.filter(
                 project_id=project_version.project_id
-            ).update(deleted=True, deleted_at=now)
+            )
+            # Their traces stay live, so no trace tombstone covers them: the
+            # deleted rows go to ClickHouse ``spans`` after commit.
+            span_ids = (
+                list(version_spans.values_list("pk", flat=True))
+                if span_writer.span_dual_write_enabled()
+                else []
+            )
+            version_spans.update(deleted=True, deleted_at=now, updated_at=now)
+            span_writer.mirror_stored_spans_on_commit(span_ids)
 
             project_version.deleted = True
             project_version.deleted_at = now
@@ -234,6 +259,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             self.permission_denied(request, message="Select a workspace first.")
 
     def get_queryset(self):
+        if (
+            getattr(self.request, "workspace", None) is None
+            and getattr(self.request, "organization", None) is None
+        ):
+            return ProjectVersion.objects.none()
+
         project_version_id = self.kwargs.get("pk")
 
         request_organization = _get_request_organization(self.request)
@@ -1071,8 +1102,11 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 winner_config = project_version_winner.version_mapper
 
             # Apply pagination
-            page_number = int(self.request.query_params.get("page_number", 0))
-            page_size = int(self.request.query_params.get("page_size", 30))
+            page_number, page_size = _parse_zero_based_pagination(
+                self.request.query_params.get("page_number"),
+                self.request.query_params.get("page_size"),
+                default_page_size=30,
+            )
             start = page_number * page_size
             end = start + page_size
 
@@ -1251,10 +1285,13 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 for project_version in serializer.data
             ]
 
-            page_number = self.request.query_params.get("page_number", 0)
-            page_size = self.request.query_params.get("page_size", 30)
-            start = int(page_number) * int(page_size)
-            end = start + int(page_size)
+            page_number, page_size = _parse_zero_based_pagination(
+                self.request.query_params.get("page_number"),
+                self.request.query_params.get("page_size"),
+                default_page_size=30,
+            )
+            start = page_number * page_size
+            end = start + page_size
             total = len(project_version_ids)
 
             project_version_ids = project_version_ids[start:end]
@@ -1380,9 +1417,14 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             trace_ids_str = [str(tid) for tid in trace_ids]
             # Pinned to the version's project: the same trace id can exist in
             # another project, whose spans must not enter these metrics.
+            # Only scalar metrics are read here (latency, cost, tokens and the
+            # parent/trace ids): no content and no trajectory pointer column
+            # is projected and nothing is hydrated, so an items_v1 span whose
+            # items are not readable yet cannot fail the run's insights.
             with get_reader() as reader:
-                ch_spans = reader.list_by_trace_ids(
-                    trace_ids_str, project_id=str(project_version.project_id)
+                ch_spans = reader.scalar_metrics_by_trace_ids(
+                    trace_ids_str,
+                    project_id=str(project_version.project_id),
                 )
 
             # CH stores parent_span_id as non-nullable String (schema 001);
@@ -2088,8 +2130,11 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             total_count = base_query.count()
 
             # Apply pagination
-            page_number = query_data.get("page_number", 0)
-            page_size = query_data.get("page_size", 30)
+            page_number, page_size = _parse_zero_based_pagination(
+                query_data.get("page_number"),
+                query_data.get("page_size"),
+                default_page_size=30,
+            )
             start = page_number * page_size
             end = start + page_size
 

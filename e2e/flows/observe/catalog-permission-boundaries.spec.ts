@@ -273,49 +273,61 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
         [seeds.map(s => s.datasetId)])), IMPORT_POLL)
         .toEqual(seeds.map(s => s.datasetId).sort().map(dataset_id => ({ dataset_id, n: '6' })));
       await runPool(seeds, API_CONCURRENCY, async s => {
-        expect(await probe.pg('SELECT name, organization_id, workspace_id FROM model_hub_dataset WHERE id = $1 AND NOT deleted', [s.datasetId]))
-          .toEqual([{ name: s.name, organization_id: s.owner.organizationId, workspace_id: s.owner.workspaceId }]);
-        const columns = await probe.pg<{ id: string; name: string; data_type: string }>(
-          'SELECT id, name, data_type FROM model_hub_column WHERE dataset_id = $1 AND NOT deleted ORDER BY name', [s.datasetId]);
+        const [datasetRow, columns, spans, catalog, loggerRows] = await Promise.all([
+          probe.pg('SELECT name, organization_id, workspace_id FROM model_hub_dataset WHERE id = $1 AND NOT deleted', [s.datasetId]),
+          probe.pg<{ id: string; name: string; data_type: string }>(
+            'SELECT id, name, data_type FROM model_hub_column WHERE dataset_id = $1 AND NOT deleted ORDER BY name', [s.datasetId]),
+          probe.ch('SELECT id, project_id, org_id FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}) ORDER BY id',
+            { a: s.traces[0].traceId, b: s.traces[1].traceId }),
+          // observed_catalog/schema.sql: AggregatingMergeTree, NOT FINAL and not
+          // physical counts. Full canonical identity includes fingerprint + bytes.
+          probe.catalogCh<{ organization_id: string; workspace_id: string; project_id: string;
+            source_kind: string; attribute_key: string; attribute_type: string; value_fingerprint: string; value_json: string }>(
+            `SELECT organization_id, workspace_id, project_id, source_kind, attribute_key, attribute_type, value_fingerprint, value_json
+             FROM observed_attribute_values
+             WHERE project_id = {p:String} AND attribute_key IN ({a:String}, {b:String})
+             GROUP BY organization_id, workspace_id, project_id, source_kind, attribute_key, attribute_type, value_fingerprint, value_json
+             ORDER BY attribute_key, value_json`, { p: s.projectId, a: customKeys[0], b: customKeys[1] }),
+          probe.pg('SELECT id FROM tracer_eval_logger WHERE custom_eval_config_id = ANY($1)', [s.configs.map(d => d.id)]),
+        ]);
+        expect(datasetRow).toEqual([{ name: s.name, organization_id: s.owner.organizationId, workspace_id: s.owner.workspaceId }]);
         expect(columns.map(({ name, data_type }) => ({ name, data_type })))
           .toEqual([{ name: 'quantity', data_type: 'integer' }, { name: 'region', data_type: 'text' }]);
         s.columnId = columns.find(c => c.name === 'region')!.id;
-        s.cells = await probe.pg<Cell>('SELECT id, row_id, value FROM model_hub_cell WHERE dataset_id = $1 AND column_id = $2 AND NOT deleted ORDER BY row_id::text',
-          [s.datasetId, s.columnId]);
-        expect(s.cells.map(c => c.value).sort()).toEqual(['catalog-east', 'catalog-west', 'catalog-west']);
-        expect(await probe.ch('SELECT id, project_id, org_id FROM spans FINAL WHERE trace_id IN ({a:String}, {b:String}) ORDER BY id',
-          { a: s.traces[0].traceId, b: s.traces[1].traceId }))
-          .toEqual(s.traces.flatMap(t => t.spanIds).sort().map(id => ({ id, project_id: s.projectId, org_id: s.owner.organizationId })));
-        // observed_catalog/schema.sql: AggregatingMergeTree, NOT FINAL and not
-        // physical counts. Full canonical identity includes fingerprint + bytes.
-        const catalog = await probe.catalogCh<{ organization_id: string; workspace_id: string; project_id: string;
-          source_kind: string; attribute_key: string; attribute_type: string; value_fingerprint: string; value_json: string }>(
-          `SELECT organization_id, workspace_id, project_id, source_kind, attribute_key, attribute_type, value_fingerprint, value_json
-           FROM observed_attribute_values
-           WHERE project_id = {p:String} AND attribute_key IN ({a:String}, {b:String})
-           GROUP BY organization_id, workspace_id, project_id, source_kind, attribute_key, attribute_type, value_fingerprint, value_json
-           ORDER BY attribute_key, value_json`, { p: s.projectId, a: customKeys[0], b: customKeys[1] });
+        expect(spans).toEqual(s.traces.flatMap(t => t.spanIds).sort().map(id => ({ id, project_id: s.projectId, org_id: s.owner.organizationId })));
         expect(catalog.map(({ value_fingerprint, ...row }) => row)).toEqual(customKeys.flatMap(attribute_key => CHOICES.map(value => ({
           organization_id: s.owner.organizationId, workspace_id: s.owner.workspaceId, project_id: s.projectId,
           source_kind: 'custom_attribute', attribute_key, attribute_type: 'string', value_json: JSON.stringify(value) }))));
-        for (const d of s.configs) {
-          expect(await probe.pg('SELECT project_id, eval_template_id FROM tracer_custom_eval_config WHERE id = $1 AND NOT deleted', [d.id]))
-            .toEqual([{ project_id: s.projectId, eval_template_id: d.templateId }]);
-          const template = await probe.pg<{ organization_id: string; workspace_id: string;
-            choices: string[]; config: { choice_scores: Record<string, number> } }>(
-            'SELECT organization_id, workspace_id, choices, config FROM model_hub_evaltemplate WHERE id = $1', [d.templateId]);
-          expect(template[0]).toMatchObject({ organization_id: s.owner.organizationId, workspace_id: s.owner.workspaceId });
-          expect(template[0].choices.sort()).toEqual(CHOICES);
-          expect(template[0].config.choice_scores).toEqual({ 'catalog-east': 0, 'catalog-west': 1 });
-        }
-        for (const d of s.labels) {
-          expect(await probe.pg('SELECT name, organization_id, workspace_id, project_id, settings FROM model_hub_annotationslabels WHERE id = $1 AND NOT deleted', [d.id]))
-            .toEqual([{ name: d.name, organization_id: s.owner.organizationId, workspace_id: s.owner.workspaceId,
+        expect(loggerRows).toEqual([]);
+        const [cells, ...defChecks] = await Promise.all([
+          probe.pg<Cell>('SELECT id, row_id, value FROM model_hub_cell WHERE dataset_id = $1 AND column_id = $2 AND NOT deleted ORDER BY row_id::text',
+            [s.datasetId, s.columnId]),
+          ...s.configs.map(async d => {
+            const [configRows, template] = await Promise.all([
+              probe.pg('SELECT project_id, eval_template_id FROM tracer_custom_eval_config WHERE id = $1 AND NOT deleted', [d.id]),
+              probe.pg<{ organization_id: string; workspace_id: string;
+                choices: string[]; config: { choice_scores: Record<string, number> } }>(
+                'SELECT organization_id, workspace_id, choices, config FROM model_hub_evaltemplate WHERE id = $1', [d.templateId]),
+            ]);
+            expect(configRows).toEqual([{ project_id: s.projectId, eval_template_id: d.templateId }]);
+            expect(template[0]).toMatchObject({ organization_id: s.owner.organizationId, workspace_id: s.owner.workspaceId });
+            expect(template[0].choices.sort()).toEqual(CHOICES);
+            expect(template[0].config.choice_scores).toEqual({ 'catalog-east': 0, 'catalog-west': 1 });
+          }),
+          ...s.labels.map(async d => {
+            const [labelRows, scoreRows] = await Promise.all([
+              probe.pg('SELECT name, organization_id, workspace_id, project_id, settings FROM model_hub_annotationslabels WHERE id = $1 AND NOT deleted', [d.id]),
+              probe.pg('SELECT id FROM model_hub_score WHERE label_id = $1', [d.id]),
+            ]);
+            expect(labelRows).toEqual([{ name: d.name, organization_id: s.owner.organizationId, workspace_id: s.owner.workspaceId,
               project_id: s.projectId, settings: { options: CHOICES.map(label => ({ label })),
                 multi_choice: false, rule_prompt: '', auto_annotate: false, strategy: null } }]);
-          expect(await probe.pg('SELECT id FROM model_hub_score WHERE label_id = $1', [d.id])).toEqual([]);
-        }
-        expect(await probe.pg('SELECT id FROM tracer_eval_logger WHERE custom_eval_config_id = ANY($1)', [s.configs.map(d => d.id)])).toEqual([]);
+            expect(scoreRows).toEqual([]);
+          }),
+        ]);
+        void defChecks;
+        s.cells = cells;
+        expect(s.cells.map(c => c.value).sort()).toEqual(['catalog-east', 'catalog-west', 'catalog-west']);
       });
       // One combined CDC wait, not four serial 180-second waits.
       await expect.poll(async () => (await probe.ch<Cell>(
@@ -423,7 +435,7 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
     // loads and pickers per seed, so each family and the dataset page is its own step under
     // that budget; the stage is bounded by the flow's test.setTimeout ceiling. (CI cut the
     // single 60 s stage at exactly 60.0 s, at whichever action happened to be running.)
-    const inspect = async (s: Seed, targetPage: Page) => {
+    const inspectObserve = async (s: Seed, targetPage: Page) => {
       const observeFamilies = families(s).filter(f => f.kind !== 'dataset');
       // Inspect read-only eval and annotation pickers first, clearing via the
       // panel's Clear all button, then finish with the span filter on the same
@@ -472,6 +484,8 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
           await expect(targetPage.locator('[data-filter-panel-action="clear"]')).toBeHidden({ timeout: UI_READY });
         }
       }, { timeout: UI_READY });
+    };
+    const inspectDataset = async (s: Seed, targetPage: Page) => {
       // Three page-level actions (grid load, value picker, filtered grid), each under its own
       // UI_READY: the single dataset-page step was cut at 60.0 s on CI at the values response.
       const cells = targetPage.locator(`.ag-row [col-id="${s.columnId}"]`);
@@ -506,6 +520,10 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
         await expect(targetPage.getByRole('button', { name: 'Property', exact: true })).toHaveCount(0, { timeout: UI_READY });
         await testInfo.attach(`${s.label}-picker`, { body: await targetPage.screenshot(), contentType: 'image/png' });
       }, { timeout: UI_READY });
+    };
+    const inspect = async (s: Seed, targetPage: Page) => {
+      await inspectObserve(s, targetPage);
+      await inspectDataset(s, targetPage);
     };
     // WorkspaceSwitcher trigger -> current-workspace hover -> SelectWorkspace.
     const switchWorkspace = async (from: ScopeActor, to: ScopeActor) => {
@@ -573,7 +591,22 @@ test('OBS-E2E-009: catalog permissions follow explicit scope and membership remo
     }
     await test.step('UI stage 4: real switch to A2/P3 and D3', async () => {
       await test.step('switch workspace', () => switchWorkspace(scopes.member, memberA2), { timeout: UI_READY });
-      await inspect(seeds[2], page);
+      // Keep `page` on the switched Dataset page (so UI stage 5's workspace
+      // switcher sees the exact same sidebar) while an isolated memberA2 context
+      // runs the read-only Observe inspection on P3 concurrently (2 pages max).
+      const observeContext = await scopes.openContext(browser, memberA2);
+      try {
+        const observePage = await observeContext.newPage();
+        observePage.setDefaultTimeout(UI_READY);
+        const settled = await Promise.allSettled([
+          inspectDataset(seeds[2], page),
+          inspectObserve(seeds[2], observePage),
+        ]);
+        const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+        if (rejected) throw rejected.reason;
+      } finally {
+        await observeContext.close();
+      }
     });
 
     await test.step('check 4: real pages reject authorized scope changes', async () => {

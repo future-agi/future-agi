@@ -1,5 +1,6 @@
 eval_id: 187
 name: mean_average_precision
+display_name: "Mean Average Precision"
 description: Computes Mean Average Precision (MAP) for information retrieval. Averages precision at each relevant item across queries.
 eval_tags:
 - RAG

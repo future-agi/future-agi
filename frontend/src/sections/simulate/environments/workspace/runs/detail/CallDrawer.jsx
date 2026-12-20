@@ -33,6 +33,9 @@ export default function CallDrawer({
   onPickTrial,
   onOpenTrial,
   openingId = null,
+  runLive = false,
+  runCompletedAt,
+  reviewable = false,
 }) {
   const open = !!task;
   const voice = isVoiceCall(task, agentType);
@@ -106,6 +109,8 @@ export default function CallDrawer({
             onOpenTrial={onOpenTrial}
             openingId={openingId}
             wide={wide}
+            runLive={runLive}
+            runCompletedAt={runCompletedAt}
           />
         ) : (
           <ChatCallDrawer
@@ -123,6 +128,9 @@ export default function CallDrawer({
             onOpenTrial={onOpenTrial}
             openingId={openingId}
             wide={wide}
+            runLive={runLive}
+            runCompletedAt={runCompletedAt}
+            reviewable={reviewable}
           />
         ))}
     </Drawer>
@@ -138,6 +146,8 @@ CallDrawer.propTypes = {
     sourceScenarioKey: PropTypes.string,
   }),
   executionId: PropTypes.string,
+  // A finished run: the evals tab lets you set your own verdict per grader.
+  reviewable: PropTypes.bool,
   agentType: PropTypes.string,
   onClose: PropTypes.func,
   onPrev: PropTypes.func,
@@ -149,4 +159,6 @@ CallDrawer.propTypes = {
   onPickTrial: PropTypes.func,
   // (callExecutionId, stepKey | null) → another trial of the scenario, from the trials table.
   onOpenTrial: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };

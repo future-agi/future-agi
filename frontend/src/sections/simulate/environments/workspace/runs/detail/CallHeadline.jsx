@@ -10,10 +10,20 @@ import { callRowOutcome, isCallNotStarted } from "./trace/traceTable.constants";
  */
 export default function CallHeadline({ task }) {
   const outcome = callRowOutcome(task);
+  const attributionTag =
+    task.personaAttribution === "mapped"
+      ? "Mapped"
+      : task.personaAttribution === "unknown"
+        ? "Unknown persona"
+        : null;
+  const personaLabel =
+    task.persona && attributionTag && task.persona !== attributionTag
+      ? `${task.persona} (${attributionTag})`
+      : task.persona || attributionTag;
   const rest = [
     isCallNotStarted(task) && "Not charged",
     task.sourceScenario,
-    task.persona,
+    personaLabel,
   ].filter(Boolean);
   const full = [outcome.label, ...rest].join(" · ");
   return (
@@ -42,5 +52,6 @@ CallHeadline.propTypes = {
     failureCode: PropTypes.string,
     sourceScenario: PropTypes.string,
     persona: PropTypes.string,
+    personaAttribution: PropTypes.string,
   }).isRequired,
 };

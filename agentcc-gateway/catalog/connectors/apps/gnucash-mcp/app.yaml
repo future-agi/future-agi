@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "gnucash-mcp"
+version: "1.0.0"
+name: "GnuCash Accounting MCP"
+description: "Local stdio MCP server inspecting and posting splits in local GnuCash XML/SQLite accounting books."
+vendor:
+  name: "GnuCash"
+  domains:
+    - "gnucash.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "smb"
+  - "open-source"
+tags:
+  - "gnucash"
+  - "bookkeeping"
+  - "sqlite"
+docsUrl: "https://www.gnucash.org/docs.phtml"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.gnucash.org/docs.phtml"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -13,16 +13,17 @@ const KEYS = '/agentcc/api-keys/';
 const REQUEST_LOGS = '/agentcc/request-logs/';
 // paths.dashboard.gateway.logs.
 const LOGS_ROUTE = '/dashboard/gateway/logs';
-// docker-compose.distributed.yml default admin token, as in GW-E2E-004.
-const ADMIN_TOKEN = 'local-dev-only-admin-token-replace-me';
+// The stack's generated gateway admin token (bin/e2e), as in GW-E2E-004.
+const ADMIN_TOKEN = E2E.gatewayAdminToken;
 // agentcc-gateway/internal/middleware/requestid.go; stored as agentcc_request_log.request_id.
 const REQUEST_ID_HEADER = 'x-agentcc-request-id';
 // The gateway posts each request log to the backend webhook; the poll absorbs its flush interval.
 const LOG_VISIBLE = POLL.ASYNC_JOB;
 const UI_READY = 60_000;
-// frontend/src/sections/gateway/utils/formatters.js UNPRICED_LABEL / UNPRICED_TOOLTIP.
-const UNPRICED_LABEL = 'Unpriced';
-const UNPRICED_TOOLTIP = 'No price is set for this model, so this request was recorded without a cost. Add a model price to track request costs. Budgets use their own pricing and may still count this request.';
+// frontend/src/sections/gateway/utils/formatters.js EMPTY / NO_PRICE and logs/logCost.js NO_CHARGE.
+const EMPTY_COST = '\u2014';
+const NO_PRICE = 'No price found';
+const NO_CHARGE = 'No charge computed';
 // Catalogue-priced control, served by the managed mock like every org-listed model.
 const PRICED_MODEL = 'gpt-4o-mini';
 
@@ -35,15 +36,41 @@ type GatewayConfigs = { data: Record<string, {
   cost_tracking?: { enabled: boolean; custom_pricing?: Record<string, { input_per_mtok: number; output_per_mtok: number }> };
 }> };
 
-// frontend/src/sections/gateway/utils/formatters.js formatCost, for the priced control.
-function formatCost(value: number) {
-  const abs = Math.abs(value);
-  if (abs >= 1000) return `$${(value / 1000).toFixed(1)}K`;
-  if (abs >= 1) return `$${value.toFixed(2)}`;
-  if (abs >= 0.01) return `$${value.toFixed(4)}`;
-  if (abs >= 0.001) return `$${value.toFixed(5)}`;
-  if (abs > 0) return `$${value.toFixed(7).replace(/0+$/, '0')}`;
-  return '$0.00';
+// The priced control's expected Cost text, as the product formats it.
+// frontend/src/sections/gateway/utils/costNoise.js cleanCost: a number drops float
+// noise at 12 significant digits; the API's decimal strings pass through unchanged.
+function cleanCost(value: string | number): string {
+  if (typeof value !== 'number') return value;
+  if (value === 0) return '0';
+  const rounded = Number(value.toPrecision(12));
+  return Math.abs(rounded) < 1e-6 ? rounded.toFixed(12).replace(/\.?0+$/, '') : String(rounded);
+}
+// frontend/src/sections/common/format/money.js formatExactMoney: every decimal digit
+// of the amount, padded up to a minimum number of fraction digits, never rounded.
+function exactMoney(value: string, minimumFractionDigits: number, grouping: boolean): string {
+  const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i.exec(value.trim());
+  if (!match) throw new Error(`not a decimal amount: ${value}`);
+  const whole = match[2] ?? '0';
+  const digits = whole + (match[3] ?? match[4] ?? '');
+  const point = whole.length + Number(match[5] ?? 0);
+  const [integer, tail] = point <= 0 ? ['0', '0'.repeat(-point) + digits]
+    : point >= digits.length ? [digits + '0'.repeat(point - digits.length), '']
+      : [digits.slice(0, point), digits.slice(point)];
+  const sign = match[1] === '-' && /[1-9]/.test(digits) ? '-' : '';
+  const shownWhole = integer.replace(/^0+(?=\d)/, '');
+  const fraction = tail.replace(/0+$/, '').padEnd(minimumFractionDigits, '0');
+  const grouped = grouping ? shownWhole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : shownWhole;
+  return `${sign}$${grouped}${fraction ? `.${fraction}` : ''}`;
+}
+// formatters.js formatCostCell (the Requests table cell): grouped, at least 2 decimals.
+const costCellText = (value: string | number) => exactMoney(cleanCost(value), 2, true);
+// formatters.js formatCost -> utils/format-usd-cost.js formatUsdCost (the drawer):
+// ungrouped, padded to 2 decimals, 4 below $0.01 and none below $0.0001.
+function drawerCostText(value: string | number) {
+  const amount = cleanCost(value);
+  const abs = Math.abs(Number(amount));
+  const minimum = abs === 0 ? 2 : abs < 0.0001 ? 0 : abs < 0.01 ? 4 : 2;
+  return exactMoney(amount, minimum, false);
 }
 
 test('GW-E2E-023: request logs tell an unpriced request apart from a free and a priced one', {
@@ -62,7 +89,7 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
     ],
     backendChecks: [
       'the gateway answers all three completions with HTTP 200, a request id and the requested model',
-      'PG agentcc_request_log holds exactly the three request ids: unpriced cost 0 with cost_source unpriced, free cost 0 with no cost_source, gpt-4o-mini cost above 0 with cost_source catalogue, all status 200',
+      'PG agentcc_request_log holds exactly the three request ids: unpriced cost 0 with cost_source unpriced, free cost 0 with cost_source org_custom, gpt-4o-mini cost above 0 with cost_source catalogue, all status 200',
       'the request-logs list and detail endpoints return the same three request IDs, costs and cost sources as the stored rows',
       'the table shows Unpriced with the explanatory tooltip only for the unpriced row, $0.00 for the free row and the formatted API cost for gpt-4o-mini',
       'each request drawer shows the same Cost as its table row',
@@ -151,7 +178,7 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
         }]));
       }, { ...LOG_VISIBLE, message: 'stored request logs' }).toEqual({
         [requestIds[unpricedModel]]: { status: 200, cost: 0, source: 'unpriced' },
-        [requestIds[freeModel]]: { status: 200, cost: 0, source: null },
+        [requestIds[freeModel]]: { status: 200, cost: 0, source: 'org_custom' },
         [requestIds[PRICED_MODEL]]: { status: 200, cost: 'positive', source: 'catalogue' },
       });
     });
@@ -175,47 +202,54 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
       expect(Number(apiRows[unpricedModel].cost)).toBe(0);
       expect(apiRows[unpricedModel].metadata?.cost_source).toBe('unpriced');
       expect(Number(apiRows[freeModel].cost)).toBe(0);
-      expect(apiRows[freeModel].metadata?.cost_source).toBeUndefined();
+      expect(apiRows[freeModel].metadata?.cost_source).toBe('org_custom');
       expect(Number(apiRows[PRICED_MODEL].cost)).toBeGreaterThan(0);
     });
-    const pricedText = () => formatCost(Number(apiRows[PRICED_MODEL].cost));
+    // The list API's own value for the priced row, the same value the table and drawer receive.
+    const pricedCost = () => apiRows[PRICED_MODEL].cost as string | number;
 
-    let costColumn = -1;
-    const row = (model: string) => page.locator('table tbody tr')
-      .filter({ has: page.getByRole('cell', { name: apiRows[model].model, exact: true }) });
-    const costCell = (model: string) => row(model).locator('td').nth(costColumn);
+    const row = (model: string) => page.locator('.ag-center-cols-container .ag-row')
+      .filter({ has: page.locator('[col-id="builtin:model"]').filter({ hasText: apiRows[model].model }) });
+    const costCell = (model: string) => row(model).locator('[col-id="builtin:cost"]');
 
     await test.step('backend check 4: table Cost cells', async () => {
-      const listed = page.waitForResponse(r => new URL(r.url()).pathname === REQUEST_LOGS &&
-        r.request().method() === 'GET' && r.ok(), { timeout: UI_READY });
+      // Ignore useOldestRequestTime's limit=1 query so we capture the table's list response.
+      const listed = page.waitForResponse(r => {
+        const url = new URL(r.url());
+        return url.pathname === REQUEST_LOGS && r.request().method() === 'GET'
+          && r.ok() && url.searchParams.get('limit') !== '1';
+      }, { timeout: UI_READY });
       await page.goto(LOGS_ROUTE, { waitUntil: 'domcontentloaded' });
       const shown = await (await listed).json() as { results: LogRow[] };
       expect(shown.results.map(r => r.request_id).sort()).toEqual(models.map(m => requestIds[m]).sort());
-      await expect(page.locator('table tbody tr')).toHaveCount(3);
-      const headers = (await page.locator('table thead th').allInnerTexts()).map(t => t.trim());
-      costColumn = headers.indexOf('Cost');
-      expect(costColumn, `Cost header in ${JSON.stringify(headers)}`).toBeGreaterThanOrEqual(0);
-      expect(pricedText()).not.toBe('$0.00');
-      await expect(costCell(unpricedModel)).toHaveText(UNPRICED_LABEL);
+      await expect(page.locator('.ag-center-cols-container .ag-row')).toHaveCount(3);
+      const headers = (await page.locator('.ag-header-cell .ag-header-cell-text').allInnerTexts()).map(t => t.trim());
+      expect(headers).toContain('Cost');
+      expect(costCellText(pricedCost())).not.toBe('$0.00');
+      await expect(costCell(unpricedModel)).toHaveText(EMPTY_COST);
+      await expect(costCell(unpricedModel).locator(`[title="${NO_PRICE}"]`)).toHaveCount(1);
+      // Zero-rate org custom pricing is stored with cost_source org_custom (plugins/cost/finalize.go);
+      // logCost.js reads a zero cost with a cost source as a computed charge: $0.00, not NO_CHARGE or NO_PRICE.
       await expect(costCell(freeModel)).toHaveText('$0.00');
-      await expect(costCell(PRICED_MODEL)).toHaveText(pricedText());
-      await expect(page.locator('table tbody').getByText(UNPRICED_LABEL, { exact: true })).toHaveCount(1);
+      await expect(costCell(freeModel).locator(`[title="${NO_CHARGE}"]`)).toHaveCount(0);
+      await expect(costCell(freeModel).locator(`[title="${NO_PRICE}"]`)).toHaveCount(0);
+      await expect(costCell(PRICED_MODEL)).toHaveText(costCellText(pricedCost()));
+      await expect(page.locator('.ag-center-cols-container [col-id="builtin:cost"]').locator(`[title="${NO_PRICE}"]`)).toHaveCount(1);
     }, { timeout: UI_READY });
 
-    await test.step('the Unpriced tooltip explains the missing price', async () => {
-      await costCell(unpricedModel).getByText(UNPRICED_LABEL, { exact: true }).hover();
-      await expect(page.getByRole('tooltip')).toHaveText(UNPRICED_TOOLTIP);
+    await test.step('the unpriced row carries the missing-price title', async () => {
+      await expect(costCell(unpricedModel).locator(`[title="${NO_PRICE}"]`)).toBeVisible();
       await testInfo.attach('unpriced-tooltip', { contentType: 'image/png', body: await page.screenshot() });
-      await page.mouse.move(0, 0);
-      await expect(page.getByRole('tooltip')).toHaveCount(0);
     }, { timeout: UI_READY });
 
-    const drawerCost = (p: Page): Locator => p.locator('.MuiDrawer-paper')
-      .getByText('Cost', { exact: true }).locator('xpath=..');
+    // The drawer's summary Cost item (RequestDetailDrawer.jsx SummaryItem, an <li>). The
+    // Billing section's own "Cost" row (RequestRoutingDetails.jsx DetailRow) is not an <li>.
+    const drawerCost = (p: Page): Locator => p.locator('.MuiDrawer-paper li')
+      .filter({ has: p.getByText('Cost', { exact: true }) });
     const openDrawer = async (model: string) => {
       const detail = page.waitForResponse(r => new URL(r.url()).pathname === `${REQUEST_LOGS}${apiRows[model].id}/` &&
         r.ok(), { timeout: UI_READY });
-      await row(model).locator('td').first().click();
+      await row(model).locator('[col-id="builtin:model"]').click();
       await detail;
       await expect(page.locator('.MuiDrawer-paper')).toBeVisible();
     };
@@ -227,22 +261,24 @@ test('GW-E2E-023: request logs tell an unpriced request apart from a free and a 
     await test.step('backend check 5: drawer Cost for the unpriced request', async () => {
       await openDrawer(unpricedModel);
       const cost = drawerCost(page);
-      await expect(cost).toContainText(UNPRICED_LABEL);
-      await cost.getByText(UNPRICED_LABEL, { exact: true }).hover();
-      await expect(page.getByRole('tooltip')).toHaveText(UNPRICED_TOOLTIP);
+      await expect(cost).toContainText(EMPTY_COST);
+      await expect(cost.getByText(NO_PRICE, { exact: true })).toBeVisible();
       await testInfo.attach('unpriced-drawer', { contentType: 'image/png', body: await page.screenshot() });
       await closeDrawer();
     }, { timeout: UI_READY });
 
     await test.step('backend check 5: drawer Cost for the free request', async () => {
       await openDrawer(freeModel);
-      await expect(drawerCost(page)).toHaveText('Cost$0.00');
+      const cost = drawerCost(page);
+      await expect(cost).toHaveText('Cost$0.00');
+      await expect(cost.getByText(NO_CHARGE, { exact: true })).toHaveCount(0);
+      await expect(cost.getByText(NO_PRICE, { exact: true })).toHaveCount(0);
       await closeDrawer();
     }, { timeout: UI_READY });
 
     await test.step('backend check 5: drawer Cost for the priced request', async () => {
       await openDrawer(PRICED_MODEL);
-      await expect(drawerCost(page)).toHaveText(`Cost${pricedText()}`);
+      await expect(drawerCost(page)).toHaveText(`Cost${drawerCostText(pricedCost())}`);
       await closeDrawer();
     }, { timeout: UI_READY });
   } finally {

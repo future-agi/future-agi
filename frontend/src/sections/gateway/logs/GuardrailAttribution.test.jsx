@@ -41,12 +41,12 @@ describe("guardrail attribution", () => {
   it("labels the source, mode and monitor outcomes without claiming a block", async () => {
     render(<RequestDetailDrawer logId="log-id" open onClose={vi.fn()} />);
     await userEvent.click(screen.getByRole("tab", { name: "Guardrails" }));
-    expect(
-      screen.getByText("Monitor only, request not changed"),
-    ).toBeInTheDocument();
-    expect(screen.getAllByText(/Staging rollout · Key/)).toHaveLength(2);
+    expect(screen.queryByText(/Request was blocked/i)).toBeNull();
+    expect(screen.getByText("secret-detection")).toBeInTheDocument();
+    expect(screen.getByText("pii-detection")).toBeInTheDocument();
     expect(screen.getAllByText("Monitor")).toHaveLength(2);
     expect(screen.getByText("Would block")).toBeInTheDocument();
     expect(screen.getByText("Would redact")).toBeInTheDocument();
+    expect(screen.getAllByText(/Staging rollout · key/)).toHaveLength(2);
   });
 });

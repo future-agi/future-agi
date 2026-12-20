@@ -18,8 +18,10 @@ const {
   buildTraceColumns,
   useRunCalls,
   runCallsQueryOptions,
+  runSummaryKey,
   scenarioEvaluation,
   toScenarioRows,
+  scenarioSubGoals,
 } = await import("../runCalls");
 
 // A real-shaped executions payload: two evaluation columns (one Pass/Fail, one
@@ -704,6 +706,104 @@ describe("useRunCalls", () => {
     expect(query.options.refetchInterval(query)).toBe(false);
     unmount();
   });
+
+  it("refetches a stale cached unfiltered page when the header knows scoring is pending", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const completedPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 0, succeeded: 2 } },
+    };
+    const scoringPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+    };
+
+    // Initial unfiltered load returns completed (cached for 60s staleTime).
+    axios.get.mockResolvedValueOnce({ data: completedPage });
+    const { rerender, unmount } = renderHook(
+      ({ filters }) => useRunCalls("ex-clear-filter", { filters }),
+      {
+        wrapper: Wrapper,
+        initialProps: { filters: {} },
+      },
+    );
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+
+    // User applies a filter; while filtered, a newer header snapshot arrives saying scoring is pending.
+    axios.get.mockResolvedValueOnce({ data: scoringPage });
+    rerender({ filters: { goal: ["Refunds"] } });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+
+    queryClient.setQueryData(runSummaryKey("ex-clear-filter"), {
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+      requestedAt: Date.now() + 5000,
+    });
+
+    // Clearing the filter within staleTime restores the older cached unfiltered page,
+    // which must immediately invalidate and refetch instead of stalling.
+    axios.get.mockResolvedValueOnce({ data: scoringPage });
+    rerender({ filters: {} });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    unmount();
+  });
+
+  it("invalidates active whole-run table queries when a filtered read sees pending scoring", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+
+    const completedPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 0, succeeded: 2 } },
+    };
+    const scoringPage = {
+      ...payload(),
+      execution: { status: "completed" },
+      summary: { total: 2, scoring: { pending: 1, succeeded: 1 } },
+    };
+
+    // Table mounts unfiltered and owns the header cache (with header query disabled).
+    axios.get.mockResolvedValueOnce({ data: completedPage });
+    const table = renderHook(() => useRunCalls("ex-drawer-inv"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
+
+    // Debug drawer mounts a filtered read that observes scoring.pending > 0.
+    // The unfiltered table query must be invalidated and refetched.
+    axios.get
+      .mockResolvedValueOnce({ data: scoringPage })
+      .mockResolvedValueOnce({ data: scoringPage });
+    const drawer = renderHook(
+      () => useRunCalls("ex-drawer-inv", { filters: { goal: ["Refunds"] } }),
+      { wrapper: Wrapper },
+    );
+
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+    await waitFor(() =>
+      expect(
+        queryClient.getQueryData(runSummaryKey("ex-drawer-inv"))?.summary
+          ?.scoring?.pending,
+      ).toBe(1),
+    );
+    drawer.unmount();
+    table.unmount();
+  });
 });
 
 describe("runCallsQueryOptions", () => {
@@ -1149,6 +1249,7 @@ describe("toScenarioRows", () => {
         reason: "Quoted Friday instead of Tuesday.",
         evidence: ["transcript"],
         cited_turn: 4,
+        trials: { met: 1, failed: 1, total: 2, failedIn: [2] },
       },
     ]);
     const subGoalCell = task.evalResults.find(
@@ -1217,6 +1318,7 @@ describe("toScenarioRows", () => {
         passed: false,
         verdict: "failed",
         reason: "Missed due date in trial 2.",
+        trials: { met: 1, failed: 1, total: 2, failedIn: [2] },
       },
       {
         name: "applies_waiver",
@@ -1225,6 +1327,7 @@ describe("toScenarioRows", () => {
         passed: false,
         verdict: "failed",
         reason: "Denied eligible waiver.",
+        trials: { met: 0, failed: 1, total: 2, failedIn: [2] },
       },
     ]);
   });
@@ -1467,5 +1570,79 @@ describe("toScenarioRows", () => {
       failed: 1,
       not_scored: 0,
     });
+  });
+});
+
+describe("scenarioSubGoals", () => {
+  const trial = (trialIndex, verdicts) => ({
+    trial_index: trialIndex,
+    sub_goal_results: Object.entries(verdicts).map(([name, passed]) => ({
+      name,
+      passed,
+    })),
+  });
+
+  it("counts each sub-goal over the trials and names the failing ones", () => {
+    const goals = scenarioSubGoals([
+      trial(1, { closing: false, owner: true, priority: false }),
+      trial(2, { closing: true, owner: true, priority: false }),
+      trial(3, { closing: true, owner: true, priority: null }),
+    ]);
+    const byName = Object.fromEntries(goals.map((goal) => [goal.name, goal]));
+    expect(byName.closing).toMatchObject({
+      passed: false,
+      trials: { met: 2, failed: 1, total: 3, failedIn: [1] },
+    });
+    expect(byName.owner.trials).toEqual({
+      met: 3,
+      failed: 0,
+      total: 3,
+      failedIn: [],
+    });
+    expect(byName.priority.trials).toEqual({
+      met: 0,
+      failed: 2,
+      total: 3,
+      failedIn: [1, 2],
+    });
+  });
+
+  it("adds no tally for a single trial", () => {
+    const [goal] = scenarioSubGoals([trial(1, { closing: false })]);
+    expect(goal.trials).toBeUndefined();
+  });
+});
+
+
+describe("personaAttribution mapping", () => {
+  it("maps backend persona_attribution onto task.personaAttribution for CallHeadline", async () => {
+    const { mapCallRow, taskFromCallDetail } = await import("../runCalls");
+    expect(
+      mapCallRow({
+        id: "c-map",
+        scenario: "Refund",
+        persona: "Zoltan",
+        persona_attribution: "mapped",
+        status: "completed",
+      }).personaAttribution,
+    ).toBe("mapped");
+    expect(
+      mapCallRow({
+        id: "c-unk",
+        scenario: "Refund",
+        persona: "Unknown persona",
+        call_metadata: { persona_attribution: "unknown" },
+        status: "completed",
+      }).personaAttribution,
+    ).toBe("unknown");
+    expect(
+      taskFromCallDetail({
+        id: "c-det",
+        scenario: "Refund",
+        persona: "Zoltan",
+        persona_attribution: "mapped",
+        status: "completed",
+      }).personaAttribution,
+    ).toBe("mapped");
   });
 });

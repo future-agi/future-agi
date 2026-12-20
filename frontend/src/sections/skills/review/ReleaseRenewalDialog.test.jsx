@@ -105,4 +105,34 @@ describe('ReleaseRenewalDialog', () => {
     expect(renew).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'request', revision: 2, expectedFingerprint: 'renewed-again' }));
     expect(decide).toHaveBeenCalledWith(expect.objectContaining({ revision: 3, expectedFingerprint: 'renewed-again', decision: 'approve' }));
   });
+
+  it('shows a clear closed-request message when renewal preview returns 409', () => {
+    useRenewalPreview.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: { statusCode: 409 },
+    });
+    render(<ReleaseRenewalDialog open requestId="request" onClose={vi.fn()} />);
+    expect(
+      screen.getByText('This release request is already closed and can no longer be renewed.'),
+    ).toBeVisible();
+    expect(
+      screen.queryByText(/Could not load the changes/),
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows a clear closed-request message when renewing from a stale page returns 409', async () => {
+    renew.mockRejectedValueOnce({ statusCode: 409 });
+    show({ ...base, changes: [security], policyChanges: [protection] });
+    fireEvent.click(screen.getByRole('checkbox', { name: TICK }));
+    fireEvent.click(screen.getByRole('button', { name: 'Renew and decide later' }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'This release request is already closed and can no longer be renewed. Close this dialog and refresh the page.',
+        ),
+      ).toBeVisible();
+    });
+  });
 });

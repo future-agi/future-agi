@@ -9,6 +9,7 @@ from simulate.temporal.activities.hosted_runner import _run_db
 from simulate.temporal.types.agent_fix import (
     AgentFixCloseInput,
     AgentFixInput,
+    AgentFixIssueCloseInput,
     AgentFixIssueInput,
     AgentFixIssueLook,
     AgentFixLaunch,
@@ -45,6 +46,19 @@ async def advance_agent_fix_issue(input: AgentFixIssueInput) -> AgentFixIssueLoo
     return AgentFixIssueLook(done=await _run_db(advance_issue_job, input.job_id))
 
 
+@activity.defn(name="close_agent_fix_issue")
+async def close_agent_fix_issue(input: AgentFixIssueCloseInput) -> None:
+    """Durably end an issue job when its workflow exhausts outage retries."""
+    from simulate.services.agent_fix_issue import close_issue_job
+
+    await _run_db(
+        close_issue_job,
+        input.job_id,
+        code=input.code,
+        message=input.message,
+    )
+
+
 @activity.defn(name="watch_agent_fix_engine")
 async def watch_agent_fix_engine(input: AgentFixWatchInput) -> AgentFixWatch:
     """One look at the engine. The workflow waits between looks, so a fix holds no worker
@@ -62,7 +76,9 @@ async def release_agent_fix_sandbox(input: AgentFixInput) -> None:
     from simulate.services.agent_fix_sandbox import release
 
     async with Heartbeater():
-        await _run_db(release, input.fix_run_id, segment=input.segment)
+        await _run_db(
+            release, input.fix_run_id, segment=input.segment, release_acquiring=True
+        )
 
 
 @activity.defn(name="close_agent_fix_run")

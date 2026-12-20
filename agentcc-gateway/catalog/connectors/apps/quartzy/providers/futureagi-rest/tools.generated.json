@@ -1,0 +1,656 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.quartzy.com/",
+    "sha256": "f38cb1fca816eb9b9f2aac23248ce17c6ef913043657b616061c24cb4dca723d"
+  },
+  "tools": [
+    {
+      "name": "list_lab_requests",
+      "title": "List Quartzy lab requests",
+      "description": "Retrieve a paginated list of lab requests from Quartzy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/order-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lab requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lab_request",
+      "title": "Get Quartzy lab request",
+      "description": "Fetch full details for one Quartzy lab request by request_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/order-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Quartzy lab request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lab_request",
+      "title": "Create Quartzy lab request",
+      "description": "Create a new lab request record in Quartzy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/order-requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lab_id": {
+            "type": "string",
+            "description": "Quartzy lab UUID"
+          },
+          "item_name": {
+            "type": "string",
+            "description": "Reagent or consumable name"
+          },
+          "catalog_number": {
+            "type": "string",
+            "description": "Vendor catalog SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "lab_id",
+          "item_name",
+          "catalog_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lab_request",
+      "title": "Update Quartzy lab request",
+      "description": "Update fields on an existing Quartzy lab request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/order-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Quartzy lab request identifier"
+          },
+          "lab_id": {
+            "type": "string",
+            "description": "Quartzy lab UUID"
+          },
+          "item_name": {
+            "type": "string",
+            "description": "Reagent or consumable name"
+          },
+          "catalog_number": {
+            "type": "string",
+            "description": "Vendor catalog SKU"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lab_request",
+      "title": "Delete Quartzy lab request",
+      "description": "Permanently delete a lab request from Quartzy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/order-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Quartzy lab request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_reagent_items",
+      "title": "List Quartzy reagent items",
+      "description": "Retrieve a paginated list of reagent items from Quartzy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inventory-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum reagent items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_reagent_item",
+      "title": "Get Quartzy reagent item",
+      "description": "Fetch full details for one Quartzy reagent item by item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inventory-items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Quartzy reagent item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_reagent_items",
+      "title": "Search Quartzy reagent items",
+      "description": "Search and filter Quartzy reagent items by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/inventory-items/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for reagent items"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_reagent_item",
+      "title": "Create Quartzy reagent item",
+      "description": "Create a new reagent item record in Quartzy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/inventory-items"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lab_id": {
+            "type": "string",
+            "description": "Quartzy lab UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reagent or antibody name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Freezer shelf or cabinet"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "lab_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_reagent_item",
+      "title": "Update Quartzy reagent item",
+      "description": "Update fields on an existing Quartzy reagent item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/inventory-items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Quartzy reagent item identifier"
+          },
+          "lab_id": {
+            "type": "string",
+            "description": "Quartzy lab UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Reagent or antibody name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Freezer shelf or cabinet"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_reagent_item",
+      "title": "Delete Quartzy reagent item",
+      "description": "Permanently delete a reagent item from Quartzy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/inventory-items/{item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "description": "Quartzy reagent item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lab_types",
+      "title": "List Quartzy lab types",
+      "description": "Retrieve a paginated list of lab types from Quartzy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lab types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lab_type",
+      "title": "Get Quartzy lab type",
+      "description": "Fetch full details for one Quartzy lab type by type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/types/{type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type_id": {
+            "type": "string",
+            "description": "Quartzy lab type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lab_locations",
+      "title": "List Quartzy lab locations",
+      "description": "Retrieve a paginated list of lab locations from Quartzy.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lab locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lab_location",
+      "title": "Get Quartzy lab location",
+      "description": "Fetch full details for one Quartzy lab location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Quartzy lab location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lab_location",
+      "title": "Create Quartzy lab location",
+      "description": "Create a new lab location record in Quartzy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Storage freezer or bench name"
+          },
+          "lab_id": {
+            "type": "string",
+            "description": "Lab UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "name",
+          "lab_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_lab_order",
+      "title": "Approve Quartzy supply request",
+      "description": "Transition a researcher reagent order request to approved status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/order-requests/{request_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Order request UUID"
+          },
+          "status": {
+            "type": "string",
+            "description": "APPROVED or ORDERED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "request_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_reagent_received",
+      "title": "Receive Quartzy reagent shipment",
+      "description": "Log reagent delivery and automatically add stock to lab inventory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/order-requests/{request_id}/receive"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "description": "Order request UUID"
+          },
+          "lot_number": {
+            "type": "string",
+            "description": "Manufacturer reagent lot number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.quartzy.com",
+        "required": [
+          "request_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

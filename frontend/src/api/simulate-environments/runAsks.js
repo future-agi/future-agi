@@ -114,6 +114,38 @@ export const checkAsk = (executionId, body) =>
     .post(endpoints.runResultsV3.askCheck(executionId), body)
     .then((response) => response.data);
 
+// The check's digest of each question, or null unless it gave one for all.
+const digestsOf = (check) => {
+  const questions = Array.isArray(check.questions) ? check.questions : [];
+  const digests = questions.map((one) => one?.fingerprint);
+  const complete = digests.every((one) => typeof one === "string" && one);
+  return digests.length && complete ? digests : null;
+};
+
+/**
+ * The launch request: the check's body, what the person saw on the check, and
+ * the check's launch key. A question priced by use has no price before it runs,
+ * so an ask with one is also held to the number of answers the check showed.
+ */
+export const launchBodyOf = (body, check) => {
+  // One of the run's own evals can be edited between check and launch, so the
+  // server takes the launch only with the digests the check gave.
+  const ownEval = body.questions?.some(
+    (one) => one.configured_eval?.eval_config_id,
+  );
+  const fingerprints = ownEval ? digestsOf(check) : null;
+  return {
+    ...body,
+    accepted: {
+      requested: check.requested,
+      credits_estimate: check.credits_estimate ?? null,
+      ...(check.priced_by_use?.length ? { answers: check.answers } : {}),
+      ...(fingerprints ? { fingerprints } : {}),
+    },
+    launch_key: check.launchKey,
+  };
+};
+
 /**
  * Launches the ask the person accepted. `check` is the check they saw: the
  * backend refuses when the calls or the cost changed since. Its `launchKey`
@@ -121,14 +153,7 @@ export const checkAsk = (executionId, body) =>
  */
 export const launchAsk = (executionId, body, check) =>
   axios
-    .post(endpoints.runResultsV3.asks(executionId), {
-      ...body,
-      accepted: {
-        requested: check.requested,
-        credits_estimate: check.credits_estimate ?? null,
-      },
-      launch_key: check.launchKey,
-    })
+    .post(endpoints.runResultsV3.asks(executionId), launchBodyOf(body, check))
     .then((response) => response.data);
 
 /**

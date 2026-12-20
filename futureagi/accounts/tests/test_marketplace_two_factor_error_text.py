@@ -298,8 +298,11 @@ class TestTOTPSetup:
         assert "Could not complete the two-factor step." in body
         assert SYNTH_TOKEN not in body
         assert SYNTH_ADDRESS not in body
+        from accounts.services.two_factor_challenge import hashed_user_id
+
         record = _assert_logged(records, "totp_setup_failed", "ValueError")
-        assert record["user_id"] == str(user.id)
+        assert record["user_id_hash"] == hashed_user_id(user.id)
+        assert "user_id" not in record
 
     def test_known_setup_message_still_reaches_the_caller(self, signed_in_client):
         secret = signed_in_client.post(self.path).json()["secret"]
@@ -348,6 +351,9 @@ class TestPasskeyVerify:
         assert response.status_code == 400
         assert "Passkey verification failed." in body
         assert SYNTH_TOKEN not in body
+        from accounts.services.two_factor_challenge import hashed_user_id
+
         record = _assert_logged(records, "passkey_2fa_verification_failed")
-        assert record["user_id"] == str(user.id)
+        assert record["user_id_hash"] == hashed_user_id(user.id)
+        assert "user_id" not in record
         assert "error" not in record

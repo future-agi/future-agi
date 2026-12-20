@@ -15,8 +15,8 @@ import {
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
-import ComingSoonCard from "./ComingSoonCard";
 import CompareCard from "./code/CompareCard";
+import ConfigCompareCard from "./ConfigCompareCard";
 import { Card, LineSkeleton, Pill } from "./bits";
 import { agentDetailPath } from "./agentDetailTabs";
 import { MONO } from "./format";
@@ -28,6 +28,7 @@ import {
   canPromote,
   canRetry,
   checkLabel,
+  noCodeChangesLabel,
   environmentsLabel,
   failureText,
   isReadingFailure,
@@ -146,18 +147,27 @@ export default function AgentVersionsTab() {
     [versions],
   );
   const isCode = agent?.agentKind === "source" || codeVersions.length > 0;
-  const olderThan = (v) => codeVersions.find((one) => one.number < v.number);
+  const comparableVersions = useMemo(
+    () =>
+      isCode
+        ? codeVersions
+        : [...versions].sort((a, b) => b.number - a.number),
+    [isCode, codeVersions, versions],
+  );
+  const olderThan = (v) =>
+    comparableVersions.find((one) => one.number < v.number);
   const defaultPair = useMemo(() => {
     const chosen =
-      codeVersions.find((v) => v.id === versionId) ?? codeVersions[0];
+      comparableVersions.find((v) => v.id === versionId) ??
+      comparableVersions[0];
     if (!chosen) return null;
-    const older = codeVersions.find((v) => v.number < chosen.number);
+    const older = comparableVersions.find((v) => v.number < chosen.number);
     if (older) return { head: chosen.id, base: older.id };
-    const newer = [...codeVersions]
+    const newer = [...comparableVersions]
       .reverse()
       .find((v) => v.number > chosen.number);
     return newer ? { head: newer.id, base: chosen.id } : null;
-  }, [codeVersions, versionId]);
+  }, [comparableVersions, versionId]);
   const shownPair = pair ?? defaultPair;
   const compareWithPrevious = (v) => {
     const base = olderThan(v);
@@ -390,6 +400,9 @@ export default function AgentVersionsTab() {
                       <Pill>Draft</Pill>
                     )}
                     {checkLabel(v) && <Pill>{checkLabel(v)}</Pill>}
+                    {noCodeChangesLabel(v.noCodeChangesFrom) && (
+                      <Pill>{noCodeChangesLabel(v.noCodeChangesFrom)}</Pill>
+                    )}
                     {environmentsLabel(v.environmentsCount, v.check) && (
                       <Pill>
                         {environmentsLabel(v.environmentsCount, v.check)}
@@ -446,7 +459,7 @@ export default function AgentVersionsTab() {
                     <Button {...actionProps(() => viewDefinition(v))}>
                       View definition
                     </Button>
-                    {isCode && olderThan(v) && (
+                    {olderThan(v) && (
                       <Button {...actionProps(() => compareWithPrevious(v))}>
                         Compare
                       </Button>
@@ -513,11 +526,24 @@ export default function AgentVersionsTab() {
             Make a second version of this agent to compare its code.
           </Typography>
         </Card>
+      ) : shownPair ? (
+        <Box ref={compareRef} sx={{ minWidth: 0, scrollMarginTop: 8 }}>
+          <ConfigCompareCard
+            agentId={agentId}
+            versions={comparableVersions}
+            headId={shownPair.head}
+            baseId={shownPair.base}
+            onChange={(head, base) => setPair({ head, base })}
+          />
+        </Box>
       ) : (
-        <ComingSoonCard
-          title="Compare"
-          description="Compare any two versions to see exactly what changed."
-        />
+        <Card title="Compare">
+          <Typography
+            sx={{ px: 1.5, py: 1.5, typography: "s1", color: "text.secondary" }}
+          >
+            Make a second version of this agent to compare what changed.
+          </Typography>
+        </Card>
       )}
       <ConfirmDialog
         open={!!toActivate}

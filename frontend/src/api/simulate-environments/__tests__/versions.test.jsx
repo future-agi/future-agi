@@ -37,6 +37,7 @@ const {
   useAnswerNudge,
   useStopNudge,
   useDrafts,
+  useDecideChanges,
   useSaveDrafts,
   useSaveCandidates,
   useValidateDrafts,
@@ -76,6 +77,9 @@ const { harnessScenariosListKey, useHarnessScenarios } = await import(
 );
 const { sourceSummaryKey } = await import("../sourceImports");
 const { evidenceImportsKey } = await import("../evidenceImports");
+const { INTERACTIVE_REQUEST_TIMEOUT_MS } = await import(
+  "src/config/runtime_limits"
+);
 
 let client;
 const wrapper = ({ children }) => (
@@ -1729,8 +1733,13 @@ describe("drafts", () => {
     axios.get.mockResolvedValue({ data: DRAFTS });
     const { result } = renderHook(() => useDrafts("env-1"), { wrapper });
     await waitFor(() => expect(result.current.data?.any).toBe(true));
+    // A hung read must time out, or every later poll waits behind it.
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/drafts/",
+      {
+        signal: expect.any(AbortSignal),
+        timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+      },
     );
     expect(client.getQueryData(draftsKey("env-1"))).toEqual(DRAFTS);
 
@@ -2310,5 +2319,122 @@ describe("draft review cache", () => {
     expect(
       queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
     ).toBe(true);
+  });
+});
+
+describe("useDecideChanges", () => {
+  const makeWrapper = (queryClient) => {
+    function Provider({ children }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      );
+    }
+    Provider.propTypes = { children: PropTypes.node };
+    return Provider;
+  };
+
+  // T-F8
+  it("writes the returned review into draftReviewKey and invalidates draftsKey on success", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(draftsKey("env-1"), { environment: { revision: 1 } });
+    const updatedReview = {
+      drafts: { environment: { id: "d1", revision: 1 } },
+      changes: [{ id: "tool:refund", decision: "accepted" }],
+      counts: { total: 1, accepted: 1, rejected: 0, undecided: 0 },
+      review_digest: "sha256:new",
+      can_save: true,
+    };
+    axios.post.mockResolvedValueOnce({ data: updatedReview });
+
+    const { result } = renderHook(() => useDecideChanges("env-1"), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await act(() =>
+      result.current.mutateAsync({
+        expectedRevisions: { environment: 1 },
+        decisions: [{ remaining: true, decision: "accepted" }],
+      }),
+    );
+
+    expect(queryClient.getQueryData(draftReviewKey("env-1"))).toEqual(
+      updatedReview,
+    );
+    expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+      true,
+    );
+  });
+
+  // T-F9
+  it("invalidates draftReviewKey and keeps cached counts intact on a network failure", async () => {
+    const queryClient = new QueryClient();
+    const cached = {
+      drafts: { environment: { id: "d1", revision: 1 } },
+      changes: [{ id: "tool:refund", decision: null }],
+      counts: { total: 1, accepted: 0, rejected: 0, undecided: 1 },
+    };
+    queryClient.setQueryData(draftReviewKey("env-1"), cached);
+    queryClient.setQueryData(draftsKey("env-1"), { environment: { revision: 1 } });
+    axios.post.mockRejectedValueOnce({
+      transportCode: "ERR_NETWORK",
+      message: "Network Error",
+    });
+
+    const { result } = renderHook(() => useDecideChanges("env-1"), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await act(() =>
+      result.current
+        .mutateAsync({
+          expectedRevisions: { environment: 1 },
+          decisions: [{ remaining: true, decision: "accepted" }],
+        })
+        .catch(() => {}),
+    );
+
+    expect(
+      queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
+    ).toBe(true);
+    expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+      false,
+    );
+    expect(queryClient.getQueryData(draftReviewKey("env-1")).counts).toEqual(
+      cached.counts,
+    );
+  });
+
+  // T-F10
+  it("also invalidates draftsKey on draft_changed and draft_busy failures", async () => {
+    for (const code of ["draft_changed", "draft_busy"]) {
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(draftReviewKey("env-1"), { changes: [] });
+      queryClient.setQueryData(draftsKey("env-1"), {
+        environment: { revision: 1 },
+      });
+      axios.post.mockRejectedValueOnce({ statusCode: 409, error: code });
+
+      const { result } = renderHook(() => useDecideChanges("env-1"), {
+        wrapper: makeWrapper(queryClient),
+      });
+
+      await act(() =>
+        result.current
+          .mutateAsync({
+            expectedRevisions: { environment: 1 },
+            decisions: [{ remaining: true, decision: "accepted" }],
+          })
+          .catch(() => {}),
+      );
+
+      expect(
+        queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
+      ).toBe(true);
+      expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+        true,
+      );
+    }
   });
 });

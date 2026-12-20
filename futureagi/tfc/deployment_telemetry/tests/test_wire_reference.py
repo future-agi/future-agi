@@ -142,8 +142,8 @@ def test_the_opt_out_is_documented(telemetry_rows):
     (row,) = [
         r for r in telemetry_rows if r["keys"] == ["FUTURE_AGI_TELEMETRY_DISABLED"]
     ]
-    assert row["default"] == "`false`"
-    assert row["text"].startswith("`true` opts out")
+    assert row["default"] == "`true`"
+    assert row["text"].startswith("`true` keeps telemetry off")
     # The values config.telemetry_is_disabled() accepts.
     for value in ("`1`", "`yes`", "`on`"):
         assert value in row["text"], value

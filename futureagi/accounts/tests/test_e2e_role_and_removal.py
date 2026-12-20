@@ -3405,16 +3405,27 @@ class TestWorkspaceAdminScope:
         "ws_level", [Level.WORKSPACE_MEMBER, Level.WORKSPACE_ADMIN]
     )
     def test_org_admin_can_still_remove_through_workspace_member_delete(
-        self, role_ws_admin, org_admin_client, organization, workspace, target, ws_level
+        self,
+        role_ws_admin,
+        org_admin_client,
+        organization,
+        workspace,
+        second_workspace,
+        target,
+        ws_level,
     ):
-        # The target's only workspace; for a Workspace Admin target,
-        # role_ws_admin is the other admin there.
+        # The target has a second workspace; for a Workspace Admin target,
+        # role_ws_admin is the other admin in ``workspace``.
         self._ws_row_with_role(target, workspace, organization, ws_level)
+        self._ws_row_with_role(
+            target, second_workspace, organization, Level.WORKSPACE_VIEWER
+        )
 
         resp = org_admin_client.delete(_ws_member_delete_url(workspace.id, target.id))
 
         assert resp.status_code == status.HTTP_200_OK, resp.json()
         assert self._ws_row(target, workspace).is_active is False
+        assert self._ws_row(target, second_workspace).is_active is True
 
     def test_ws_admin_cannot_remove_themselves_through_workspace_member_delete(
         self,
@@ -3707,7 +3718,10 @@ class TestMemberRoleSubAdminLimits:
             _make_client(actor, workspace), target, workspace, Level.WORKSPACE_ADMIN
         )
 
-        assert resp.status_code == status.HTTP_402_PAYMENT_REQUIRED, resp.json()
+        # Built-in workspace roles are available on every plan without the
+        # custom_roles entitlement; a workspace admin still cannot assign a
+        # role at or above their own level (403).
+        assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.json()
         assert self._ws_rows(target, organization) == before
 
     def test_ws_viewer_actor_cannot_set_ws_level(
@@ -4550,6 +4564,11 @@ def _invitee(organization, email):
     OrganizationMembership._base_manager.filter(
         user=target, organization=organization
     ).update(is_active=False)
+    # An existing account of another organization, invited here: its own
+    # organization is elsewhere, so the turned-off row here is a waiting one.
+    home = Organization.objects.create(name=f"Home of {email}")
+    User.objects.filter(pk=target.pk).update(organization=home)
+    target.refresh_from_db()
     return target
 
 

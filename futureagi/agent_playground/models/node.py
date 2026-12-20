@@ -147,7 +147,7 @@ class Node(BaseModel):
         What it does reject is the shape that reaches the UI as a broken node:
         a non-object, a missing axis, or an axis that is not a finite number.
         """
-        if not self.position:
+        if self.position is None or self.position == {}:
             return
 
         if not isinstance(self.position, dict):
@@ -306,7 +306,9 @@ class Node(BaseModel):
                     .get(pk=self.graph_version_id)
                 )
                 lock_reference_graphs(
-                    owner.graph, [owner.pk, self.ref_graph_version_id]
+                    owner.graph,
+                    [self.ref_graph_version_id],
+                    owner_version_id=owner.pk,
                 )
                 if not skip_validation:
                     self.clean()

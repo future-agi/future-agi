@@ -6,6 +6,8 @@ import {
   FormHelperText,
   LinearProgress,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useMemo, useState, useEffect } from "react";
@@ -33,6 +35,10 @@ import RulePromptInput from "./RulePromptInput";
 import ListInput from "./ListInput";
 import EvaluationTest from "./EvaluationTest";
 import { generateValidationSchema } from "./validation";
+import {
+  configDescriptionField,
+  readInstanceDescription,
+} from "./instanceDescription";
 import ModelSelectInput from "./ModelSelectInput";
 import {
   allowedColumnFilter,
@@ -48,6 +54,59 @@ import {
 } from "src/sections/common/EvaluationDrawer/common";
 import { FAGI_MODEL_VALUES } from "src/sections/evals/components/ModelSelector";
 import { useFeatureLocked, CAPABILITY } from "src/hooks/useCapabilities";
+
+// On a phone the configure step is the drawer's only pane: it covers the
+// whole drawer paper (position fixed, so the containing block) at full width
+// over the evaluations list, like the evaluation picker before it.
+const phonePaneSx = {
+  display: "flex",
+  position: "absolute",
+  inset: 0,
+  width: "100%",
+  height: "100%",
+  backgroundColor: "background.paper",
+  zIndex: 20,
+};
+
+// On a phone a test result opens as its own full-width pane over the form;
+// its Close returns to the form, which keeps what was entered.
+const phoneTestPaneSx = {
+  position: "absolute",
+  inset: 0,
+  zIndex: 10,
+  backgroundColor: "background.paper",
+  "& > .MuiBox-root": {
+    width: "100%",
+    height: "100%",
+    borderRight: "none",
+  },
+};
+
+// On a phone each column-mapping row stacks the input name over a column
+// select that takes the row's full width. The name may use the whole row
+// (long names are cut with an ellipsis only at its edge) and the arrow that
+// points from the name to the select beside it is hidden.
+const phoneMappingRowsSx = {
+  "& > .MuiBox-root > .MuiBox-root": {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: 0.75,
+  },
+  "& > .MuiBox-root > .MuiBox-root > :first-child": {
+    minWidth: 0,
+  },
+  "& > .MuiBox-root > .MuiBox-root > :first-child > .MuiBox-root": {
+    width: "auto",
+    maxWidth: "100%",
+  },
+  "& > .MuiBox-root > .MuiBox-root > :first-child > .component-iconify": {
+    display: "none",
+  },
+  "& > .MuiBox-root > .MuiBox-root > :last-child": {
+    flex: "none",
+    width: "100%",
+  },
+};
 
 const getDefaultValues = (evalConfig, editMode, allColumns, fagiLocked) => {
   const mapping = {};
@@ -149,6 +208,8 @@ def main():
   return {
     // Auto-generate name from eval template
     name: editMode ? evalConfig?.name : getEvalBaseName(evalConfig),
+    // Instance note only. The template description stays helper text on Name.
+    description: editMode ? readInstanceDescription(evalConfig) : "",
     saveAsTemplate: false,
     config: {
       mapping,
@@ -183,7 +244,12 @@ const EvaluationConfigureFormChild = ({
   onFormSave,
   loadingStates,
   setIsFormDirty,
+  isPhone = false,
 }) => {
+  // Dataset bindings persist "" so an edit can clear a saved note. Prompt,
+  // compare, and experiment hosts send a note only when non-empty.
+  const persistEmptyDescription =
+    module !== "prompt" && module !== "observe" && !experimentEval;
   const allowedColumns = useMemo(
     () => allowedColumnFilter(evalConfig, allColumns),
     [allColumns, evalConfig],
@@ -261,13 +327,23 @@ const EvaluationConfigureFormChild = ({
   // uses camelCase for `saveAsTemplate` and nested `config.reasonColumn`; flip
   // them to snake_case before sending the body.
   const toEvalApiPayload = (data) => {
-    const { saveAsTemplate, config: formConfig, ...rest } = data || {};
+    const {
+      saveAsTemplate,
+      description,
+      config: formConfig,
+      ...rest
+    } = data || {};
     const { reasonColumn, ...configRest } = formConfig || {};
     return {
       ...rest,
       ...(saveAsTemplate !== undefined && { save_as_template: saveAsTemplate }),
       config: {
         ...configRest,
+        // Instance notes belong to the binding, not the shared eval template.
+        ...configDescriptionField(
+          description,
+          persistEmptyDescription || Boolean(description),
+        ),
         ...(reasonColumn !== undefined && { reason_column: reasonColumn }),
       },
     };
@@ -350,6 +426,10 @@ const EvaluationConfigureFormChild = ({
       mapping: data.config.mapping,
       id: selectedEval?.id,
       name: data.name,
+      ...configDescriptionField(
+        data.description,
+        persistEmptyDescription || Boolean(data.description),
+      ),
     };
     setEvalsConfigs([...evalsConfigs, config]);
     if (handleLabelsAdd) handleLabelsAdd(null);
@@ -402,6 +482,43 @@ const EvaluationConfigureFormChild = ({
 
   const optionalKeys = evalConfig?.optionalKeys || [];
 
+  const inputsSx = { display: "flex", flexDirection: "column", gap: 1.5 };
+  const footerSx = {
+    display: "flex",
+    gap: 1,
+    width: "100%",
+    pb: "10px",
+    flexDirection: "column",
+  };
+
+  const handleSaveOnly = () => {
+    if (module === "prompt") {
+      handleSubmit(onSaveEval(false))();
+      return;
+    }
+    if (module === "observe" && onFormSave) {
+      handleSubmit((formData) => {
+        const { description, ...formRest } = formData;
+        onFormSave({
+          ...formRest,
+          config: {
+            ...formData.config,
+            ...configDescriptionField(
+              description,
+              persistEmptyDescription || Boolean(description),
+            ),
+          },
+          selectedEval,
+          run: false,
+        });
+      })();
+      return;
+    }
+    editMode
+      ? handleSubmit(onEditEval(false))()
+      : handleSubmit(onAddEval(false))();
+  };
+
   return (
     <form
       style={{
@@ -410,6 +527,9 @@ const EvaluationConfigureFormChild = ({
         gap: "20px",
         height: "100%",
         paddingTop: 0.5,
+        // On a phone the form grows with its fields so the pane scrolls
+        // them and the action buttons stay pinned to its bottom edge.
+        ...(isPhone && { height: "auto", flex: "1 0 auto" }),
       }}
     >
       <FormTextFieldV2
@@ -423,8 +543,17 @@ const EvaluationConfigureFormChild = ({
           />
         }
       />
+      <FormTextFieldV2
+        fieldName="description"
+        control={control}
+        label="Description"
+        placeholder="Describe this evaluation (optional)"
+        helperText="Optional. Saved with this evaluation."
+        multiline
+        minRows={3}
+      />
       <ShowComponent condition={requiredKeys?.length > 0}>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Box sx={isPhone ? { ...inputsSx, ...phoneMappingRowsSx } : inputsSx}>
           <Typography color="text.secondary" fontWeight={600} fontSize="12px">
             Required Inputs
           </Typography>
@@ -475,7 +604,7 @@ const EvaluationConfigureFormChild = ({
         </Box>
       </ShowComponent>
       <ShowComponent condition={optionalKeys?.length > 0}>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
+        <Box sx={isPhone ? { ...inputsSx, ...phoneMappingRowsSx } : inputsSx}>
           <Typography color="text.secondary" fontWeight={600} fontSize="12px">
             Optional Inputs
           </Typography>
@@ -665,13 +794,22 @@ const EvaluationConfigureFormChild = ({
       </Box>
 
       <Box
-        sx={{
-          display: "flex",
-          gap: 1,
-          width: "100%",
-          pb: "10px",
-          flexDirection: "column",
-        }}
+        sx={
+          isPhone
+            ? {
+                ...footerSx,
+                // Test / Save / Save and Run stay on screen on a phone
+                // while the fields above them scroll.
+                position: "sticky",
+                bottom: 0,
+                zIndex: 5,
+                backgroundColor: "background.paper",
+                pt: 1.5,
+                borderTop: "1px solid",
+                borderColor: "divider",
+              }
+            : footerSx
+        }
       >
         {/* <ShowComponent condition={!hideSaveAndRun}>
           <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
@@ -703,30 +841,27 @@ const EvaluationConfigureFormChild = ({
             </LoadingButton>
           )}
           <ShowComponent condition={!experimentEval}>
-            <LoadingButton
-              fullWidth
-              // size="small"
-              variant={hideSaveAndRun ? "contained" : "outlined"}
-              color="primary"
-              onClick={() => {
-                if (module === "prompt") {
-                  handleSubmit(onSaveEval(false))();
-                  return;
-                }
-                if (module === "observe" && onFormSave) {
-                  handleSubmit((formData) =>
-                    onFormSave({ ...formData, selectedEval, run: false }),
-                  )();
-                  return;
-                }
-                editMode
-                  ? handleSubmit(onEditEval(false))()
-                  : handleSubmit(onAddEval(false))();
-              }}
-              loading={addingEvalLoading || loadingStates?.saveLoading}
-            >
-              Save
-            </LoadingButton>
+            {hideSaveAndRun ? (
+              <LoadingButton
+                fullWidth
+                variant="contained"
+                color="primary"
+                onClick={handleSaveOnly}
+                loading={addingEvalLoading || loadingStates?.saveLoading}
+              >
+                Save
+              </LoadingButton>
+            ) : (
+              <LoadingButton
+                fullWidth
+                variant="outlined"
+                color="primary"
+                onClick={handleSaveOnly}
+                loading={addingEvalLoading || loadingStates?.saveLoading}
+              >
+                Save
+              </LoadingButton>
+            )}
           </ShowComponent>
           <ShowComponent condition={!hideSaveAndRun}>
             <LoadingButton
@@ -736,9 +871,21 @@ const EvaluationConfigureFormChild = ({
               color="primary"
               onClick={() => {
                 if (module === "observe" && onFormSave) {
-                  handleSubmit((formData) =>
-                    onFormSave({ ...formData, selectedEval, run: true }),
-                  )();
+                  handleSubmit((formData) => {
+                    const { description, ...formRest } = formData;
+                    onFormSave({
+                      ...formRest,
+                      config: {
+                        ...formData.config,
+                        ...configDescriptionField(
+                          description,
+                          persistEmptyDescription || Boolean(description),
+                        ),
+                      },
+                      selectedEval,
+                      run: true,
+                    });
+                  })();
                   return;
                 }
                 editMode
@@ -782,6 +929,7 @@ EvaluationConfigureFormChild.propTypes = {
     saveLoading: PropTypes.bool,
   }),
   setIsFormDirty: PropTypes.func,
+  isPhone: PropTypes.bool,
 };
 
 const EvaluationConfigureForm = ({
@@ -813,6 +961,8 @@ const EvaluationConfigureForm = ({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState(null);
   const [showEvaluation, setShowEvaluation] = useState(false);
+  const theme = useTheme();
+  const isPhone = useMediaQuery(theme.breakpoints.down("sm"));
 
   const handleBackClick = () => {
     if (isFormDirty) {
@@ -882,27 +1032,52 @@ const EvaluationConfigureForm = ({
     enabled: !!selectedEval?.id,
   });
 
+  const formPaneSx = {
+    width: "35vw",
+    height: "100vh",
+    borderRight: "1px solid",
+    borderColor: "divider",
+    padding: "20px",
+    display: "flex",
+    flexDirection: "column",
+    gap: "20px",
+    overflowY: "auto",
+    paddingTop: "0px",
+  };
+
   return (
-    <Box sx={{ display: "flex", height: "100%" }}>
-      <Collapse orientation="horizontal" in={showEvaluation}>
-        <EvaluationTest
-          testingEvalData={testingEvalData}
-          onClose={() => setShowEvaluation(false)}
-        />
-      </Collapse>
+    <Box sx={isPhone ? phonePaneSx : { display: "flex", height: "100%" }}>
+      {isPhone ? (
+        showEvaluation && (
+          <Box sx={phoneTestPaneSx}>
+            <EvaluationTest
+              testingEvalData={testingEvalData}
+              onClose={() => setShowEvaluation(false)}
+            />
+          </Box>
+        )
+      ) : (
+        <Collapse orientation="horizontal" in={showEvaluation}>
+          <EvaluationTest
+            testingEvalData={testingEvalData}
+            onClose={() => setShowEvaluation(false)}
+          />
+        </Collapse>
+      )}
       <Box
-        sx={{
-          width: "35vw",
-          height: "100vh",
-          borderRight: "1px solid",
-          borderColor: "divider",
-          padding: "20px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "20px",
-          overflowY: "auto",
-          paddingTop: "0px",
-        }}
+        sx={
+          isPhone
+            ? {
+                ...formPaneSx,
+                // The drawer's full width and height, so the fields scroll
+                // inside it and the footer is not pushed below the screen.
+                width: "100%",
+                height: "100%",
+                minWidth: 0,
+                borderRight: "none",
+              }
+            : formPaneSx
+        }
       >
         <Box
           sx={{
@@ -961,6 +1136,7 @@ const EvaluationConfigureForm = ({
             onFormSave={onFormSave}
             loadingStates={loadingStates}
             setIsFormDirty={setIsFormDirty}
+            isPhone={isPhone}
           />
         )}
         <ConfirmDialog

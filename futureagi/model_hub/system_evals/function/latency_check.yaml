@@ -1,5 +1,6 @@
 eval_id: 198
 name: latency_check
+display_name: "Latency Check"
 description: Validates that response latency is within acceptable bounds. Pass if latency <= max_latency_ms.
 eval_tags:
 - Output Validation
@@ -18,8 +19,8 @@ config:
     def evaluate(input, output, expected, context, **kwargs):
         try:
             latency = float(str(kwargs.get("text", output or "")).strip())
-        except (ValueError, TypeError):
-            return {"score": 0.0, "reason": "Cannot parse latency value"}
+        except (ValueError, TypeError) as e:
+            raise ValueError(f"Cannot parse latency value: {e}") from e
         mx = kwargs.get("max_latency_ms")
         if mx is None:
             return {"score": 0.0, "reason": "max_latency_ms is required"}

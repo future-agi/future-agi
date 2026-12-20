@@ -41,7 +41,11 @@ and one evidence statement, with their own settings), where the span or a
 row of the page names a call or a simulation mark or the organization has a
 call (a provider call id alone counts only then). A withheld trace is served
 in strict mode, no URL at all, and so is one over the evidence bound; a read
-that fails or finds no row of the trace leaves the span unavailable.
+that fails or finds no row of the trace leaves the span unavailable. A
+withheld span carries no attachment reference either, on the trace detail,
+the voice-call detail and the voice-call list: neither the references
+attribute nor a reference in message content. A span served as it is read
+keeps them.
 
 The ClickHouse reads are stood in for; the list surfaces, which need the real
 store, are in ``test_simulation_call_recordings_lists``.
@@ -116,6 +120,53 @@ def assert_unchanged(attributes):
     assert attributes["recording_url"] == RECORDING_URL
     assert attributes[OTHER_KEY] == RECORDING_URL
     assert PROVIDER_URL in attributes["raw_log"]
+
+
+# The attachment references a span carries as ingestion keeps them: the
+# normalised references attribute, and a reference in message content.
+ATTACHMENT_ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+OCCURRENCE_ID = "6f1d3c2a-8b4e-4f7a-9c0d-1e2f3a4b5c6d"
+ATTACHMENT_REFS = json.dumps(
+    [
+        {
+            "attachment_id": ATTACHMENT_ID,
+            "direction": "output",
+            "mime_type": "audio/wav",
+            "modality": "audio",
+            "occurrence_id": OCCURRENCE_ID,
+            "purpose": "turn_recording",
+        }
+    ],
+    separators=(",", ":"),
+    sort_keys=True,
+)
+CONTENT_KEY = "llm.output_messages.0.message.contents.0.message_content.audio"
+CONTENT_REF = f"fi-attachment:{OCCURRENCE_ID}"
+
+
+def with_attachment_references(attributes):
+    """``attributes`` with the attachment references of a span."""
+    return {
+        **attributes,
+        "fi.attachment.schema_version": "1",
+        "fi.attachment.refs": ATTACHMENT_REFS,
+        CONTENT_KEY: CONTENT_REF,
+    }
+
+
+def assert_no_attachment_reference(payload):
+    served = json.dumps(payload, default=str).lower()
+    assert "fi.attachment." not in served
+    assert "fi-attachment:" not in served
+    assert ATTACHMENT_ID not in served
+    assert OCCURRENCE_ID not in served
+
+
+def assert_attachment_references(payload):
+    served = json.dumps(payload, default=str)
+    assert "fi.attachment.refs" in served
+    assert ATTACHMENT_ID in served
+    assert CONTENT_REF in served
 
 
 def linked_call(organization, workspace, level):
@@ -294,7 +345,11 @@ def span_detail(auth_client, observe_project, monkeypatch):
             monkeypatch.setattr(
                 trace_detail_reads,
                 "read_span_detail",
-                lambda **_: SimpleNamespace(spans=trace_rows, evals=[]),
+                # A complete read, as TraceDetailRead reports one: every
+                # stored row of the trace is among the spans served.
+                lambda **_: SimpleNamespace(
+                    spans=trace_rows, evals=[], has_unserved_span_rows=False
+                ),
             )
             query = {}
         else:
@@ -1255,6 +1310,119 @@ def test_trace_detail_withholds_a_call_id_that_names_no_call_of_the_organization
     assert "customer-ended-call" in served
 
 
+# --- Attachment references ------------------------------------------------------
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_trace_detail_serves_no_attachment_reference_of_a_withheld_trace(
+    trace_detail, organization, workspace, level
+):
+    call = linked_call(organization, workspace, level)
+
+    result = trace_detail(with_attachment_references(linked_attributes(call.id)))
+
+    assert_no_attachment_reference(result)
+    served = json.dumps(result, default=str)
+    assert "alloy" in served
+    assert "customer-ended-call" in served
+
+
+@pytest.mark.parametrize("link", UNRESOLVED)
+def test_trace_detail_serves_no_attachment_reference_where_the_call_id_names_none(
+    trace_detail, unlinked_id, link
+):
+    result = trace_detail(
+        with_attachment_references(linked_attributes(unlinked_id(link)))
+    )
+
+    assert_no_attachment_reference(result)
+    assert "customer-ended-call" in json.dumps(result, default=str)
+
+
+@pytest.mark.parametrize("level", KEPT_LEVELS)
+def test_trace_detail_keeps_the_attachment_references_where_kept(
+    trace_detail, organization, workspace, level
+):
+    call = linked_call(organization, workspace, level)
+
+    result = trace_detail(with_attachment_references(linked_attributes(call.id)))
+
+    assert_attachment_references(result)
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_voice_detail_serves_no_attachment_reference_of_a_withheld_call(
+    voice_detail, organization, workspace, level
+):
+    call = linked_call(organization, workspace, level)
+
+    result = voice_detail(with_attachment_references(linked_attributes(call.id)))
+
+    assert_no_attachment_reference(result)
+    assert result["ended_reason"] == "customer-ended-call"
+    root, child = result["observation_span"]
+    assert root["span_attributes"]["call.status"] == "ended"
+    assert child["span_attributes"] == {"tts.voice": "alloy"}
+
+
+@pytest.mark.parametrize("link", UNRESOLVED)
+def test_voice_detail_serves_no_attachment_reference_where_the_call_id_names_none(
+    voice_detail, unlinked_id, link
+):
+    result = voice_detail(
+        with_attachment_references(linked_attributes(unlinked_id(link)))
+    )
+
+    assert_no_attachment_reference(result)
+    assert result["observation_span"][0]["span_attributes"]["call.status"] == "ended"
+
+
+@pytest.mark.parametrize("level", KEPT_LEVELS)
+def test_voice_detail_keeps_the_attachment_references_where_kept(
+    voice_detail, organization, workspace, level
+):
+    call = linked_call(organization, workspace, level)
+
+    result = voice_detail(with_attachment_references(linked_attributes(call.id)))
+
+    root = result["observation_span"][0]
+    assert root["span_attributes"]["fi.attachment.refs"] == ATTACHMENT_REFS
+    assert root["span_attributes"][CONTENT_KEY] == CONTENT_REF
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_the_voice_list_serves_no_attachment_reference_of_a_withheld_call(
+    organization, workspace, level
+):
+    # A row of the voice-call list, as its gate serves it: the row's own
+    # attributes on it, and its spans with theirs.
+    withheld = with_attachment_references(
+        linked_attributes(linked_call(organization, workspace, level).id)
+    )
+    kept = with_attachment_references(
+        linked_attributes(linked_call(organization, workspace, "full").id)
+    )
+    gate = PageRecordingGate(organization, [withheld, kept])
+
+    rows = []
+    for attributes in (withheld, kept):
+        entry = {
+            **attributes,
+            "observation_span": [{"span_attributes": dict(attributes)}],
+        }
+        gate.payload(entry, attributes)
+        rows.append(entry)
+    withheld_row, kept_row = rows
+
+    assert_no_attachment_reference(withheld_row)
+    assert withheld_row["call.status"] == "ended"
+    withheld_span = withheld_row["observation_span"][0]
+    assert withheld_span["span_attributes"]["call.status"] == "ended"
+    assert kept_row["fi.attachment.refs"] == ATTACHMENT_REFS
+    assert kept_row[CONTENT_KEY] == CONTENT_REF
+    assert_attachment_references(kept_row["observation_span"])
+
+
 # --- One lookup per page --------------------------------------------------------
 
 
@@ -1931,6 +2099,19 @@ def test_the_session_mapping_gate_asks_once_per_trace_however_many_calls(
         eval_utils._prime_span_attributes_gate(spans)
 
 
+@pytest.fixture
+def stored_rows_are_served(monkeypatch):
+    """Every stored row of a trace is one of the rows served: the session
+    mapping gate's evidence read of every stored row finds nothing more."""
+    from model_hub.utils import eval_playground_span_context as span_context
+
+    monkeypatch.setattr(
+        span_context,
+        "read_trace_context_evidence",
+        lambda *args, **kwargs: span_context.TraceSpanEvidence(),
+    )
+
+
 def ch_span(trace_id, project_id, attributes, metadata, *, start=SPAN_START, extra=""):
     """A span row as the ClickHouse trace read returns it, the metadata column
     as JSON text (``toJSONString``); lean unless ``extra``, its
@@ -1977,7 +2158,7 @@ def ch_span(trace_id, project_id, attributes, metadata, *, start=SPAN_START, ext
 @pytest.mark.parametrize("level", ["traces", "full"])
 @pytest.mark.parametrize("shape", ["flat", "nested"])
 def test_the_session_mapping_gate_reads_the_metadata_of_a_clickhouse_span(
-    organization, workspace, monkeypatch, shape, level
+    organization, workspace, monkeypatch, stored_rows_are_served, shape, level
 ):
     """On the ClickHouse read source a trace's spans are built from their rows
     (``_construct_from_chspan``): a span linked to its call in its metadata
@@ -2104,7 +2285,7 @@ def _trace_reader(lean_rows, heavy_rows, calls):
 @pytest.mark.parametrize("level", ["traces", "full"])
 @pytest.mark.parametrize("place", EXTRA_LINK_PLACES)
 def test_the_session_mapping_gate_reads_the_attributes_extra_of_a_clickhouse_span(
-    organization, workspace, monkeypatch, place, level
+    organization, workspace, monkeypatch, stored_rows_are_served, place, level
 ):
     """On the ClickHouse read source the gated mapping reads every span of the
     trace with its attributes_extra: a span linked to its call there only is
@@ -2182,7 +2363,7 @@ def _session_of_one_trace(organization, workspace, monkeypatch, level):
 
 @pytest.mark.parametrize("level", ["traces", "full"])
 def test_the_session_mapping_gate_serves_a_child_span_as_its_trace_is_served(
-    organization, workspace, monkeypatch, level
+    organization, workspace, monkeypatch, stored_rows_are_served, level
 ):
     """A child span that links no call itself is read without recordings
     where its trace's root links a withheld call, as the trace detail serves
@@ -2209,7 +2390,7 @@ def test_the_session_mapping_gate_serves_a_child_span_as_its_trace_is_served(
 
 
 def test_the_session_mapping_reads_a_trace_once_however_many_paths_walk_it(
-    organization, workspace, monkeypatch
+    organization, workspace, monkeypatch, stored_rows_are_served
 ):
     from model_hub.utils.eval_playground_span_context import span_recordings_withheld
     from tracer.services.clickhouse.v2.eval_loader import eval_read_source

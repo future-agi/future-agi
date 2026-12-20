@@ -68,6 +68,14 @@ def _principals_active(monkeypatch):
         lambda *args, **kwargs: ("connection-1", "gen-1", None),
     )
     monkeypatch.setattr("mcp_server.oauth_provider.close_old_connections", lambda: None)
+    monkeypatch.setattr(
+        "mcp_server.models.oauth_revocation.MCPOAuthAccessRevocation.is_revoked",
+        classmethod(lambda cls, token: False),
+    )
+    monkeypatch.setattr(
+        "mcp_server.models.oauth_revocation.MCPOAuthAccessRevocation.revoke",
+        classmethod(lambda cls, token, expires_at=None: None),
+    )
 
 
 @pytest.fixture
@@ -317,7 +325,13 @@ class TestExchangeRefreshToken:
         token = await provider.exchange_refresh_token(client, rt, ["read"])
 
         assert cache.get(f"{REFRESH_PREFIX}{rt.token}") is None
-        assert await provider.load_refresh_token(client, rt.token) is None
+        # The old token still loads from its spent record (so /revoke can end
+        # its grant), but it can no longer be exchanged.
+        spent = await provider.load_refresh_token(client, rt.token)
+        assert spent is not None and spent.spent
+        with pytest.raises(TokenError) as refused:
+            await provider.exchange_refresh_token(client, spent, ["read"])
+        assert refused.value.error == "invalid_grant"
         assert token.refresh_token != rt.token
 
     async def test_new_refresh_token_is_usable(self, provider, client):
@@ -366,17 +380,19 @@ class TestExchangeRefreshToken:
 class TestLoadAccessToken:
     async def test_expired_cached_access_token_is_rejected_and_evicted(self, provider):
         stale = FutureAGIAccessToken(
-            token="stale-token",
+            token="c3RhbGUtdG9rZW4=",
             client_id=CLIENT_ID,
             scopes=["read"],
             expires_at=int(time.time()) - 10,
             user_id="user-1",
             organization_id="org-1",
         )
-        cache.set(f"{ACCESS_PREFIX}stale-token", stale.model_dump(mode="json"), 600)
+        cache.set(
+            f"{ACCESS_PREFIX}c3RhbGUtdG9rZW4=", stale.model_dump(mode="json"), 600
+        )
 
-        assert await provider.load_access_token("stale-token") is None
-        assert cache.get(f"{ACCESS_PREFIX}stale-token") is None
+        assert await provider.load_access_token("c3RhbGUtdG9rZW4=") is None
+        assert cache.get(f"{ACCESS_PREFIX}c3RhbGUtdG9rZW4=") is None
 
     async def test_unknown_and_undecryptable_token_returns_none(self, provider):
         assert await provider.load_access_token("not-a-real-token") is None

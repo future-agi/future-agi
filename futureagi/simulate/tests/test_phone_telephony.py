@@ -11,6 +11,7 @@ from simulate.services.phone_telephony import (
     PHONE_DESTINATION_NOT_ALLOWED,
     HostedPhoneRoomCleanupError,
     cleanup_hosted_phone_rooms,
+    cleanup_livekit_rooms,
     dial_destination_error,
     platform_phone_telephony,
     refuse_disallowed_destination,
@@ -117,7 +118,8 @@ def test_cancel_cleanup_deletes_only_execution_rooms_and_verifies(
 
     requests_seen = []
 
-    def post(url, *, headers, json, timeout):
+    def post(url, *, headers, json, timeout, allow_redirects=False):
+        assert allow_redirects is False
         requests_seen.append((url, headers, json, timeout))
         if url.endswith("/DeleteRoom"):
             active_rooms.remove(json["room"])
@@ -125,12 +127,17 @@ def test_cancel_cleanup_deletes_only_execution_rooms_and_verifies(
         else:
             payload = {"rooms": [{"name": name} for name in sorted(active_rooms)]}
         return SimpleNamespace(
+            status_code=200,
             content=b"{}",
             json=lambda: payload,
             raise_for_status=lambda: None,
         )
 
     monkeypatch.setattr("simulate.services.phone_telephony.requests.post", post)
+    monkeypatch.setattr(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))],
+    )
     job = SimpleNamespace(
         payload={
             "agent": {
@@ -188,17 +195,23 @@ def test_cancel_cleanup_fails_until_room_absence_is_verified(settings, monkeypat
     settings.LIVEKIT_API_SECRET = "test-secret"
     room_name = "hosted-execution-1-case-a"
 
-    def post(url, *, headers, json, timeout):
+    def post(url, *, headers, json, timeout, allow_redirects=False):
+        assert allow_redirects is False
         del headers, json, timeout
         if url.endswith("/DeleteRoom"):
             raise RuntimeError("LiveKit temporarily unavailable")
         return SimpleNamespace(
+            status_code=200,
             content=b"{}",
             json=lambda: {"rooms": [{"name": room_name}]},
             raise_for_status=lambda: None,
         )
 
     monkeypatch.setattr("simulate.services.phone_telephony.requests.post", post)
+    monkeypatch.setattr(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+        lambda host, port, *a, **kw: [(2, 1, 6, "", ("93.184.216.34", 443))],
+    )
     job = SimpleNamespace(
         payload={"agent": {"connector": "phone", "config": {}}},
         id="12345678-1234-1234-1234-123456789abc",
@@ -468,3 +481,107 @@ def test_ee_voice_prepare_call_enforces_dial_destination_policy(
 
     assert allowed.error is None
     assert allowed.to_number == "+14155551234"
+
+
+def _customer_cleanup(url):
+    return cleanup_livekit_rooms(
+        room_prefixes=("harness-12345678-",),
+        url=url,
+        api_key="lk-key",
+        api_secret="lk-secret",
+        customer_url=True,
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "wss://127.0.0.1",
+        "https://192.168.1.10:7880",
+        "wss://[::1]",
+        "wss://metadata.google.internal",
+        "wss://user:pw@customer.livekit.example",
+        "ws://customer.livekit.example",
+    ],
+)
+def test_customer_livekit_cleanup_refuses_an_unsafe_url_before_any_call(
+    url, monkeypatch
+):
+    # OME-1905: a customer-supplied LiveKit URL gets the credential check's guard.
+    from tfc.utils.ssrf_guard import SsrfBlocked
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("no request may be sent")
+
+    monkeypatch.setattr("simulate.services.phone_telephony.requests.post", never)
+    monkeypatch.setattr("simulate.services.harness_credential_probes.safe_fetch", never)
+
+    with pytest.raises(SsrfBlocked) as refused:
+        _customer_cleanup(url)
+
+    assert url not in str(refused.value)
+
+
+def test_customer_livekit_cleanup_refuses_a_redirect(monkeypatch):
+    import requests
+
+    calls = []
+
+    def fetch(url, **kwargs):
+        calls.append((url, kwargs))
+        return SimpleNamespace(status_code=307, content=b"", headers={})
+
+    monkeypatch.setattr(
+        "simulate.services.harness_credential_probes.assert_url_host_public",
+        lambda _url: None,
+    )
+    monkeypatch.setattr("simulate.services.harness_credential_probes.safe_fetch", fetch)
+
+    with pytest.raises(requests.HTTPError) as refused:
+        _customer_cleanup("wss://customer.livekit.example/")
+
+    assert refused.value.response.status_code == 307
+    assert len(calls) == 1
+    assert calls[0][1]["follow_redirects"] is False
+    assert "allow_private" not in calls[0][1]
+
+
+def test_customer_livekit_cleanup_deletes_and_verifies_through_the_guarded_fetch(
+    monkeypatch,
+):
+    rooms = {"harness-12345678-a", "other-room"}
+    calls = []
+
+    def fetch(url, **kwargs):
+        import json
+
+        calls.append(url)
+        method = url.rsplit("/", 1)[-1]
+        if method == "DeleteRoom":
+            rooms.discard(json.loads(kwargs["body"])["room"])
+            payload = {}
+        else:
+            payload = {"rooms": [{"name": name} for name in sorted(rooms)]}
+        return SimpleNamespace(
+            status_code=200, content=json.dumps(payload).encode(), headers={}
+        )
+
+    monkeypatch.setattr(
+        "simulate.services.harness_credential_probes.assert_url_host_public",
+        lambda _url: None,
+    )
+    monkeypatch.setattr("simulate.services.harness_credential_probes.safe_fetch", fetch)
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("the unguarded client must not be used")
+
+    monkeypatch.setattr("simulate.services.phone_telephony.requests.post", never)
+
+    result = _customer_cleanup("wss://customer.livekit.example/")
+
+    assert result.deleted_rooms == ("harness-12345678-a",)
+    assert calls == [
+        "https://customer.livekit.example/twirp/livekit.RoomService/ListRooms",
+        "https://customer.livekit.example/twirp/livekit.RoomService/DeleteRoom",
+        "https://customer.livekit.example/twirp/livekit.RoomService/ListRooms",
+    ]

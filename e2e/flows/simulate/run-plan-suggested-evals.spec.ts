@@ -118,8 +118,8 @@ test(
     expect(after.evaluations.selected.map((one) => one.name)).toEqual([PICKED]);
     expect(after.evaluations.suggested.map((one) => one.name)).toEqual([LEFT]);
 
-    // Browser check: the plan, then the Evaluations tab.
-    await expect(row.getByText(PICKED, { exact: true })).toBeVisible({ timeout: UI_READY });
+    // Browser check: the plan (scoped to the added chip), then the Evaluations tab.
+    await expect(row.locator('.MuiChip-label').getByText(PICKED, { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(row.getByRole('button', { name: addSuggested(LEFT) })).toBeVisible({ timeout: UI_READY });
     await dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: UI_READY });
     await page.getByRole('tab', { name: /^Evaluations/ }).click({ timeout: UI_READY });
