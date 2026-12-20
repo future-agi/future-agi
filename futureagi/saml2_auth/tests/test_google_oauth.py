@@ -138,6 +138,13 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
             self.end_headers()
             self.wfile.write(encoded)
 
+        def send_raw(self, status, body):
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_POST(self):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
             if self.headers["Content-Type"] == "application/json":
@@ -163,12 +170,7 @@ def identity_server(signing_keys, settings, monkeypatch, tmp_path):
                 urlparse(self.path).path == "/userinfo"
                 and state["profile_body"] is not None
             ):
-                body = state["profile_body"]
-                self.send_response(state["profile_status"])
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                self.send_raw(state["profile_status"], state["profile_body"])
             elif urlparse(self.path).path in ("/userinfo", "/user", "/me"):
                 self.send_json(
                     state["profile_status"],
