@@ -1030,6 +1030,41 @@ class TestCallExecutionLogsViewEmpty:
         assert inner.get("ingestion_pending") is True
 
     @requires_ee_voice
+    def test_lazy_backfill_reads_retell_log_for_a_retell_agent(
+        self, auth_client, call_execution, agent_definition
+    ):
+        version = _log_version(agent_definition, "retell")
+        execution = call_execution.test_execution
+        execution.agent_version = version
+        execution.save(update_fields=["agent_version"])
+        retell_url = "https://retell-logs.example.com/customer-call.log"
+        call_execution.provider_call_data = {
+            "vapi": {
+                "id": "vapi-call",
+                "artifact": {"logUrl": "https://storage.vapi.ai/platform.log.gz"},
+            },
+            "retell": {"call_id": "retell-call", "public_log_url": retell_url},
+        }
+        call_execution.save(update_fields=["provider_call_data"])
+
+        with patch(
+            "ee.voice.tasks.call_log_tasks.ingest_call_logs_task.apply_async"
+        ) as apply_async:
+            response = auth_client.get(self.URL_TEMPLATE.format(call_execution.id))
+
+        assert response.status_code == status.HTTP_200_OK
+        apply_async.assert_called_once_with(
+            args=(str(call_execution.id), retell_url),
+            kwargs={
+                "verify_ssl": False,
+                "source": CallLogEntry.LogSource.CUSTOMER,
+                "call_id": "retell-call",
+            },
+        )
+        call_execution.refresh_from_db()
+        assert call_execution.customer_log_url == retell_url
+
+    @requires_ee_voice
     def test_stale_ingestion_attempt_is_not_pending_forever(
         self, auth_client, call_execution
     ):
