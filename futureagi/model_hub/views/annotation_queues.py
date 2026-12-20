@@ -149,6 +149,7 @@ from model_hub.utils.annotation_queue_helpers import (
     SourceRecordingGate,
     SourceRecordingsUnavailable,
     _ensure_default_queue_annotator,
+    _ensure_default_queue_member_can_manage,
     _queue_item_source_project_ids,
     assign_items_to_all_annotators,
     auto_assign_items,
@@ -3361,58 +3362,6 @@ def _restore_archived_default_queue(queue):
 
     AutomationRule.objects.filter(queue=queue, deleted=False).update(
         last_triggered_at=tz.now()
-    )
-
-
-def _ensure_default_queue_member_can_manage(queue, user):
-    """Default queues are project entrypoints; make active users full members.
-
-    Custom queues keep explicit membership semantics. For default queues,
-    the Observe/inline annotation path can fetch an existing queue created by
-    someone else or restored from archive. Without a membership row the user
-    can annotate via the default-queue open access path, but the queue detail
-    page hides management surfaces such as Rules and Settings. Upserting the
-    active requester keeps the role-gated API/UI behavior consistent.
-    """
-    if not queue or not user or not getattr(queue, "is_default", False):
-        return None
-
-    active = AnnotationQueueAnnotator.objects.filter(
-        queue=queue,
-        user=user,
-        deleted=False,
-    ).first()
-    if active:
-        if (
-            active.role == AnnotatorRole.MANAGER.value
-            and active.normalized_roles == DEFAULT_QUEUE_FULL_ACCESS_ROLES
-        ):
-            return active
-        active.role = AnnotatorRole.MANAGER.value
-        active.roles = DEFAULT_QUEUE_FULL_ACCESS_ROLES
-        active.save(update_fields=["role", "roles", "updated_at"])
-        return active
-
-    soft_deleted = (
-        AnnotationQueueAnnotator.all_objects.filter(queue=queue, user=user)
-        .order_by("-updated_at")
-        .first()
-    )
-    if soft_deleted:
-        soft_deleted.deleted = False
-        soft_deleted.deleted_at = None
-        soft_deleted.role = AnnotatorRole.MANAGER.value
-        soft_deleted.roles = DEFAULT_QUEUE_FULL_ACCESS_ROLES
-        soft_deleted.save(
-            update_fields=["deleted", "deleted_at", "role", "roles", "updated_at"]
-        )
-        return soft_deleted
-
-    return AnnotationQueueAnnotator.objects.create(
-        queue=queue,
-        user=user,
-        role=AnnotatorRole.MANAGER.value,
-        roles=DEFAULT_QUEUE_FULL_ACCESS_ROLES,
     )
 
 
