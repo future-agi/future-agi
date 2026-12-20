@@ -71,8 +71,6 @@ from sdk.utils.evaluations import (
     SKIPPED_STEP_KEY,
     SKIPPED_STEP_NOT_ATTACHED_TO_SPAN,
     SKIPPED_STEP_NOT_STORED,
-    SYNC_EVAL_TIMEOUT_CODE,
-    SYNC_EVAL_TIMEOUT_MESSAGE,
     StandaloneEvalRequestError,
     StandaloneEvalTimeoutError,
     StandaloneEvaluationError,
@@ -103,7 +101,10 @@ MAX_STANDALONE_EVALS_PER_REQUEST = 20
 # Larger batches should pass is_async=true.
 MAX_SYNC_NEW_EVAL_BATCH_SIZE = 20
 
-# Default per-request wall-clock budget (seconds) for synchronous new-eval calls.
+# Default wall-clock budget (seconds) for a synchronous batched new-eval call.
+# Checked only between items: once it is spent the next item is not started
+# and the response carries the completed items. A started item always finishes,
+# so a charged result is never turned into a timeout.
 DEFAULT_SYNC_NEW_EVAL_TIMEOUT_SECONDS = 55.0
 
 # Threshold (ms) above which structured timing logs flag slow_tail=True.
@@ -976,9 +977,9 @@ class StandaloneEvalView_v2(APIView):
                 timing_outcome = "ok"
                 return self._gm.success_response(result)
 
-            sync_timeout = _sync_new_eval_timeout_seconds()
             if is_batched:
                 batch_kwargs: dict[str, Any] = dict(sync_hook)
+                sync_timeout = _sync_new_eval_timeout_seconds()
                 if sync_timeout is not None:
                     batch_kwargs["timeout_seconds"] = sync_timeout
                 results = _run_batched_standalone_eval(
@@ -1009,9 +1010,6 @@ class StandaloneEvalView_v2(APIView):
                 track_mixpanel_event_in_background(
                     MixpanelEvents.EVAL_RUN_STARTED.value, properties
                 )
-                single_kwargs: dict[str, Any] = dict(sync_hook)
-                if sync_timeout is not None:
-                    single_kwargs["timeout_seconds"] = sync_timeout
                 result = _run_standalone_eval(
                     eval_template=eval_template,
                     inputs=inputs,
@@ -1024,7 +1022,7 @@ class StandaloneEvalView_v2(APIView):
                     trace_eval=trace_eval,
                     custom_eval_name=custom_eval_name,
                     span_id=span_id,
-                    **single_kwargs,
+                    **sync_hook,
                 )
                 output_entries = [{"evaluations": [result]}]
 
@@ -1045,22 +1043,6 @@ class StandaloneEvalView_v2(APIView):
 
         except StandaloneEvaluationError as e:
             return _standalone_error_response(self._gm, e)
-
-        except TimeoutError:
-            timing_outcome = "timeout"
-            logger.warning(
-                "sdk_standalone_eval_timeout",
-                eval_template_id=timing_template_id,
-                eval_name=timing_eval_name,
-                model=timing_model,
-                is_batched=timing_is_batched,
-                batch_size=timing_batch_size,
-            )
-            return self._gm.custom_error_response(
-                504,
-                SYNC_EVAL_TIMEOUT_MESSAGE,
-                code=SYNC_EVAL_TIMEOUT_CODE,
-            )
 
         except StandaloneEvalRequestError as e:
             # Typed refusal or configuration error from outside the engine
