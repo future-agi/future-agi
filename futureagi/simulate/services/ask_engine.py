@@ -2579,7 +2579,11 @@ def _grade(row) -> dict[str, Any]:
         "state": RESULT.ANSWERED,
         "label": label,
         "score": float(score) if isinstance(score, (int, float)) else None,
-        "reason": result.get("reason"),
+        "reason": format_ask_reason(
+            result.get("reason"),
+            label=label,
+            metadata=result.get("metadata"),
+        ),
         "confidence": _confidence(result.get("metadata")),
         "evaluator_log_id": result.get("log_id"),
         "evidence": evidence,
@@ -2643,16 +2647,120 @@ def _as_text(content: Any) -> str:
     return json.dumps(content, ensure_ascii=False, default=str)
 
 
-def _confidence(metadata: Any) -> float | None:
+_RAW_CHOICE_REASON_RE = re.compile(
+    r'^Jev chose "(?P<label>.+)" \(probability (?P<prob>\d+(?:\.\d+)?)\)$'
+)
+_RAW_NOUL_REASON_RE = re.compile(
+    r"^Jev probability (?P<prob>\d+(?:\.\d+)?) vs threshold "
+    r"(?P<threshold>\d+(?:\.\d+)?) → (?P<verdict>Pass|Fail)(?P<rev> \(reversed\))?$"
+)
+_RAW_SCORE_REASON_RE = re.compile(
+    r"^Jev scored level (?P<level>.+) \(normalized (?P<norm>\d+(?:\.\d+)?)\)$"
+)
+_BORDERLINE_CONFIDENCE_THRESHOLD = 0.70
+
+
+def _confidence_band(probability: float) -> str:
+    if probability >= 0.90:
+        return "high confidence"
+    if probability >= _BORDERLINE_CONFIDENCE_THRESHOLD:
+        return "moderate confidence"
+    return "borderline confidence"
+
+
+def _parse_metadata_dict(metadata: Any) -> dict[str, Any] | None:
     if isinstance(metadata, str):
         try:
             metadata = json.loads(metadata)
         except ValueError:
             return None
-    if not isinstance(metadata, dict):
+    return metadata if isinstance(metadata, dict) else None
+
+
+def _decision_distribution(metadata: Any) -> dict[str, float] | None:
+    parsed = _parse_metadata_dict(metadata)
+    if parsed is None:
         return None
     for key in ("jev", "decision"):
-        value = (metadata.get(key) or {}).get("confidence")
+        block = parsed.get(key)
+        if not isinstance(block, dict):
+            continue
+        dist = block.get("distribution")
+        if isinstance(dist, dict) and dist:
+            cleaned = {
+                str(k): float(v)
+                for k, v in dist.items()
+                if isinstance(v, (int, float))
+            }
+            if cleaned:
+                return cleaned
+    return None
+
+
+def format_ask_reason(
+    reason: str | None,
+    *,
+    label: str | None = None,
+    metadata: Any = None,
+) -> str | None:
+    """Format raw typed-evaluator summary strings into human-readable Ask "Why" copy.
+
+    Free-text rationales from LLM judges are returned unchanged. Raw machine strings
+    such as ``Jev chose "Yes" (probability 0.54)`` are rewritten to avoid the
+    unintroduced internal model name, express confidence as a percentage with a clear
+    confidence band, and include the option breakdown when available.
+    """
+    if not isinstance(reason, str):
+        return reason
+    stripped = reason.strip()
+    if not stripped:
+        return reason
+
+    choice_match = _RAW_CHOICE_REASON_RE.match(stripped)
+    if choice_match:
+        chosen = label or choice_match.group("label")
+        prob = float(choice_match.group("prob"))
+        pct = f"{prob * 100:.0f}%"
+        band = _confidence_band(prob)
+        dist = _decision_distribution(metadata)
+        if dist and len(dist) > 1:
+            ordered = sorted(dist.items(), key=lambda item: (-item[1], item[0]))
+            breakdown = ", ".join(f"{opt} {p * 100:.0f}%" for opt, p in ordered)
+            return (
+                f'The evaluator selected "{chosen}" ({pct}, {band}: {breakdown}). '
+                "No text rationale is returned for fast typed questions."
+            )
+        return (
+            f'The evaluator selected "{chosen}" ({pct}, {band}). '
+            "No text rationale is returned for fast typed questions."
+        )
+
+    noul_match = _RAW_NOUL_REASON_RE.match(stripped)
+    if noul_match:
+        prob = float(noul_match.group("prob"))
+        threshold = float(noul_match.group("threshold"))
+        verdict = noul_match.group("verdict")
+        rev = " (reversed)" if noul_match.group("rev") else ""
+        return (
+            f"The evaluator scored {prob * 100:.0f}% ({_confidence_band(prob)}) "
+            f"against the {threshold * 100:.0f}% threshold → {verdict}{rev}."
+        )
+
+    score_match = _RAW_SCORE_REASON_RE.match(stripped)
+    if score_match:
+        level = score_match.group("level")
+        norm = float(score_match.group("norm"))
+        return f"The evaluator scored level {level} ({norm * 100:.0f}% normalized)."
+
+    return reason
+
+
+def _confidence(metadata: Any) -> float | None:
+    parsed = _parse_metadata_dict(metadata)
+    if parsed is None:
+        return None
+    for key in ("jev", "decision"):
+        value = (parsed.get(key) or {}).get("confidence")
         if isinstance(value, (int, float)):
             return float(value)
     return None
