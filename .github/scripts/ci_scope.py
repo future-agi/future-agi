@@ -213,6 +213,7 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/tracer/models/trace_error_analysis.py",
     "futureagi/tracer/models/trace_investigation.py",
     "futureagi/tracer/models/trace_session.py",
+    "tests/slots/test_*.py",
 )
 
 
