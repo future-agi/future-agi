@@ -282,7 +282,7 @@ def _measured_median(values: Sequence[float | None]) -> float | None:
     return float(statistics.median(nums))
 
 
-def _safe_read_usage(run: HostedHarnessJob) -> tuple[dict[str, CallUsage], bool]:
+def _safe_read_usage(run: Any) -> tuple[dict[str, CallUsage], bool]:
     """Read per-call span usage safely; returns ``(usage, unreadable)``."""
     if not isinstance(run, HostedHarnessJob):
         return {}, False
@@ -304,9 +304,7 @@ class _RunSpanMetrics:
     usage_unreadable: bool = False
 
 
-def _collect_run_span_metrics(
-    run: HostedHarnessJob, *, read_spans: bool
-) -> _RunSpanMetrics:
+def _collect_run_span_metrics(run: Any, *, read_spans: bool) -> _RunSpanMetrics:
     """Collect reply latencies and optional LLM span usage for ``run``."""
     if not isinstance(run, HostedHarnessJob):
         return _RunSpanMetrics()
@@ -317,16 +315,10 @@ def _collect_run_span_metrics(
     )
     if not executions:
         return _RunSpanMetrics()
-    calls = [
-        execution.call_execution
-        for execution in executions
-        if execution.call_execution is not None
-    ]
+    calls = [execution.call_execution for execution in executions]
     latencies_ms = _reply_latencies(calls)
     metrics = _RunSpanMetrics()
     for execution in executions:
-        if execution.call_execution_id is None or execution.source_scenario is None:
-            continue
         call_id = str(execution.call_execution_id)
         ms = latencies_ms.get(execution.call_execution_id)
         latency_s = ms / 1000.0 if ms is not None and math.isfinite(ms) else None
