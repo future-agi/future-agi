@@ -57,6 +57,9 @@ const MessageEditor = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  // Parent-rendered params control shown beside the model selector (same
+  // slot pattern as aiBar) — the eval picker uses it for judge model params.
+  modelParamsSlot,
   // Falcon AI: the parent renders the AI bar node (shown at the top of
   // the box when open) and passes the trigger handler for the bottom-bar
   // icon. aiOpen hides the trigger while the bar is open, matching agent.
@@ -298,7 +301,15 @@ const MessageEditor = ({
           }}
         >
           {onModelChange ? (
-            <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Box
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                display: "flex",
+                alignItems: "center",
+                gap: 0.5,
+              }}
+            >
               <ModelSelector
                 model={model}
                 onModelChange={onModelChange}
@@ -309,6 +320,7 @@ const MessageEditor = ({
                 outputType={outputType}
                 choiceCount={choiceCount}
               />
+              {modelParamsSlot}
             </Box>
           ) : (
             <Box sx={{ flex: 1 }} />
@@ -374,6 +386,7 @@ MessageEditor.propTypes = {
   openModelMenuSignal: PropTypes.number,
   outputType: PropTypes.string,
   choiceCount: PropTypes.number,
+  modelParamsSlot: PropTypes.node,
   aiBar: PropTypes.node,
   onFalconClick: PropTypes.func,
   aiOpen: PropTypes.bool,
