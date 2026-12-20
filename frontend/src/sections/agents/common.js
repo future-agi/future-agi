@@ -39,10 +39,7 @@ export const getAgentFormValues = (agentDetails) => {
     vapiPublicKey: "",
     removeVapiPublicKey: false,
     hasVapiPublicKey: snapshot.has_vapi_public_key === true,
-    observabilityEnabled:
-      agentDetails?.observability_enabled ??
-      snapshot.observability_enabled ??
-      false,
+    observabilityEnabled: snapshot.observability_enabled ?? false,
     token: snapshot?.token || "",
     username: snapshot?.username || "",
     password: snapshot?.password || "",
