@@ -42,26 +42,80 @@ _PRIVATE_KEYS_ROUTED = (
 _COMPARE = "compare/ stays in the upload bucket: its writer, reader and cleanup"
 _RECORDINGS = "call recordings stay in the upload bucket"
 _USER_MEDIA = "dataset and user media under upload key prefixes, never private"
-_BY_URL = (
-    "reads an object by its upload-bucket URL; private objects get no such URL"
-)
+_BY_URL = "reads an object by its upload-bucket URL; private objects get no such URL"
 
 # (path under futureagi/, enclosing function, storage operation) -> reason
 REVIEWED_UPLOAD_BUCKET_CALLS: dict[tuple[str, str, str], str] = {
-    ("ee/agenthub/insights/evidence.py", "_default_own_storage_reader", "get_object"): _BY_URL,
-    ("ee/agenthub/insights/evidence.py", "_default_own_storage_reader.read", "get_object"): _BY_URL,
-    ("model_hub/utils/compare_cleanup.py", "_expired_remote_compare_ids", "list_objects"): _COMPARE,
-    ("model_hub/views/datasets/create/file_upload.py", "download_file_from_minio", "fget_object"): _USER_MEDIA,
-    ("model_hub/views/datasets/create/file_upload.py", "upload_file_to_minio", "put_object"): _USER_MEDIA,
-    ("simulate/services/alk_simulate_ingestion.py", "store_alk_recording", "put_object"): _RECORDINGS,
-    ("simulate/services/call_evidence.py", "stored_artifact", "get_object"): _PRIVATE_KEYS_ROUTED,
-    ("simulate/services/harness_readiness/evidence.py", "_read_trace", "get_object"): _PRIVATE_KEYS_ROUTED,
-    ("simulate/services/hosted_harness_ingestion.py", "_artifact_object_exists", "stat_object"): _PRIVATE_KEYS_ROUTED,
-    ("simulate/services/hosted_harness_ingestion.py", "_get_artifact_object", "get_object"): _PRIVATE_KEYS_ROUTED,
-    ("simulate/services/hosted_harness_ingestion.py", "_put_artifact_object", "put_object"): _PRIVATE_KEYS_ROUTED,
-    ("simulate/services/hosted_harness_ingestion.py", "_remove_artifact_object", "remove_object"): _PRIVATE_KEYS_ROUTED,
-    ("simulate/services/run_export.py", "_read_call_rlds_steps", "get_object"): _PRIVATE_KEYS_ROUTED,
-    ("simulate/temporal/utils/async_storage.py", "_existing_rehosted_audio", "stat_object"): _RECORDINGS,
+    (
+        "ee/agenthub/insights/evidence.py",
+        "_default_own_storage_reader",
+        "get_object",
+    ): _BY_URL,
+    (
+        "ee/agenthub/insights/evidence.py",
+        "_default_own_storage_reader.read",
+        "get_object",
+    ): _BY_URL,
+    (
+        "model_hub/utils/compare_cleanup.py",
+        "_expired_remote_compare_ids",
+        "list_objects",
+    ): _COMPARE,
+    (
+        "model_hub/views/datasets/create/file_upload.py",
+        "download_file_from_minio",
+        "fget_object",
+    ): _USER_MEDIA,
+    (
+        "model_hub/views/datasets/create/file_upload.py",
+        "upload_file_to_minio",
+        "put_object",
+    ): _USER_MEDIA,
+    (
+        "simulate/services/alk_simulate_ingestion.py",
+        "store_alk_recording",
+        "put_object",
+    ): _RECORDINGS,
+    (
+        "simulate/services/call_evidence.py",
+        "stored_artifact",
+        "get_object",
+    ): _PRIVATE_KEYS_ROUTED,
+    (
+        "simulate/services/harness_readiness/evidence.py",
+        "_read_trace",
+        "get_object",
+    ): _PRIVATE_KEYS_ROUTED,
+    (
+        "simulate/services/hosted_harness_ingestion.py",
+        "_artifact_object_exists",
+        "stat_object",
+    ): _PRIVATE_KEYS_ROUTED,
+    (
+        "simulate/services/hosted_harness_ingestion.py",
+        "_get_artifact_object",
+        "get_object",
+    ): _PRIVATE_KEYS_ROUTED,
+    (
+        "simulate/services/hosted_harness_ingestion.py",
+        "_put_artifact_object",
+        "put_object",
+    ): _PRIVATE_KEYS_ROUTED,
+    (
+        "simulate/services/hosted_harness_ingestion.py",
+        "_remove_artifact_object",
+        "remove_object",
+    ): _PRIVATE_KEYS_ROUTED,
+    (
+        "simulate/services/run_export.py",
+        "_read_call_rlds_steps",
+        "get_object",
+    ): _PRIVATE_KEYS_ROUTED,
+    (
+        "simulate/temporal/utils/async_storage.py",
+        "_existing_rehosted_audio",
+        "stat_object",
+    ): _RECORDINGS,
     ("tfc/utils/storage.py", "delete_compare_folder", "list_objects"): _COMPARE,
     ("tfc/utils/storage.py", "delete_compare_folder", "remove_object"): _COMPARE,
     ("tfc/utils/storage.py", "download_json_from_s3", "get_object"): _COMPARE,
@@ -166,6 +220,23 @@ def _is_production_module(relative: Path) -> bool:
     )
 
 
+def _module_upload_bucket_calls(
+    path: str, node: ast.AST, prefix: str
+) -> set[tuple[str, str, str]]:
+    """Upload-bucket storage calls in every function under ``node``, by qualname."""
+    found: set[tuple[str, str, str]] = set()
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            qualname = prefix + child.name
+            found.update(_upload_bucket_calls(path, child, qualname))
+            found.update(_module_upload_bucket_calls(path, child, qualname + "."))
+        elif isinstance(child, ast.ClassDef):
+            found.update(
+                _module_upload_bucket_calls(path, child, prefix + child.name + ".")
+            )
+    return found
+
+
 def upload_bucket_call_sites(root: Path = BACKEND_ROOT) -> set[tuple[str, str, str]]:
     sites: set[tuple[str, str, str]] = set()
     for source in sorted(root.rglob("*.py")):
@@ -174,17 +245,7 @@ def upload_bucket_call_sites(root: Path = BACKEND_ROOT) -> set[tuple[str, str, s
             continue
         tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
         path = relative.as_posix()
-
-        def visit(node: ast.AST, prefix: str) -> None:
-            for child in ast.iter_child_nodes(node):
-                if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
-                    qualname = prefix + child.name
-                    sites.update(_upload_bucket_calls(path, child, qualname))
-                    visit(child, qualname + ".")
-                elif isinstance(child, ast.ClassDef):
-                    visit(child, prefix + child.name + ".")
-
-        visit(tree, "")
+        sites.update(_module_upload_bucket_calls(path, tree, ""))
     return sites
 
 

@@ -1267,9 +1267,7 @@ def ingest_artifact(
         object_key = stored.object_key
         content_type = stored.content_type
         try:
-            _put_artifact_object(
-                object_key, temporary, size, content_type=content_type
-            )
+            _put_artifact_object(object_key, temporary, size, content_type=content_type)
         finally:
             temporary.close()
         return stored, False

@@ -13,7 +13,6 @@ from django.db.models.signals import pre_delete
 from accounts.models import Organization
 from accounts.services.offboarding import hard_erase_organization
 
-
 UPLOAD_BUCKET = "fi-uploads"
 PRIVATE_BUCKET = "fi-uploads-private"
 
@@ -39,9 +38,14 @@ class _FakeStorageClient:
     ) -> None:
         from tfc.utils.storage_client import PRIVATE_PREFIXES
 
-        self.buckets: dict[str, set[str]] = {PRIVATE_BUCKET: set(), UPLOAD_BUCKET: set()}
+        self.buckets: dict[str, set[str]] = {
+            PRIVATE_BUCKET: set(),
+            UPLOAD_BUCKET: set(),
+        }
         for key in keys:
-            bucket = PRIVATE_BUCKET if key.startswith(PRIVATE_PREFIXES) else UPLOAD_BUCKET
+            bucket = (
+                PRIVATE_BUCKET if key.startswith(PRIVATE_PREFIXES) else UPLOAD_BUCKET
+            )
             self.buckets[bucket].add(key)
         self.buckets[UPLOAD_BUCKET].update(legacy_keys or [])
         self.fail_keys: dict[str, str] = dict(fail_keys or {})
@@ -304,9 +308,7 @@ def test_purge_lists_one_bucket_when_private_storage_shares_the_upload_bucket(
     with (
         patch.object(private_storage.storage_client, "STORAGE_BACKEND", "s3"),
         patch.object(private_storage.storage_client, "STORAGE_BUNDLED", False),
-        patch(
-            "simulate.services.erasure.get_storage_client", return_value=fake_client
-        ),
+        patch("simulate.services.erasure.get_storage_client", return_value=fake_client),
     ):
         result = purge_organization_environment_storage(org_a)
 
