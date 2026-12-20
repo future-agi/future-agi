@@ -109,14 +109,10 @@ def test_get_sandbox_provider_keys_daytona_on_its_settings(monkeypatch):
     monkeypatch.setattr(
         factory_mod.settings, "ALK_DAYTONA_SNAPSHOT", "snap", raising=False
     )
-    monkeypatch.setattr(
-        factory_mod.settings, "DAYTONA_TARGET", "us", raising=False
-    )
+    monkeypatch.setattr(factory_mod.settings, "DAYTONA_TARGET", "us", raising=False)
     p1 = factory_mod.get_sandbox_provider()
     assert factory_mod.get_sandbox_provider() is p1
-    monkeypatch.setattr(
-        factory_mod.settings, "DAYTONA_TARGET", "eu", raising=False
-    )
+    monkeypatch.setattr(factory_mod.settings, "DAYTONA_TARGET", "eu", raising=False)
     assert factory_mod.get_sandbox_provider() is not p1
 
 
