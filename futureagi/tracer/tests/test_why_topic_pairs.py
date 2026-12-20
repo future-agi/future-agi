@@ -248,6 +248,45 @@ def test_the_example_is_a_worse_pair_with_both_transcripts(pairs_story, monkeypa
     assert before["tools"] == after["tools"] == ["refund.create", "refund.status"]
 
 
+def test_the_other_side_marks_its_reply_to_the_same_tool(pairs_story, monkeypatch):
+    """The session without the change got the refund tool's reply in its
+    first exchange and only said goodbye in its second: its reply to that
+    tool is the turn the failing reply differs from, not the goodbye."""
+    present = set(pairs_story["units"].values())
+    run, texts = _loaded(pairs_story, present)
+    by_id = {unit: key for key, unit in pairs_story["units"].items()}
+
+    def early_tool(project, unit, unit_ids):
+        found = texts(project, unit, unit_ids)
+        for uid in unit_ids:
+            k, side = by_id[uid]
+            if side != "a":
+                continue
+            content = "\n".join(
+                [
+                    f"[Turn 1] User: Where is my refund for RO-{k}?",
+                    'Tool refund.create {"order_id": "RO-1"} -> {"status": "pending"}',
+                    "Assistant: It is pending and settles in 2 days.",
+                    "[Turn 2] User: Thanks.",
+                    "Assistant: Happy to help. Anything else?",
+                ]
+            )
+            found[uid] = SimpleNamespace(**{**vars(found[uid]), "content": content})
+        return found
+
+    monkeypatch.setattr(topic_pairs, "_texts", early_tool)
+    example = _compare(pairs_story, run)["example_pair"]
+    before = example["before"]
+    assert [turn["text"] for turn in before["turns"] if turn["differs"]] == [
+        "It is pending and settles in 2 days."
+    ]
+    # Its trace is that exchange's.
+    k = int(before["trace_id"].split("-")[1])
+    assert before["trace_id"] == f"t-{k}-a-1"
+    marked = [turn for turn in example["after"]["turns"] if turn["differs"]]
+    assert [turn["text"] for turn in marked] == ["Done, I've refunded you."]
+
+
 def test_a_pair_whose_spans_are_gone_is_passed_over(pairs_story, monkeypatch):
     units = pairs_story["units"]
     # Only the seventh model's two sessions still have spans.
