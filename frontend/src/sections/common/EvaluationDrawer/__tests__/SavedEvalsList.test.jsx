@@ -194,6 +194,56 @@ describe("SavedEvalsList — default path (no gating props)", () => {
     await user.click(screen.getAllByRole("checkbox")[0]);
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
+
+  it("bulk-deletes selected evals in one call via onBulkDeleteClick", async () => {
+    const user = userEvent.setup();
+    const onBulkDeleteClick = vi.fn().mockResolvedValue(undefined);
+    const onDeleteEvalClick = vi.fn();
+    const onClose = vi.fn();
+    render(
+      <SavedEvalsList
+        evals={[A, B]}
+        allColumns={[]}
+        onBulkDeleteClick={onBulkDeleteClick}
+        onDeleteEvalClick={onDeleteEvalClick}
+        onClose={onClose}
+      />,
+    );
+
+    await user.click(screen.getAllByRole("checkbox")[0]);
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
+    await user.click(deleteButtons[deleteButtons.length - 1]);
+
+    expect(onBulkDeleteClick).toHaveBeenCalledTimes(1);
+    expect(onBulkDeleteClick).toHaveBeenCalledWith([A, B]);
+    expect(onDeleteEvalClick).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to Promise.allSettled when onBulkDeleteClick is omitted", async () => {
+    const user = userEvent.setup();
+    const onDeleteEvalClick = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(undefined);
+    render(
+      <SavedEvalsList
+        evals={[A, B]}
+        allColumns={[]}
+        onDeleteEvalClick={onDeleteEvalClick}
+      />,
+    );
+
+    await user.click(screen.getAllByRole("checkbox")[0]);
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+    const deleteButtons = screen.getAllByRole("button", { name: "Delete" });
+    await user.click(deleteButtons[deleteButtons.length - 1]);
+
+    expect(onDeleteEvalClick).toHaveBeenCalledTimes(2);
+    expect(onDeleteEvalClick).toHaveBeenCalledWith(A);
+    expect(onDeleteEvalClick).toHaveBeenCalledWith(B);
+  });
 });
 
 describe("SavedEvalsList — run drawer options", () => {

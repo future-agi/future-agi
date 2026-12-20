@@ -688,6 +688,31 @@ class DeleteUserEvalRequestSerializer(serializers.Serializer):
     experiment_id = serializers.UUIDField(required=False, allow_null=True)
 
 
+class BulkDeleteUserEvalsRequestSerializer(serializers.Serializer):
+    eval_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        allow_empty=False,
+        max_length=200,
+    )
+    delete_column = serializers.BooleanField(required=False, default=False)
+    experiment_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class BulkDeleteUserEvalFailureSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    reason = serializers.CharField()
+
+
+class BulkDeleteUserEvalsResultSerializer(serializers.Serializer):
+    deleted_ids = serializers.ListField(child=serializers.UUIDField())
+    failed = BulkDeleteUserEvalFailureSerializer(many=True)
+
+
+class BulkDeleteUserEvalsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = BulkDeleteUserEvalsResultSerializer()
+
+
 class DatasetColumnRunsStatusQuerySerializer(_StrictSerializer):
     column_ids = serializers.CharField(
         required=False,

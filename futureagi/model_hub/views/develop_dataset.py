@@ -205,6 +205,8 @@ from model_hub.serializers.develop_dataset import (
     KnowledgeBaseFileSerializer,
 )
 from model_hub.serializers.develop_dataset_contracts import (
+    BulkDeleteUserEvalsRequestSerializer,
+    BulkDeleteUserEvalsResponseSerializer,
     ColumnTypeConversionResponseSerializer,
     CompareDatasetDeleteResponseSerializer,
     CompareDatasetResponseSerializer,
@@ -9233,6 +9235,85 @@ class StartEvalsProcess(APIView):
             )
 
 
+def _delete_user_eval_metric(
+    eval_metric,
+    dataset,
+    organization,
+    delete_column,
+    experiment_id,
+    now,
+):
+    """Cancel any in-flight runner and soft-delete or hide a single UserEvalMetric."""
+    if delete_column and eval_metric.status in (
+        StatusType.RUNNING.value,
+        StatusType.NOT_STARTED.value,
+        StatusType.EXPERIMENT_EVALUATION.value,
+    ):
+        try:
+            from tfc.utils.distributed_state import evaluation_tracker
+
+            evaluation_tracker.request_cancel(eval_metric.id, reason="eval_deleted")
+        except Exception:
+            pass
+        from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
+
+        mark_eval_cells_stopped(eval_metric, reason="Evaluation deleted by user")
+
+    if delete_column:
+        if experiment_id:
+            per_edt_cols = list(
+                Column.objects.filter(
+                    Q(
+                        source__in=[
+                            SourceChoices.EXPERIMENT_EVALUATION.value,
+                            SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                        ],
+                        source_id__endswith=f"-sourceid-{eval_metric.id}",
+                    )
+                    | Q(
+                        source=SourceChoices.EVALUATION_REASON.value,
+                        source_id__endswith=f"-sourceid-{eval_metric.id}",
+                    ),
+                    deleted=False,
+                )
+            )
+            from model_hub.services.column_service import prune_dataset_columns
+
+            with transaction.atomic():
+                if per_edt_cols:
+                    col_ids = [c.id for c in per_edt_cols]
+                    snapshot_dataset = per_edt_cols[0].dataset
+                    Cell.objects.filter(
+                        column_id__in=col_ids, deleted=False
+                    ).update(deleted=True, deleted_at=now)
+                    Column.objects.filter(id__in=col_ids).update(
+                        deleted=True, deleted_at=now
+                    )
+                    prune_dataset_columns(snapshot_dataset, col_ids)
+                eval_metric.deleted = True
+                eval_metric.deleted_at = now
+                eval_metric.save(update_fields=["deleted", "deleted_at"])
+        else:
+            from model_hub.services.column_service import (
+                delete_eval_column_and_dependents,
+            )
+
+            with transaction.atomic():
+                column = Column.objects.filter(
+                    source_id=eval_metric.id,
+                    dataset=dataset,
+                    deleted=False,
+                ).first()
+                if column:
+                    delete_eval_column_and_dependents(column, organization.id)
+                eval_metric.deleted = True
+                eval_metric.deleted_at = now
+                eval_metric.save(update_fields=["deleted", "deleted_at"])
+    else:
+        eval_metric.show_in_sidebar = False
+        eval_metric.save()
+
+
 class DeleteEvalsView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -9274,110 +9355,14 @@ class DeleteEvalsView(APIView):
                         "An experiment must have at least one evaluation."
                     )
 
-            # Stop any in-flight eval runner before deleting columns
-            if delete_column and eval_metric.status in (
-                StatusType.RUNNING.value,
-                StatusType.NOT_STARTED.value,
-                StatusType.EXPERIMENT_EVALUATION.value,
-            ):
-                try:
-                    from tfc.utils.distributed_state import evaluation_tracker
-
-                    evaluation_tracker.request_cancel(
-                        eval_metric.id, reason="eval_deleted"
-                    )
-                except Exception:
-                    pass
-                from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
-
-                mark_eval_cells_stopped(
-                    eval_metric, reason="Evaluation deleted by user"
-                )
-
-            if delete_column:
-                if experiment_id:
-                    # Experiment evals: one EXPERIMENT_EVALUATION column per EDT
-                    # with source_id "{edt_id}-{col_id}-sourceid-{metric_id}".
-                    # The dataset-style source_id=eval_metric.id lookup finds
-                    # nothing here, so match by suffix across per-EDT + tag +
-                    # reason columns.
-                    per_edt_cols = list(
-                        Column.objects.filter(
-                            Q(
-                                source__in=[
-                                    SourceChoices.EXPERIMENT_EVALUATION.value,
-                                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-                                ],
-                                source_id__endswith=f"-sourceid-{eval_metric.id}",
-                            )
-                            | Q(
-                                source=SourceChoices.EVALUATION_REASON.value,
-                                source_id__endswith=f"-sourceid-{eval_metric.id}",
-                            ),
-                            deleted=False,
-                        )
-                    )
-                    # Soft-delete the metric alongside the per-EDT columns/cells.
-                    # Previously this branch only cleaned up columns + cells and
-                    # left eval_metric.deleted=False — the eval lived on as a
-                    # ghost record (still in the sidebar, broken on rerun).
-                    #
-                    # We can't call ``delete_eval_column_and_dependents`` here
-                    # because that service collects related columns by
-                    # ``source_id__startswith=f"{column.id}-sourceid-"`` —
-                    # experiment columns live under a different shape
-                    # (``source_id__endswith=f"-sourceid-{metric.id}"`` across
-                    # multiple sources). So we hand-roll the cell/column delete
-                    # but share ``prune_dataset_columns`` for the dataset config
-                    # update — that way ``column_order`` and ``column_config``
-                    # stay in sync on both delete paths (TH-5508 round-7 ask).
-                    from model_hub.services.column_service import (
-                        prune_dataset_columns,
-                    )
-
-                    with transaction.atomic():
-                        if per_edt_cols:
-                            col_ids = [c.id for c in per_edt_cols]
-                            snapshot_dataset = per_edt_cols[0].dataset
-                            Cell.objects.filter(
-                                column_id__in=col_ids, deleted=False
-                            ).update(deleted=True, deleted_at=now)
-                            Column.objects.filter(id__in=col_ids).update(
-                                deleted=True, deleted_at=now
-                            )
-                            prune_dataset_columns(snapshot_dataset, col_ids)
-                        eval_metric.deleted = True
-                        eval_metric.deleted_at = now
-                        eval_metric.save(update_fields=["deleted", "deleted_at"])
-                else:
-                    # SELECT + service call + metric soft-delete all in one
-                    # atomic. If the column got deleted between the SELECT and
-                    # the service call, the service's inner queryset filters
-                    # deleted=False and no-ops — safe either way.
-                    from model_hub.services.column_service import (
-                        delete_eval_column_and_dependents,
-                    )
-
-                    with transaction.atomic():
-                        column = Column.objects.filter(
-                            source_id=eval_metric.id,
-                            dataset=dataset,
-                            deleted=False,
-                        ).first()
-                        if column:
-                            # delete_eval_column_and_dependents flags ALL metrics
-                            # referencing this column with column_deleted=True,
-                            # including eval_metric. That flag is immediately
-                            # superseded by deleted=True below, so it is never
-                            # visible — this is deliberate behaviour.
-                            delete_eval_column_and_dependents(column, organization.id)
-                        eval_metric.deleted = True
-                        eval_metric.deleted_at = now
-                        eval_metric.save(update_fields=["deleted", "deleted_at"])
-            else:
-                # Only hide from sidebar if delete_column is False
-                eval_metric.show_in_sidebar = False
-                eval_metric.save()
+            _delete_user_eval_metric(
+                eval_metric=eval_metric,
+                dataset=dataset,
+                organization=organization,
+                delete_column=delete_column,
+                experiment_id=experiment_id,
+                now=now,
+            )
 
             return self._gm.success_response("Eval deleted successfully")
 
@@ -9385,6 +9370,98 @@ class DeleteEvalsView(APIView):
             return self._gm.not_found("Eval not found")
         except Exception as e:
             logger.exception(f"Error in deleting evaluation: {str(e)}")
+            return self._gm.internal_server_error_response(
+                get_error_message("FAILED_TO_DELETE_EVALUATION")
+            )
+
+
+class BulkDeleteEvalsView(APIView):
+    _gm = GeneralMethods()
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        request_serializer=BulkDeleteUserEvalsRequestSerializer,
+        responses={
+            200: BulkDeleteUserEvalsResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+    )
+    def post(self, request, dataset_id, *args, **kwargs):
+        try:
+            eval_ids = list(dict.fromkeys(request.validated_data["eval_ids"]))
+            delete_column = request.validated_data.get("delete_column", False)
+            experiment_id = request.validated_data.get("experiment_id")
+            organization = _request_organization(request)
+            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+            if not dataset:
+                return self._gm.not_found("Dataset not found")
+
+            eval_queryset = _request_scoped_user_eval_metric_queryset(
+                request, dataset_id, experiment_id
+            )
+            found_by_id = {
+                metric.id: metric
+                for metric in eval_queryset.filter(id__in=eval_ids)
+            }
+
+            if experiment_id and found_by_id:
+                experiment = (
+                    _request_experiment_queryset(request)
+                    .filter(
+                        Q(dataset_id=dataset_id) | Q(snapshot_dataset_id=dataset_id)
+                    )
+                    .filter(id=experiment_id)
+                    .first()
+                )
+                if experiment:
+                    active_count = experiment.user_eval_template_ids.filter(
+                        deleted=False
+                    ).count()
+                    if active_count - len(found_by_id) < 1:
+                        return self._gm.bad_request(
+                            "Cannot delete the last evaluation. "
+                            "An experiment must have at least one evaluation."
+                        )
+
+            now = timezone.now()
+            deleted_ids = []
+            failed = []
+
+            with transaction.atomic():
+                for eval_id in eval_ids:
+                    eval_metric = found_by_id.get(eval_id)
+                    if not eval_metric:
+                        failed.append(
+                            {"id": str(eval_id), "reason": "Eval not found"}
+                        )
+                        continue
+                    try:
+                        with transaction.atomic():
+                            _delete_user_eval_metric(
+                                eval_metric=eval_metric,
+                                dataset=dataset,
+                                organization=organization,
+                                delete_column=delete_column,
+                                experiment_id=experiment_id,
+                                now=now,
+                            )
+                        deleted_ids.append(str(eval_id))
+                    except Exception:
+                        logger.exception(
+                            "Error deleting evaluation %s in bulk delete", eval_id
+                        )
+                        failed.append(
+                            {
+                                "id": str(eval_id),
+                                "reason": "Failed to delete evaluation",
+                            }
+                        )
+
+            return self._gm.success_response(
+                {"deleted_ids": deleted_ids, "failed": failed}
+            )
+        except Exception as e:
+            logger.exception(f"Error in bulk deleting evaluations: {str(e)}")
             return self._gm.internal_server_error_response(
                 get_error_message("FAILED_TO_DELETE_EVALUATION")
             )

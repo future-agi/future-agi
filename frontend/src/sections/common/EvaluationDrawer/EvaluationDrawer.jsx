@@ -664,6 +664,74 @@ const EvaluationDrawerChild = ({
                         );
                       }
                     }}
+                    onBulkDeleteClick={async (evalItems) => {
+                      if (!Array.isArray(evalItems) || evalItems.length === 0) {
+                        return;
+                      }
+                      const evalIds = evalItems.map((item) => item.id);
+                      const nameById = new Map(
+                        evalItems.map((item) => [String(item.id), item.name]),
+                      );
+                      try {
+                        const response =
+                          module === "workbench"
+                            ? await axios.post(
+                                endpoints.develop.runPrompt.bulkDeleteEvalConfigs(
+                                  id,
+                                ),
+                                { eval_ids: evalIds },
+                              )
+                            : await axios.post(
+                                endpoints.develop.eval.bulkDeleteEvals(id),
+                                {
+                                  eval_ids: evalIds,
+                                  delete_column: true,
+                                  ...(module === "experiment" && experimentId
+                                    ? { experiment_id: experimentId }
+                                    : {}),
+                                },
+                              );
+                        const { deleted_ids: deletedIds = [], failed = [] } =
+                          response?.data?.result || {};
+                        const failedLabels = failed
+                          .map(
+                            (entry) =>
+                              nameById.get(String(entry.id)) ||
+                              String(entry.id),
+                          )
+                          .join(", ");
+                        if (failed.length === 0) {
+                          enqueueSnackbar(
+                            `${deletedIds.length} evaluation${
+                              deletedIds.length === 1 ? "" : "s"
+                            } deleted`,
+                            { variant: "success" },
+                          );
+                        } else if (deletedIds.length > 0) {
+                          enqueueSnackbar(
+                            `Deleted ${deletedIds.length} evaluation${
+                              deletedIds.length === 1 ? "" : "s"
+                            }; failed to delete: ${failedLabels}`,
+                            { variant: "warning" },
+                          );
+                        } else {
+                          enqueueSnackbar(
+                            `Failed to delete: ${failedLabels}`,
+                            { variant: "error" },
+                          );
+                        }
+                        if (deletedIds.length > 0) {
+                          invalidateEvalCaches();
+                          refreshGrid?.(null, true);
+                        }
+                      } catch (err) {
+                        enqueueSnackbar(
+                          err?.response?.data?.result ||
+                            "Failed to delete evaluations",
+                          { variant: "error" },
+                        );
+                      }
+                    }}
                     onRunEvalsClick={rescoreShown ? rescoreEvals : undefined}
                     onRunEvalClick={(evalItem) => runEvaluations([evalItem])}
                     onBulkRunClick={

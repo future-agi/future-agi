@@ -3888,3 +3888,116 @@ class TestExperimentScopedEvalLookup:
         assert response.status_code == status.HTTP_200_OK
         user_eval_metric.refresh_from_db()
         assert user_eval_metric.status == StatusType.NOT_STARTED.value
+
+
+@pytest.mark.django_db
+class TestBulkDeleteEvalsView:
+    """Tests for BulkDeleteEvalsView - POST /develops/<dataset_id>/bulk_delete_user_evals/"""
+
+    def test_bulk_delete_multiple_evals_in_one_request(
+        self, auth_client, dataset, organization, workspace, eval_template
+    ):
+        eval_one = UserEvalMetric.objects.create(
+            name="Bulk Eval 1",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+        eval_two = UserEvalMetric.objects.create(
+            name="Bulk Eval 2",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(eval_one.id), str(eval_two.id)],
+                "delete_column": True,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["deleted_ids"] == [str(eval_one.id), str(eval_two.id)]
+        assert result["failed"] == []
+        eval_one.refresh_from_db()
+        eval_two.refresh_from_db()
+        assert eval_one.deleted is True
+        assert eval_two.deleted is True
+
+    def test_bulk_delete_reports_partial_failures(
+        self, auth_client, dataset, organization, workspace, eval_template
+    ):
+        valid_eval = UserEvalMetric.objects.create(
+            name="Valid Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=eval_template,
+            status=StatusType.COMPLETED.value,
+            config={},
+        )
+        missing_id = uuid.uuid4()
+
+        response = auth_client.post(
+            f"/model-hub/develops/{dataset.id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(valid_eval.id), str(missing_id)],
+                "delete_column": True,
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        result = response.json()["result"]
+        assert result["deleted_ids"] == [str(valid_eval.id)]
+        assert result["failed"] == [
+            {"id": str(missing_id), "reason": "Eval not found"}
+        ]
+        valid_eval.refresh_from_db()
+        assert valid_eval.deleted is True
+
+    def test_bulk_delete_rejects_deleting_all_experiment_evals(
+        self, auth_client, experiment_eval_scope
+    ):
+        scope = experiment_eval_scope
+        metric_one = scope.add_eval("Exp Eval 1")
+        metric_two = scope.add_eval("Exp Eval 2")
+
+        response = auth_client.post(
+            f"/model-hub/develops/{scope.dataset.id}/bulk_delete_user_evals/",
+            {
+                "eval_ids": [str(metric_one.id), str(metric_two.id)],
+                "delete_column": True,
+                "experiment_id": str(scope.experiment.id),
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        metric_one.refresh_from_db()
+        metric_two.refresh_from_db()
+        assert metric_one.deleted is False
+        assert metric_two.deleted is False
+
+    def test_bulk_delete_requires_authentication(self, dataset, user_eval_metric):
+        client = APIClient()
+        response = client.post(
+            f"/model-hub/develops/{dataset.id}/bulk_delete_user_evals/",
+            {"eval_ids": [str(user_eval_metric.id)], "delete_column": True},
+            format="json",
+        )
+
+        assert response.status_code in [
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        ]

@@ -764,6 +764,7 @@ const Row = ({ label, value }) => (
 const SavedEvalsList = ({
   evals,
   onDeleteEvalClick,
+  onBulkDeleteClick,
   onRunEvalClick,
   onStopEvalClick,
   onEditEvalClick,
@@ -845,7 +846,11 @@ const SavedEvalsList = ({
 
   const handleBulkDelete = async () => {
     try {
-      await Promise.all(selected.map((e) => onDeleteEvalClick?.(e)));
+      if (onBulkDeleteClick) {
+        await onBulkDeleteClick(selected);
+      } else {
+        await Promise.allSettled(selected.map((e) => onDeleteEvalClick?.(e)));
+      }
     } finally {
       setConfirmBulkDelete(false);
       setSel(new Set());
@@ -1044,6 +1049,7 @@ const SavedEvalsList = ({
 SavedEvalsList.propTypes = {
   evals: PropTypes.array,
   onDeleteEvalClick: PropTypes.func,
+  onBulkDeleteClick: PropTypes.func,
   onRunEvalClick: PropTypes.func,
   onStopEvalClick: PropTypes.func,
   onEditEvalClick: PropTypes.func,

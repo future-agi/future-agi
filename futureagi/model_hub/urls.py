@@ -83,6 +83,7 @@ from model_hub.views.develop_annotations import (
 )
 from model_hub.views.develop_dataset import *  # noqa: F403
 from model_hub.views.develop_dataset import (
+    BulkDeleteEvalsView,
     ColumnConfigView,
     CreateKnowledgeBaseView,
     GetCellDataView,
@@ -1121,6 +1122,11 @@ urlpatterns = [
         "develops/<uuid:dataset_id>/delete_user_eval/<uuid:eval_id>/",
         DeleteEvalsView.as_view(),  # noqa: F405
         name="delete-evals",
+    ),
+    path(
+        "develops/<uuid:dataset_id>/bulk_delete_user_evals/",
+        BulkDeleteEvalsView.as_view(),
+        name="bulk-delete-evals",
     ),
     path(
         "develops/<uuid:dataset_id>/delete_template_eval/<uuid:eval_id>/",

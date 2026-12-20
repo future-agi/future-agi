@@ -3106,6 +3106,96 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 f"Failed to delete evaluation configuration: {str(e)}"
             )
 
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="bulk-delete-evaluation-configs",
+    )
+    def bulk_delete_evaluation_configs(self, request, pk=None):
+        """Soft-delete multiple evaluation configurations on a PromptTemplate in one request."""
+        try:
+            try:
+                template = PromptTemplate.objects.get(
+                    id=pk,
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                )
+            except PromptTemplate.DoesNotExist:
+                return self._gm.not_found("Prompt template not found")
+
+            raw_ids = request.data.get("eval_ids")
+            if not isinstance(raw_ids, list) or not raw_ids:
+                return self._gm.bad_request(
+                    "eval_ids must be a non-empty list of evaluation configuration ids"
+                )
+            if len(raw_ids) > 200:
+                return self._gm.bad_request(
+                    "Cannot delete more than 200 evaluation configurations at once"
+                )
+
+            requested_ids = list(dict.fromkeys(str(item) for item in raw_ids))
+            valid_ids = []
+            invalid_ids = set()
+            for cfg_id in requested_ids:
+                try:
+                    UUID(cfg_id)
+                    valid_ids.append(cfg_id)
+                except ValueError:
+                    invalid_ids.add(cfg_id)
+
+            configs_by_id = (
+                {
+                    str(cfg.id): cfg
+                    for cfg in PromptEvalConfig.objects.filter(
+                        id__in=valid_ids,
+                        prompt_template=template,
+                        deleted=False,
+                    )
+                }
+                if valid_ids
+                else {}
+            )
+
+            now = timezone.now()
+            deleted_ids = []
+            failed = []
+            with transaction.atomic():
+                found_ids = [
+                    cfg_id for cfg_id in valid_ids if cfg_id in configs_by_id
+                ]
+                if found_ids:
+                    PromptEvalConfig.objects.filter(
+                        id__in=found_ids,
+                        prompt_template=template,
+                        deleted=False,
+                    ).update(deleted=True, deleted_at=now)
+                for cfg_id in requested_ids:
+                    if cfg_id in configs_by_id:
+                        deleted_ids.append(cfg_id)
+                    elif cfg_id in invalid_ids:
+                        failed.append(
+                            {
+                                "id": cfg_id,
+                                "reason": "Invalid evaluation configuration id",
+                            }
+                        )
+                    else:
+                        failed.append(
+                            {
+                                "id": cfg_id,
+                                "reason": "Evaluation configuration not found",
+                            }
+                        )
+
+            return self._gm.success_response(
+                {"deleted_ids": deleted_ids, "failed": failed}
+            )
+        except Exception as e:
+            logger.exception(f"Error bulk deleting evaluation configs: {str(e)}")
+            return self._gm.bad_request(
+                f"Failed to delete evaluation configurations: {str(e)}"
+            )
+
     @action(detail=True, methods=["post"], url_path="run-evals-on-multiple-versions")
     def run_evals_on_multiple_versions(self, request, pk=None):
         try:
