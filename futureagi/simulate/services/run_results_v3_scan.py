@@ -39,6 +39,7 @@ from simulate.services.harness_scenarios import (
 from simulate.services.run_reliability_v3 import (
     ScenarioCounts,
     TrialPass,
+    rollup_trial_outcome,
     run_ended,
     scenario_counts,
     scenario_result,
@@ -1351,6 +1352,7 @@ class RunVerdictRollup(TypedDict):
 
     trial_pass: TrialPass
     scenario_outcomes: dict[str, list[str]]
+    scenario_rollup_outcomes: dict[str, list[str]]
     scenario_counts: ScenarioCounts
     graded_passed: int
     graded_measured: int
@@ -1400,6 +1402,9 @@ def scan_run_verdicts(
     comparable_outcomes: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
     excluded_not_comparable: dict[uuid.UUID, int] = defaultdict(int)
     by_scenario: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    by_scenario_rollup: dict[uuid.UUID, dict[str, list[str]]] = defaultdict(
         lambda: defaultdict(list)
     )
     all_outcomes: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
@@ -1485,12 +1490,13 @@ def scan_run_verdicts(
                     withheld=bool(withheld),
                 )
                 all_outcomes[exec_uuid][outcome] += 1
-                if (
+                is_env_error = (
                     hosted
                     and outcome == "error"
                     and harness_status in _HARNESS_ERROR
                     and failure_domain != "agent"
-                ):
+                )
+                if is_env_error:
                     env_errors[exec_uuid] += 1
                 if start_state in _NOT_COMPARABLE_STATES:
                     excluded_not_comparable[exec_uuid] += 1
@@ -1508,11 +1514,15 @@ def scan_run_verdicts(
                 else:
                     ref = str(call_id)
                 by_scenario[exec_uuid][ref].append(outcome)
+                by_scenario_rollup[exec_uuid][ref].append(
+                    rollup_trial_outcome(outcome, environment_error=is_env_error)
+                )
 
     rollups: dict[Any, RunVerdictRollup] = {}
     for exec_uuid, execution in exec_by_uuid.items():
         ended = run_ended(execution)
         scenarios_map = dict(by_scenario.get(exec_uuid) or {})
+        rollup_map = dict(by_scenario_rollup.get(exec_uuid) or {})
         outcomes_counter = all_outcomes.get(exec_uuid) or Counter()
         passed_count = outcomes_counter["passed"]
         graded_failed = outcomes_counter["failed"] + max(
@@ -1525,8 +1535,9 @@ def scan_run_verdicts(
                 excluded_not_comparable.get(exec_uuid, 0),
             ),
             "scenario_outcomes": scenarios_map,
+            "scenario_rollup_outcomes": rollup_map,
             "scenario_counts": scenario_counts(
-                scenario_result(one, ended=ended) for one in scenarios_map.values()
+                scenario_result(one, ended=ended) for one in rollup_map.values()
             ),
             "graded_passed": passed_count,
             "graded_measured": measured,

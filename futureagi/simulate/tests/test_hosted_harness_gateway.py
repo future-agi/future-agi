@@ -5257,9 +5257,23 @@ def test_daytona_launch_uploads_contract_files_and_starts_one_session(
     assert "/run/futureagi/simulator-vertex-sa.json" not in client.sandbox.fs.uploads
     assert client.sandbox.process.sessions == ["alk-harness"]
     assert json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"]) == {}
-    assert json.loads(client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH]) == (
-        simulator_values
+    uploaded_simulator = json.loads(client.sandbox.fs.uploads[_SIMULATOR_SECRETS_PATH])
+    assert uploaded_simulator["AGENTCC_API_KEY"] != "harness-virtual-key"
+    assert uploaded_simulator["AGENTCC_API_KEY"].startswith("sk-ephemeral-")
+    assert (
+        uploaded_simulator["ALK_CLAUDE_GATEWAY_API_KEY"]
+        == uploaded_simulator["AGENTCC_API_KEY"]
     )
+    assert {
+        k: v
+        for k, v in uploaded_simulator.items()
+        if k
+        not in {
+            "AGENTCC_API_KEY",
+            "ALK_CLAUDE_GATEWAY_API_KEY",
+            "ALK_SIMULATOR_FUNDING",
+        }
+    } == {k: v for k, v in simulator_values.items() if k != "AGENTCC_API_KEY"}
     assert b"harness-virtual-key" not in (
         client.sandbox.process.session_request.command.encode()
     )
@@ -7403,6 +7417,46 @@ def test_a_long_event_log_shows_its_latest_events_and_keeps_its_stage(
     assert [event["event_id"] for event in activity["events"]] == [
         f"e-{n}" for n in range(200, 400)
     ]
+
+
+_WORLD_MANIFEST = "/work/authoring/manifest.json"
+
+
+@pytest.mark.django_db
+def test_a_saved_world_moves_a_build_without_stage_events_to_scenarios(
+    organization, monkeypatch
+):
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        _WORLD_MANIFEST: b'{"world": "saved"}',
+    }
+
+    job, _observation, _reads, _downloads = _failed_poll(
+        organization, monkeypatch, files, "inspect-world-saved"
+    )
+
+    assert job.current_stage == "generating_scenarios"
+
+
+@pytest.mark.django_db
+def test_a_stage_event_back_to_the_world_wins_over_a_saved_world(
+    organization, monkeypatch
+):
+    events = [
+        {"type": "harness.stage.started", "payload": {"stage": "scenarios"}},
+        {"type": "harness.stage.started", "payload": {"stage": "environment"}},
+    ]
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        _WORLD_MANIFEST: b'{"world": "saved"}',
+        _EVENTS_PATH: "".join(json.dumps(event) + "\n" for event in events),
+    }
+
+    job, _observation, _reads, _downloads = _failed_poll(
+        organization, monkeypatch, files, "inspect-world-rewound"
+    )
+
+    assert job.current_stage == "generating_environment"
 
 
 @pytest.mark.django_db

@@ -83,6 +83,11 @@ import TypedEvalBindingConfig from "src/sections/common/EvalTypes/TypedEvalBindi
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import CompositeChildParams from "./CompositeChildParams";
 import {
+  applyCompositeWeightChange,
+  commitCompositeWeightBlur,
+  displayCompositeWeightValue,
+} from "./compositeWeightInput";
+import {
   getEvalCode,
   getEvalCodeLanguage,
   getEvalConfigParamsDesc,
@@ -748,6 +753,7 @@ const EvalPickerConfigFull = ({
     childInputs.retry?.();
   };
   const [compositeChildWeights, setCompositeChildWeights] = useState({});
+  const [compositeWeightDrafts, setCompositeWeightDrafts] = useState({});
   const [compositeReady, setCompositeReady] = useState(false);
   const hydrateCompositeWeights = useCallback((children) => {
     if (!Array.isArray(children)) return;
@@ -756,6 +762,7 @@ const EvalPickerConfigFull = ({
       if (c?.child_id != null) weights[c.child_id] = c.weight ?? 1;
     });
     setCompositeChildWeights(weights);
+    setCompositeWeightDrafts({});
   }, []);
   const compositePopulatedRef = useRef(false);
   useEffect(() => {
@@ -2903,18 +2910,35 @@ const EvalPickerConfigFull = ({
                                 type="number"
                                 min="0"
                                 step="0.1"
-                                value={
-                                  compositeChildWeights[child.child_id] ??
-                                  child.weight ??
-                                  1
-                                }
+                                aria-label={`Weight for ${child.child_name}`}
+                                value={displayCompositeWeightValue(
+                                  compositeWeightDrafts,
+                                  compositeChildWeights,
+                                  child.child_id,
+                                  child.weight ?? 1,
+                                )}
                                 onChange={(e) => {
-                                  const v = parseFloat(e.target.value) || 0;
-                                  setCompositeChildWeights((prev) => ({
-                                    ...prev,
-                                    [child.child_id]: v,
-                                  }));
-                                  setIsDirty(true);
+                                  const next = applyCompositeWeightChange(
+                                    compositeWeightDrafts,
+                                    compositeChildWeights,
+                                    child.child_id,
+                                    e.target.value,
+                                  );
+                                  setCompositeWeightDrafts(next.drafts);
+                                  if (next.changed) {
+                                    setCompositeChildWeights(next.weights);
+                                    setIsDirty(true);
+                                  }
+                                }}
+                                onBlur={() => {
+                                  const next = commitCompositeWeightBlur(
+                                    compositeWeightDrafts,
+                                    compositeChildWeights,
+                                    child.child_id,
+                                    child.weight ?? 1,
+                                  );
+                                  setCompositeWeightDrafts(next.drafts);
+                                  setCompositeChildWeights(next.weights);
                                 }}
                                 style={{
                                   width: 50,

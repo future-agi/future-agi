@@ -591,14 +591,21 @@ type IPACLConfig struct {
 }
 
 type AlertRuleConfig struct {
-	Name      *string  `json:"name,omitempty"`
-	Metric    *string  `json:"metric,omitempty"`
-	Condition *string  `json:"condition,omitempty"`
-	Threshold *float64 `json:"threshold,omitempty"`
-	Window    *string  `json:"window,omitempty"`
-	Cooldown  *string  `json:"cooldown,omitempty"`
-	Channels  []string `json:"channels,omitempty"`
-	Severity  *string  `json:"severity,omitempty"`
+	Name      *string          `json:"name,omitempty"`
+	Metric    *string          `json:"metric,omitempty"`
+	Condition *string          `json:"condition,omitempty"`
+	Threshold *float64         `json:"threshold,omitempty"`
+	Window    *string          `json:"window,omitempty"`
+	Cooldown  *string          `json:"cooldown,omitempty"`
+	Channels  []string         `json:"channels,omitempty"`
+	Severity  *string          `json:"severity,omitempty"`
+	Filters   *AlertRuleFilter `json:"filters,omitempty"`
+}
+
+type AlertRuleFilter struct {
+	APIKeys       []string            `json:"api_keys,omitempty"`
+	Metadata      map[string][]string `json:"metadata,omitempty"`
+	StatusClasses []string            `json:"status_classes,omitempty"`
 }
 
 type AlertChannelConfig struct {

@@ -50,6 +50,8 @@ import {
   draftHasProgress,
   preflightMissingFileNames,
   preflightMissingNames,
+  mergeEnvSources,
+  preflightEnvSources,
   preflightRejectedNames,
   preflightChoiceGroups,
   preflightRequiredNames,
@@ -561,6 +563,11 @@ export default function UploadConnectFlow({
           requiredEnvNames={requiredEnvNames}
           missingEnvNames={missingEnvNames}
           rejectedEnvNames={rejectedEnvNames}
+          envSources={mergeEnvSources(
+            picked?.envSources,
+            picked?.env_sources,
+            preflightEnvSources(check.result),
+          )}
           choiceGroups={preflightChoiceGroups(check.result)}
           requiredChoices={scanRequiredEnvChoices}
           values={credentials.values}

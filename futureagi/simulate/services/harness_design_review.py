@@ -523,6 +523,21 @@ def reading_version_id(job_id: str) -> str | None:
     return str(waiting[1].get("agent_version_id") or "") or None
 
 
+def any_reading_waiting(version_id: str, *, job_id: str) -> bool:
+    """True while ``job_id`` or any sibling build in its organization is still
+    waiting on an agent reading for ``version_id``."""
+    if reading_version_id(job_id) == str(version_id):
+        return True
+    org_id = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if org_id is None:
+        return False
+    return bool(_readings_of([str(version_id)], {str(org_id)}).exists())
+
+
 def _readings_of(version_ids: list[str], organization_ids: set[str]):
     return (
         HostedHarnessJob.no_workspace_objects.filter(
@@ -667,6 +682,11 @@ def _close_reading(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     project_terminal_job_onto_run(job, now)
     logger.info("design_reading_failed", environment_id=str(job.id), code=code)
 

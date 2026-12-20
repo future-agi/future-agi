@@ -180,7 +180,7 @@ function BenchmarkUseAgentDrawerBody({ release, onBusyChange }) {
       <Alert
         severity="error"
         action={
-          <Button size="small" color="inherit" onClick={() => refetch()}>
+          <Button variant="outlined" size="small" color="inherit" onClick={() => refetch()}>
             Retry
           </Button>
         }
@@ -194,7 +194,7 @@ function BenchmarkUseAgentDrawerBody({ release, onBusyChange }) {
       <Alert
         severity="warning"
         action={
-          <Button size="small" color="inherit" onClick={() => refetch()}>
+          <Button variant="outlined" size="small" color="inherit" onClick={() => refetch()}>
             Retry
           </Button>
         }
@@ -558,7 +558,7 @@ export default function OverviewPanel({
           <Box sx={{ display: "flex", alignItems: "center", ml: "auto" }}>
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               color="inherit"
               onClick={() => onReinspectImage(containerImage, env)}
               startIcon={<Iconify icon="solar:refresh-linear" width={14} />}

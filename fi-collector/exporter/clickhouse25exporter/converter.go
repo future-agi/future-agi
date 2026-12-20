@@ -705,10 +705,15 @@ func spanToRow(
 	// legacy producers keep their existing compatibility path.
 	unknownDetailedCost := false
 	if qualifiedProfile && !nonAdditive && !hot.CostUserSet {
+		// Keep in sync with _DETAILED_USAGE_LOOKUP_KEYS in
+		// futureagi/tracer/utils/otel.py.
 		for _, key := range []string{
 			"gen_ai.usage.cache_read_tokens", "gen_ai.usage.cache_write_tokens",
 			"gen_ai.usage.cache_read.input_tokens", "gen_ai.usage.cache_write.input_tokens",
 			"gen_ai.usage.output_tokens.reasoning", "gen_ai.usage.reasoning.output_tokens",
+			"llm.token_count.prompt_tokens_details.cached", "llm.token_count.prompt_tokens_details.cache_write",
+			"llm.token_count.prompt_details.cache_read", "llm.token_count.prompt_details.cache_write",
+			"llm.token_count.completion_details.reasoning",
 		} {
 			// A sender may report the count as a string; Split keeps it in
 			// attrsStr, so check both maps or it would be priced as uncached.

@@ -53,7 +53,9 @@ IMAGES = {
     },
     "deploy/standalone/Dockerfile": {
         "licenses": WITH_EE,
-        "user": "10001:10001",
+        # Root is a documented exception: bin/start hands /data to uid 10001
+        # and drops to it before any program runs.
+        "user": "root",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # :latest for a build from the newest release's tag; a release

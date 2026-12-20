@@ -50,6 +50,18 @@ class ProjectTagsField(JsonValueField):
         return data
 
 
+class ProjectTagsUpdateSerializer(serializers.Serializer):
+    """Request body for PATCH /tracer/project/{id}/tags/."""
+
+    tags = ProjectTagsField(required=False, allow_null=True)
+    add = serializers.ListField(
+        child=ProjectTagsField(), required=False, allow_null=True
+    )
+    remove = serializers.ListField(
+        child=ProjectTagsField(), required=False, allow_null=True
+    )
+
+
 class ProjectSerializer(serializers.ModelSerializer):
     config = JsonValueField(required=False, allow_null=True)
     session_config = JsonValueField(required=False, allow_null=True)

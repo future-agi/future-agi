@@ -6582,6 +6582,8 @@ class TestARefusedCandidateShipsOnlyInItsEpoch:
     def test_uploading_its_tree_as_the_default_is_refused(
         self, request, planted, refused_by, user, workspace, storage, client
     ):
+        """Reusing the exact refused archive ID is refused org-wide across environments,
+        whereas a fresh re-zip of the same tree is scoped to the refusing agent/env."""
         uploaded = _uploaded_environment(user, workspace, storage)
 
         response = request.getfixturevalue(client).post(

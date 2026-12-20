@@ -226,12 +226,49 @@ class PageQuery(HubSerializer):
     )
 
 
+class OneOrMany(s.ListField):
+    """A query value sent once or as repeated keys, such as ?tag=a&tag=b.
+
+    A bare string, such as an MCP {"tag": "approved"}, becomes a one-item list.
+    The OpenAPI declares repeated keys (collectionFormat multi), as simulate's
+    OneOrManyField does for GET /agent-definitions/.
+    """
+
+    swagger_collection_format = "multi"
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            data = [data]
+        return super().to_internal_value(data)
+
+
+def _distinct_values(values):
+    """Drop repeats and blanks; a blank value filters nothing, as before."""
+    return list(dict.fromkeys(value for value in values if value))
+
+
 class LibraryQuery(PageQuery):
     search = s.CharField(required=False, allow_blank=True)
-    tag = s.CharField(required=False, allow_blank=True)
-    label = s.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
+    tag = OneOrMany(
+        child=s.CharField(allow_blank=True),
+        max_length=limits.MAX_TAGS,
+        required=False,
+        help_text="One tag or several (repeated query key or a list); any matches.",
+    )
+    label = OneOrMany(  # type: ignore[assignment]
+        child=s.CharField(allow_blank=True),
+        max_length=limits.MAX_LABELS,
+        required=False,
+        help_text="One label or several (repeated query key or a list); any matches.",
+    )
     sort = s.ChoiceField(choices=["updated", "name", "created"], default="updated")
     order = s.ChoiceField(choices=["asc", "desc"], default="desc")
+
+    def validate_tag(self, value):
+        return _distinct_values(value)
+
+    def validate_label(self, value):
+        return _distinct_values(value)
 
 
 FRONTMATTER_VALUE_OPS = {
@@ -325,6 +362,14 @@ class SkillLibraryQuery(LibraryQuery):
         ):
             if field in self.initial_data and self.initial_data[field] == "":
                 raise s.ValidationError({field: "Enter a value or omit this filter."})
+        # The regression check reads the last move of one label.
+        if (
+            attrs.get("regressed_after_last_label_move")
+            and len(attrs.get("label", [])) > 1
+        ):
+            raise s.ValidationError(
+                {"label": "Choose one label to check for regressions."}
+            )
         for field in ("frontmatter_key", "frontmatter_value"):
             if attrs.get(field) == "":
                 attrs.pop(field)
