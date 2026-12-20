@@ -87,6 +87,7 @@ function normalize(schema) {
     schema.enum.push(null);
   if (schema["x-json-value"] === true) {
     delete schema.type;
+    delete schema.nullable;
     schema.oneOf = [
       { type: "string", nullable: true },
       { type: "number" },
@@ -114,7 +115,34 @@ function normalize(schema) {
       { type: "string", ...(schema.nullable ? { nullable: true } : {}) },
       branch,
     ];
+    delete schema.nullable;
+    return;
   }
+
+  if (schema.nullable !== true) return;
+  // Skills error details use a Swagger string placeholder for a union of
+  // strings and referenced objects. Keeping it would exclude every object.
+  if (
+    schema.type === "string" &&
+    schema.anyOf?.some((b) => b.type === "string") &&
+    schema.anyOf.some(
+      (b) => b.$ref === "#/components/schemas/SkillsHubConflictDetail",
+    )
+  )
+    delete schema.type;
+
+  // OpenAPI 3.0 nullable only extends a sibling type. It cannot override a
+  // referenced model or a composition. Keep the original non-null constraint
+  // intact and allow null at this use site only.
+  const key = ["allOf", "oneOf", "anyOf"].find((k) => Array.isArray(schema[k]));
+  if (!key) return;
+  const original = schema[key];
+  delete schema[key];
+  if (!schema.type) delete schema.nullable;
+  // OAS 3.0 has no null type. Accept object or null, then exclude objects.
+  const nullOnly = { type: "object", nullable: true, not: { type: "object" } };
+  schema.anyOf =
+    key === "anyOf" ? [...original, nullOnly] : [{ [key]: original }, nullOnly];
 }
 
 function compatibility(doc) {

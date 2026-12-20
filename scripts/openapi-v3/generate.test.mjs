@@ -1,3 +1,4 @@
+import Ajv from "ajv";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -242,4 +243,152 @@ test("int64 bounds survive JSON conversion without rounding", async () => {
     convert(text.replace("-9223372036854775808", "9223372036854775806")),
     /Ambiguous integer/,
   );
+});
+
+test("nullable references keep the shared models and non-null constraints intact", () => {
+  const { components } = JSON.parse(readFileSync(outputPath));
+  const models = components.schemas;
+  const ajv = new Ajv({ strict: false, validateFormats: false });
+  const validate = (schema) => ajv.compile({ components, ...schema });
+  const id = "00000000-0000-4000-8000-000000000001";
+  const refusal = { code: "blocked", message: "Check failed" };
+  for (const [parent, key, model, valid] of [
+    [
+      "SkillsContextDetail",
+      "own_draft",
+      "SkillsContextOwnDraft",
+      { revision: 1, base_version: null },
+    ],
+    [
+      "LatestLoadResult",
+      "load",
+      "LatestLoad",
+      {
+        version: 1,
+        agent: {
+          key: ["a"],
+          name: "agent",
+          service: "svc",
+          project_id: id,
+          project_name: "demo",
+          name_source: "agent",
+        },
+        project: { id, name: "demo" },
+        received_at: "2026-01-01T00:00:00Z",
+      },
+    ],
+    [
+      "LatestLoadResult",
+      "fetch",
+      "LatestFetch",
+      {
+        sdk_version: null,
+        tracing_mode: null,
+        can_record: true,
+        client: "sdk",
+      },
+    ],
+    [
+      "AskQuestionSummary",
+      "configured_eval",
+      "AskConfiguredEvalSummary",
+      {
+        name: "test",
+        eval_config_id: null,
+        mapping: {},
+        applied_settings: null,
+      },
+    ],
+    ["AskCheckResponse", "refusal", "AskRefusal", refusal],
+    ["AskEvaluationsResponse", "unavailable", "AskRefusal", refusal],
+    [
+      "ManagedCreditSummary",
+      "gateway",
+      "GatewayCreditState",
+      { spent_usd: 1, held_usd: 2, available_usd: 3 },
+    ],
+  ]) {
+    const property = models[parent].properties[key];
+    const union = property.$ref
+      ? models[property.$ref.split("/").at(-1)]
+      : property;
+    assert.ok(
+      union.anyOf.some((branch) =>
+        branch.allOf?.some(
+          (part) => part.$ref === "#/components/schemas/" + model,
+        ),
+      ),
+      key,
+    );
+    const field = validate(property);
+    const shared = validate(models[model]);
+    assert.equal(field(null), true, key);
+    assert.equal(shared(null), false, model);
+    assert.equal(field(valid), true, JSON.stringify(field.errors));
+    assert.equal(shared(valid), true, model);
+    for (const bad of [
+      {},
+      [],
+      false,
+      { ...valid, [Object.keys(valid)[0]]: [] },
+    ])
+      assert.equal(field(bad), false, key);
+  }
+});
+
+test("nullable unions accept null and exactly the intended non-null alternatives", () => {
+  const { components } = JSON.parse(readFileSync(outputPath));
+  const ajv = new Ajv({ strict: false, validateFormats: false });
+  function checkNullableTypes(node) {
+    if (!node || typeof node !== "object") return;
+    if (node.nullable === true)
+      assert.equal(typeof node.type, "string", JSON.stringify(node));
+    for (const child of Object.values(node)) checkNullableTypes(child);
+  }
+  checkNullableTypes(components);
+  for (const [parent, key, good, bad] of [
+    [
+      "EvalTemplateDetailResponseResult",
+      "choices",
+      [[1], { a: 2 }],
+      ["a", false],
+    ],
+    ...["SkillsError", "SkillsHubV11Error"].map((parent) => [
+      parent,
+      "detail",
+      ["oops", { revision: 1 }],
+      [42, [], { revision: "bad" }],
+    ]),
+    [
+      "AccountsErrorResponse",
+      "result",
+      ["oops", { message: "test" }],
+      [false, []],
+    ],
+    [
+      "GatewayPlaygroundTestRequest",
+      "tool_choice",
+      [true, 1, [], "auto", { a: 1 }],
+      [],
+    ],
+    [
+      "HostUpdateStatusResponseResultSnapshotAutomation",
+      "maintenance_window",
+      [{ kind: "always", timezone: "UTC" }],
+      [{}, false],
+    ],
+    ["HostUpdateStatusResponseResultSnapshot", "last_run", [], [{}, false]],
+  ]) {
+    const check = ajv.compile({
+      components,
+      ...components.schemas[parent].properties[key],
+    });
+    for (const value of [null, ...good])
+      assert.equal(
+        check(value),
+        true,
+        parent + " " + JSON.stringify(check.errors),
+      );
+    for (const value of bad) assert.equal(check(value), false, parent);
+  }
 });
