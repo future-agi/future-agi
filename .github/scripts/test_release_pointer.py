@@ -207,9 +207,9 @@ class DeriveTests(unittest.TestCase):
             ("push", "", "refs/tags/v1.68.0", "v1.68.0"),
             ("push", "", "refs/tags/v1.68.0-rc.1", "v1.68.0-rc.1"),
         ):
-            with self.subTest(event=event, head=head, ref=ref):
-                with self.assertRaisesRegex(pointer.PointerError, "cannot pair its satellites"):
-                    pointer.derive(missing, event, head, "", "a" * 40, ref=ref, ref_name=ref_name)
+            with self.subTest(event=event, head=head, ref=ref), \
+                    self.assertRaisesRegex(pointer.PointerError, "cannot pair its satellites"):
+                pointer.derive(missing, event, head, "", "a" * 40, ref=ref, ref_name=ref_name)
 
         # Non-release tags are not blocked.
         fixture = Fixture(self.root)
@@ -297,12 +297,11 @@ class DeriveTests(unittest.TestCase):
             ("pull_request", "release/v1.68", "", "", "release/v1[.]68 is a release line"),
             ("pull_request_target", "", "refs/tags/v1.68.0", "v1.68.0", "Release-named tag v1[.]68[.]0"),
         ):
-            with self.subTest(event=event, head=head, ref=ref):
-                with self.assertRaisesRegex(pointer.PointerError, expected):
-                    pointer.derive(
-                        missing, event, head, "dev", "a" * 40,
-                        ref=ref, ref_name=ref_name, release_gate=True,
-                    )
+            with self.subTest(event=event, head=head, ref=ref), self.assertRaisesRegex(pointer.PointerError, expected):
+                pointer.derive(
+                    missing, event, head, "dev", "a" * 40,
+                    ref=ref, ref_name=ref_name, release_gate=True,
+                )
 
     def test_composite_action_and_workflow_changes_gates_exist(self):
         repo_root = Path(__file__).resolve().parents[2]

@@ -256,9 +256,9 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(seen, ["feature/x", "dev"])
 
     def test_release_named_tag_in_github_ref_is_refused(self):
-        with patch.dict("os.environ", {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/tags/v1.67.0"}):
-            with self.assertRaisesRegex(resolver.ResolutionError, "Release-named tag"):
-                resolver.branch_inputs()
+        with patch.dict("os.environ", {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/tags/v1.67.0"}), \
+                self.assertRaisesRegex(resolver.ResolutionError, "Release-named tag"):
+            resolver.branch_inputs()
 
     def test_forms_that_are_not_a_release_line_are_refused(self):
         probe, seen = self.probe({})
