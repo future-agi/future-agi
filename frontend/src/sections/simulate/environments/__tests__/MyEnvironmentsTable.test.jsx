@@ -609,18 +609,18 @@ describe("MyEnvironmentsTable", () => {
     expect(sortable.map((c) => c.id)).toEqual([]);
   });
 
-  it("shows Failed with stale-build tooltip for stale building rows while keeping queued rows Building", async () => {
+  it("shows Failed with stale-build tooltip for stale runtime build rows while keeping queued and retried-read rows active", async () => {
     const [base] = HARNESS_ENVS.results;
     listHarnessEnvironments.mockResolvedValue({
       ...HARNESS_ENVS,
-      count: 2,
+      count: 3,
       results: [
         {
           ...base,
           id: "job-stale",
           name: "Stuck Build Env",
           status: "building",
-          stage: "building",
+          stage: "generating_environment",
           last_updated: "2026-09-13T09:00:00Z",
         },
         {
@@ -629,6 +629,14 @@ describe("MyEnvironmentsTable", () => {
           name: "Requeued Build Env",
           status: "building",
           stage: "queued",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+        {
+          ...base,
+          id: "job-retried-read",
+          name: "Retried Read Env",
+          status: "reading",
+          stage: "understanding_agent",
           last_updated: "2026-09-13T09:00:00Z",
         },
       ],
@@ -645,6 +653,9 @@ describe("MyEnvironmentsTable", () => {
 
     expect(
       within(rowFor("Requeued Build Env")).getByText("Building"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Retried Read Env")).getByText("Reading the agent"),
     ).toBeInTheDocument();
   });
 });
