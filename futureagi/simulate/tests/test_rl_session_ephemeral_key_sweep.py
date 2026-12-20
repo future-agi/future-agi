@@ -176,9 +176,104 @@ def test_sweep_retries_ephemeral_key_revoke_after_gateway_failure(
     tracked = sandbox_ephemeral_key.list_tracked_sandbox_keys()
     assert key_id in tracked
     assert tracked[key_id]["revoke_requested"] is True
+    assert rl_sessions._lookup_rl_gateway_key_id(session.id) == key_id
 
     ephemeral_gateway.revoke_down = False
     rl_sessions.sweep_sessions()
 
     assert ephemeral_gateway.revoked == [key_id]
     assert key_id not in sandbox_ephemeral_key.list_tracked_sandbox_keys()
+    assert rl_sessions._lookup_rl_gateway_key_id(session.id) is None
+
+
+def test_sweep_preserves_key_id_for_interrupted_usage_when_sandbox_delete_pending(
+    lock, ephemeral_gateway, monkeypatch
+):
+    from agentcc.models import AgentccRequestLog
+
+    session = _create_rl_session(
+        lock,
+        state=RlSession.State.READY,
+        expires_at=timezone.now() - timedelta(seconds=10),
+        provider_ref="sbx-pending-delete",
+    )
+    key_id = _mint_ephemeral_key(session)
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=session.organization,
+        workspace=session.workspace,
+        api_key_id=key_id,
+        session_id="tampered-client-session",
+        provider="vertex_ai",
+        model="vertex_ai/gemini-3.8-flash",
+        status_code=200,
+        input_tokens=120,
+        output_tokens=45,
+        total_tokens=165,
+    )
+    monkeypatch.setattr(rl_sessions, "_delete_sandbox", lambda *_a, **_kw: False)
+
+    counts = rl_sessions.sweep_sessions()
+
+    assert counts["expired"] == 1
+    assert counts["delete_failures"] == 1
+    assert ephemeral_gateway.revoked == [key_id]
+    assert rl_sessions._lookup_rl_gateway_key_id(session.id) == key_id
+    usage = rl_sessions._resolve_platform_gateway_usage(session)
+    assert usage.total_tokens == 165
+    assert usage.request_count == 1
+
+
+def test_sweep_respects_ephemeral_revoke_batch_cap_and_run_id_prefix(
+    lock, ephemeral_gateway, monkeypatch
+):
+    first = _create_rl_session(
+        lock,
+        state=RlSession.State.STARTING,
+        boot_started_at=timezone.now()
+        - timedelta(seconds=rl_sessions.BOOT_SECONDS + 30),
+        provider_ref="",
+    )
+    second = _create_rl_session(
+        lock,
+        state=RlSession.State.STARTING,
+        boot_started_at=timezone.now()
+        - timedelta(seconds=rl_sessions.BOOT_SECONDS + 30),
+        provider_ref="",
+    )
+    assert rl_sessions._parse_rl_gateway_run_session_id(f"rl-{first.id}") is None
+    assert (
+        rl_sessions._parse_rl_gateway_run_session_id(f"rl-session-{first.id}")
+        == first.id
+    )
+    first_key = _mint_ephemeral_key(first)
+    second_key = _mint_ephemeral_key(second)
+    monkeypatch.setattr(rl_sessions, "_EPHEMERAL_REVOKE_BATCH", 1)
+
+    rl_sessions.sweep_sessions()
+    assert len(ephemeral_gateway.revoked) == 1
+
+    rl_sessions.sweep_sessions()
+    assert set(ephemeral_gateway.revoked) == {first_key, second_key}
+
+
+def test_sweep_continues_when_ephemeral_key_registry_raises(
+    lock, ephemeral_gateway, monkeypatch
+):
+    session = _create_rl_session(
+        lock,
+        state=RlSession.State.STARTING,
+        boot_started_at=timezone.now()
+        - timedelta(seconds=rl_sessions.BOOT_SECONDS + 30),
+        provider_ref="",
+    )
+    monkeypatch.setattr(
+        sandbox_ephemeral_key,
+        "list_tracked_sandbox_keys",
+        lambda: (_ for _ in ()).throw(RuntimeError("cache unavailable")),
+    )
+
+    counts = rl_sessions.sweep_sessions()
+
+    session.refresh_from_db()
+    assert counts["boot_timeouts"] == 1
+    assert session.state == RlSession.State.FAILED
