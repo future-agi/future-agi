@@ -298,7 +298,7 @@ def test_clickhouse_predicate_alone_drops_the_simulator_calls(
     monkeypatch.setattr(
         VoiceCallListQueryBuilderV2,
         "is_simulator_call",
-        staticmethod(lambda raw_log, provider: False),
+        staticmethod(lambda *args, **kwargs: False),
     )
 
     listed = _voice_list(auth_client, voice_calls, True)
