@@ -76,10 +76,11 @@ class FakeS3:
         )
         self.buckets[bucket]["rules"] = list(config.rules)
 
-    def put_object(self, bucket, key, data, length, retention=None):
+    def put_object(self, bucket, key, data, length, metadata=None, retention=None):
         if self.put_error is not None:
             raise self.put_error
         self.writes.append(("put_object", key, retention is not None))
+        self.put_metadata = metadata
         return SimpleNamespace(version_id="v-new")
 
     def list_objects(self, bucket, prefix, recursive, include_version):
@@ -699,3 +700,19 @@ def test_the_raw_sweep_is_a_no_op_where_the_bucket_has_lifecycle(s3):
     store = SimpleNamespace(client=s3, bucket="omega-hub")
     assert storage_provision.sweep_raw_versions(store)["applies"] is False
     assert s3.writes == []
+
+
+def test_a_locked_bundle_put_carries_a_checksum_header(s3, monkeypatch):
+    # S3 (and the bundled VersityGW) refuse an object lock put without Content-MD5 or a checksum.
+    import base64
+    import hashlib
+
+    monkeypatch.setattr("tfc.utils.storage_client.get_storage_client", lambda: s3)
+    store = storage.ObjectStore("omega-hub")
+    store.put("bundles/a.tgz", io.BytesIO(b"bundle"))
+    assert ("put_object", "bundles/a.tgz", True) in s3.writes
+    assert s3.put_metadata == {
+        "x-amz-checksum-sha256": base64.b64encode(hashlib.sha256(b"bundle").digest()).decode()
+    }
+    store.put("raw/a.zip", io.BytesIO(b"raw"))
+    assert s3.put_metadata is None

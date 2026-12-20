@@ -7,6 +7,7 @@ a Django view, so counting and the approved-only rule cannot be skipped.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import os
@@ -172,6 +173,7 @@ class ObjectStore:
         _verify(data, sha256)
         object_name = _check_key(key)
         retention = None
+        metadata = None
         if (
             object_name.startswith("bundles/")
             and storage_provision.object_lock_supported()
@@ -182,12 +184,21 @@ class ObjectStore:
                 GOVERNANCE,
                 datetime.now(UTC) + timedelta(days=self.BUNDLE_RETENTION_DAYS),
             )
+            # S3 refuses a put with object lock parameters that carries no Content-MD5 or
+            # x-amz-checksum-* header (the bundled VersityGW enforces it; MinIO did not). The
+            # minio client sends neither and would rename Content-MD5 to user metadata.
+            metadata = {
+                "x-amz-checksum-sha256": base64.b64encode(
+                    hashlib.sha256(data).digest()
+                ).decode("ascii")
+            }
         try:
             result = self.client.put_object(
                 self.bucket,
                 object_name,
                 io.BytesIO(data),
                 len(data),
+                metadata=metadata,
                 retention=retention,
             )
         except S3Error as exc:
