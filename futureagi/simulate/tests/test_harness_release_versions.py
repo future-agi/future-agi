@@ -1010,6 +1010,86 @@ class TestNotIndexed:
         ]
         assert [len(one) for one in _versions(bare)] == [0, 0]
 
+    def test_number_unnumbered_backfills_legacy_copy_and_allows_locking(
+        self, bare, auth_client
+    ):
+        HostedHarnessScenario.no_workspace_objects.filter(job=bare).update(number=None)
+
+        # Default backfill reports unnumbered without mutating rows.
+        before = list(backfill_release_versions([bare.id]))
+        assert [(one.job_id, one.outcome) for one in before] == [
+            (str(bare.id), "unnumbered")
+        ]
+        assert [len(one) for one in _versions(bare)] == [0, 0]
+
+        out = io.StringIO()
+        call_command(
+            "harness_versions_backfill",
+            "--releases",
+            "--number-unnumbered",
+            "--job",
+            str(bare.id),
+            "--json",
+            stdout=out,
+        )
+        payload = json.loads(out.getvalue())
+        assert payload["outcomes"] == {"landed": 1}
+
+        numbered = dict(
+            HostedHarnessScenario.no_workspace_objects.filter(
+                job=bare, deleted=False
+            ).values_list("scenario_key", "number")
+        )
+        assert numbered == {key: index for index, key in enumerate(KEYS, start=1)}
+        assert [len(one) for one in _versions(bare)] == [1, 1]
+
+        # Re-running is idempotent and preserves assigned numbers.
+        again = list(backfill_release_versions([bare.id], number_unnumbered=True))
+        assert [(one.job_id, one.outcome) for one in again] == [
+            (str(bare.id), "present")
+        ]
+        assert (
+            dict(
+                HostedHarnessScenario.no_workspace_objects.filter(
+                    job=bare, deleted=False
+                ).values_list("scenario_key", "number")
+            )
+            == numbered
+        )
+
+        # The backfilled copy can now be locked.
+        response = _lock(auth_client, bare)
+        assert response.status_code in (200, 201), response.content
+
+    def test_number_unnumbered_preserves_existing_and_soft_deleted_numbers(self, bare):
+        HostedHarnessScenario.no_workspace_objects.filter(job=bare).update(number=None)
+        HostedHarnessScenario.no_workspace_objects.filter(
+            job=bare, scenario_key=KEYS[0]
+        ).update(number=5)
+        HostedHarnessScenario._base_manager.create(
+            job=bare,
+            scenario_key="removed-legacy-scenario",
+            number=10,
+            deleted=True,
+        )
+
+        results = list(backfill_release_versions([bare.id], number_unnumbered=True))
+        assert [(one.job_id, one.outcome) for one in results] == [
+            (str(bare.id), "landed")
+        ]
+        numbered = dict(
+            HostedHarnessScenario.no_workspace_objects.filter(
+                job=bare, deleted=False
+            ).values_list("scenario_key", "number")
+        )
+        assert numbered[KEYS[0]] == 5
+        for offset, key in enumerate(KEYS[1:], start=11):
+            assert numbered[key] == offset
+
+    def test_number_unnumbered_flag_requires_releases(self):
+        with pytest.raises(CommandError, match="--number-unnumbered requires --releases"):
+            call_command("harness_versions_backfill", "--number-unnumbered")
+
     def test_the_migration_lands_one_pair_per_copy_and_skips_a_malformed_one(
         self, bare, organization, workspace, archives, caplog, monkeypatch
     ):
