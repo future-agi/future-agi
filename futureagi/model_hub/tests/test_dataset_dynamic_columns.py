@@ -761,14 +761,36 @@ class TestExecutePythonCodeViewSecurity(DynamicColumnsBaseTestCase):
         assert error_info is None
 
     def test_missing_main_function(self):
-        """Test that missing main function returns error."""
+        """A missing main function comes back from the sandbox as a cell error."""
         view = ExecutePythonCodeView()
         dataset, _, rows = self.create_test_dataset()
 
-        result, error_info = view._execute_python_code(rows[0], "x = 1 + 1")
+        # The code-executor's own answer to code without main(); its test is
+        # tests/test_code_executor_raw_result.py.
+        with patch(
+            "agentic_eval.core_evals.fi_utils.sandbox.execute_sandboxed_python",
+            return_value={
+                "status": "error",
+                "data": "Must define evaluate() or main()",
+            },
+        ):
+            result, error_info = view._execute_python_code(rows[0], "x = 1 + 1")
 
         assert "main" in result.lower()
-        assert error_info is not None
+        assert error_info == {"reason": result}
+
+    def test_python_column_fails_closed_without_executor(self):
+        """With no code-executor reachable, the cell gets the setup error."""
+        from agentic_eval.core_evals.fi_utils import sandbox
+
+        _, _, rows = self.create_test_dataset()
+        with patch.object(sandbox, "_call_executor_service", return_value=None):
+            result, error_info = ExecutePythonCodeView()._execute_python_code(
+                rows[0], "def main(**kwargs): return 42"
+            )
+
+        assert result == sandbox.EXECUTOR_UNAVAILABLE_MESSAGE
+        assert error_info == {"reason": result}
 
     def test_python_column_keeps_raw_string_number_and_dict(self):
         from model_hub.views.develop_dataset import (
