@@ -170921,495 +170921,6 @@
         }
     },
     "definitions": {
-        "Assignment": {
-            "required": [
-                "id",
-                "dataset_id",
-                "row_id",
-                "example_id",
-                "run_id",
-                "assignee",
-                "assigned_by",
-                "note",
-                "due_at",
-                "status",
-                "batch_id",
-                "created_at",
-                "updated_at",
-                "done_at",
-                "done_by"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "dataset_id": {
-                    "title": "Dataset id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "row_id": {
-                    "title": "Row id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "example_id": {
-                    "title": "Example id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "run_id": {
-                    "title": "Run id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "assignee": {
-                    "$ref": "#/definitions/AssignmentPerson"
-                },
-                "assigned_by": {
-                    "$ref": "#/definitions/AssignmentPerson"
-                },
-                "note": {
-                    "title": "Note",
-                    "type": "string"
-                },
-                "due_at": {
-                    "title": "Due at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "open",
-                        "done"
-                    ]
-                },
-                "batch_id": {
-                    "title": "Batch id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "updated_at": {
-                    "title": "Updated at",
-                    "type": "string",
-                    "format": "date-time"
-                },
-                "done_at": {
-                    "title": "Done at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "done_by": {
-                    "$ref": "#/definitions/AssignmentPerson"
-                }
-            }
-        },
-        "AssignmentCounts": {
-            "required": [
-                "open",
-                "overdue",
-                "done",
-                "unassigned"
-            ],
-            "type": "object",
-            "properties": {
-                "open": {
-                    "title": "Open",
-                    "type": "integer"
-                },
-                "overdue": {
-                    "title": "Overdue",
-                    "type": "integer"
-                },
-                "done": {
-                    "title": "Done",
-                    "type": "integer"
-                },
-                "unassigned": {
-                    "title": "Unassigned",
-                    "type": "integer"
-                }
-            }
-        },
-        "AssignmentCreate": {
-            "required": [
-                "row_ids",
-                "assignee_id"
-            ],
-            "type": "object",
-            "properties": {
-                "row_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "format": "uuid"
-                    }
-                },
-                "assignee_id": {
-                    "title": "Assignee id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "run_id": {
-                    "title": "Run id",
-                    "type": "string",
-                    "format": "uuid",
-                    "x-nullable": true
-                },
-                "note": {
-                    "title": "Note",
-                    "type": "string",
-                    "default": ""
-                },
-                "due_at": {
-                    "title": "Due at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                }
-            }
-        },
-        "AssignmentCreateResponse": {
-            "required": [
-                "status",
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean"
-                },
-                "result": {
-                    "$ref": "#/definitions/AssignmentCreateResult"
-                }
-            }
-        },
-        "AssignmentCreateResult": {
-            "required": [
-                "created",
-                "moved",
-                "assignments",
-                "batch_id"
-            ],
-            "type": "object",
-            "properties": {
-                "created": {
-                    "title": "Created",
-                    "type": "integer"
-                },
-                "moved": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/AssignmentMoved"
-                    }
-                },
-                "assignments": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/Assignment"
-                    }
-                },
-                "batch_id": {
-                    "title": "Batch id",
-                    "type": "string",
-                    "minLength": 1
-                }
-            }
-        },
-        "AssignmentLimits": {
-            "required": [
-                "max_rows"
-            ],
-            "type": "object",
-            "properties": {
-                "max_rows": {
-                    "title": "Max rows",
-                    "type": "integer"
-                }
-            }
-        },
-        "AssignmentListResponse": {
-            "required": [
-                "status",
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean"
-                },
-                "result": {
-                    "$ref": "#/definitions/AssignmentListResult"
-                }
-            }
-        },
-        "AssignmentListResult": {
-            "required": [
-                "assignments",
-                "row_ids",
-                "counts",
-                "open_rows",
-                "people",
-                "limits",
-                "members",
-                "me"
-            ],
-            "type": "object",
-            "properties": {
-                "assignments": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/Assignment"
-                    }
-                },
-                "row_ids": {
-                    "type": "array",
-                    "items": {
-                        "type": "string",
-                        "format": "uuid"
-                    }
-                },
-                "counts": {
-                    "$ref": "#/definitions/AssignmentCounts"
-                },
-                "open_rows": {
-                    "title": "Open rows",
-                    "type": "integer"
-                },
-                "people": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/AssignmentPersonCount"
-                    }
-                },
-                "limits": {
-                    "$ref": "#/definitions/AssignmentLimits"
-                },
-                "members": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/AssignmentMember"
-                    }
-                },
-                "me": {
-                    "$ref": "#/definitions/AssignmentMe"
-                }
-            }
-        },
-        "AssignmentMe": {
-            "required": [
-                "id",
-                "name",
-                "perms"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string"
-                },
-                "perms": {
-                    "$ref": "#/definitions/AssignmentPermissions"
-                }
-            }
-        },
-        "AssignmentMember": {
-            "required": [
-                "id",
-                "name",
-                "email",
-                "can_view"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string"
-                },
-                "email": {
-                    "title": "Email",
-                    "type": "string",
-                    "format": "email",
-                    "minLength": 1
-                },
-                "can_view": {
-                    "title": "Can view",
-                    "type": "boolean"
-                }
-            }
-        },
-        "AssignmentMoved": {
-            "required": [
-                "row_id",
-                "from"
-            ],
-            "type": "object",
-            "properties": {
-                "row_id": {
-                    "title": "Row id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "from": {
-                    "$ref": "#/definitions/AssignmentPerson"
-                }
-            }
-        },
-        "AssignmentPatch": {
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "string",
-                    "enum": [
-                        "open",
-                        "done"
-                    ]
-                },
-                "assignee_id": {
-                    "title": "Assignee id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "due_at": {
-                    "title": "Due at",
-                    "type": "string",
-                    "format": "date-time",
-                    "x-nullable": true
-                },
-                "unassign": {
-                    "title": "Unassign",
-                    "type": "boolean"
-                }
-            }
-        },
-        "AssignmentPatchResponse": {
-            "required": [
-                "status",
-                "result"
-            ],
-            "type": "object",
-            "properties": {
-                "status": {
-                    "title": "Status",
-                    "type": "boolean"
-                },
-                "result": {
-                    "$ref": "#/definitions/AssignmentPatchResult"
-                }
-            }
-        },
-        "AssignmentPatchResult": {
-            "required": [
-                "assignment"
-            ],
-            "type": "object",
-            "properties": {
-                "assignment": {
-                    "$ref": "#/definitions/Assignment"
-                },
-                "reassigned": {
-                    "$ref": "#/definitions/AssignmentMember"
-                },
-                "unassigned": {
-                    "title": "Unassigned",
-                    "type": "boolean"
-                },
-                "removed": {
-                    "$ref": "#/definitions/Assignment"
-                }
-            }
-        },
-        "AssignmentPermissions": {
-            "required": [
-                "view",
-                "edit"
-            ],
-            "type": "object",
-            "properties": {
-                "view": {
-                    "title": "View",
-                    "type": "boolean"
-                },
-                "edit": {
-                    "title": "Edit",
-                    "type": "boolean"
-                }
-            }
-        },
-        "AssignmentPerson": {
-            "required": [
-                "id",
-                "name"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string"
-                }
-            }
-        },
-        "AssignmentPersonCount": {
-            "required": [
-                "id",
-                "name",
-                "open",
-                "rows"
-            ],
-            "type": "object",
-            "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid"
-                },
-                "name": {
-                    "title": "Name",
-                    "type": "string"
-                },
-                "open": {
-                    "title": "Open",
-                    "type": "integer"
-                },
-                "rows": {
-                    "title": "Rows",
-                    "type": "integer"
-                }
-            }
-        },
         "RecoveryCodesRemainingResponse": {
             "required": [
                 "remaining"
@@ -219192,6 +218703,495 @@
                 "vector_length": {
                     "title": "Vector length",
                     "type": "integer"
+                }
+            }
+        },
+        "AssignmentPerson": {
+            "required": [
+                "id",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            }
+        },
+        "Assignment": {
+            "required": [
+                "id",
+                "dataset_id",
+                "row_id",
+                "example_id",
+                "run_id",
+                "assignee",
+                "assigned_by",
+                "note",
+                "due_at",
+                "status",
+                "batch_id",
+                "created_at",
+                "updated_at",
+                "done_at",
+                "done_by"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "example_id": {
+                    "title": "Example id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "assignee": {
+                    "$ref": "#/definitions/AssignmentPerson"
+                },
+                "assigned_by": {
+                    "$ref": "#/definitions/AssignmentPerson"
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string"
+                },
+                "due_at": {
+                    "title": "Due at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "done"
+                    ]
+                },
+                "batch_id": {
+                    "title": "Batch id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "done_at": {
+                    "title": "Done at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "done_by": {
+                    "$ref": "#/definitions/AssignmentPerson"
+                }
+            }
+        },
+        "AssignmentCounts": {
+            "required": [
+                "open",
+                "overdue",
+                "done",
+                "unassigned"
+            ],
+            "type": "object",
+            "properties": {
+                "open": {
+                    "title": "Open",
+                    "type": "integer"
+                },
+                "overdue": {
+                    "title": "Overdue",
+                    "type": "integer"
+                },
+                "done": {
+                    "title": "Done",
+                    "type": "integer"
+                },
+                "unassigned": {
+                    "title": "Unassigned",
+                    "type": "integer"
+                }
+            }
+        },
+        "AssignmentPersonCount": {
+            "required": [
+                "id",
+                "name",
+                "open",
+                "rows"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "open": {
+                    "title": "Open",
+                    "type": "integer"
+                },
+                "rows": {
+                    "title": "Rows",
+                    "type": "integer"
+                }
+            }
+        },
+        "AssignmentLimits": {
+            "required": [
+                "max_rows"
+            ],
+            "type": "object",
+            "properties": {
+                "max_rows": {
+                    "title": "Max rows",
+                    "type": "integer"
+                }
+            }
+        },
+        "AssignmentMember": {
+            "required": [
+                "id",
+                "name",
+                "email",
+                "can_view"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "email": {
+                    "title": "Email",
+                    "type": "string",
+                    "format": "email",
+                    "minLength": 1
+                },
+                "can_view": {
+                    "title": "Can view",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AssignmentPermissions": {
+            "required": [
+                "view",
+                "edit"
+            ],
+            "type": "object",
+            "properties": {
+                "view": {
+                    "title": "View",
+                    "type": "boolean"
+                },
+                "edit": {
+                    "title": "Edit",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AssignmentMe": {
+            "required": [
+                "id",
+                "name",
+                "perms"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "perms": {
+                    "$ref": "#/definitions/AssignmentPermissions"
+                }
+            }
+        },
+        "AssignmentListResult": {
+            "required": [
+                "assignments",
+                "row_ids",
+                "counts",
+                "open_rows",
+                "people",
+                "limits",
+                "members",
+                "me"
+            ],
+            "type": "object",
+            "properties": {
+                "assignments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Assignment"
+                    }
+                },
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "counts": {
+                    "$ref": "#/definitions/AssignmentCounts"
+                },
+                "open_rows": {
+                    "title": "Open rows",
+                    "type": "integer"
+                },
+                "people": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AssignmentPersonCount"
+                    }
+                },
+                "limits": {
+                    "$ref": "#/definitions/AssignmentLimits"
+                },
+                "members": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AssignmentMember"
+                    }
+                },
+                "me": {
+                    "$ref": "#/definitions/AssignmentMe"
+                }
+            }
+        },
+        "AssignmentListResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AssignmentListResult"
+                }
+            }
+        },
+        "AssignmentCreate": {
+            "required": [
+                "row_ids",
+                "assignee_id"
+            ],
+            "type": "object",
+            "properties": {
+                "row_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "assignee_id": {
+                    "title": "Assignee id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "default": ""
+                },
+                "due_at": {
+                    "title": "Due at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AssignmentMoved": {
+            "required": [
+                "row_id",
+                "from"
+            ],
+            "type": "object",
+            "properties": {
+                "row_id": {
+                    "title": "Row id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "from": {
+                    "$ref": "#/definitions/AssignmentPerson"
+                }
+            }
+        },
+        "AssignmentCreateResult": {
+            "required": [
+                "created",
+                "moved",
+                "assignments",
+                "batch_id"
+            ],
+            "type": "object",
+            "properties": {
+                "created": {
+                    "title": "Created",
+                    "type": "integer"
+                },
+                "moved": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AssignmentMoved"
+                    }
+                },
+                "assignments": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Assignment"
+                    }
+                },
+                "batch_id": {
+                    "title": "Batch id",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "AssignmentCreateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AssignmentCreateResult"
+                }
+            }
+        },
+        "AssignmentPatch": {
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "done"
+                    ]
+                },
+                "assignee_id": {
+                    "title": "Assignee id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "due_at": {
+                    "title": "Due at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "unassign": {
+                    "title": "Unassign",
+                    "type": "boolean"
+                }
+            }
+        },
+        "AssignmentPatchResult": {
+            "required": [
+                "assignment"
+            ],
+            "type": "object",
+            "properties": {
+                "assignment": {
+                    "$ref": "#/definitions/Assignment"
+                },
+                "reassigned": {
+                    "$ref": "#/definitions/AssignmentMember"
+                },
+                "unassigned": {
+                    "title": "Unassigned",
+                    "type": "boolean"
+                },
+                "removed": {
+                    "$ref": "#/definitions/Assignment"
+                }
+            }
+        },
+        "AssignmentPatchResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/AssignmentPatchResult"
                 }
             }
         },
