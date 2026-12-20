@@ -41,7 +41,7 @@ const Delta = Quill.import("delta");
 Quill.register("formats/customImage", CustomImageBlot);
 Quill.register("formats/generatePrompt", GeneratePromptBolt);
 
-function parseHtmlToBlocks(htmlString) {
+export function parseHtmlToBlocks(htmlString) {
   // Use DOMParser instead of creating element in document
   const parser = new DOMParser();
   const doc = parser.parseFromString(sanitizeRichTextHtml(htmlString), "text/html");
