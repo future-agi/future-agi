@@ -902,9 +902,7 @@ class OrgTwoFactorAffectedKeysView(APIView):
         has_active_system_key = active_system_key is not None
 
         non_system_machine_types = tuple(
-            key_type
-            for key_type in TWO_FACTOR_EXEMPT_KEY_TYPES
-            if key_type != "system"
+            key_type for key_type in TWO_FACTOR_EXEMPT_KEY_TYPES if key_type != "system"
         )
         is_active_minter_member = OrganizationMembership.no_workspace_objects.filter(
             user_id=OuterRef("minted_by_id"),

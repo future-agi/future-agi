@@ -468,9 +468,7 @@ def test_rotating_system_key_survives_admin_offboarding_and_preserves_metadata(
 
     # revoke_personal_keys excludes system keys even when minted_by is populated.
     legacy_admin = _member(organization, level=Level.ADMIN)
-    OrgApiKey.no_workspace_objects.filter(pk=new_key.pk).update(
-        minted_by=legacy_admin
-    )
+    OrgApiKey.no_workspace_objects.filter(pk=new_key.pk).update(minted_by=legacy_admin)
     with transaction.atomic():
         revoke_personal_keys(legacy_admin.id, organization.id)
     new_key.refresh_from_db()
