@@ -192,7 +192,9 @@ def test_cache_entry_without_lifetime_is_ignored(monkeypatch):
     monkeypatch.setattr(
         sandbox_relay.hosted_sandbox, "get_sandbox_provider", lambda: provider
     )
-    key = sandbox_relay._preview_cache_key(provider.name, "sbx-1", 8080)
+    key = sandbox_relay._preview_cache_key(
+        sandbox_relay._provider_cache_name(), "sbx-1", 8080
+    )
     fake_cache.store[key] = {"url": "https://old.example", "headers": {}}
 
     preview = sandbox_relay.sandbox_preview("sbx-1", 8080, expires_in_seconds=300)
@@ -507,14 +509,26 @@ def test_proxy_ingress_request_never_resends_a_body_the_sandbox_may_have_handled
     assert len(sends) == 1
 
 
-def test_proxy_ingress_request_never_resends_after_the_body_stream_breaks(monkeypatch):
+@pytest.mark.parametrize(
+    "stream_error",
+    [
+        pytest.param(
+            lambda: requests.exceptions.ChunkedEncodingError("connection broken"),
+            id="chunked",
+        ),
+        pytest.param(lambda: requests.exceptions.SSLError("tls record"), id="tls"),
+    ],
+)
+def test_proxy_ingress_request_never_resends_after_the_body_stream_breaks(
+    monkeypatch, stream_error
+):
     req = _ingress_setup(monkeypatch)
     sends: list[bytes] = []
 
     class _BrokenStream(_OkResp):
         def iter_content(self, chunk_size=65536):
             yield b"partial"
-            raise requests.exceptions.ChunkedEncodingError("connection broken")
+            raise stream_error()
 
     def fake_request(*_a, **kw):
         sends.append(kw["data"])
@@ -530,10 +544,29 @@ def test_proxy_ingress_request_never_resends_after_the_body_stream_breaks(monkey
 def test_request_never_sent_classification():
     never_sent = hosted_harness_ingress._request_never_sent
     assert never_sent(requests.ConnectTimeout("x"))
-    assert never_sent(requests.exceptions.SSLError("handshake"))
     assert never_sent(_refused())
+    assert not never_sent(requests.exceptions.SSLError("tls error"))
     assert not never_sent(requests.ReadTimeout("x"))
     assert not never_sent(requests.exceptions.ChunkedEncodingError("x"))
     assert not never_sent(
         requests.ConnectionError(urllib3.exceptions.ProtocolError("Connection aborted."))
     )
+
+
+def test_invalidate_never_raises_from_cleanup_paths(monkeypatch):
+    """Eviction runs in close/delete/sweep: a broken cache or provider config must not raise."""
+    broken_cache = MagicMock()
+    broken_cache.delete.side_effect = RuntimeError("cache backend down")
+    monkeypatch.setattr(sandbox_relay, "cache", broken_cache)
+
+    def _unconfigured():
+        raise sandbox_relay.hosted_sandbox.SandboxProviderConfigurationError("missing")
+
+    monkeypatch.setattr(
+        sandbox_relay.hosted_sandbox, "sandbox_provider_name", _unconfigured
+    )
+    monkeypatch.setattr(
+        sandbox_relay.hosted_sandbox, "get_sandbox_provider", _unconfigured
+    )
+    sandbox_relay.invalidate_sandbox_preview("sbx-1", 8080)
+    broken_cache.delete.assert_called_once()

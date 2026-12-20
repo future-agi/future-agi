@@ -373,11 +373,12 @@ def _request_headers(request, provider_headers) -> dict[str, str]:
 def _request_never_sent(exc: BaseException) -> bool:
     """Whether a relay failure happened before any request bytes reached the sandbox.
 
-    True for a connect timeout, a TLS handshake failure, or a connection that could not be
-    opened (refused, unreachable, DNS failure). Read timeouts and connections dropped
-    mid-exchange are False: the sandbox may already have received and acted on the body.
+    True for a connect timeout or a connection that could not be opened (refused,
+    unreachable, DNS failure). Everything else is False, including read timeouts, TLS
+    errors and connections dropped mid-exchange: requests raises those while reading the
+    response too, when the sandbox may already have received and acted on the body.
     """
-    if isinstance(exc, (requests.ConnectTimeout, requests.exceptions.SSLError)):
+    if isinstance(exc, requests.ConnectTimeout):
         return True
     if not isinstance(exc, requests.ConnectionError):
         return False

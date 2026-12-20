@@ -126,8 +126,13 @@ def _preview_cache_max_ttl() -> int:
     return PREVIEW_CACHE_MAX_TTL_SECONDS
 
 
-def _provider_cache_name(provider: Any) -> str:
-    return str(getattr(provider, "name", "") or type(provider).__name__)
+def _provider_cache_name() -> str:
+    """The configured provider's name, read from settings without building a client, so
+    eviction from cleanup paths never depends on the provider being reachable."""
+    try:
+        return hosted_sandbox.sandbox_provider_name()
+    except Exception:  # noqa: BLE001 - a misconfigured provider still gets a stable key
+        return "unconfigured"
 
 
 def _preview_cache_key(provider_name: str, provider_ref: str, port: int) -> str:
@@ -141,9 +146,10 @@ def _cached_preview_usable(cached: Any, expires_in_seconds: int) -> bool:
     """Whether a cache entry may stand in for a freshly minted preview of this lifetime.
 
     A fresh preview would be valid for ``expires_in_seconds``. A cached one is accepted
-    only if it is valid for at least that long minus the cache window (the most a fresh
-    preview could have aged while cached), and never with less than the relay deadline
-    left, so no caller gets a URL that expires sooner than it relies on.
+    only if it is valid for at least that long minus the default cache window, and never
+    with less than one relayed call left, so no caller gets a URL that expires much sooner
+    than it relies on. The window is the fixed default, not the configurable cache TTL, so
+    raising the TTL only makes long-lived entries refresh sooner, never pins stale ones.
     """
     if not (
         isinstance(cached, dict)
@@ -156,7 +162,7 @@ def _cached_preview_usable(cached: Any, expires_in_seconds: int) -> bool:
     remaining = float(cached["valid_until"]) - time.time()
     needed = max(
         PREVIEW_CACHE_MIN_REMAINING_SECONDS,
-        int(expires_in_seconds) - _preview_cache_max_ttl(),
+        int(expires_in_seconds) - PREVIEW_CACHE_MAX_TTL_SECONDS,
     )
     return remaining >= needed
 
@@ -168,16 +174,11 @@ def invalidate_sandbox_preview(
     provider_name: str | None = None,
 ) -> None:
     """Best-effort cache eviction for one ``(provider_ref, port)`` preview entry."""
-    resolved_name = provider_name
-    if resolved_name is None:
-        try:
-            resolved_name = _provider_cache_name(hosted_sandbox.get_sandbox_provider())
-        except _cache_exception_types():
-            return
+    resolved_name = provider_name or _provider_cache_name()
     key = _preview_cache_key(resolved_name, provider_ref, port)
     try:
         cache.delete(key)
-    except _cache_exception_types() as exc:
+    except Exception as exc:  # noqa: BLE001 - eviction runs in cleanup paths; never raise
         logger.warning("sandbox_relay_preview_cache_delete_failed: %s", exc)
 
 
@@ -199,8 +200,7 @@ def sandbox_preview(
     nothing. The entry holds the provider's preview headers (an access token, or a signed
     URL), for at most ``PREVIEW_CACHE_MAX_TTL_SECONDS``.
     """
-    provider = hosted_sandbox.get_sandbox_provider()
-    provider_name = _provider_cache_name(provider)
+    provider_name = _provider_cache_name()
     cache_key = _preview_cache_key(provider_name, provider_ref, port)
 
     if not bypass_cache:
@@ -215,6 +215,7 @@ def sandbox_preview(
                 headers=dict(cached["headers"]),
             )
 
+    provider = hosted_sandbox.get_sandbox_provider()
     try:
         sandbox = provider.get(provider_ref, request_timeout=30)
     except hosted_sandbox.SandboxNotFoundError:
