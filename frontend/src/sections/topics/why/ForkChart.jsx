@@ -21,6 +21,7 @@ import {
   formatWhen,
   heldRange,
   leadEventId,
+  mixLevelDigits,
   mixModel,
   rangeText,
   resultGroups,
@@ -143,7 +144,13 @@ const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
 const HOUR_MS = 60 * 60 * 1000;
 
 const LEAD_NAME = "This change";
-const OTHERS = { prompt: "Other versions", model: "Other models" };
+// The side without the change, named for its lane: a release's are the
+// releases before it, as its paired bars' tooltip names them.
+const OTHERS = {
+  prompt: "Other versions",
+  model: "Other models",
+  agent: "Earlier releases",
+};
 const NORMAL = "Normal range";
 // A same-weekday range is read over this window, however many of those
 // weekdays in it had data.
@@ -630,9 +637,17 @@ export function forkChartModel(
   // A users verdict's what-if, dashed across the days after the change:
   // the number had last week's kinds of requests come in.
   const whatIf = mixModel(result)?.counterfactual ?? null;
+  // It is written at the decimals its waterfall writes the rate with.
   const counterfactual =
     isNumber(whatIf) && onset !== null && onset < end && !forkLines.length
-      ? { value: whatIf, from: onset, to: end }
+      ? { value: whatIf, from: onset, to: end, digits: mixLevelDigits(result) }
+      : null;
+  // A group comparison with no change to fork on labels the group asked
+  // about at its level over the same days ("Spanish 76%"), beside the other
+  // group's ("English 76%"), so both lines are named at the plot's end.
+  const groupLevel =
+    sameDays && !forkLines.length && isNumber(sameDays.a?.level)
+      ? { value: sameDays.a.level, name: overallName, from, to: end }
       : null;
   return {
     series: [...ranges, ...lines],
@@ -643,6 +658,7 @@ export function forkChartModel(
     onset,
     counterfactual,
     overallName,
+    groupLevel,
     reference: referenceOf(result, path, offset),
     rollout,
     // A daily point holds a whole day; the ramp's shares are hours.
@@ -809,7 +825,7 @@ export function readoutAt(model, t, unit) {
     rows.push({
       key: "counterfactual",
       label: "If requests matched last week",
-      text: formatValue(whatIf.value, unit),
+      text: formatValue(whatIf.value, unit, whatIf.digits ?? null),
     });
   }
   // An hourly chart reads the ramp's hour; a daily one the day's traces.
@@ -916,18 +932,22 @@ export const COUNTERFACTUAL_NAME = "Same requests";
 
 /**
  * The what-if as a labelled level: "Same requests 73.2%", its tooltip
- * "73.2% if requests matched last week".
+ * "73.2% if requests matched last week", at its own `digits` when it has
+ * them (mixLevelDigits).
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function counterfactualLevel(what, unit) {
+  const digits = what.digits ?? null;
+  const value = formatValue(what.value, unit, digits);
   return {
     role: "counterfactual",
     name: COUNTERFACTUAL_NAME,
     value: what.value,
+    digits,
     ci: null,
     from: what.from,
     to: what.to,
-    tip: `${formatValue(what.value, unit)} if requests matched last week`,
+    tip: `${value} if requests matched last week`,
   };
 }
 
@@ -1015,6 +1035,24 @@ export function referenceLevel(reference, unit) {
     from: reference.from,
     to: reference.to,
     tip: `${reference.name} ${value} · the other group, same days`,
+  };
+}
+
+/**
+ * The group asked about as a level label, "Spanish 76%" (model.groupLevel),
+ * its tooltip saying it is that group over the same days as the other.
+ */
+// eslint-disable-next-line react-refresh/only-export-components
+export function groupLevelOf(group, unit) {
+  const value = formatValue(group.value, unit);
+  return {
+    role: "overall",
+    name: group.name,
+    value: group.value,
+    ci: null,
+    from: group.from,
+    to: group.to,
+    tip: `${group.name} ${value} · the group asked about, same days`,
   };
 }
 
@@ -1349,9 +1387,13 @@ export function placeEndLabels(lines, scale, gap = LABEL_GAP) {
 }
 
 // One label's colour and weight: the change that leads in its line's
-// colour, the side without in the muted one.
+// colour, the side without in the muted one, and the group asked about in
+// the main ink, as the design labels the number's own line.
 // eslint-disable-next-line react-refresh/only-export-components
 export function labelInk(theme, role, worse) {
+  if (role === "overall") {
+    return { color: theme.palette.text.primary, weight: 600 };
+  }
   if (role !== "with") {
     return { color: theme.palette.text.secondary, weight: 500 };
   }
@@ -1396,9 +1438,8 @@ function EndLabels({ lines, plot, unit, worse }) {
   const theme = useTheme();
   return lines.map((line) => {
     const ink = labelInk(theme, line.role, worse);
-    const value = line.drift
-      ? `${formatValue(line.value, unit)} ${line.drift.glyph}`
-      : formatValue(line.value, unit);
+    const level = formatValue(line.value, unit, line.digits ?? null);
+    const value = line.drift ? `${level} ${line.drift.glyph}` : level;
     const type = {
       color: ink.color,
       fontWeight: ink.weight,
@@ -1849,12 +1890,14 @@ export default function ForkChart({
   const down = plot && rows ? rows : null;
   const placed = plot && scale ? scale : null;
   // The levels: the groups', a users verdict's what-if ("Same requests
-  // 73%"), and a group comparison's other group ("English 90%").
+  // 73.2%"), and a group comparison's two groups ("Spanish 77%", "English
+  // 90%").
   const levels = [
     ...model.forkLines,
     ...(model.counterfactual
       ? [counterfactualLevel(model.counterfactual, unit)]
       : []),
+    ...(model.groupLevel ? [groupLevelOf(model.groupLevel, unit)] : []),
     ...(model.reference ? [referenceLevel(model.reference, unit)] : []),
   ];
   // Only levels that run to the plot's right end are labelled there; levels
@@ -2250,7 +2293,7 @@ export default function ForkChart({
                     fontVariantNumeric: "tabular-nums",
                   }}
                 >
-                  {formatValue(line.value, unit)}
+                  {formatValue(line.value, unit, line.digits ?? null)}
                   {line.drift ? ` ${line.drift.glyph}` : ""}
                 </Typography>
               </Tooltip>

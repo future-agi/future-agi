@@ -2879,8 +2879,10 @@ describe("A group comparison", () => {
     expect(questionOf(flat)).toBe(
       "Is Task completion different on Spanish and English?",
     );
+    // The page's heading names both groups too: one alone does not say
+    // what it was held against.
     expect(shortQuestionOf(flat)).toBe(
-      "Is Task completion different on Spanish?",
+      "Is Task completion different on Spanish and English?",
     );
   });
 

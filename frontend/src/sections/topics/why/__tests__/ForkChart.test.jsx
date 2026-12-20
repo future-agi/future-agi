@@ -22,6 +22,7 @@ import ForkChart, {
   counterfactualLevel,
   evalBreaks,
   forkChartModel,
+  groupLevelOf,
   heldRateSeries,
   labelInk,
   markedNoteCrowded,
@@ -33,7 +34,7 @@ import ForkChart, {
   withCounterfactual,
   withReference,
 } from "../ForkChart";
-import { countWords, formatValue } from "../whyApi";
+import { countWords, formatValue, mixLevelDigits } from "../whyApi";
 import { PROMPT_EVENT, explanation } from "./whyFixtures";
 
 // The fixture's series runs Nov 23 to Nov 26 (72 hours); the onset is 46
@@ -543,6 +544,24 @@ describe("ForkChart", () => {
       clientX: 360,
     });
     expect(screen.getByTestId("why-fork-readout")).toBeInTheDocument();
+  });
+
+  it("names a release's other side by the releases before it", () => {
+    // As its paired bars' tooltip does ("Earlier releases"), not "The rest".
+    const base = explanation().result;
+    const result = {
+      ...base,
+      events: base.events.map((event) =>
+        event.id === PROMPT_EVENT
+          ? { ...event, kind: "agent", label: "Agent 1.9" }
+          : event,
+      ),
+    };
+    const model = forkChartModel(result, { bucket: "hour" });
+    expect(model.forkLines.map((line) => [line.role, line.name])).toEqual([
+      ["with", "Agent 1.9"],
+      ["without", "Earlier releases"],
+    ]);
   });
 
   it.each(["light", "dark"])(
@@ -2069,10 +2088,12 @@ describe("A users verdict's what-if", () => {
   it("draws it dashed from the onset to the end, labelled Same requests", () => {
     const model = hourly(mixed());
     expect(model.forkLines).toEqual([]);
+    // A 31-point move is written in whole points across its page.
     expect(model.counterfactual).toEqual({
       value: 73.2,
       from: ONSET,
       to: model.to,
+      digits: 0,
     });
     expect(chartLabel(model)).toContain("had last week's kinds of requests");
     renderChart(mixed());
@@ -2126,6 +2147,50 @@ describe("A users verdict's what-if", () => {
     const level = counterfactualLevel({ value: 73.2, from: 1, to: 2 }, "%");
     expect(level).toMatchObject({ role: "counterfactual", ci: null, to: 2 });
     expect(level.tip).toMatch(/^73.*% if requests matched last week$/);
+  });
+
+  // A rate that moved under 10 points (75.2% → 70.1%), as the demo's mix
+  // story did: its waterfall writes tenths, and so does its what-if.
+  const small = () => {
+    const base = mixed();
+    const [first, second] = base.change.segments;
+    return {
+      ...base,
+      change: {
+        ...base.change,
+        onset: { ...base.change.onset, delta: -5.1 },
+        segments: [
+          { ...first, mean: 75.2 },
+          { ...second, mean: 70.1 },
+        ],
+      },
+    };
+  };
+
+  it("writes it at the tenth its waterfall writes a small move with", () => {
+    const model = hourly(small());
+    expect(model.counterfactual.digits).toBe(1);
+    expect(mixLevelDigits(small())).toBe(1);
+    expect(mixLevelDigits(mixed())).toBe(0);
+    expect(mixLevelDigits({ series: { unit: "ms" } })).toBeNull();
+    expect(readoutAt(model, at(26), "%").rows).toContainEqual({
+      key: "counterfactual",
+      label: "If requests matched last week",
+      text: "73.2%",
+    });
+    const level = counterfactualLevel(model.counterfactual, "%");
+    expect(level.tip).toBe("73.2% if requests matched last week");
+    renderChart(small());
+    measure();
+    const label = screen
+      .getAllByTestId("why-fork-end-label")
+      .find((element) => element.dataset.role === "counterfactual");
+    expect(within(label).getByTestId("why-fork-end-value")).toHaveTextContent(
+      "73.2%",
+    );
+    // A whole level stays whole ("73%", not "73.0%").
+    const whole = { ...model.counterfactual, value: 73 };
+    expect(counterfactualLevel(whole, "%").tip).toMatch(/^73% /);
   });
 });
 
@@ -2200,6 +2265,43 @@ describe("A group comparison's reference line", () => {
     );
   });
 
+  it("labels the group asked about at its level, beside the other group's", () => {
+    const model = hourly(grouped());
+    expect(model.groupLevel).toEqual({
+      value: 77,
+      name: "Spanish",
+      from: model.from,
+      to: model.to,
+    });
+    // With no real gap between them, both lines are still named.
+    const flat = grouped();
+    flat.change = { ...flat.change, is_noise: true };
+    expect(hourly(flat).groupLevel).toMatchObject({ name: "Spanish" });
+    renderChart(grouped());
+    measure();
+    const labels = screen.getAllByTestId("why-fork-end-label");
+    expect(labels.map((label) => label.dataset.role).sort()).toEqual([
+      "overall",
+      "reference",
+    ]);
+    const own = labels.find((label) => label.dataset.role === "overall");
+    expect(within(own).getByTestId("why-fork-end-name")).toHaveTextContent(
+      "Spanish",
+    );
+    expect(within(own).getByTestId("why-fork-end-value")).toHaveTextContent(
+      "77%",
+    );
+    const level = groupLevelOf(model.groupLevel, "%");
+    expect(level).toMatchObject({ role: "overall", ci: null, to: model.to });
+    expect(level.tip).toBe("Spanish 77% · the group asked about, same days");
+    // In the main ink, as the design labels the number's own line.
+    const theme = themeFor("light");
+    expect(labelInk(theme, "overall", true)).toEqual({
+      color: theme.palette.text.primary,
+      weight: 600,
+    });
+  });
+
   it("never reads Before or After, and names its line by the group asked about", () => {
     const model = hourly(grouped());
     // The window's first point is not a change: no onset, no side.
@@ -2236,6 +2338,7 @@ describe("A group comparison's reference line", () => {
     expect(hourly(explanation().result).reference).toBeNull();
     expect(hourly(grouped({ label: " ", level: 90 })).reference).toBeNull();
     expect(hourly(explanation().result).overallName).toBe("Overall");
+    expect(hourly(explanation().result).groupLevel).toBeNull();
     const plain = [{ role: "overall", data: [] }];
     expect(withReference(plain, { reference: null })).toBe(plain);
     const level = referenceLevel(
