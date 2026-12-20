@@ -27,9 +27,11 @@ class _FakeStorageClient:
     ) -> None:
         self.keys: set[str] = set(keys)
         self.fail_keys: dict[str, str] = dict(fail_keys or {})
+        self.listed_prefixes: list[str] = []
         self.removed_batches: list[list[str]] = []
 
     def list_objects(self, bucket_name: str, prefix: str = "", recursive: bool = True):
+        self.listed_prefixes.append(prefix)
         return [
             SimpleNamespace(object_name=key)
             for key in sorted(self.keys)
@@ -343,3 +345,140 @@ def test_rolled_back_organization_delete_does_not_enqueue_purge(
                 pass
 
     mock_delay.assert_not_called()
+
+
+def test_purge_with_nonzero_prefix_cursor_skips_earlier_prefixes():
+    from simulate.services.erasure import (
+        ENVIRONMENT_STORAGE_PREFIXES,
+        purge_organization_environment_storage,
+    )
+
+    org_a = uuid.uuid4()
+    first_prefix = f"{ENVIRONMENT_STORAGE_PREFIXES[0]}{org_a}/"
+    second_prefix = f"{ENVIRONMENT_STORAGE_PREFIXES[1]}{org_a}/"
+    first_key = f"{first_prefix}job-1/keep.tar.gz"
+    second_key = f"{second_prefix}job-1/remove.tar.gz"
+    fake_client = _FakeStorageClient([first_key, second_key])
+
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        result = purge_organization_environment_storage(org_a, prefix_cursor=1)
+
+    assert result == {
+        "removed": 1,
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
+    assert first_prefix not in fake_client.listed_prefixes
+    assert fake_client.keys == {first_key}
+
+
+def test_purge_task_requeues_with_later_prefix_cursor():
+    from simulate.services.erasure import ENVIRONMENT_STORAGE_PREFIXES
+    from simulate.tasks.environment_erasure import (
+        purge_organization_environment_storage_task,
+    )
+
+    org_a = uuid.uuid4()
+    prefix0_keys = [
+        f"{ENVIRONMENT_STORAGE_PREFIXES[0]}{org_a}/job-1/a.tar.gz",
+        f"{ENVIRONMENT_STORAGE_PREFIXES[0]}{org_a}/job-1/b.tar.gz",
+    ]
+    prefix1_key = f"{ENVIRONMENT_STORAGE_PREFIXES[1]}{org_a}/job-1/c.tar.gz"
+    fake_client = _FakeStorageClient(prefix0_keys + [prefix1_key])
+
+    with (
+        patch(
+            "simulate.services.erasure.get_storage_client",
+            return_value=fake_client,
+        ),
+        patch.object(
+            purge_organization_environment_storage_task, "delay"
+        ) as mock_delay,
+    ):
+        result = purge_organization_environment_storage_task(
+            str(org_a), batch_size=2, max_batches=1
+        )
+
+    assert result == {
+        "removed": 2,
+        "errors": 0,
+        "has_more": True,
+        "next_prefix_cursor": 1,
+    }
+    mock_delay.assert_called_once_with(
+        str(org_a),
+        include_org_prefixes=True,
+        prefix_cursor=1,
+        batch_size=2,
+        max_batches=1,
+    )
+    assert fake_client.keys == {prefix1_key}
+
+
+@pytest.mark.parametrize(
+    "side_effect",
+    [
+        [RuntimeError("boom"), None, None],
+        [None, RuntimeError("boom"), None],
+        [None, None, RuntimeError("boom")],
+    ],
+)
+def test_enqueue_failure_isolation_continues_remaining_tasks(monkeypatch, side_effect):
+    from simulate.services import erasure
+    from simulate.tasks.environment_erasure import (
+        purge_organization_environment_storage_task,
+    )
+
+    monkeypatch.setattr(erasure, "HOSTED_RUNNER_JOB_ERASE_CHUNK_SIZE", 2)
+    org_id = str(uuid.uuid4())
+    exec_ids = ["exec-0", "exec-1", "exec-2"]
+
+    with patch.object(
+        purge_organization_environment_storage_task,
+        "delay",
+        side_effect=side_effect,
+    ) as mock_delay:
+        erasure._enqueue_organization_environment_purge(
+            org_id, test_execution_ids=exec_ids
+        )
+
+    assert mock_delay.call_args_list == [
+        call(org_id),
+        call(
+            org_id,
+            include_org_prefixes=False,
+            test_execution_ids=["exec-0", "exec-1"],
+        ),
+        call(org_id, include_org_prefixes=False, test_execution_ids=["exec-2"]),
+    ]
+
+
+def test_purge_with_include_org_prefixes_false_preserves_org_keys():
+    from simulate.services.erasure import (
+        ENVIRONMENT_STORAGE_PREFIXES,
+        purge_organization_environment_storage,
+    )
+
+    org_a = uuid.uuid4()
+    exec_a = uuid.uuid4()
+    org_key = f"{ENVIRONMENT_STORAGE_PREFIXES[0]}{org_a}/job-1/keep.tar.gz"
+    exec_key = f"harness-bundles/hosted-runner-jobs/{exec_a}/bundle.tar.gz"
+    fake_client = _FakeStorageClient([org_key, exec_key])
+
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        result = purge_organization_environment_storage(
+            org_a, include_org_prefixes=False, test_execution_ids=[str(exec_a)]
+        )
+
+    assert result == {
+        "removed": 1,
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
+    assert fake_client.keys == {org_key}
