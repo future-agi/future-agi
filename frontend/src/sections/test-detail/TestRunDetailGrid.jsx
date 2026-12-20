@@ -98,6 +98,7 @@ const TestRunDetailGrid = () => {
   const { setGridApi } = useTestDetail();
   const isRefreshingRef = useRef(false);
   const sweepInFlightRef = useRef(false);
+  const sweepTokenRef = useRef(0);
   const finishedBlocksRef = useRef(new Set());
   const timeoutRef = useRef(null);
   // The execution this mounted grid shows. A read made for another execution,
@@ -183,6 +184,7 @@ const TestRunDetailGrid = () => {
   useLayoutEffect(() => {
     currentExecutionRef.current = executionId;
     isRefreshingRef.current = false;
+    sweepTokenRef.current += 1;
     sweepInFlightRef.current = false;
     finishedBlocksRef.current = new Set();
     settledRunRef.current = null;
@@ -191,6 +193,10 @@ const TestRunDetailGrid = () => {
       currentExecutionRef.current = null;
     };
   }, [executionId, statusReader]);
+
+  useEffect(() => {
+    finishedBlocksRef.current = new Set();
+  }, [debouncedSearchQuery, validatedFilters]);
 
   const isCurrentGrid = useCallback(
     () => currentExecutionRef.current === executionId,
@@ -380,6 +386,7 @@ const TestRunDetailGrid = () => {
 
   const refreshRowsManual = useCallback(async () => {
     if (!gridRef?.current?.api || sweepInFlightRef.current) return;
+    const sweepToken = ++sweepTokenRef.current;
     sweepInFlightRef.current = true;
     try {
       // A run with no call rows has no cached block; read page 0 for its status.
@@ -483,7 +490,9 @@ const TestRunDetailGrid = () => {
       trackRunStatus(status);
       if (everyBlockFinished) isRefreshingRef.current = false;
     } finally {
-      sweepInFlightRef.current = false;
+      if (sweepTokenRef.current === sweepToken) {
+        sweepInFlightRef.current = false;
+      }
     }
   }, [
     executionId,
