@@ -40,7 +40,7 @@ def rate_limit_retry_delay(
     reset_at = _parse_reset_at(denial.details.get("reset_at"))
     if reset_at is None:
         return None
-    wait = (reset_at - (now or timezone.now())).total_seconds()
+    wait: float = (reset_at - (now or timezone.now())).total_seconds()
     if wait > MAX_WAIT_SECONDS:
         return None
     # Jitter spreads the calls of one organization that wait on the same reset.
