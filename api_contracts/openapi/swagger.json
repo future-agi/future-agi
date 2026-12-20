@@ -241527,6 +241527,11 @@
                 "created_at": {
                     "title": "Created at",
                     "type": "string"
+                },
+                "test_mapping": {
+                    "title": "Test mapping",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -241593,6 +241598,11 @@
                     "title": "Config snapshot",
                     "type": "object",
                     "x-nullable": true
+                },
+                "test_mapping": {
+                    "title": "Test mapping",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -241616,6 +241626,11 @@
                 "is_default": {
                     "title": "Is default",
                     "type": "boolean"
+                },
+                "test_mapping": {
+                    "title": "Test mapping",
+                    "type": "object",
+                    "x-nullable": true
                 }
             }
         },
@@ -241656,6 +241671,11 @@
                 "is_default": {
                     "title": "Is default",
                     "type": "boolean"
+                },
+                "test_mapping": {
+                    "title": "Test mapping",
+                    "type": "object",
+                    "x-nullable": true
                 },
                 "restored_from": {
                     "title": "Restored from",
