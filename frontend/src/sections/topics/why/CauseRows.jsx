@@ -4,11 +4,14 @@ import {
   Box,
   ButtonBase,
   Chip,
+  Link,
   Stack,
   Tooltip,
   Typography,
 } from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
 import Iconify from "src/components/iconify";
+import { paths } from "src/routes/paths";
 import AlsoMoved from "./AlsoMoved";
 import { PairedBars } from "./ChipPopover";
 import DoseChart from "./DoseChart";
@@ -22,8 +25,10 @@ import { LANE_ICON, formatPart, formatSpan, sourceTip } from "./whyApi";
 
 // One row per measured part under the waterfall: the change's icon, name
 // and when it landed (from the first to the last of changes that landed
-// together), "Part cause" when it is not the cause, the points it
-// explains (the waterfall's rounded value) and the two groups on the same
+// together), "Part cause" when it is not the cause (with "Open explanation"
+// when that part, a topic, has its own saved explanation of the same
+// number), the points it explains (the waterfall's rounded value) and the
+// two groups on the same
 // days. The name's tooltip says which source it came from and when it
 // landed; the name takes the focus, so the keyboard reaches it too. A row with more to show opens
 // from its name: a prompt change's old → new lines, how the number followed
@@ -71,6 +76,7 @@ function CauseRow({
   worse,
   focus = null,
   noun = "traces",
+  projectId = null,
 }) {
   const [open, setOpen] = useState(false);
   const bodyId = useId();
@@ -206,6 +212,19 @@ function CauseRow({
         {!row.cause && (
           <Chip size="small" variant="outlined" label="Part cause" />
         )}
+        {!row.cause && row.explanationId && projectId && (
+          <Link
+            component={RouterLink}
+            to={paths.dashboard.insightsHub.why(projectId, row.explanationId)}
+            variant="s2"
+            underline="hover"
+            aria-label={`Open the explanation of ${row.label}`}
+            data-testid="why-cause-story"
+            sx={{ flexShrink: 0 }}
+          >
+            Open explanation
+          </Link>
+        )}
         <Typography
           variant="s1"
           data-testid="why-cause-points"
@@ -277,6 +296,7 @@ CauseRow.propTypes = {
   worse: PropTypes.bool,
   focus: PropTypes.object,
   noun: PropTypes.string,
+  projectId: PropTypes.string,
 };
 
 export default function CauseRows({
@@ -287,6 +307,7 @@ export default function CauseRows({
   worse = null,
   focus = null,
   noun = "traces",
+  projectId = null,
 }) {
   if (!rows.length) return null;
   return (
@@ -301,6 +322,7 @@ export default function CauseRows({
           worse={worse}
           focus={focus}
           noun={noun}
+          projectId={projectId}
         />
       ))}
     </Box>
@@ -329,6 +351,8 @@ CauseRows.propTypes = {
       detail: PropTypes.object,
       // A new kind of request's cause: each topic's share before and after.
       shares: PropTypes.array,
+      // A topic part's own saved explanation of the same number.
+      explanationId: PropTypes.string,
     }),
   ).isRequired,
   unit: PropTypes.string,
@@ -344,4 +368,6 @@ CauseRows.propTypes = {
   focus: PropTypes.shape({ eventId: PropTypes.string, n: PropTypes.number }),
   /** What the groups' counts count: "traces", or a topic's "sessions". */
   noun: PropTypes.string,
+  /** The explanation's project, for a part's link to its own explanation. */
+  projectId: PropTypes.string,
 };

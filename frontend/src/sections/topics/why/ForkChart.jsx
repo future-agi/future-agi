@@ -197,9 +197,10 @@ export function evalBreaks(result, metric, from, to) {
 const WINDOW_AVERAGE = "Compared days' average";
 // Room right of the plot for the end labels, and their least gap, in px. The
 // chart's box reaches 8px past the content on each side, so a label stays
-// END_LABEL_GUTTER px short of the box's right edge.
+// END_LABEL_GUTTER px short of the box's right edge. The room holds a
+// two-word name and its value ("Same requests 73.2%") without cutting it.
 // eslint-disable-next-line react-refresh/only-export-components
-export const END_LABEL_ROOM = 136;
+export const END_LABEL_ROOM = 160;
 const END_LABEL_GUTTER = 12;
 const LABEL_GAP = 18;
 // A release line this close to the onset (px) puts its label right of the
@@ -968,7 +969,9 @@ export function withRulers(series, model, rescored) {
       data: line("old"),
     },
     {
-      name: rescored.new,
+      // The new version's ruler is the number re-scored, so it is drawn
+      // solid and named so, as the design redraws it.
+      name: `${rescored.new} (re-scored)`,
       role: RULER_ROLES.NEW,
       type: "line",
       data: line("new"),
@@ -977,10 +980,12 @@ export function withRulers(series, model, rescored) {
 }
 
 const isRuler = (role) => role === RULER_ROLES.OLD || role === RULER_ROLES.NEW;
-// Lines drawn thinner than the change's own, and lines always dashed.
+// Lines drawn thinner than the change's own, and lines always dashed: the
+// old version's ruler, never the re-scored one.
 const thinLine = (role) =>
   role === "overall" || role === "counterfactual" || isRuler(role);
-const dashedLine = (role) => role === "counterfactual" || isRuler(role);
+const dashedLine = (role) =>
+  role === "counterfactual" || role === RULER_ROLES.OLD;
 
 // The lines that draw what the chart reported, before and after the change.
 const REPORTED_ROLES = ["overall", "movement"];

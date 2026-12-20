@@ -1,6 +1,8 @@
 """Change events of one project in a window, from every lane with a collector."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from uuid import UUID
 
@@ -29,6 +31,8 @@ COLLECTORS: dict[str, Callable[..., tuple[str, list[dict]]]] = {
 POSTGRES_LANES = frozenset({"agent", "eval", "traffic"})
 # Wall-time cap for one read, enforced by ClickHouse.
 READ_CAP_MS = 20_000
+# The cap a read inside ``read_cap`` gets instead; READ_CAP_MS elsewhere.
+_CAP_MS: ContextVar[int] = ContextVar("why_read_cap_ms", default=READ_CAP_MS)
 HOUR = timedelta(hours=1)
 # A release that names a prompt version or a model the spans show landing
 # within this of it is that change, sent once more from CI: one change.
@@ -46,6 +50,26 @@ class NotConnected(Exception):
     """The direct-write cluster is not there to read, so nothing was read."""
 
 
+@contextmanager
+def read_cap(cap_ms: int) -> Iterator[None]:
+    """Reads made by ``connected_rows`` inside this block get ``cap_ms``.
+
+    For one statement that reads every span of a long window at once, such
+    as the on-demand same-days comparison; the lanes keep READ_CAP_MS. The
+    reader's call shape stays ``(sql, params)``, so any reader passed in its
+    place still fits."""
+    token = _CAP_MS.set(cap_ms)
+    try:
+        yield
+    finally:
+        _CAP_MS.reset(token)
+
+
+def read_cap_ms() -> int:
+    """The cap ``connected_rows`` gives a read here and now."""
+    return _CAP_MS.get()
+
+
 def connected_rows(sql: str, params: dict) -> list[dict]:
     """Rows of one bounded read on the direct-write (CH25) cluster, where the
     v2 ``spans`` table these statements read lives. Raises ``NotConnected``
@@ -61,7 +85,7 @@ def connected_rows(sql: str, params: dict) -> list[dict]:
     if not service.supports_per_query_read_settings:
         raise NotConnected
     rows: list[dict] = service.execute_ch_query(
-        sql, params, server_execution_cap_ms=READ_CAP_MS
+        sql, params, server_execution_cap_ms=read_cap_ms()
     ).data
     return rows
 

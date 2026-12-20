@@ -103,8 +103,8 @@ import {
   changeOf,
   deltaChip,
   deltaTip,
+  asksAboutChange,
   eventById,
-  explainedTopic,
   filterText,
   formatPair,
   gridMeasure,
@@ -1179,6 +1179,7 @@ function CausedSection({
         worse={worse}
         focus={focus}
         noun={countedNoun(explanation)}
+        projectId={explanation?.project_id ?? null}
       />
       <RuledOut
         rows={ruled}
@@ -1809,11 +1810,8 @@ export default function WhyPage() {
         worse={worse}
         projectId={projectId}
       />
-      {/* A report sample's topic lives in its report run, which Ask does
-          not read; a topic asked inside filters would reach Ask whole. */}
-      {(!isTopic(explanation) ||
-        (explainedTopic(explanation) &&
-          !(Number(explanation.request?.scope?.filter_count) > 0))) && (
+      {/* Not for a report sample's topic or a topic inside filters. */}
+      {asksAboutChange(explanation) && (
         <AskAboutChange explanation={explanation} projectId={projectId} />
       )}
       <ReleaseMarkerDrawer

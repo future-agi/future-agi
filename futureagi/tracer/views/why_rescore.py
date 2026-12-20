@@ -194,6 +194,14 @@ class WhyRescoreOddsSerializer(serializers.Serializer):
     range = serializers.FloatField()
 
 
+class WhyRescoreExampleSerializer(serializers.Serializer):
+    """``rescore_results._example``: one trace the old version passed and
+    the new one failed."""
+
+    trace_id = serializers.CharField()
+    side = serializers.ChoiceField(choices=list(rescore.SIDES))
+
+
 class WhyRescoreStateSerializer(serializers.Serializer):
     """``rescore_results.read``: the re-score's state and what it found so
     far."""
@@ -215,6 +223,9 @@ class WhyRescoreStateSerializer(serializers.Serializer):
     # Null until rows are scored by both versions.
     flips = WhyRescoreFlipsSerializer(allow_null=True)
     odds = WhyRescoreOddsSerializer(allow_null=True)
+    # Null for a score, for rows that are not traces, or with no trace the
+    # new version failed and the old one passed.
+    example = WhyRescoreExampleSerializer(allow_null=True)
 
 
 class WhyRescoreResponseSerializer(serializers.Serializer):

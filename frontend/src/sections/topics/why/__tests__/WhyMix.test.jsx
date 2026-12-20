@@ -1,7 +1,9 @@
 import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import { paths } from "src/routes/paths";
 import { palette } from "src/theme/palette";
 import CauseRows from "../CauseRows";
 import MixBar from "../MixBar";
@@ -96,6 +98,49 @@ describe("Which requests", () => {
     const body = screen.getByTestId("why-cause-body");
     expect(within(body).getByText("Which requests")).toBeInTheDocument();
     expect(within(body).getAllByTestId("why-request-share")).toHaveLength(2);
+  });
+
+  it("opens a part cause's own explanation from its row", () => {
+    const part = {
+      key: "r",
+      label: "Refund status",
+      lanes: ["traffic"],
+      shown: -2.2,
+      cause: false,
+      diff: [],
+      explanationId: "e-refund",
+    };
+    const { unmount } = wrap(
+      <MemoryRouter>
+        <CauseRows
+          rows={[part]}
+          unit="%"
+          digits={1}
+          delta={-5.1}
+          projectId="p1"
+        />
+      </MemoryRouter>,
+    );
+    const link = screen.getByRole("link", {
+      name: "Open the explanation of Refund status",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      paths.dashboard.insightsHub.why("p1", "e-refund"),
+    );
+    unmount();
+    // No saved explanation of its own: no link.
+    const alone = { ...part, explanationId: null };
+    wrap(
+      <CauseRows
+        rows={[alone]}
+        unit="%"
+        digits={1}
+        delta={-5.1}
+        projectId="p1"
+      />,
+    );
+    expect(screen.queryByTestId("why-cause-story")).toBeNull();
   });
 
   it("draws nothing with no shares", () => {

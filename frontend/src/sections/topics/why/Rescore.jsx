@@ -140,8 +140,9 @@ RescoreDialog.propTypes = {
 
 /**
  * The two rulers' legend, under the chart that draws them (ForkChart's
- * `rulers`): the version before and the version after, faint and dashed,
- * each with its last day's score, then what the chart reported, and the
+ * `rulers`): the version before, faint and dashed, and the version after,
+ * solid as the number re-scored ("Tone v4 (re-scored)"), each with its last
+ * day's score, then what the chart reported, and the
  * caption that says what the gap is.
  */
 export function RulersLegend({ model, result }) {
@@ -155,10 +156,11 @@ export function RulersLegend({ model, result }) {
       dashed: true,
     },
     {
-      name: model.new,
+      // The number re-scored by the new version: solid, as the chart draws it.
+      name: `${model.new} (re-scored)`,
       value: lastDay?.new,
       color: theme.palette.text.tertiary,
-      dashed: true,
+      dashed: false,
     },
     {
       name: "Reported",

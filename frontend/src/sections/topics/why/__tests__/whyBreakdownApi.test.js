@@ -4,6 +4,7 @@ import {
   alsoMovedOf,
   askQuestions,
   askSeed,
+  asksAboutChange,
   causeHeadline,
   causeRows,
   changeWindows,
@@ -618,6 +619,22 @@ describe("causeRows", () => {
 
   it("has no rows without a waterfall", () => {
     expect(causeRows(explanation().result)).toEqual([]);
+  });
+
+  it("carries a topic step's own explanation from the waterfall", () => {
+    const linked = {
+      ...step("Refund status", -2, null, "traffic"),
+      topic_id: "t-refund",
+      explanation_id: "e-refund",
+    };
+    const plain = step("Talk to a human", 0.5, null, "traffic");
+    const rows = causeRows(
+      resultWith({ waterfall: waterfall(75, 73.5, [linked, plain], 0) }),
+    );
+    expect(rows.map((row) => [row.label, row.explanationId])).toEqual([
+      ["Refund status", "e-refund"],
+      ["Talk to a human", null],
+    ]);
   });
 
   it("gives the cause the other measures its comparison kept", () => {
@@ -1898,6 +1915,50 @@ describe("the hand-off seeds", () => {
       result: { change: null, cause_event_id: null },
     });
     expect(askQuestions(nothing)).toEqual([]);
+  });
+
+  it("asks about a number over all topics, but not a report sample's topic", () => {
+    const asked = (metric, scope = {}) =>
+      asksAboutChange({ request: { metric, scope } });
+    const topic = {
+      type: "topic_measure",
+      id: "resolution_rate",
+      lens: "want",
+    };
+    expect(asked({ type: "system_metric", id: "error_rate" })).toBe(true);
+    // All topics of a grouping, and a live topic.
+    expect(asked(topic)).toBe(true);
+    expect(asked({ ...topic, topic_id: "refund" })).toBe(true);
+    // A report sample's topic, and a topic inside filters.
+    expect(asked({ ...topic, topic_id: "refund", run_id: "run-1" })).toBe(
+      false,
+    );
+    expect(asked({ ...topic, topic_id: "refund" }, { filter_count: 2 })).toBe(
+      false,
+    );
+  });
+
+  it("asks normal ups and downs about the day the page checked", () => {
+    const noise = explanation({
+      result: {
+        family: "noise",
+        cause_event_id: null,
+        change: {
+          is_noise: true,
+          onset: null,
+          segments: [
+            {
+              start: "2026-11-20T00:00:00+00:00",
+              end: "2026-12-01T00:00:00+00:00",
+              mean: 86,
+            },
+          ],
+        },
+      },
+    });
+    expect(askQuestions(noise)).toEqual([
+      { key: "day", question: "What changed around Dec 1?" },
+    ]);
   });
 
   it("adds the value where it dropped, three suggestions at most", () => {

@@ -623,6 +623,8 @@ function exampleSide(side, userWord = "") {
     label: isText(side.label) ? side.label : "",
     traceId: isText(side.trace_id) ? side.trace_id : "",
     turns,
+    // The tools its whole session called; a topic's pair names them.
+    tools: Array.isArray(side.tools) ? side.tools.filter(isText) : [],
   };
 }
 
@@ -815,6 +817,22 @@ export function alignSpans(a = [], b = []) {
   });
   flush();
   return rows;
+}
+
+/**
+ * Whether a side of the example (`examplePairOf`) ran a span named `name`
+ * in another exchange of its session: its trace is one exchange, the marked
+ * turn's. True when the session's tools (a topic's pair names them) include
+ * it, or a tool reply in its transcript starts with that name.
+ */
+export function ranElsewhere(run, name) {
+  if (!isObject(run) || !isText(name)) return false;
+  if (Array.isArray(run.tools) && run.tools.includes(name)) return true;
+  return (run.turns ?? []).some(
+    (turn) =>
+      turn.role === ROLE_WORD.tool &&
+      (turn.text === name || turn.text.startsWith(`${name} `)),
+  );
 }
 
 /**

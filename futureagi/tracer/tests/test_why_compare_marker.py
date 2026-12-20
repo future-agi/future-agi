@@ -593,6 +593,46 @@ def test_only_changes_before_the_end_of_the_release_hour_are_compared(minutes):
     assert [event["id"] for event in picked] == [inside["id"]]
 
 
+def test_the_change_a_release_shipped_lands_at_the_release():
+    """A release at 23:59 and the prompt version it shipped first seen at
+    00:00, the next hour: asked before that release, the version is the
+    change compared and fits by timing, not one that landed after the drop.
+    Another change in the next hour still came after, and a question that
+    is not around a release reads every change as it was timed."""
+    marker_id = str(uuid.uuid4())
+    at = datetime(2026, 12, 12, 23, 59, tzinfo=UTC)
+    seen = datetime(2026, 12, 13, tzinfo=UTC)
+    ramp = [{"t": seen, "share": 0.6}]
+    release = lanes.event(
+        "agent", f"Prompt v2.4:{marker_id[:8]}", at, "Prompt v2.4", "", marker_id
+    )
+    version = str(uuid.uuid4())
+    shipped = {
+        **lanes.event("prompt", version, seen, "Prompt v2.4", "", version, ramp=ramp),
+        "release": {key: release[key] for key in ("kind", "id", "label", "at")},
+    }
+    other = lanes.event("model", "openai/gpt-5", seen, "openai/gpt-5", "", "m", ramp)
+    asked = {
+        "compare": {
+            "mode": explanations.BEFORE_MARKER,
+            "marker_id": marker_id,
+            "at": at.isoformat(),
+        }
+    }
+    read = explanations.landed_at_release(asked, [shipped, other])
+    assert [event["at"] for event in read] == [at, seen]
+    assert read[0]["id"] == shipped["id"]
+    picked = explanations.candidates(read, at, "hour")
+    assert [event["id"] for event in picked] == [shipped["id"]]
+    # Its release on its own, after the release time, is that change too.
+    late = {**release, "at": seen}
+    assert explanations.landed_at_release(asked, [late])[0]["at"] == at
+    # Another release, or no release asked about, keeps the time it had.
+    elsewhere = {"compare": {**asked["compare"], "marker_id": str(uuid.uuid4())}}
+    assert explanations.landed_at_release(elsewhere, [shipped]) == [shipped]
+    assert explanations.landed_at_release({}, [shipped]) == [shipped]
+
+
 @pytest.mark.parametrize("closed_after", [0, 2])
 def test_a_release_with_too_few_points_after_it_says_so(
     observe_project, monkeypatch, closed_after

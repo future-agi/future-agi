@@ -21,6 +21,7 @@ import {
   pairText,
   pathOf,
   pathWords,
+  ranElsewhere,
   restingRowWords,
   rowTitle,
   rowsOf,
@@ -663,6 +664,34 @@ describe("examplePairOf", () => {
     expect(pair.after.label).toBe("Prompt v2.4 · not resolved");
     expect(pair.before.traceId).toBe("");
     expect(pair.after.traceId).toBe("");
+  });
+
+  it("keeps the tools each side's whole session called", () => {
+    const pair = examplePairOf({
+      example_pair: {
+        before: { ...EXAMPLE_PAIR.before, tools: ["refund.create", 3] },
+        after: EXAMPLE_PAIR.after,
+      },
+    });
+    expect(pair.before.tools).toEqual(["refund.create"]);
+    expect(pair.after.tools).toEqual([]);
+  });
+
+  it("tells a span the session ran in another exchange", () => {
+    const run = {
+      tools: ["refund.create"],
+      turns: [
+        { role: "Tool reply", text: 'refund.status {"id": 7} -> issued' },
+        { role: "Agent", text: "order.lookup is done" },
+      ],
+    };
+    expect(ranElsewhere(run, "refund.create")).toBe(true);
+    // A tool reply in the transcript names its tool first.
+    expect(ranElsewhere(run, "refund.status")).toBe(true);
+    // Words of an agent's reply do not count, nor a name it only starts.
+    expect(ranElsewhere(run, "order.lookup")).toBe(false);
+    expect(ranElsewhere(run, "refund")).toBe(false);
+    expect(ranElsewhere(null, "refund.create")).toBe(false);
   });
 
   it("names the person in the project's words when the pair says who", () => {

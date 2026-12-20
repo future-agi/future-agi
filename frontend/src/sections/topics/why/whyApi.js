@@ -2009,6 +2009,8 @@ export function waterfallModel(result) {
       cause: i === causeIndex,
       head: false,
       rollout: i === causeIndex ? rolloutShare(result, causeId) : null,
+      // A topic's own saved explanation of the same number, when it has one.
+      explanationId: isText(step.explanation_id) ? step.explanation_id : null,
     };
   });
   const head =
@@ -2858,6 +2860,8 @@ export function causeRows(
         dose: single ? doseModel(result, eventId, model, request) : null,
         // A new kind of request that caused it: which requests came in.
         shares: single ? mixShares(result, eventId) : [],
+        // The part's own explanation (a topic's), to open from its row.
+        explanationId: column.explanationId ?? null,
       };
     });
 }
@@ -3679,6 +3683,20 @@ export function versionSplit(result) {
  * `{ lens, topicId, name }`, or null for any other number and for a report
  * sample's topic, which lives in its report run rather than in Topics.
  */
+/**
+ * Whether the page's last row asks Ask about the change: for a project's
+ * number, a live topic's and a number over all topics of a grouping (Ask
+ * reads it as the whole project's). Not for a report sample's topic, which
+ * lives in its report run that Ask does not read, nor for a topic asked
+ * inside filters, which would reach Ask whole.
+ */
+export function asksAboutChange(explanation) {
+  const metric = explanation?.request?.metric;
+  if (metric?.type !== "topic_measure") return true;
+  if (Number(explanation.request?.scope?.filter_count) > 0) return false;
+  return Boolean(explainedTopic(explanation)) || isAllTopicsMetric(metric);
+}
+
 export function explainedTopic(explanation) {
   const metric = explanation?.request?.metric ?? explanation?.metric;
   if (metric?.type !== "topic_measure" || isText(metric.run_id)) return null;
@@ -3786,6 +3804,17 @@ export function askSeed(explanation, question, options = {}) {
 const onsetDay = (result) =>
   changeOf(result) ? dayOf(result.change.onset.t) : "";
 
+// Normal ups and downs have no onset: their one suggestion asks about the
+// day the page checked, the end of the last stretch it read, as the
+// design's generic chip does.
+function noiseDay(explanation) {
+  const result = explanation?.result;
+  if ((result?.family ?? explanation?.family) !== "noise") return "";
+  const segments = result?.change?.segments;
+  const end = Array.isArray(segments) ? segments.at(-1)?.end : null;
+  return isText(end) ? dayOf(end) : "";
+}
+
 // Suggestions at most.
 const ASK_CHIPS = 3;
 
@@ -3873,7 +3902,7 @@ function failuresQuestion(explanation) {
  * the first three that apply.
  */
 export function askQuestions(explanation) {
-  const day = onsetDay(explanation?.result);
+  const day = onsetDay(explanation?.result) || noiseDay(explanation);
   return [
     familyQuestion(explanation),
     failuresQuestion(explanation),
@@ -4978,6 +5007,8 @@ export async function guardNextVersion(explanationId) {
   return response?.data?.result ?? null;
 }
 
+const GUARD_NEXT = "The next version is tested on them before release.";
+
 /**
  * What the toast says once the runs are saved, as the design words it, and
  * where its link goes: `{ message, link: { label, to } | null }`. Simulate
@@ -4992,9 +5023,14 @@ export function guardSaved(saved) {
   const scenario = isText(saved?.simulate_url);
   const where = scenario ? "a dataset and a Simulate scenario" : "a dataset";
   const verb = n === 1 ? "is" : "are";
-  const message = saved?.existing
-    ? `Already saved: ${runs} ${verb} in ${where}.`
-    : `Saved ${runs} as ${where}. The next version is tested on them before release.`;
+  // Without a scenario the server fills the dataset's rows after it answers,
+  // so the dataset can open empty for a minute or two: the toast says so.
+  let message = `Saved ${runs} as ${where}. ${GUARD_NEXT}`;
+  if (saved?.existing) {
+    message = `Already saved: ${runs} ${verb} in ${where}.`;
+  } else if (!scenario) {
+    message = `Saving ${runs} as a dataset; its rows fill in over a few minutes. ${GUARD_NEXT}`;
+  }
   let link = null;
   if (scenario) link = { label: "Open in Simulate", to: saved.simulate_url };
   else if (isText(saved?.dataset_url)) {

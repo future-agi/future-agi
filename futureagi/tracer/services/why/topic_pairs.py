@@ -24,8 +24,10 @@ The example is the first pair that went worse, as the two sessions' own
 transcripts (``ee.agenthub.insights.units``, the topic page's loader): each
 side's turns in order, the speaker's words masked before anything is cut.
 The failing session's turn is the reply of the exchange the session broke
-on (its ``broke_turn``), else its last reply; the other session's reply of
-that same exchange is marked as the one it differs from. Each side keeps at
+on (its ``broke_turn``), else its last reply; the other session's reply to
+the same tool the failing reply answers (else its reply of that same
+exchange) is marked as the one it differs from, and a pair whose other
+session got that tool's reply is preferred. Each side keeps at
 most ``pairs.MAX_TURNS`` turns around the marked one. Only some sessions keep
 their spans, so up to ``MAX_TRIES`` worse pairs are read for one whose two
 transcripts can both be shown. Each side names its trace (the trace of the
@@ -298,6 +300,29 @@ def _marked(messages: list[dict], exchange: int | None) -> int | None:
     return replies[-1]
 
 
+def _tool_of(message: dict) -> str | None:
+    return (
+        (message.get("tool") or {}).get("name") if message["role"] == "tool" else None
+    )
+
+
+def _tool_answered(messages: list[dict], at: int) -> str | None:
+    """The tool whose reply the turn at ``at`` answers: the tool message
+    right before it; None when it answers none."""
+    return _tool_of(messages[at - 1]) if at > 0 else None
+
+
+def _answer_to(messages: list[dict], tool: str | None) -> int | None:
+    """Where the first reply that answers ``tool`` is: the agent turn right
+    after one of its tool messages, in any exchange; None without one."""
+    if not tool:
+        return None
+    for at in range(1, len(messages)):
+        if messages[at]["role"] == "agent" and _tool_of(messages[at - 1]) == tool:
+            return at
+    return None
+
+
 def _window(messages: list[dict], at: int) -> list[dict]:
     """At most MAX_TURNS turns, the marked one among them: from the start
     when it fits there, else ending a turn after it."""
@@ -319,6 +344,18 @@ def _trace_of(text, unit: str, unit_id: str, exchange: int | None) -> str:
     if exchange is not None and 1 <= exchange <= len(traces):
         return traces[exchange - 1]
     return traces[-1]
+
+
+def _tools(messages: list[dict]) -> list[str]:
+    """The tools the whole session called, in any exchange, by name: a side's
+    trace is one exchange, so a tool it lacks may have run in another."""
+    return sorted(
+        {
+            str(message["tool"]["name"])
+            for message in messages
+            if (message.get("tool") or {}).get("name")
+        }
+    )
 
 
 def _turns(messages: list[dict], at: int) -> list[dict]:
@@ -398,8 +435,9 @@ def _pair_up(failing: list[dict], passing: list[dict]) -> list[dict]:
 
 def _example(project, metric: dict, rows: list[dict], good: bool, run):
     """The first pair that went worse whose two transcripts can both be
-    shown, of the first MAX_TRIES whose units still have spans; None with
-    none."""
+    shown, of the first MAX_TRIES whose units still have spans, a pair whose
+    other session answered the same tool as the failing reply first; None
+    with none."""
     unit = str(metric.get("unit") or "sessions")
     try:
         tries = _readable_pairs(project, unit, rows, good, run)
@@ -412,6 +450,7 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
             raise
         return None
     one = measures.unit_words(project, unit)["one"]
+    readable = []
     for pair in tries:
         a, b = pair["a"], pair["b"]
         failed = _messages(texts.get(str(b["unit_id"])), unit, b.get("broke_turn"))
@@ -421,10 +460,16 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
         at_b = _marked(failed, None)
         if at_b is None:
             continue
-        exchange = failed[at_b].get("turn")
-        at_a = _marked(passed, exchange)
+        # The other session's reply to the same tool, when it got one, is
+        # the turn the failing reply differs from; else its reply of the
+        # same exchange.
+        same = _answer_to(passed, _tool_answered(failed, at_b))
+        at_a = same if same is not None else _marked(passed, failed[at_b].get("turn"))
         if at_a is None:
             continue
+        readable.append((same is None, a, b, failed, passed, at_a, at_b))
+    # Pairs whose two sessions answered the same tool first, in their order.
+    for _, a, b, failed, passed, at_a, at_b in sorted(readable, key=lambda r: r[0]):
         sides = {
             "before": (a, texts[str(a["unit_id"])], passed, at_a),
             "after": (b, texts[str(b["unit_id"])], failed, at_b),
@@ -439,6 +484,7 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
                 "label": _label(row.get("level"), _words(project, metric, unit, row)),
                 "trace_id": trace,
                 "turns": _turns(messages, at),
+                "tools": _tools(messages),
             }
         sessions = [] if unit == "traces" else [str(a["unit_id"]), str(b["unit_id"])]
         spans = [{"trace_session_id": session} for session in sessions]
@@ -463,7 +509,8 @@ def compare(
     inside the topic over ``[start, end)``, as ``pairs.compare`` answers
     for traces. ``flips`` is ``{worse, better, same, matched_on}`` and
     ``example_pair`` is ``{before, after, source_created_at, user_word}``,
-    each side ``{label, trace_id, turns: [{role, text, differs}]}``: the
+    each side ``{label, trace_id, turns: [{role, text, differs}], tools}``,
+    ``tools`` the names of the tools its whole session called: the
     first pair that went worse, when the change made the measure worse
     (``worse_change``); a change for the better shows none. Both are None
     with a ``pairs_reason`` when the measure has no failing session

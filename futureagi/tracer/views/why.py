@@ -844,9 +844,10 @@ class WhyDecomposeCandidateSerializer(serializers.Serializer):
         return _segment_key(value)
 
 
-TOPIC_SPLIT_ONLY = (
-    "A topic measure over every topic splits by topic, and only a topic "
-    "measure over every topic of a lens splits by topic."
+TOPIC_SPLIT_ONLY = "Splitting by topic works only for a measure over all topics."
+ALL_TOPICS_SPLIT = "A measure over all topics splits only by topic."
+ONE_TOPIC_SPLIT = (
+    "Splitting by topic works only for a measure over all topics, not one topic."
 )
 
 
@@ -856,6 +857,18 @@ class WhyDecomposeMetricSerializer(WhyMetricSerializer):
 
     type = serializers.ChoiceField(choices=(*series.METRIC_TYPES, topic_series.TYPE))
     lens = serializers.CharField(max_length=64, required=False)
+
+    def to_internal_value(self, data):
+        # One topic's measure has no topics to split by. Its topic is not a
+        # field here, so it is looked for before it would be dropped and the
+        # measure read as All topics.
+        if (
+            isinstance(data, dict)
+            and data.get("type") == topic_series.TYPE
+            and data.get("topic_id")
+        ):
+            raise serializers.ValidationError(ONE_TOPIC_SPLIT)
+        return super().to_internal_value(data)
 
     def validate(self, data):
         if data["type"] != topic_series.TYPE:
@@ -910,8 +923,10 @@ class WhyDecomposeRequestSerializer(serializers.Serializer):
         metric = data["metric"]
         topic = metric["type"] == topic_series.TYPE
         if topic or data.get("segment_key") == decompose.TOPIC:
-            if not topic or data.get("segment_key") != decompose.TOPIC:
+            if not topic:
                 raise serializers.ValidationError({"segment_key": TOPIC_SPLIT_ONLY})
+            if data.get("segment_key") != decompose.TOPIC:
+                raise serializers.ValidationError({"segment_key": ALL_TOPICS_SPLIT})
             return data
         if metric["type"] == series.SYSTEM_METRIC and metric["id"] == COST_METRIC:
             # Cost reads no segment, so its key, if sent, is ignored.

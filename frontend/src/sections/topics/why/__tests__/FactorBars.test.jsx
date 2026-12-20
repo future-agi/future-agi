@@ -378,6 +378,17 @@ describe("FactorBars", () => {
       screen.getAllByTestId("why-factor-lane").map((chip) => chip.textContent),
     ).toEqual(["Prompt", "Gateway"]);
     expect(rows[0]).toHaveAccessibleName("Tokens per run, Prompt, +9%");
+    // The names keep room beside their chips, every track starting level.
+    for (const name of screen.getAllByTestId("why-factor-name")) {
+      expect(name).toHaveStyle({ flexBasis: "184px" });
+    }
+  });
+
+  it("keeps a name alone to its own room when no row has a chip", () => {
+    renderBars(costFactorsModel(costOverlapExplanation()));
+    for (const name of screen.getAllByTestId("why-factor-name")) {
+      expect(name).toHaveStyle({ flexBasis: "104px" });
+    }
   });
 
   it("keeps to the word budget: a short title, no caption, short rows", () => {

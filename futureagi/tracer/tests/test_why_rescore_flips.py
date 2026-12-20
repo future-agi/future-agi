@@ -32,6 +32,8 @@ def test_a_pass_fail_rescore_counts_the_rows_whose_verdict_flipped(rescored):  #
         "matched_on": "the same sessions, scored by both versions",
     }
     assert flips["worse"] + flips["better"] + flips["same"] == found["answered"]
+    # A session has no one trace to open, so it gives no example.
+    assert found["example"] is None
     # Two flips, both worse: as likely as not by chance alone.
     odds = found["odds"]
     assert (odds["p"], odds["bucket"]) == (0.5, "1 in 2")
@@ -61,6 +63,33 @@ def test_the_sign_test_on_the_designs_re_score():
     assert rescore_results.sign_odds({"worse": 0, "better": 0, "same": 4})["p"] == 1.0
     assert rescore_results.sign_odds(None) is None
     assert rescore_results.sign_odds({"worse": 0, "better": 0, "same": 0}) is None
+
+
+def test_the_example_is_a_trace_the_new_version_failed():
+    def row(row_id, side, old, new):
+        return {"row_id": row_id, "side": side, "old": old, "new": new}
+
+    both = [
+        row("t1", "before", 100.0, 0.0),
+        row("t9", "after", 100.0, 0.0),
+        row("t5", "after", 100.0, 0.0),
+        row("t2", "after", 0.0, 100.0),
+        row("t3", "after", 100.0, 100.0),
+    ]
+    # After the change first, then the lowest id: the same scores give the
+    # same example.
+    assert rescore_results._example(both, "PASS_FAIL", "traces") == {
+        "trace_id": "t5",
+        "side": "after",
+    }
+    assert rescore_results._example(both[:1], "PASS_FAIL", "traces") == {
+        "trace_id": "t1",
+        "side": "before",
+    }
+    # None with no such trace, for a score, or for rows that are not traces.
+    assert rescore_results._example(both[3:], "PASS_FAIL", "traces") is None
+    assert rescore_results._example(both, "SCORE", "traces") is None
+    assert rescore_results._example(both, "PASS_FAIL", "sessions") is None
 
 
 def test_flips_need_rows_both_versions_answered():

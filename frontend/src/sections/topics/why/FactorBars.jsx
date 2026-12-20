@@ -18,6 +18,11 @@ import { LANE_ICON, LANE_WORD } from "./whyApi";
 // from the way total spend moved; the sign is in the number. The values
 // before and after sit in each row's tooltip.
 
+// Where each row's track starts (px): after a name alone, or after a name
+// and its lane's chip.
+const NAME_ONLY = 104;
+const NAME_WITH_CHIP = 184;
+
 // The bars' colour: the failure colour when cost per run rose, the success
 // colour when it fell, none when it held.
 const barColor = (total) =>
@@ -31,6 +36,11 @@ export default function FactorBars({ model }) {
   const titleId = useId();
   if (!model?.rows?.length) return null;
   const color = barColor(model.total);
+  // A lane's chip beside a name needs room for both ("Price per token"
+  // and "Model"), so every row's name gets it when any row has a chip.
+  const nameRoom = model.rows.some((row) => row.lane)
+    ? NAME_WITH_CHIP
+    : NAME_ONLY;
   const tip =
     "How much each part moved. They multiply into the change in cost per " +
     `run, ${model.totalText}.`;
@@ -90,7 +100,7 @@ export default function FactorBars({ model }) {
                 sx={{
                   flexGrow: 0,
                   flexShrink: 1,
-                  flexBasis: 104,
+                  flexBasis: nameRoom,
                   minWidth: 0,
                   display: "flex",
                   alignItems: "center",
