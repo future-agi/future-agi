@@ -728,3 +728,183 @@ def test_picked_python_entry_passes_in_mixed_java_repo():
     lang = _finding(result, "source.language")
     assert lang.status == "pass"
     assert "python" in lang.fields["languages"]
+
+
+def test_root_setup_py_with_cmakelists_passes_as_python():
+    archive = _tarball(
+        {
+            "setup.py": "from setuptools import setup\nsetup(name='agent')\n",
+            "CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\n",
+            "agent.py": "print('ready')\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is False
+    lang = _finding(result, "source.language")
+    assert lang.status == "pass"
+    assert "python" in lang.fields["languages"]
+
+
+def test_oven_bun_and_multistage_node_to_alpine_dockerfiles_pass():
+    bun_archive = _tarball(
+        {
+            "Dockerfile": 'FROM oven/bun:1\nCMD ["bun", "run", "index.ts"]\n',
+            "package.json": '{"name": "bun-agent"}',
+            "index.ts": "console.log('hi');\n",
+        }
+    )
+    bun_result = inspect_source(bun_archive)
+    assert bun_result.has_blocker is False
+    assert _finding(bun_result, "source.language").status == "pass"
+
+    alpine_archive = _tarball(
+        {
+            "Dockerfile": (
+                "FROM node:20-alpine AS builder\n"
+                "RUN npm ci && npm run build\n"
+                "FROM alpine:3.20\n"
+                'CMD ["/app/server"]\n'
+            ),
+            "package.json": '{"name": "node-agent"}',
+        }
+    )
+    alpine_result = inspect_source(alpine_archive)
+    assert alpine_result.has_blocker is False
+    assert _finding(alpine_result, "source.language").status == "pass"
+
+
+def test_lockfile_backed_package_json_wins_over_other_dockerfile_image():
+    archive = _tarball(
+        {
+            "Dockerfile": "FROM rust:1.80-slim\nWORKDIR /app\n",
+            "package.json": '{"name": "node-agent"}',
+            "package-lock.json": '{"name": "node-agent", "lockfileVersion": 3}',
+            "index.js": "console.log('agent');\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is False
+    lang = _finding(result, "source.language")
+    assert lang.status == "pass"
+    assert "node" in lang.fields["languages"]
+
+
+def test_root_package_json_with_root_ts_or_dist_main_passes_with_gemfile():
+    root_ts = _tarball(
+        {
+            "package.json": '{"name": "ts-agent"}',
+            "index.ts": "export const run = () => 'ok';\n",
+            "Gemfile": 'source "https://rubygems.org"\n',
+        }
+    )
+    assert inspect_source(root_ts).has_blocker is False
+
+    dist_main = _tarball(
+        {
+            "package.json": '{"name": "ts-agent", "main": "dist/index.js"}',
+            "src/index.ts": "export const run = () => 'ok';\n",
+            "Cargo.toml": '[package]\nname = "helper"\n',
+        }
+    )
+    assert inspect_source(dist_main).has_blocker is False
+
+
+def test_compose_go_mock_sidecar_does_not_block_python_build_service():
+    archive = _tarball(
+        {
+            "docker-compose.yml": (
+                "services:\n"
+                "  app:\n"
+                "    build: ./agent\n"
+                "  mock:\n"
+                "    image: golang:1.22\n"
+            ),
+            "agent/pyproject.toml": '[project]\nname = "agent"\n',
+            "agent/main.py": "print('agent')\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is False
+    lang = _finding(result, "source.language")
+    assert lang.status == "pass"
+    assert "python" in lang.fields["languages"]
+
+
+def test_monorepo_root_go_mod_with_python_subfolder_offers_candidates():
+    archive = _tarball(
+        {
+            "go.mod": "module example.com/mono\n",
+            "agent/pyproject.toml": '[project]\nname = "agent"\n',
+            "agent/main.py": "print('agent')\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is True
+    sub = _finding(result, "source.subfolder")
+    assert sub.status == "block"
+    assert sub.reason_code == "source_folder_unusable"
+    assert sub.attribution == "user_actionable"
+    assert result.subfolder_candidates == ("agent",)
+
+
+def test_malformed_compose_yaml_never_crashes_inspection():
+    archive = _tarball(
+        {
+            "docker-compose.yml": "services: [unclosed\n",
+            "pyproject.toml": '[project]\nname = "agent"\n',
+            "main.py": "print('ok')\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is False
+    assert _finding(result, "source.language").status == "pass"
+
+
+def test_compose_repo_with_nested_stray_ruby_file_passes():
+    archive = _tarball(
+        {
+            "docker-compose.yml": "services:\n  app:\n    build: .\n",
+            "examples/client.rb": "puts 'example'\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is False
+    assert _finding(result, "source.language").status == "pass"
+
+
+def test_dockerfile_heredoc_indented_from_and_subfolder_ancestor_manifest():
+    heredoc = _tarball(
+        {
+            "Dockerfile": (
+                "FROM python:3.12-slim\n"
+                "RUN python - <<'EOF'\n"
+                "  from golang import helper\n"
+                "EOF\n"
+            ),
+            "app.py": "print('ok')\n",
+        }
+    )
+    assert inspect_source(heredoc).has_blocker is False
+
+    subfolder_ancestor = _tarball(
+        {
+            "pyproject.toml": '[project]\nname = "workspace"\n',
+            "packages/agent/CMakeLists.txt": "cmake_minimum_required(VERSION 3.20)\n",
+            "packages/agent/main.py": "print('agent')\n",
+        }
+    )
+    sub_res = inspect_source(subfolder_ancestor, folder="packages/agent")
+    assert sub_res.has_blocker is False
+    assert _finding(sub_res, "source.language").status == "pass"

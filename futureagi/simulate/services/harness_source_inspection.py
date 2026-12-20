@@ -241,7 +241,6 @@ _UNSUPPORTED_DOCKER_IMAGES: tuple[tuple[str, str, str], ...] = (
     ("swift", "swift", "Swift"),
     ("elixir", "elixir", "Elixir"),
     ("dart", "dart", "Dart"),
-    ("bun", "bun", "Bun"),
 )
 _SUPPORTED_COMPOSE_LAUNCHERS: dict[str, str] = {
     "python": "python",
@@ -262,6 +261,8 @@ _SUPPORTED_COMPOSE_LAUNCHERS: dict[str, str] = {
     "tsx": "node",
     "ts-node": "node",
     "deno": "node",
+    "bun": "node",
+    "bunx": "node",
 }
 _UNSUPPORTED_COMPOSE_LAUNCHERS: dict[str, tuple[str, str]] = {
     "java": ("java", "Java"),
@@ -288,7 +289,7 @@ _UNSUPPORTED_COMPOSE_LAUNCHERS: dict[str, tuple[str, str]] = {
     "dart": ("dart", "Dart"),
     "zig": ("zig", "Zig"),
 }
-_DOCKER_FROM_LINE = re.compile(r"^\s*FROM\s+(?:--platform=\S+\s+)?([^\s]+)", re.I)
+_DOCKER_FROM_LINE = re.compile(r"^FROM\s+(?:--platform=\S+\s+)?([^\s]+)", re.I)
 _UNSUPPORTED_SUFFIXES: dict[str, tuple[str, str]] = {
     ".go": ("go", "Go"),
     ".rs": ("rust", "Rust"),
@@ -458,7 +459,7 @@ def _classify_docker_image(
     repo_name = no_tag.rsplit("/", 1)[-1]
     if repo_name.startswith("python") or repo_name == "uv":
         return "python", None
-    if repo_name in {"node", "deno"}:
+    if repo_name in {"node", "deno", "bun"}:
         return "node", None
     for prefix, lang_key, lang_label in _UNSUPPORTED_DOCKER_IMAGES:
         if (
@@ -473,16 +474,32 @@ def _classify_docker_image(
 def _inspect_dockerfile_language(
     text: str,
 ) -> tuple[str | None, tuple[str, str] | None, int]:
-    """Classify the final ``FROM`` stage of a Dockerfile."""
-    last_from: tuple[str, int] | None = None
+    """Classify Dockerfile ``FROM`` stages (preferring supported runtime stages)."""
+    stages: list[tuple[str | None, tuple[str, str] | None, int]] = []
     for line_no, line in enumerate(text.splitlines(), start=1):
         match = _DOCKER_FROM_LINE.match(line)
         if match:
-            last_from = (match.group(1), line_no)
-    if last_from is None:
+            sup, unsup = _classify_docker_image(match.group(1))
+            stages.append((sup, unsup, line_no))
+    if not stages:
         return None, None, 0
-    supported, unsupported = _classify_docker_image(last_from[0])
-    return supported, unsupported, last_from[1]
+    final_sup, final_unsup, final_line = stages[-1]
+    if final_sup is not None:
+        return final_sup, None, final_line
+    last_sup: tuple[str, int] | None = None
+    last_unsup: tuple[tuple[str, str], int] | None = None
+    for sup, unsup, line_no in stages:
+        if sup is not None:
+            last_sup = (sup, line_no)
+        if unsup is not None:
+            last_unsup = (unsup, line_no)
+    if final_unsup is None and last_sup is not None:
+        return last_sup[0], None, last_sup[1]
+    if final_unsup is not None:
+        return None, final_unsup, final_line
+    if last_unsup is not None:
+        return None, last_unsup[0], last_unsup[1]
+    return None, None, final_line
 
 
 def _command_executable(command: Any) -> str:
@@ -507,37 +524,49 @@ def _command_executable(command: Any) -> str:
     return first
 
 
-def _inspect_compose_languages(text: str) -> tuple[set[str], dict[str, str]]:
-    """Inspect Compose services for explicit supported/unsupported images or commands."""
+def _inspect_compose_languages(
+    text: str,
+) -> tuple[set[str], dict[str, str], bool]:
+    """Inspect Compose services per-service for supported/unsupported signals."""
     supported: set[str] = set()
     unsupported: dict[str, str] = {}
+    has_unclassified_build = False
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError:
-        return supported, unsupported
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError):
+        return supported, unsupported, has_unclassified_build
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict):
-        return supported, unsupported
+        return supported, unsupported, has_unclassified_build
     for cfg in services.values():
         if not isinstance(cfg, dict):
             continue
+        svc_supported: set[str] = set()
+        svc_unsupported: dict[str, str] = {}
         image = cfg.get("image")
         if isinstance(image, str):
             sup, unsup = _classify_docker_image(image)
             if sup:
-                supported.add(sup)
+                svc_supported.add(sup)
             elif unsup:
-                unsupported.setdefault(unsup[0], unsup[1])
+                svc_unsupported.setdefault(unsup[0], unsup[1])
         for cmd_key in ("entrypoint", "command"):
             exe = _command_executable(cfg.get(cmd_key))
             if not exe:
                 continue
             if exe in _SUPPORTED_COMPOSE_LAUNCHERS or exe.startswith("python3."):
-                supported.add(_SUPPORTED_COMPOSE_LAUNCHERS.get(exe, "python"))
+                svc_supported.add(_SUPPORTED_COMPOSE_LAUNCHERS.get(exe, "python"))
             elif exe in _UNSUPPORTED_COMPOSE_LAUNCHERS:
                 lang_key, lang_label = _UNSUPPORTED_COMPOSE_LAUNCHERS[exe]
-                unsupported.setdefault(lang_key, lang_label)
-    return supported, unsupported
+                svc_unsupported.setdefault(lang_key, lang_label)
+        if svc_supported:
+            supported.update(svc_supported)
+        elif svc_unsupported:
+            for k, v in svc_unsupported.items():
+                unsupported.setdefault(k, v)
+        elif cfg.get("build") is not None:
+            has_unclassified_build = True
+    return supported, unsupported, has_unclassified_build
 
 
 def _subfolder_candidate_dir(
@@ -914,9 +943,11 @@ def inspect_source(
     root_unsupported_evidence: list[tuple[str, int]] = []
     dockerfile_supported_lang: str | None = None
     dockerfile_unsupported: tuple[str, str, str, int] | None = None
+    has_root_node_source = False
     compose_supported_langs: set[str] = set()
     compose_unsupported_labels: dict[str, str] = {}
     compose_unsupported_evidence: list[tuple[str, int]] = []
+    has_unclassified_compose_build = False
     unsupported_labels: dict[str, str] = {}
     unsupported_evidence: list[tuple[str, int]] = []
     has_container_manifest = False
@@ -1003,7 +1034,13 @@ def inspect_source(
             or basename_lower.endswith(".py")
         ):
             detected_languages.add("python")
-            if at_scope_root and not basename_lower.endswith(".py"):
+            if at_scope_root and (
+                basename_lower in _PYTHON_MANIFESTS
+                or (
+                    basename_lower.startswith("requirements")
+                    and basename_lower.endswith(".txt")
+                )
+            ):
                 root_supported_manifests.add("python")
         elif basename_lower in _BUN_MANIFESTS:
             has_bun_manifest = True
@@ -1019,6 +1056,8 @@ def inspect_source(
             detected_languages.add("node")
             if at_scope_root and basename_lower in _NODE_MANIFESTS:
                 root_supported_manifests.add("node")
+            if at_scope_root and basename_lower.endswith(_SCRIPT_SUFFIXES):
+                has_root_node_source = True
         else:
             unsupported = _UNSUPPORTED_MANIFESTS.get(basename_lower)
             is_unsupported_manifest = unsupported is not None
@@ -1133,8 +1172,10 @@ def inspect_source(
                             df_line,
                         )
                 elif "/" not in scoped_rel and basename_lower in _COMPOSE_MANIFESTS:
-                    c_sup, c_unsup = _inspect_compose_languages(text)
+                    c_sup, c_unsup, c_unclassified = _inspect_compose_languages(text)
                     compose_supported_langs.update(c_sup)
+                    if c_unclassified:
+                        has_unclassified_compose_build = True
                     for c_key, c_label in c_unsup.items():
                         compose_unsupported_labels.setdefault(c_key, c_label)
                         ev_item = (_safe_evidence_path(rel_path), 1)
@@ -1218,13 +1259,23 @@ def inspect_source(
         explicit_supported.add(dockerfile_supported_lang)
     if "python" in root_supported_manifests:
         explicit_supported.add("python")
-    if "node" in root_supported_manifests and dockerfile_unsupported is None:
-        if (
-            not root_unsupported_manifests
-            or has_node_lockfile
-            or bool(existing_pkg_entries)
-        ):
-            explicit_supported.add("node")
+    if "node" in root_supported_manifests and (
+        has_node_lockfile
+        or (
+            dockerfile_unsupported is None
+            and (
+                not root_unsupported_manifests
+                or bool(existing_pkg_entries)
+                or bool(package_json_entrypoints)
+                or has_root_node_source
+            )
+        )
+    ):
+        explicit_supported.add("node")
+    if folder and ancestor_supported_languages and dockerfile_unsupported is None:
+        explicit_supported.update(
+            ancestor_supported_languages & ALK_SUPPORTED_LANGUAGES
+        )
 
     primary_unsupported_labels: dict[str, str] = {}
     primary_unsupported_evidence: list[tuple[str, int]] = []
@@ -1236,7 +1287,9 @@ def inspect_source(
     elif root_unsupported_manifests:
         primary_unsupported_labels = dict(root_unsupported_manifests)
         primary_unsupported_evidence = list(root_unsupported_evidence)
-    elif compose_unsupported_labels:
+    elif compose_unsupported_labels and not (
+        has_unclassified_compose_build and (supported_found or subdir_manifest_dirs)
+    ):
         primary_unsupported_labels = dict(compose_unsupported_labels)
         primary_unsupported_evidence = list(compose_unsupported_evidence)
         detected_languages.update(compose_unsupported_labels)
@@ -1263,6 +1316,22 @@ def inspect_source(
                 fields={"languages": sorted(explicit_supported | supported_found)},
             )
         )
+    elif (
+        primary_unsupported_labels
+        and not has_scope_manifest
+        and subdir_manifest_dirs
+    ):
+        findings.append(
+            SourceFinding(
+                id="source.subfolder",
+                status="block",
+                reason_code="source_folder_unusable",
+                attribution="user_actionable",
+                evidence=(),
+                fields={"path": folder or ""},
+            )
+        )
+        findings = [findings[-1]]
     elif primary_unsupported_labels:
         primary_key = sorted(primary_unsupported_labels)[0]
         primary_label = primary_unsupported_labels[primary_key]
@@ -1290,7 +1359,7 @@ def inspect_source(
                 fields={"languages": sorted(supported_found)},
             )
         )
-    elif has_compose_manifest and not unsupported_labels:
+    elif has_compose_manifest and not primary_unsupported_labels:
         findings.append(
             SourceFinding(
                 id="source.language",
