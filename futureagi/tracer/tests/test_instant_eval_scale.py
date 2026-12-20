@@ -1917,6 +1917,8 @@ def test_instant_sizing_applies_at_any_size(observe_project, yes_no):
         "batch_size": 200,
         "max_concurrent": 32,
         "heartbeat_s": 60,
+        # Its last rows end within minutes, not after half-hour attempts.
+        "run_entry_timeout_s": 300,
     }
 
 
@@ -2133,6 +2135,61 @@ def test_entries_the_reaper_gives_up_on_show_as_failed_while_the_run_runs(
         1,
     )
     assert summary["counts"][str(yes_no.id)]["__error__"] == 2
+
+
+@pytest.mark.django_db
+def test_a_run_whose_last_rows_fail_for_good_finishes_and_counts_them(
+    auth_client,
+    observe_project,
+    yes_no,
+    fake_view,
+    started,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
+):
+    """The rows a run can never answer (every attempt failed, or outlived the
+    run's ceiling) are errored by the drain's fail step. The run then
+    finishes, counts them as answers Jev couldn't give, and still offers
+    Retry failed for them."""
+    import tfc.temporal.eval_tasks.activities as act
+
+    monkeypatch.setattr(act, "close_old_connections", lambda: None)
+    task = _running_with_unanswered(auth_client, observe_project, yes_no)
+    last = EvalLogger.objects.filter(
+        eval_task_id=str(task.id), status=EvalEntryStatus.PENDING
+    )
+    ids = [str(i) for i in last.values_list("id", flat=True)]
+    assert len(ids) == 3
+    # The batch tail, claimed by the drain when its attempts ran out.
+    EvalLogger.objects.filter(id__in=ids).update(status=EvalEntryStatus.RUNNING)
+    with django_capture_on_commit_callbacks(execute=True):
+        failed = [act._fail_entry_sync(i)["status"] for i in ids]
+    assert failed == [EvalEntryStatus.ERRORED] * 3
+    assert act._finalize_task_sync(str(task.id))["finalized"] is True
+
+    summary = _summary(auth_client, observe_project, task)
+    assert (
+        summary["status"],
+        summary["answered"],
+        summary["failed"],
+        summary["pending"],
+    ) == ("completed", 1, 3, 0)
+    assert summary["counts"][str(yes_no.id)]["__error__"] == 3
+
+    response = auth_client.post(
+        CONTROL,
+        {
+            "project_id": str(observe_project.id),
+            "eval_task_id": str(task.id),
+            "action": "retry_failed",
+        },
+        format="json",
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["result"]["retried"] == 3
+    assert not EvalLogger.objects.filter(
+        id__in=ids, status=EvalEntryStatus.ERRORED
+    ).exists()
 
 
 @pytest.mark.django_db

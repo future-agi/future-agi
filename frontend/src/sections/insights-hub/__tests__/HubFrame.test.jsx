@@ -189,23 +189,27 @@ describe("the Reports tab's change badge", () => {
     expect(await screen.findByText("1 change this week")).toBeInTheDocument();
   });
 
-  it("counts the changes new since the changes were last opened", async () => {
+  // The design's badge counts the week's changes on every screen; how many
+  // are new since the list was last opened is the tooltip's to say.
+  it("counts the week's changes and says in its tooltip how many are new", async () => {
     state.count = 7;
     state.fresh = 2;
     state.seen = "2026-12-15T09:00:00.000Z";
     renderFrame();
-    expect(badge()).toHaveTextContent("2 new");
+    expect(badge()).toHaveTextContent("7 new");
     fireEvent.mouseOver(badge());
-    const words = "2 new since you last looked · 7 changes this week";
+    const words = "7 changes this week · 2 new since you last looked";
     expect(await screen.findByText(words)).toBeInTheDocument();
   });
 
-  it("is hidden once every change has been seen", () => {
+  it("stays once every change has been seen, with the week's count", async () => {
     state.count = 7;
     state.fresh = 0;
     state.seen = "2026-12-18T09:00:00.000Z";
     renderFrame();
-    expect(badge()).toBeNull();
+    expect(badge()).toHaveTextContent("7 new");
+    fireEvent.mouseOver(badge());
+    expect(await screen.findByText("7 changes this week")).toBeInTheDocument();
   });
 
   it.each([

@@ -48,6 +48,7 @@ from tracer.serializers.topics_setup import (
     TopicSetupEnableResponseSerializer,
 )
 from tracer.services.topics import setup_preview
+from tracer.services.topics.enable_state import settle_stalled_start
 from tracer.services.topics.gate import topics_gated
 from tracer.views._license import TopicsLicenseRequired
 from tracer.views.topics._common import (
@@ -199,6 +200,15 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
             entry = setup_preview.get(preview_id)
             if not entry or entry.get("project_id") != str(scoped.id):
                 preview_id = None
+        # A first sort whose workflow ended without marking it live or off
+        # would answer "backfilling" below forever: it is recorded as the
+        # failed start it is, and this request starts it again. Asked
+        # outside the lock: it may wait on Temporal.
+        stalled = TopicConfig._base_manager.filter(
+            project_id=scoped.id, deleted=False
+        ).first()
+        if stalled is not None:
+            settle_stalled_start(stalled)
         now = timezone.now()
         with transaction.atomic():
             project = (

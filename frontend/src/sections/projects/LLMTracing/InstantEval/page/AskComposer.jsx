@@ -690,6 +690,61 @@ function ScopeCard({
       }
     />
   );
+  // On a view too small for the fixed sizes, "Read a sample instead" turns
+  // into a second choice beside every row, chosen, with its size box: a
+  // radio like the sample at a big scope, in the same place, so one of the
+  // two always reads as picked.
+  const smallCostLine =
+    sampleCost && !custom.problem && !custom.coversAll
+      ? `${costLine(sampleCost, unit, custom.estimate)}. ${SAMPLE_PICK}`
+      : null;
+  let smallNote = null;
+  if (custom.problem)
+    smallNote = <SizeProblem problem={custom.problem} onUse={custom.onText} />;
+  else if (custom.coversAll)
+    smallNote = `That is every one of the ${count.toLocaleString()}, so Jev reads every one.`;
+  else if (sampled && sampleCost?.creditLimited)
+    smallNote = (
+      <CreditNote
+        cost={sampleCost}
+        estimate={estimate}
+        unit={unit}
+        onChoose={(size) => custom.onText(String(size))}
+      />
+    );
+  const smallSample =
+    count > 1 && custom.small && custom.shown ? (
+      <ChoiceCard
+        key="small-sample"
+        variant={variant}
+        selected={sampled}
+        onSelect={() => onChoose(CUSTOM)}
+        title={
+          <SampleSizeBox
+            custom={custom}
+            plural={meta.plural}
+            lead={sampleLead}
+          />
+        }
+        detail={smallCostLine}
+        cost={smallCostLine ? shortCost(sampleCost) : null}
+        info={smallCostLine || SAMPLE_PICK}
+        noteIsReason={Boolean(
+          custom.problem || (sampled && sampleCost?.creditLimited),
+        )}
+        note={smallNote}
+        aside={
+          <Link
+            component="button"
+            type="button"
+            variant="caption"
+            onClick={custom.onClose}
+          >
+            Read every one instead
+          </Link>
+        }
+      />
+    ) : null;
   const content = (
     <>
       <Stack direction="row" spacing={1.5} alignItems="flex-start">
@@ -962,66 +1017,11 @@ function ScopeCard({
                 </TextField>
               </ChoiceCard>
             )}
+            {smallSample}
             {!embedded && everyChoice}
           </Stack>
         )}
       </Box>
-      {estimate && count > 1 && custom.small && custom.shown && (
-        <Box sx={{ mt: 1.25, pl: 0.5 }}>
-          <Stack
-            direction="row"
-            spacing={1.5}
-            alignItems="center"
-            flexWrap="wrap"
-            useFlexGap
-          >
-            <Typography variant="body2" component="div" fontWeight={600}>
-              <SampleSizeBox
-                custom={custom}
-                plural={meta.plural}
-                lead={sampleLead}
-              />
-            </Typography>
-            <Link
-              component="button"
-              type="button"
-              variant="caption"
-              onClick={custom.onClose}
-            >
-              Read every one instead
-            </Link>
-          </Stack>
-          <Typography
-            variant="caption"
-            color={custom.problem ? "text.primary" : "text.secondary"}
-            component="p"
-            sx={{ mt: 0.5, fontVariantNumeric: "tabular-nums" }}
-          >
-            {custom.problem ? (
-              <SizeProblem problem={custom.problem} onUse={custom.onText} />
-            ) : custom.coversAll ? (
-              `That is every one of the ${count.toLocaleString()}, so Jev reads every one.`
-            ) : sampleCost ? (
-              `${costLine(sampleCost, unit, custom.estimate)}. Picked at random; the same rows each time.`
-            ) : null}
-          </Typography>
-          {sampled && sampleCost?.creditLimited && (
-            <Typography
-              variant="caption"
-              color="text.primary"
-              component="p"
-              sx={{ mt: 0.5 }}
-            >
-              <CreditNote
-                cost={sampleCost}
-                estimate={estimate}
-                unit={unit}
-                onChoose={(size) => custom.onText(String(size))}
-              />
-            </Typography>
-          )}
-        </Box>
-      )}
       {sizeNotice && (
         <Typography
           variant="caption"

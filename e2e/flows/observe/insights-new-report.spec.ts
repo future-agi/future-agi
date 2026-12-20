@@ -45,6 +45,10 @@ const SETUP_CODE = 'license';
 const SETUP_REFUSAL = 'Insights couldn\'t use Future AGI\'s managed models: they need an Enterprise '
   + 'license. Add one in Settings → License, or set INSIGHTS_FAST_MODEL and INSIGHTS_THINKING_MODEL '
   + 'to models your own gateway serves.';
+// NewReport.jsx blockedEstimate: what the run would take stays in the footer beside the reason
+// (its own line, data-testid report-blocked-estimate), as the design's footer keeps its time line.
+// Two sessions take insightsFormat.js estimateMinutes' least, 2 minutes; this stack bills nothing.
+const BLOCKED_ESTIMATE = 'about 2 minutes · it keeps running if you leave';
 // The question the fresh form starts with on the Usage lens (insightsLenses.js).
 const QUESTION = 'What are people asking for?';
 // The seed: session A has two traces, session B one, so the Sessions count is 2.
@@ -83,7 +87,7 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     ],
     browserChecks: [
       'Find patterns opens /dashboard/insights/:id/reports?new=1 on Traces, says it came from Traces and links back to the Traces view',
-      'while the check is held and after it is answered, Run report is disabled and the footer reads the license refusal',
+      'while the check is held and after it is answered, Run report is disabled and the footer reads the license refusal, with the run\'s time on the line under it',
     ],
   }),
 }, async ({ page, actor, probe }, testInfo) => {
@@ -226,7 +230,11 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     const group = page.getByRole('group', { name: UNIT_GROUP });
     const sessions = group.getByRole('button', { name: 'Sessions', exact: true });
     const run = page.getByRole('button', { name: RUN_REPORT, exact: true });
-    const reason = page.getByText(SETUP_REFUSAL, { exact: true });
+    // NewReport.jsx: the setup refusal is the first blocker, shown whole as the footer's reason,
+    // with the run's time on the line under it.
+    const reason = page.getByRole('paragraph').filter({ hasText: SETUP_REFUSAL });
+    const reasonText = `${SETUP_REFUSAL}${BLOCKED_ESTIMATE}`;
+    const estimateLine = reason.getByTestId('report-blocked-estimate');
 
     const estimate = await test.step('UI: clicking the shown Sessions unit counts sessions while the check is held', async () => {
       await ui.poll(() => events).toEqual(['check-held']);
@@ -237,8 +245,8 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
       const response = await counted;
       expect(response.ok()).toBe(true);
       await ui(sessions).toHaveAttribute('aria-pressed', 'true');
-      // NewReport.jsx: the setup refusal is the first blocker, shown whole as the footer's reason.
-      await ui(reason).toBeVisible();
+      await ui(reason).toHaveText(reasonText);
+      await ui(estimateLine).toHaveText(BLOCKED_ESTIMATE);
       await ui(run).toBeDisabled();
       await testInfo.attach('form-while-held', { contentType: 'image/png', body: await page.screenshot() });
       return response;
@@ -257,7 +265,8 @@ test('OBS-E2E-063: choose Sessions for a new Insights report while the session c
     await test.step('UI: once the check is answered, Run report stays off with the same reason', async () => {
       await release();
       await ui.poll(() => events.includes('check-answered')).toBe(true);
-      await ui(reason).toBeVisible();
+      await ui(reason).toHaveText(reasonText);
+      await ui(estimateLine).toHaveText(BLOCKED_ESTIMATE);
       await ui(run).toBeDisabled();
     });
 

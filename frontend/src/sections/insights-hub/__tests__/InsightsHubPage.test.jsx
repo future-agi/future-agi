@@ -490,6 +490,36 @@ describe("InsightsHubPage", () => {
     }
   });
 
+  // A link to a deleted, mistyped or someone else's project shows the
+  // unavailable page and reads nothing of Reports: not while its check
+  // runs (the id is not one this browser opened), nor once it fails.
+  it("starts no early read for a project link it cannot show", () => {
+    reportsRead.mockClear();
+    prefetch.link.mockClear();
+    state.details.gone = {
+      data: undefined,
+      error: null,
+      isError: false,
+      refetch: state.refetch,
+    };
+    const { unmount } = renderHub("/dashboard/insights/gone/reports?report=r1");
+    expect(reportsRead.mock.calls.every(([, open]) => !open)).toBe(true);
+    unmount();
+    state.details.gone = {
+      data: undefined,
+      error: { statusCode: 404 },
+      isError: true,
+      refetch: state.refetch,
+    };
+    renderHub("/dashboard/insights/gone/reports?report=r1");
+    expect(screen.getByText(PROJECT_GONE)).toBeInTheDocument();
+    expect(reportsRead).toHaveBeenCalled();
+    expect(reportsRead.mock.calls.every(([, open]) => !open)).toBe(true);
+    cleanup();
+    renderHub("/dashboard/insights/gone/reports/why/e1");
+    expect(prefetch.link).not.toHaveBeenCalled();
+  });
+
   it.each([
     "/dashboard/insights/p1/reports?state=loading",
     "/dashboard/insights/p1/ask",
@@ -538,7 +568,9 @@ describe("InsightsHubPage", () => {
 
   it("starts an explanation's read while it checks the project", () => {
     prefetch.link.mockClear();
-    // The project is still being read: the explanation's read starts anyway.
+    // The project this browser last opened is still being read: the
+    // explanation's read starts anyway.
+    window.localStorage.setItem(LAST_PROJECT, "p1");
     state.details.p1 = {
       data: undefined,
       error: null,

@@ -91,20 +91,38 @@ DISCOVER_RETRY = RetryPolicy(
     maximum_attempts=2,
     backoff_coefficient=2.0,
 )
-# A page of unit ids is one bounded read, but a busy worker or database can
-# hold it past a few minutes: it has room to finish, and its heartbeat (sent
-# while it runs) tells a lost worker apart from a slow read.
-PAGE_TIMEOUT = timedelta(minutes=15)
-PAGE_RETRY = RetryPolicy(maximum_attempts=3)
+# One page of unit ids counts the scope in its window and reads up to
+# PAGE_LIMIT ids from ClickHouse. On a big project, or a busy one, that takes
+# minutes: a five-minute bound cancelled every attempt and the start failed.
+# The bound is sized for the biggest project instead, and the heartbeat (the
+# activity beats while it reads) notices a lost worker within two minutes.
+# A cancelled page is read again from the same cursor, and the units sorted
+# before it are left out (``run_backfill_ids``), so a retry resumes.
+PAGE_TIMEOUT = timedelta(minutes=30)
+PAGE_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=10),
+    maximum_interval=timedelta(minutes=2),
+    maximum_attempts=3,
+    backoff_coefficient=2.0,
+)
 DRAIN_TIMEOUT = timedelta(minutes=15)
 DRAIN_RETRY = RetryPolicy(maximum_attempts=3)
-STEP_TIMEOUT = timedelta(minutes=1)
-STEP_RETRY = RetryPolicy(maximum_attempts=3)
-# Recording a failed start is how the setup page learns Topics is off again:
-# a start left "backfilling" with nothing running shows "Finding your first
-# topics" for ever. So it waits out a busy worker or a held config row,
-# trying again for about a quarter of an hour before it gives up.
-FAIL_TIMEOUT = timedelta(minutes=2)
+# Progress and finish are one locked config write each, yet under load they
+# wait for a database connection: minutes, not one, with backoff between
+# attempts so a busy database gets the time to answer.
+STEP_TIMEOUT = timedelta(minutes=5)
+STEP_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=5,
+    backoff_coefficient=2.0,
+)
+# Recording a failed start is what lets the person try again, so it outlasts
+# a busy database (about ten minutes of attempts) rather than giving up after
+# three 30-second tries and leaving the project "backfilling" with nothing
+# sorting it. Should even that fail, the setup read settles the stalled start
+# itself (``tracer.services.topics.enable_state``).
+FAIL_TIMEOUT = timedelta(minutes=5)
 FAIL_RETRY = RetryPolicy(
     initial_interval=timedelta(seconds=5),
     maximum_interval=timedelta(minutes=1),
@@ -1290,6 +1308,7 @@ async def _sort(input: dict, lens: str | None) -> dict:
                     "topics_enable_progress",
                     {**step, "done": done, "total": total},
                     start_to_close_timeout=STEP_TIMEOUT,
+                    heartbeat_timeout=HEARTBEAT_TIMEOUT,
                     retry_policy=STEP_RETRY,
                 )
                 if (progress or {}).get("paused"):
@@ -1303,6 +1322,7 @@ async def _sort(input: dict, lens: str | None) -> dict:
             "topics_enable_finish",
             step,
             start_to_close_timeout=STEP_TIMEOUT,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
             retry_policy=STEP_RETRY,
         )
         return {"status": "live", "done": done}
@@ -1311,6 +1331,7 @@ async def _sort(input: dict, lens: str | None) -> dict:
             "topics_enable_fail",
             {**step, "reason": fail_reason(exc)},
             start_to_close_timeout=FAIL_TIMEOUT,
+            heartbeat_timeout=HEARTBEAT_TIMEOUT,
             retry_policy=FAIL_RETRY,
         )
         raise

@@ -56,6 +56,11 @@ INSTANT_BATCH_SIZE = 200
 INSTANT_MAX_CONCURRENT = 32
 # A worker that dies mid-answer is noticed after a minute, not five.
 INSTANT_HEARTBEAT_S = 60
+# An answer still being read after five minutes has wedged (the judge call
+# gives up at 90 s, each ClickHouse read at 30 s): its attempt ends and is
+# retried, and after the last attempt the row counts as one Jev couldn't
+# answer, so the run finishes instead of waiting out three half-hour attempts.
+INSTANT_RUN_ENTRY_TIMEOUT_S = 300
 
 
 def _instant_sizing(task) -> dict:
@@ -81,6 +86,7 @@ def _instant_sizing(task) -> dict:
         "batch_size": min(limit, INSTANT_BATCH_SIZE),
         "max_concurrent": min(limit, INSTANT_MAX_CONCURRENT),
         "heartbeat_s": INSTANT_HEARTBEAT_S,
+        "run_entry_timeout_s": INSTANT_RUN_ENTRY_TIMEOUT_S,
     }
     logger.info("instant_eval_sizing", task_id=str(task.id), **sizing)
     return sizing

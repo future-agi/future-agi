@@ -565,6 +565,7 @@ async def _drain_batch(
     *,
     heartbeat: timedelta | None = None,
     lost: set | None = None,
+    run_entry_timeout: timedelta | None = None,
 ) -> list[str]:
     """Run a claimed batch, capping concurrent eval activities at the per-task
     bound. run_entry self-converges to a terminal state, so retries
@@ -579,6 +580,12 @@ async def _drain_batch(
     in-flight evals finish but starts no new ones; the unstarted entries are
     returned for the caller to requeue. Lost-worker recovery persists its retry
     before returning an entry here; ``lost`` also caches IDs for legacy hops.
+
+    ``run_entry_timeout`` bounds one attempt (the run's own ceiling, default
+    ``_RUN_ENTRY_TIMEOUT``): an attempt that outlives it is retried, and an
+    entry whose last attempt does is marked errored like any other exhausted
+    one, so a batch whose last rows keep failing or wedging still ends.
+    Only the activity's options change, which replays unchanged.
     """
     semaphore = asyncio.Semaphore(max_concurrent)
     skipped: list[str] = []
@@ -597,7 +604,7 @@ async def _drain_batch(
                 await workflow.execute_activity(
                     "run_eval_entry_activity",
                     RunEntryInput(entry_id=entry_id),
-                    start_to_close_timeout=_RUN_ENTRY_TIMEOUT,
+                    start_to_close_timeout=run_entry_timeout or _RUN_ENTRY_TIMEOUT,
                     heartbeat_timeout=heartbeat or _HEARTBEAT,
                     retry_policy=RUN_ENTRY_RETRY_POLICY,
                 )
@@ -775,6 +782,7 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                         processed=input.processed,
                         continue_as_new_after_batches=input.continue_as_new_after_batches,
                         lost_entry_ids=_carried_lost(self._lost),
+                        run_entry_timeout_s=input.run_entry_timeout_s,
                     )
                 )
 
@@ -913,6 +921,11 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                     timedelta(seconds=input.heartbeat_s) if input.heartbeat_s else None
                 ),
                 lost=self._lost,
+                run_entry_timeout=(
+                    timedelta(seconds=input.run_entry_timeout_s)
+                    if input.run_entry_timeout_s
+                    else None
+                ),
             )
             if skipped:
                 # Pause landed mid-batch: return the unstarted entries to pending
@@ -936,6 +949,7 @@ class HistoricalEvalTaskWorkflow(_ObservableEvalWorkflow):
                         processed=processed,
                         continue_as_new_after_batches=input.continue_as_new_after_batches,
                         lost_entry_ids=_carried_lost(self._lost),
+                        run_entry_timeout_s=input.run_entry_timeout_s,
                     )
                 )
 
