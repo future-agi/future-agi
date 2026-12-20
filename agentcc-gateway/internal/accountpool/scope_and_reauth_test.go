@@ -31,7 +31,7 @@ func TestUpdateAccountNullOrBlankScopePreservesStoredScope(t *testing.T) {
 	admin := Caller{WorkspaceID: "ws-scope", UserID: "admin-1", IsAdmin: true}
 
 	created, err := mgr.CreateAccount(admin, CreateAccountRequest{
-		Provider:         "openai",
+		Provider:         "azure",
 		Label:            "Shared Pool Key",
 		AuthType:         AuthTypeOAuth2,
 		Scope:            ScopeWorkspacePool,

@@ -9519,7 +9519,11 @@ class EvalPlayGroundAPIView(APIView):
                 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
                     resolve_session_fields,
                 )
-                from tracer.utils.eval import _process_session_mapping
+                from tracer.utils.eval import (
+                    SessionMappingLimitExceeded,
+                    _process_session_mapping,
+                    session_mapping_limits,
+                )
 
                 # Resolve the session identity from CH (Slice D, DESIGN §5 /
                 # PG_ORM_READ_MIGRATION) and build an UNSAVED ``TraceSession``
@@ -9584,12 +9588,20 @@ class EvalPlayGroundAPIView(APIView):
                     # trace id path above decides its trace context; the
                     # trace row's own fields are served as they are. A failed
                     # evidence read hands nothing over.
-                    with span_recordings_withheld(org):
+                    with span_recordings_withheld(org), session_mapping_limits():
                         resolved_session_mapping = _process_session_mapping(
                             dict(mapping_paths),
                             _ss_for_mapping,
                             template_id,
                         )
+                except SessionMappingLimitExceeded as limit_exc:
+                    logger.warning(
+                        "eval_playground_session_mapping_limit_exceeded",
+                        resource=limit_exc.resource,
+                        limit=limit_exc.limit,
+                        observed=limit_exc.observed,
+                    )
+                    return self._gm.bad_request(str(limit_exc))
                 except ValueError as ve:
                     logger.warning(
                         "eval_playground_session_mapping_failed",

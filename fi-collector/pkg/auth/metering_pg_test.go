@@ -84,8 +84,8 @@ func TestPostgresPlanReadErrorDoesNotFallbackWhenPostgresAnswers(t *testing.T) {
 
 	m := NewMetering(rdb, pool, slog.Default())
 	got := m.CheckUsage(ctx, "org", "tracing_event", 50001)
-	if got.Allowed || !got.Unavailable || got.ErrorCode != "QUOTA_UNAVAILABLE" {
-		t.Fatalf("plan cache read error with live postgres: got %+v, want QUOTA_UNAVAILABLE", got)
+	if !got.Allowed || !got.Unchecked || got.Unavailable {
+		t.Fatalf("plan cache read error with live postgres: got %+v, want allowed unchecked (fail open)", got)
 	}
 	if keyType, err := rdb.Type(ctx, planKey).Result(); err != nil || keyType != "hash" {
 		t.Fatalf("plan key type = %q, err = %v; want hash unchanged", keyType, err)

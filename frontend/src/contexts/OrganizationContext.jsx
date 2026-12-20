@@ -12,6 +12,7 @@ import { useAuthContext } from "src/auth/hooks";
 import { enqueueSnackbar } from "src/components/snackbar";
 import logger from "src/utils/logger";
 import { useOrganizationUnavailableRecovery } from "./useOrganizationUnavailableRecovery";
+import { isWaitlistGated } from "src/auth/waitlist";
 import {
   SS_KEY_ORG_DISPLAY_NAME,
   SS_KEY_ORG_ID,
@@ -207,6 +208,11 @@ export function OrganizationProvider({ children }) {
         }
       }
     };
+    // Gated users never call the org list; it re-runs once the user is let in.
+    if (isWaitlistGated(user)) {
+      setIsReady(true);
+      return;
+    }
     seedFromMembership();
     return () => { active = false; };
   }, [authenticated, user, recoveringOrganization]);

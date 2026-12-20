@@ -62,18 +62,19 @@ pepper_dotenv_error() {
 }
 
 # Fresh install: generate a 64-hex FI_API_SECRET_PEPPER when unset, empty,
-# published-default, or CHANGEME-*, without retiring the published default.
+# published-default, CHANGEME-*, or shorter than 32 characters (Django and
+# fi-collector both reject peppers under 32 chars), without retiring it.
 fill_fresh_api_secret_pepper() {
   local published=local-dev-only-api-secret-pepper-replace-me
   local current new_pepper
   if [[ ${FI_API_SECRET_PEPPER+x} ]]; then
     if [[ -n "$FI_API_SECRET_PEPPER" && "$FI_API_SECRET_PEPPER" != "$published" \
-      && "$FI_API_SECRET_PEPPER" != CHANGEME-* ]]; then return 0; fi
-    warn "Unset FI_API_SECRET_PEPPER in the shell before generating one; it overrides .env. Peppers unchanged"
+      && "$FI_API_SECRET_PEPPER" != CHANGEME-* && ${#FI_API_SECRET_PEPPER} -ge 32 ]]; then return 0; fi
+    warn "Unset FI_API_SECRET_PEPPER in the shell (or set a value of at least 32 characters) before generating one; it overrides .env. Peppers unchanged"
     return 1
   fi
   current=$(pepper_env_value FI_API_SECRET_PEPPER) || { pepper_dotenv_error; return 1; }
-  if [[ -n "$current" && "$current" != "$published" && "$current" != CHANGEME-* ]]; then return 0; fi
+  if [[ -n "$current" && "$current" != "$published" && "$current" != CHANGEME-* && ${#current} -ge 32 ]]; then return 0; fi
   new_pepper=$(gen_secret) || return $?
   if [[ ! "$new_pepper" =~ ^[0-9a-f]{64}$ ]]; then
     warn "Could not generate FI_API_SECRET_PEPPER; .env unchanged"

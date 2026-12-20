@@ -21,6 +21,7 @@ export default function OnboardingProfileForm({
   setActiveStep,
   saveUserData,
   isSavingUserData,
+  onRoleContinue,
 }) {
   const { statusOf } = useOmegaProducts();
   const hasHostedAgentAccess =
@@ -120,7 +121,10 @@ export default function OnboardingProfileForm({
           />
           <Button
             disabled={!roleValue && !customRoleValue}
-            onClick={() => setActiveStep(1)}
+            onClick={() => {
+              onRoleContinue?.(customRoleValue || roleValue);
+              setActiveStep(1);
+            }}
           >
             Continue
           </Button>
@@ -135,25 +139,27 @@ export default function OnboardingProfileForm({
             {GOALS_LIST.map((goal, index) =>
               isGoalVisible(goal) ? (
                 <Controller
-                key={goal.id}
-                name={`goals.${index}`}
-                control={userForm.control}
-                render={({ field }) => (
-                  <label className={`sg-opt goal ${field.value ? "on" : ""}`}>
-                    <input
-                      type="checkbox"
-                      name={field.name}
-                      checked={!!field.value}
-                      onChange={(e) => field.onChange(e.target.checked)}
-                    />
-                    <span className="sg-box">{Ic.tick(9)}</span>
-                    <div>
-                      <b>{goal.label}</b>
-                      <span className="d">{goal.description}</span>
-                    </div>
-                  </label>
-                )}
-              />
+                  key={goal.id}
+                  name={`goals.${index}`}
+                  control={userForm.control}
+                  render={({ field }) => (
+                    <label
+                      className={`sg-opt goal ${field.value ? "on" : ""}`}
+                    >
+                      <input
+                        type="checkbox"
+                        name={field.name}
+                        checked={!!field.value}
+                        onChange={(e) => field.onChange(e.target.checked)}
+                      />
+                      <span className="sg-box">{Ic.tick(9)}</span>
+                      <div>
+                        <b>{goal.label}</b>
+                        <span className="d">{goal.description}</span>
+                      </div>
+                    </label>
+                  )}
+                />
               ) : null,
             )}
           </div>
@@ -194,4 +200,6 @@ OnboardingProfileForm.propTypes = {
   setActiveStep: PropTypes.func.isRequired,
   saveUserData: PropTypes.func.isRequired,
   isSavingUserData: PropTypes.bool.isRequired,
+  // Optional: called with the chosen role when the role step continues.
+  onRoleContinue: PropTypes.func,
 };

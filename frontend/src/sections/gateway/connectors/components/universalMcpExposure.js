@@ -64,7 +64,7 @@ function buildServerMetadataMap(mcpConfig, connectedApps = []) {
 
   for (const app of connectedApps) {
     if (!app || typeof app !== "object") continue;
-    const rawCount = app.toolCount;
+    const rawCount = app.toolCount ?? app.tool_count;
     const hasKnownCount =
       rawCount !== null &&
       rawCount !== undefined &&

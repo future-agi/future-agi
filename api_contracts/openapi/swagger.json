@@ -5997,6 +5997,125 @@
             },
             "parameters": []
         },
+        "/accounts/waitlist/": {
+            "get": {
+                "operationId": "accounts_waitlist_list",
+                "description": "The caller's waitlist screen state.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistStateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ]
+            },
+            "parameters": []
+        },
+        "/accounts/waitlist/post/": {
+            "post": {
+                "operationId": "accounts_waitlist_post_create",
+                "description": "Share a post on X to move up to priority review. The link is never fetched.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistPostRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistStateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ]
+            },
+            "parameters": []
+        },
         "/accounts/workspace/invite/": {
             "post": {
                 "operationId": "accounts_workspace_invite_create",
@@ -46650,6 +46769,142 @@
                 }
             ]
         },
+        "/model-hub/develops/{dataset_id}/bulk_delete_user_evals/": {
+            "post": {
+                "operationId": "model-hub_develops_bulk_delete_user_evals_create",
+                "description": "Bulk soft-delete user evaluations in a single transaction.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "model-hub_develops_bulk_delete_user_evals_delete",
+                "description": "Bulk soft-delete user evaluations in a single transaction.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "dataset_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/develops/{dataset_id}/column-runs/status/": {
             "get": {
                 "operationId": "model-hub_develops_column-runs_status_list",
@@ -67110,6 +67365,144 @@
                 "tags": [
                     "model-hub"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this prompt template.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                }
+            ]
+        },
+        "/model-hub/prompt-templates/{id}/bulk-delete-evaluation-configs/": {
+            "post": {
+                "operationId": "model-hub_prompt-templates_bulk-delete-evaluation-configs_create",
+                "description": "Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeletePromptEvalConfigsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "model-hub_prompt-templates_bulk-delete-evaluation-configs_delete",
+                "description": "Soft-delete multiple evaluation configurations from a PromptTemplate in one transaction.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeletePromptEvalConfigsRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/BulkDeleteUserEvalsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ModelHubErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -102594,7 +102987,10 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "Gzipped tar archive of the fix run's base source tree.",
+                        "schema": {
+                            "type": "file"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102603,6 +102999,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "application/gzip"
+                ],
                 "tags": [
                     "simulate"
                 ]
@@ -102623,7 +103022,16 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "Gzipped tar archive of the submitted candidate tree.",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102632,6 +103040,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "application/gzip"
+                ],
                 "tags": [
                     "simulate"
                 ]
@@ -138035,6 +138446,18 @@
                             }
                         }
                     },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "default": {
                         "description": "Default error response",
                         "schema": {
@@ -140886,14 +141309,14 @@
         "/tracer/project/{id}/tags/": {
             "patch": {
                 "operationId": "tracer_project_update_tags",
-                "description": "Update tags for a project.",
+                "description": "Update tags for a project (full replacement or atomic add/remove ops).",
                 "parameters": [
                     {
                         "name": "data",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/Project"
+                            "$ref": "#/definitions/ProjectTagsUpdate"
                         }
                     }
                 ],
@@ -140901,7 +141324,7 @@
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/Project"
+                            "$ref": "#/definitions/ProjectTagsUpdate"
                         }
                     },
                     "400": {
@@ -172711,6 +173134,31 @@
             ],
             "type": "object",
             "properties": {
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ],
+                    "x-nullable": true
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ],
+                    "x-nullable": true
+                },
                 "role": {
                     "title": "Role",
                     "type": "string"
@@ -172746,8 +173194,7 @@
         },
         "UserOnboarding": {
             "required": [
-                "role",
-                "goals"
+                "role"
             ],
             "type": "object",
             "properties": {
@@ -172764,6 +173211,30 @@
                         "maxLength": 255,
                         "minLength": 1
                     }
+                },
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ]
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ]
                 }
             }
         },
@@ -172774,6 +173245,31 @@
             ],
             "type": "object",
             "properties": {
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ],
+                    "x-nullable": true
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ],
+                    "x-nullable": true
+                },
                 "role": {
                     "title": "Role",
                     "type": "string",
@@ -175096,7 +175592,10 @@
                 "org_level",
                 "ws_level",
                 "effective_level",
-                "restrict_simulate_to_environments"
+                "restrict_simulate_to_environments",
+                "waitlist_status",
+                "profiling_step",
+                "org_setup_pending"
             ],
             "type": "object",
             "properties": {
@@ -175221,6 +175720,31 @@
                 "restrict_simulate_to_environments": {
                     "title": "Restrict simulate to environments",
                     "type": "boolean"
+                },
+                "waitlist_status": {
+                    "title": "Waitlist status",
+                    "type": "string",
+                    "enum": [
+                        "waitlisted",
+                        "priority_review",
+                        "granted"
+                    ],
+                    "x-nullable": true
+                },
+                "profiling_step": {
+                    "title": "Profiling step",
+                    "type": "string",
+                    "enum": [
+                        "role",
+                        "goals",
+                        "building",
+                        "done"
+                    ]
+                },
+                "org_setup_pending": {
+                    "title": "Org setup pending",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -175595,6 +176119,83 @@
                 },
                 "result": {
                     "$ref": "#/definitions/UserRoleUpdateResult"
+                }
+            }
+        },
+        "WaitlistState": {
+            "required": [
+                "status",
+                "post_url",
+                "rejection_reason",
+                "call_url",
+                "building"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "waitlisted",
+                        "priority_review",
+                        "granted"
+                    ]
+                },
+                "post_url": {
+                    "title": "Post url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "rejection_reason": {
+                    "title": "Rejection reason",
+                    "type": "string",
+                    "enum": [
+                        "post_unavailable",
+                        "off_topic",
+                        "other"
+                    ],
+                    "x-nullable": true
+                },
+                "call_url": {
+                    "title": "Call url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "building": {
+                    "title": "Building",
+                    "type": "string"
+                }
+            }
+        },
+        "WaitlistStateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/WaitlistState"
+                }
+            }
+        },
+        "WaitlistPostRequest": {
+            "required": [
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
                 }
             }
         },
@@ -178089,6 +178690,24 @@
                     },
                     "default": []
                 },
+                "oauth_providers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "codex_subscription_enabled": {
+                    "title": "Codex subscription enabled",
+                    "type": "boolean"
+                },
+                "codex_oauth_configured": {
+                    "title": "Codex oauth configured",
+                    "type": "boolean"
+                },
                 "rehydrated": {
                     "title": "Rehydrated",
                     "type": "boolean"
@@ -178867,6 +179486,10 @@
                     "title": "Provider",
                     "type": "string"
                 },
+                "oauth_provider": {
+                    "title": "Oauth provider",
+                    "type": "string"
+                },
                 "label": {
                     "title": "Label",
                     "type": "string"
@@ -178887,6 +179510,10 @@
             "properties": {
                 "provider": {
                     "title": "Provider",
+                    "type": "string"
+                },
+                "oauth_provider": {
+                    "title": "Oauth provider",
                     "type": "string"
                 },
                 "label": {
@@ -178963,10 +179590,6 @@
                     "title": "Fallback to credits",
                     "type": "boolean"
                 },
-                "allow_shared_codex_subscriptions": {
-                    "title": "Allow shared codex subscriptions",
-                    "type": "boolean"
-                },
                 "source": {
                     "title": "Source",
                     "type": "string"
@@ -178998,10 +179621,6 @@
                 },
                 "fallback_to_credits": {
                     "title": "Fallback to credits",
-                    "type": "boolean"
-                },
-                "allow_shared_codex_subscriptions": {
-                    "title": "Allow shared codex subscriptions",
                     "type": "boolean"
                 }
             }
@@ -230471,6 +231090,91 @@
                 }
             }
         },
+        "BulkDeleteUserEvalsRequest": {
+            "required": [
+                "eval_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 200,
+                    "minItems": 1
+                },
+                "delete_column": {
+                    "title": "Delete column",
+                    "type": "boolean",
+                    "default": false
+                },
+                "experiment_id": {
+                    "title": "Experiment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "BulkDeleteUserEvalsFailedItem": {
+            "required": [
+                "id",
+                "error"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "BulkDeleteUserEvalsResult": {
+            "required": [
+                "deleted_ids",
+                "failed"
+            ],
+            "type": "object",
+            "properties": {
+                "deleted_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "failed": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/BulkDeleteUserEvalsFailedItem"
+                    }
+                }
+            }
+        },
+        "BulkDeleteUserEvalsResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/BulkDeleteUserEvalsResult"
+                }
+            }
+        },
         "DatasetColumnRunItem": {
             "required": [
                 "column_id",
@@ -251031,6 +251735,23 @@
                     "format": "uuid",
                     "readOnly": true,
                     "x-nullable": true
+                }
+            }
+        },
+        "BulkDeletePromptEvalConfigsRequest": {
+            "required": [
+                "eval_ids"
+            ],
+            "type": "object",
+            "properties": {
+                "eval_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "maxItems": 200,
+                    "minItems": 1
                 }
             }
         },
@@ -287991,6 +288712,13 @@
                     "readOnly": true,
                     "default": "none"
                 },
+                "code_project": {
+                    "title": "Code project",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "connected_agent_id": {
                     "title": "Connected agent id",
                     "type": "string",
@@ -313190,7 +313918,6 @@
         "HarnessLockedVersion": {
             "required": [
                 "id",
-                "label",
                 "environment_version_id",
                 "environment_label",
                 "suite_version_id",
@@ -313202,7 +313929,8 @@
                 "train",
                 "test",
                 "ready_release",
-                "comparable_with_ready"
+                "comparable_with_ready",
+                "label"
             ],
             "type": "object",
             "properties": {
@@ -313210,11 +313938,6 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
                 },
                 "environment_version_id": {
                     "title": "Environment version id",
@@ -313271,6 +313994,11 @@
                     "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -366282,6 +367010,19 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "last_fetched_at": {
+                    "title": "Last fetched at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sync_health": {
+                    "title": "Sync health",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -370563,6 +371304,36 @@
                 },
                 "result": {
                     "$ref": "#/definitions/ProjectDetailResult"
+                }
+            }
+        },
+        "ProjectTagsUpdate": {
+            "type": "object",
+            "properties": {
+                "tags": {
+                    "title": "Tags",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "add": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
+                },
+                "remove": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    },
+                    "x-nullable": true
                 }
             }
         },

@@ -1,9 +1,9 @@
 {
   "schema": "connector-logo-coverage-report/v2",
-  "catalog_version": "2026.12.18.0",
-  "catalog_sha256": "3ca612a54ec564375a286decbbce8a6ee016f1503117dfdd09e139e08e3e99fd",
-  "bundled_registry_entries": 807,
-  "svg_asset_files": 857,
+  "catalog_version": "2026.12.19.0",
+  "catalog_sha256": "f924cb9a09b0839500e99e0df576fea5dfc88b05e71077d8f04af71131b54fb9",
+  "bundled_registry_entries": 808,
+  "svg_asset_files": 858,
   "broken_svg_count": 0,
   "broken_svgs": [],
   "placeholder_svg_count": 0,
@@ -85,6 +85,13 @@
       "source": "bundled-vendor-svg:@iconify/json+simple-icons",
       "license": "CC0-1.0 / MIT / Official vendor mark",
       "light": "/assets/icons/apps/akaunting-mcp.svg"
+    },
+    {
+      "id": "akeneo",
+      "name": "Akeneo PIM",
+      "source": "worldvectorlogo:akeneo-1.svg",
+      "license": "Official vendor mark (Akeneo)",
+      "light": "/assets/icons/apps/akeneo.svg"
     },
     {
       "id": "aleph-finance",
@@ -302,6 +309,13 @@
       "source": "bundled-vendor-svg:@iconify/json+simple-icons",
       "license": "CC0-1.0 / MIT / Official vendor mark",
       "light": "/assets/icons/apps/azure-devops-mcp.svg"
+    },
+    {
+      "id": "backstage-spotify",
+      "name": "Backstage",
+      "source": "simple-icons:backstage",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/backstage-spotify.svg"
     },
     {
       "id": "bannerbear",
@@ -1459,43 +1473,27 @@
       "source": "simple-icons:gdal",
       "license": "CC0-1.0",
       "light": "/assets/icons/apps/gdal-gis-mcp.svg"
-    },
-    {
-      "id": "gelato-mcp",
-      "name": "Gelato Print MCP",
-      "source": "vendor-official:https://support.gelato.com/ (vectorized official Gelato mark)",
-      "license": "Official vendor mark (Gelato)",
-      "light": "/assets/icons/apps/gelato-mcp.svg",
-      "dark": "/assets/icons/apps/gelato-mcp-dark.svg"
-    },
-    {
-      "id": "gep-smart",
-      "name": "GEP SMART",
-      "source": "vendor-official:https://www.gep.com/themes/custom/geptheme/gep-desktop-logo.svg",
-      "license": "Official vendor mark (GEP SMART)",
-      "light": "/assets/icons/apps/gep-smart.svg",
-      "dark": "/assets/icons/apps/gep-smart-dark.svg"
     }
   ],
   "active_catalog": {
-    "total": 623,
-    "product_mark": 399,
+    "total": 629,
+    "product_mark": 404,
     "catalog_icon": 5,
     "suite_parent": 0,
-    "initials": 219,
+    "initials": 220,
     "rejected_placeholder_or_broken": 0,
-    "initials_share_pct": 35.15,
-    "covered_product_specific": 404
+    "initials_share_pct": 34.98,
+    "covered_product_specific": 409
   },
   "full_catalog": {
     "total": 1888,
-    "product_mark": 724,
+    "product_mark": 725,
     "catalog_icon": 5,
     "suite_parent": 3,
-    "initials": 1156,
+    "initials": 1155,
     "rejected_placeholder_or_broken": 0,
-    "initials_share_pct": 61.23,
-    "covered_product_specific": 729
+    "initials_share_pct": 61.18,
+    "covered_product_specific": 730
   },
   "long_tail_initials_active": [
     "local-git-mcp",
@@ -1592,6 +1590,7 @@
     "opusclip-mcp",
     "orangehrm-mcp",
     "orb",
+    "orthanc-dicom",
     "osticket",
     "osv-scanner-mcp",
     "oxylabs",

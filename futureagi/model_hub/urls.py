@@ -9,6 +9,7 @@ from model_hub.views.annotation_queues import (
     QueueItemViewSet,
 )
 from model_hub.views.best_of import DatasetBestOfView
+from model_hub.views.bulk_delete_evals import BulkDeleteEvalsView
 from model_hub.views.composite_jury import (
     CompositeJuryConfigView,
     CompositeJuryReportView,
@@ -1121,6 +1122,11 @@ urlpatterns = [
         "develops/<uuid:dataset_id>/delete_user_eval/<uuid:eval_id>/",
         DeleteEvalsView.as_view(),  # noqa: F405
         name="delete-evals",
+    ),
+    path(
+        "develops/<uuid:dataset_id>/bulk_delete_user_evals/",
+        BulkDeleteEvalsView.as_view(),
+        name="bulk-delete-evals",
     ),
     path(
         "develops/<uuid:dataset_id>/delete_template_eval/<uuid:eval_id>/",

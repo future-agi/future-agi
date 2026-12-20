@@ -57,6 +57,7 @@ from agentcc.services.guardrail_sync import (
     UI_GUARDRAILS_POLICY_NAME,
     ActiveVersionConflictError,
     SecretRotation,
+    encrypt_rule_secrets_into_ui_policy,
     has_encrypted_guardrail_sentinel,
     has_plaintext_guardrail_secret,
     lock_active_org_config,
@@ -303,6 +304,13 @@ class AgentccOrgConfigViewSet(
                     has_plaintext_guardrail_secret(item) for item in checks_list_input
                 )
             )
+            # Rules saved beside a checks list keep their credentials in the
+            # UI policy, as rules saved on their own do.
+            rules_beside_list_have_secrets = bool(
+                checks_list_input
+                and isinstance(raw_rules, list)
+                and any(has_plaintext_guardrail_secret(rule) for rule in raw_rules)
+            )
 
             with transaction.atomic():
                 lock_org_payload(org.id)
@@ -315,6 +323,7 @@ class AgentccOrgConfigViewSet(
                         and raw_rules
                     )
                     or list_has_secrets
+                    or rules_beside_list_have_secrets
                 ):
                     # Keep the same lock order as policy saves: policy, then config.
                     policy, _ = (
@@ -519,6 +528,10 @@ class AgentccOrgConfigViewSet(
                             ui_policy=policy,
                         ),
                     }
+                    if rules_beside_list_have_secrets and policy is not None:
+                        data["guardrails"]["rules"] = (
+                            encrypt_rule_secrets_into_ui_policy(raw_rules, policy)
+                        )
 
                 # Compute next version number
                 max_version = versions.aggregate(Max("version"))["version__max"] or 0

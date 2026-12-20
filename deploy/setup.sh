@@ -188,7 +188,7 @@ if [[ -f "$ENV_FILE" ]]; then
       exit 1
     fi
     new_pepper=""
-    if [[ -z "$pepper" ]] && ! pepper_replaced "${FI_API_SECRET_PEPPER:-}"; then
+    if [[ -z "$pepper" ]] && ! pepper_replaced "${FI_API_SECRET_PEPPER:-}" && (( ${#FI_API_SECRET_PEPPER} >= 32 )); then
       new_pepper=$FI_API_SECRET_PEPPER
     fi
     new_pepper=${new_pepper:-$(openssl rand -hex 32)}
@@ -241,7 +241,9 @@ else
   say ""
   say "${BOLD}== Preparing new application secrets ==${RESET}"
   SECRET_KEY=${SECRET_KEY:-$(openssl rand -hex 32)}
-  FI_API_SECRET_PEPPER=${FI_API_SECRET_PEPPER:-$(openssl rand -hex 32)}
+  if pepper_replaced "${FI_API_SECRET_PEPPER:-}" || (( ${#FI_API_SECRET_PEPPER} < 32 )); then
+    FI_API_SECRET_PEPPER=$(openssl rand -hex 32)
+  fi
   AGENTCC_INTERNAL_API_KEY=${AGENTCC_INTERNAL_API_KEY:-$(openssl rand -hex 32)}
   AGENTCC_ADMIN_TOKEN=${AGENTCC_ADMIN_TOKEN:-$(openssl rand -hex 32)}
   # Shared by the gateway and the backend for request-log delivery.

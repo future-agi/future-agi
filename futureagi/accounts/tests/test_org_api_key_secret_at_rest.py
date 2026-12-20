@@ -859,3 +859,158 @@ def test_reverse_migrate_accounts_0044_seal_skips_reconcile_cleanly_in_all_phase
         assert seal_columns_present()
         assert _unapplied_migrations() == []
         MigrationExecutor(connection).loader.check_consistent_history(connection)
+
+
+@pytest.mark.django_db
+def test_seal_org_api_keys_check_gate_fails_on_pending_rows_and_passes_after_seal(
+    user, organization, workspace
+):
+    """--status --check fails closed on plaintext/unhashed/retired rows and passes once sealed."""
+    legacy_key = OrgApiKey.no_workspace_objects.create(
+        name="check-gate-legacy",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+    )
+    retired_key = OrgApiKey.no_workspace_objects.create(
+        name="check-gate-retired",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+    )
+    legacy_secret = "fi_legacy_check_gate_secret_999"
+    _write_legacy_row(legacy_key.id, legacy_secret, secret_hash=None, secret_hint=None)
+    _write_legacy_row(
+        retired_key.id,
+        encrypt_secret_key(GOLDEN_SECRET, strict=True),
+        secret_hash=GOLDEN_RETIRED_HASH,
+        secret_hint=api_secrets.secret_hint(GOLDEN_SECRET),
+    )
+
+    with override_settings(
+        API_SECRET_PEPPER=GOLDEN_PEPPER,
+        API_SECRET_PEPPERS_RETIRED=GOLDEN_RETIRED_PEPPER,
+        ENV_TYPE="production",
+    ):
+        before_out = StringIO()
+        with pytest.raises(CommandError, match="legacy_plaintext=1"):
+            call_command("seal_org_api_keys", "--status", "--check", stdout=before_out)
+        before_counts = json.loads(before_out.getvalue())
+        assert before_counts["legacy_plaintext"] == 1
+        assert before_counts["rehash_needed"] >= 1
+
+        call_command("seal_org_api_keys", "--batch-size", "1")
+
+        after_out = StringIO()
+        call_command("seal_org_api_keys", "--status", "--check", stdout=after_out)
+        after_counts = json.loads(after_out.getvalue())
+        assert after_counts["legacy_plaintext"] == 0
+        assert after_counts["missing_hash"] == 0
+        assert after_counts["rehash_needed"] == 0
+        assert after_counts["missing_hint"] == 0
+        assert after_counts["undecryptable"] == 0
+
+
+@pytest.mark.django_db
+def test_seal_org_api_keys_check_gate_pepper_rules_and_reverse_rejection(
+    user, organization, workspace
+):
+    """--check passes when pepper is unset, fails on short pepper, and rejects --reverse."""
+    with override_settings(API_SECRET_PEPPER="", API_SECRET_PEPPERS_RETIRED=""):
+        out = StringIO()
+        call_command("seal_org_api_keys", "--check", stdout=out)
+        assert "total" in json.loads(out.getvalue())
+
+    with override_settings(API_SECRET_PEPPER="too-short-pepper"):
+        with pytest.raises(CommandError, match="at least 32"):
+            call_command("seal_org_api_keys", "--check")
+
+    with pytest.raises(CommandError, match="--reverse"):
+        call_command("seal_org_api_keys", "--check", "--reverse")
+
+
+@pytest.mark.django_db
+def test_seal_org_api_keys_backfill_rescans_row_inserted_behind_cursor(
+    monkeypatch, user, organization, workspace
+):
+    """run_backfill re-scans when a concurrent writer inserts/unseals behind the cursor."""
+    from accounts.management.commands import seal_org_api_keys as cmd_mod
+
+    first = OrgApiKey.no_workspace_objects.create(
+        name="rescan-first",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+    )
+    second = OrgApiKey.no_workspace_objects.create(
+        name="rescan-second",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+    )
+    _write_legacy_row(
+        second.id, "fi_rescan_second_plain", secret_hash=None, secret_hint=None
+    )
+
+    real_pass = cmd_mod._run_backfill_pass
+    calls = {"n": 0}
+
+    def _pass_with_late_write(*, batch_size, using):
+        calls["n"] += 1
+        result = real_pass(batch_size=batch_size, using=using)
+        if calls["n"] == 1:
+            # Simulate an older pod writing a plaintext row behind the cursor.
+            _write_legacy_row(
+                first.id, "fi_rescan_first_plain", secret_hash=None, secret_hint=None
+            )
+        return result
+
+    monkeypatch.setattr(cmd_mod, "_run_backfill_pass", _pass_with_late_write)
+
+    with override_settings(
+        API_SECRET_PEPPER=GOLDEN_PEPPER,
+        API_SECRET_PEPPERS_RETIRED="",
+        ENV_TYPE="production",
+    ):
+        summary = cmd_mod.run_backfill(batch_size=1)
+        assert summary["sealed"] == 2
+        assert calls["n"] == 3  # pass 1 seals second, pass 2 seals first, pass 3 clean
+        _assert_row_sealed(first.id, "fi_rescan_first_plain")
+        _assert_row_sealed(second.id, "fi_rescan_second_plain")
+
+
+def test_seal_org_api_keys_check_allowed_by_mutation_guard():
+    """Read-only --check / --status --check pass the startup guard; mutating forms stay blocked."""
+    from model_hub.apps import guarded_management_command
+
+    assert (
+        guarded_management_command(["manage.py", "seal_org_api_keys", "--check"])
+        is None
+    )
+    assert (
+        guarded_management_command(
+            [
+                "manage.py",
+                "seal_org_api_keys",
+                "--status",
+                "--check",
+                "--batch-size",
+                "100",
+            ]
+        )
+        is None
+    )
+    assert (
+        guarded_management_command(
+            ["manage.py", "seal_org_api_keys", "--check", "--reverse"]
+        )
+        == "seal_org_api_keys"
+    )
+    assert (
+        guarded_management_command(["manage.py", "seal_org_api_keys"])
+        == "seal_org_api_keys"
+    )

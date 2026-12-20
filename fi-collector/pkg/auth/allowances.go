@@ -161,7 +161,7 @@ func (m *Metering) lookupEntitlementAllowance(
 	cached, err := m.rdb.Get(getCtx, cacheKey).Result()
 	cancel()
 	if err != nil && !errors.Is(err, redis.Nil) {
-		return 0, false, fmt.Errorf("allowance cache read: %w", err)
+		return 0, false, counterStoreErr("allowance cache read", err)
 	}
 	if err == nil && cached != "" {
 		if cached == allowanceCacheMiss {

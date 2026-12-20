@@ -1,3 +1,7 @@
+import re
+
+import structlog
+from django.db import DatabaseError
 from rest_framework import serializers
 
 from model_hub.constants import (
@@ -5,7 +9,10 @@ from model_hub.constants import (
     MAX_DATASET_COLUMN_CONCURRENCY,
 )
 from model_hub.models.api_key import ApiKey
+from model_hub.models.choices import DataTypeChoices
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
+
+logger = structlog.get_logger(__name__)
 
 # The run prompt renderer's formats; "jinja" is the frontend's name for jinja2.
 TEMPLATE_FORMATS = ("f-string", "mustache", "jinja2", "jinja")
@@ -394,25 +401,302 @@ class PromptConfigSerializer(serializers.Serializer):
             return bool(outer.get("url", "").strip())
         return False
 
+    @staticmethod
+    def _messages_contain_audio(messages) -> bool:
+        if not isinstance(messages, list):
+            return False
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if not isinstance(content, list):
+                continue
+            for item in content:
+                if not isinstance(item, dict):
+                    continue
+                item_type = str(item.get("type", "")).strip().lower()
+                if item_type in {"audio_url", "input_audio"}:
+                    return True
+                if (
+                    item.get("audio_url")
+                    or item.get("audioUrl")
+                    or item.get("input_audio")
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def _iter_message_texts(messages):
+        if not isinstance(messages, list):
+            return
+        for message in messages:
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if isinstance(content, str):
+                yield content
+            elif isinstance(content, list):
+                for item in content:
+                    if isinstance(item, dict) and isinstance(item.get("text"), str):
+                        yield item["text"]
+
+    @classmethod
+    def _extract_placeholder_tokens(
+        cls, messages, template_format: str | None = None
+    ) -> set[str]:
+        tokens: set[str] = set()
+        fmt = str(template_format or "").strip().lower()
+        if fmt in {"jinja", "jinja2", "mustache"}:
+            placeholder_re = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
+        else:
+            placeholder_re = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}|\{([^{}]+?)\}")
+        for text in cls._iter_message_texts(messages):
+            for match in placeholder_re.finditer(text):
+                raw_token = (
+                    match.group(1)
+                    if placeholder_re.groups == 1
+                    else (match.group(1) or match.group(2))
+                )
+                token = (raw_token or "").strip()
+                if token:
+                    tokens.add(token)
+        return tokens
+
+    @staticmethod
+    def _extract_model_name(attrs: dict, run_prompt_config: dict) -> str:
+        raw = (
+            attrs.get("model")
+            or run_prompt_config.get("model_name")
+            or run_prompt_config.get("modelName")
+            or ""
+        )
+        return str(raw).strip()
+
+    @staticmethod
+    def _extract_model_type(run_prompt_config: dict) -> str:
+        raw = (
+            run_prompt_config.get("model_type")
+            or run_prompt_config.get("modelType")
+            or ""
+        )
+        return str(raw).strip()
+
+    @staticmethod
+    def _is_known_model(model_name: str) -> bool:
+        import litellm
+
+        from agentic_eval.core_evals.run_prompt.available_models import (
+            AVAILABLE_MODELS,
+        )
+
+        bare_name = model_name.rsplit("/", 1)[-1]
+        for entry in AVAILABLE_MODELS:
+            if not isinstance(entry, dict):
+                continue
+            entry_name = entry.get("model_name")
+            if entry_name == model_name or (
+                isinstance(entry_name, str)
+                and entry_name.rsplit("/", 1)[-1] == bare_name
+            ):
+                return True
+
+        model_cost = getattr(litellm, "model_cost", None)
+        if isinstance(model_cost, dict) and model_cost:
+            if model_name in model_cost or bare_name in model_cost:
+                return True
+
+        return False
+
+    @classmethod
+    def _is_custom_or_unknown_model(
+        cls,
+        model_name: str,
+        run_prompt_config: dict,
+        request=None,
+    ) -> bool:
+        if any(
+            bool(run_prompt_config.get(flag))
+            for flag in (
+                "is_custom_model",
+                "isCustomModel",
+                "is_custom",
+                "isCustom",
+                "custom_model",
+                "customModel",
+            )
+        ):
+            return True
+
+        provider = (
+            str(
+                run_prompt_config.get("provider")
+                or run_prompt_config.get("providers")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
+        if provider in {"custom", "custom_openai", "vllm", "ollama"}:
+            return True
+
+        if request is not None:
+            organization = getattr(request, "organization", None) or getattr(
+                getattr(request, "user", None), "organization", None
+            )
+            org_id = getattr(organization, "id", organization)
+            if org_id is not None:
+                workspace = getattr(request, "workspace", None)
+                workspace_id = getattr(workspace, "id", workspace)
+                try:
+                    from agentic_eval.core_evals.run_prompt.litellm_models import (
+                        resolve_scoped_custom_model,
+                    )
+
+                    if (
+                        resolve_scoped_custom_model(
+                            org_id, model_name, workspace_id=workspace_id
+                        )
+                        is not None
+                    ):
+                        return True
+                except (
+                    AttributeError,
+                    DatabaseError,
+                    ImportError,
+                    LookupError,
+                    TypeError,
+                    ValueError,
+                ):
+                    logger.debug(
+                        "custom_model_audio_precheck_lookup_skipped",
+                        model_name=model_name,
+                    )
+
+        return not cls._is_known_model(model_name)
+
+    @staticmethod
+    def _get_dataset_audio_columns(dataset_id, request=None) -> list[tuple[str, str]]:
+        from model_hub.models.develop_dataset import Column
+
+        filters: dict = {
+            "dataset_id": dataset_id,
+            "data_type": DataTypeChoices.AUDIO.value,
+            "deleted": False,
+        }
+        if request is not None:
+            organization = getattr(request, "organization", None) or getattr(
+                getattr(request, "user", None), "organization", None
+            )
+            org_id = getattr(organization, "id", organization)
+            if org_id is not None:
+                filters["dataset__organization_id"] = org_id
+
+        return [
+            (str(col_id), str(col_name))
+            for col_id, col_name in Column.objects.filter(**filters).values_list(
+                "id", "name"
+            )
+        ]
+
+    @classmethod
+    def _messages_reference_audio_columns(
+        cls, messages, dataset_id, request=None, template_format: str | None = None
+    ) -> bool:
+        if not dataset_id:
+            return False
+        tokens = cls._extract_placeholder_tokens(
+            messages, template_format=template_format
+        )
+        if not tokens:
+            return False
+        audio_columns = cls._get_dataset_audio_columns(dataset_id, request=request)
+        if not audio_columns:
+            return False
+        audio_tokens: set[str] = set()
+        for col_id, col_name in audio_columns:
+            if col_id:
+                audio_tokens.add(col_id.strip())
+            if col_name:
+                audio_tokens.add(col_name.strip())
+        return bool(tokens & audio_tokens)
+
+    @staticmethod
+    def _model_supports_audio_input(model_name: str, model_type: str = "") -> bool:
+        if str(model_type or "").strip().lower() in {"audio", "stt", "tts"}:
+            return True
+        import litellm
+
+        from agentic_eval.core_evals.run_prompt.litellm_response import get_model_mode
+
+        if get_model_mode(model_name) in ("audio", "stt", "tts"):
+            return True
+        return bool(litellm.utils.supports_audio_input(model=model_name))
+
+    @classmethod
+    def validate_audio_support(
+        cls, config_attrs: dict | None, *, dataset_id=None, request=None
+    ) -> None:
+        if not isinstance(config_attrs, dict):
+            return
+        run_prompt_config = config_attrs.get("run_prompt_config", {}) or {}
+        model_name = cls._extract_model_name(config_attrs, run_prompt_config)
+        if not model_name:
+            return
+        model_type = cls._extract_model_type(run_prompt_config)
+        messages = config_attrs.get("messages")
+        template_format = run_prompt_config.get("template_format") or config_attrs.get(
+            "template_format"
+        )
+        has_audio = cls._messages_contain_audio(
+            messages
+        ) or cls._messages_reference_audio_columns(
+            messages,
+            dataset_id,
+            request=request,
+            template_format=template_format,
+        )
+        if not has_audio:
+            return
+        if cls._is_custom_or_unknown_model(
+            model_name, run_prompt_config, request=request
+        ):
+            return
+        if not cls._model_supports_audio_input(model_name, model_type):
+            raise serializers.ValidationError(
+                {
+                    "messages": (
+                        f"Model {model_name} does not support audio attachments. "
+                        "Select an audio-capable model or remove the audio attachment."
+                    )
+                }
+            )
+
     def validate(self, attrs):
-        run_prompt_config = attrs.get("run_prompt_config", {})
+        run_prompt_config = attrs.get("run_prompt_config", {}) or {}
 
         # Validate model name is non-empty when provided
-        if run_prompt_config and "modelName" in run_prompt_config:
-            model_name = run_prompt_config.get("modelName")
-            if model_name is not None and not str(model_name).strip():
-                raise serializers.ValidationError(
-                    {"run_prompt_config": "Model name is required."}
-                )
+        for key in ("modelName", "model_name"):
+            if run_prompt_config and key in run_prompt_config:
+                raw_model_name = run_prompt_config.get(key)
+                if raw_model_name is not None and not str(raw_model_name).strip():
+                    raise serializers.ValidationError(
+                        {"run_prompt_config": "Model name is required."}
+                    )
 
         # Validate voice is required for TTS model type
-        model_type = run_prompt_config.get("modelType", "")
-        if model_type == "tts":
+        model_type = self._extract_model_type(run_prompt_config)
+        if model_type.lower() == "tts":
             voice = run_prompt_config.get("voice", "")
             if not voice or not str(voice).strip():
                 raise serializers.ValidationError(
                     {"run_prompt_config": "Voice is required for TTS models."}
                 )
+
+        self.validate_audio_support(
+            attrs,
+            dataset_id=self.context.get("dataset_id"),
+            request=self.context.get("request"),
+        )
 
         return attrs
 
@@ -421,6 +705,14 @@ class AddRunPromptSerializer(serializers.Serializer):
     dataset_id = serializers.UUIDField(required=True)
     name = serializers.CharField(required=True, min_length=1)
     config = PromptConfigSerializer(required=False, default=dict)
+
+    def validate(self, attrs):
+        PromptConfigSerializer.validate_audio_support(
+            attrs.get("config"),
+            dataset_id=attrs.get("dataset_id"),
+            request=self.context.get("request"),
+        )
+        return attrs
 
 
 class PreviewRunPromptSerializer(AddRunPromptSerializer):
@@ -439,7 +731,7 @@ class PreviewRunPromptSerializer(AddRunPromptSerializer):
             raise serializers.ValidationError(
                 "Either of 'first_n_rows' or 'row_indices' must be provided."
             )
-        return attrs
+        return super().validate(attrs)
 
 
 class EditRunPromptColumnSerializer(serializers.Serializer):
@@ -447,3 +739,11 @@ class EditRunPromptColumnSerializer(serializers.Serializer):
     column_id = serializers.UUIDField(required=True)
     name = serializers.CharField(required=False, allow_null=True)
     config = PromptConfigSerializer(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        PromptConfigSerializer.validate_audio_support(
+            attrs.get("config"),
+            dataset_id=attrs.get("dataset_id"),
+            request=self.context.get("request"),
+        )
+        return attrs

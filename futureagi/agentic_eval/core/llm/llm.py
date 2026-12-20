@@ -1582,11 +1582,11 @@ class LLM:
                     continue
 
                 if attempt == MAX_RETRIES - 1:
-                    return self._handle_final_fallback(messages, payload)
+                    break
 
                 time.sleep(RETRY_DELAY)
 
-        raise ValueError("FAILED_TO_PROCESS_EVALUATION")
+        return self._handle_final_fallback(messages, payload)
 
     def _get_completion_with_tools(
         self,
@@ -2047,11 +2047,11 @@ class LLM:
                     continue
 
                 if attempt == MAX_RETRIES - 1:
-                    return await self._handle_final_fallback_async(messages, payload)
+                    break
 
                 await asyncio.sleep(RETRY_DELAY)
 
-        raise ValueError("FAILED_TO_PROCESS_EVALUATION")
+        return await self._handle_final_fallback_async(messages, payload)
 
     async def _handle_final_fallback_async(
         self, messages: Messages, payload: Payload
@@ -2137,7 +2137,7 @@ class LLM:
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             logger.error("Max retries reached for all APIs")
-            raise ValueError("FAILED_TO_PROCESS_EVALUATION")
+            raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
 
     def _prepare_completion_payload(
         self,
@@ -2627,7 +2627,7 @@ class LLM:
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             logger.error("Max retries reached for all APIs")
-            raise ValueError("FAILED_TO_PROCESS_EVALUATION")
+            raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
 
     def _try_alternate_image_format(self, messages):
         new_messages = []

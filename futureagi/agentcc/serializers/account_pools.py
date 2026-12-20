@@ -37,6 +37,11 @@ class AccountPoolItemSerializer(serializers.Serializer):
 
 class AccountPoolsListResponseSerializer(serializers.Serializer):
     accounts = AccountPoolItemSerializer(many=True, required=False, default=list)
+    oauth_providers = serializers.ListField(
+        child=serializers.DictField(), required=False
+    )
+    codex_subscription_enabled = serializers.BooleanField(required=False)
+    codex_oauth_configured = serializers.BooleanField(required=False)
     rehydrated = serializers.BooleanField(required=False)
     source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
@@ -87,7 +92,6 @@ class AccountPoolPolicyRequestSerializer(serializers.Serializer):
     require_admin_approval = serializers.BooleanField(required=False)
     fallback_to_byok = serializers.BooleanField(required=False)
     fallback_to_credits = serializers.BooleanField(required=False)
-    allow_shared_codex_subscriptions = serializers.BooleanField(required=False)
 
 
 class AccountPoolPolicyResponseSerializer(serializers.Serializer):
@@ -97,12 +101,12 @@ class AccountPoolPolicyResponseSerializer(serializers.Serializer):
     require_admin_approval = serializers.BooleanField(required=False)
     fallback_to_byok = serializers.BooleanField(required=False)
     fallback_to_credits = serializers.BooleanField(required=False)
-    allow_shared_codex_subscriptions = serializers.BooleanField(required=False)
     source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class AccountPoolOAuthStartRequestSerializer(serializers.Serializer):
     provider = serializers.CharField(required=False, allow_blank=True)
+    oauth_provider = serializers.CharField(required=False, allow_blank=True)
     label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     scope = serializers.CharField(required=False, allow_blank=True, default="personal")
     redirect_uri = serializers.CharField(required=False, allow_blank=True)
@@ -121,6 +125,7 @@ class AccountPoolOAuthExchangeRequestSerializer(serializers.Serializer):
     code = serializers.CharField(required=False, allow_blank=True)
     state = serializers.CharField(required=False, allow_blank=True)
     provider = serializers.CharField(required=False, allow_blank=True)
+    oauth_provider = serializers.CharField(required=False, allow_blank=True)
     label = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
     scope = serializers.CharField(required=False, allow_blank=True, default="personal")
     redirect_uri = serializers.CharField(required=False, allow_blank=True)

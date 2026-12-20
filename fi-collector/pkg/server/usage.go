@@ -285,8 +285,9 @@ func storageProperties(u *pendingUsage, fallback, billDeduped, forceRaw bool) au
 
 // checkUsage runs the request's quota check. A request carries no resolved
 // key only when the server runs without an authenticator; with one, the HTTP
-// middleware and gRPC auth refuse a request before it gets here. A check the
-// quota backend could not answer is not ok (CheckResult.Unavailable).
+// middleware and gRPC auth refuse a request before it gets here. A check whose
+// plan lookup PostgreSQL could not answer is not ok (CheckResult.Unavailable);
+// one whose Redis counters could not be read is ok (CheckResult.Unchecked).
 func (s *Server) checkUsage(ctx context.Context) (auth.CheckResult, bool) {
 	if s.metering == nil {
 		return auth.CheckResult{Allowed: true}, true
@@ -319,8 +320,14 @@ func (s *Server) checkIngestBytes(ctx context.Context, traces ptrace.Traces) (au
 		return auth.CheckResult{Allowed: true}, true
 	}
 	if bm, ok := s.metering.(IngestBytesMeter); ok {
-		if check := bm.CheckIngestBytes(ctx, result.OrgID, payloadBytes); !check.Allowed {
+		check := bm.CheckIngestBytes(ctx, result.OrgID, payloadBytes)
+		if !check.Allowed {
 			return check, false
+		}
+		if check.Unchecked {
+			// The Redis counters did not answer: admit (fail open) without
+			// waiting on Redis again for the billing-mode batch check.
+			return check, true
 		}
 	}
 	if im, ok := s.metering.(IngestMeter); ok {
