@@ -8,6 +8,7 @@ import math
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from rest_framework import status
 
@@ -197,11 +198,10 @@ def test_a_step_on_top_of_a_weekly_rhythm_is_still_found():
     week = [90, 91, 89, 90, 91, 70, 71]
     values = week * 3 + [v - 20 for v in week * 2]
     result = change_points.detect(daily(values), min_effect=5)
-    # Found, at the step or the weekend just before it, where the plain
-    # test puts the strongest split.
+    # Found at the step, not on the weekend just before it where the plain
+    # test can put the strongest split: that weekend read as weekends did.
     assert result["is_noise"] is False
-    found = result["onset"]["t"]
-    assert T0 + timedelta(days=19) <= found <= T0 + timedelta(days=21)
+    assert result["onset"]["t"] == T0 + timedelta(days=21)
     assert result["onset"]["direction"] == "down"
 
 
@@ -233,6 +233,26 @@ def test_a_step_smaller_than_the_weekly_swing_is_found_where_it_landed(step_at):
     assert result["onset"]["direction"] == "down"
     assert result["onset"]["p"] < change_points.ALPHA
     assert len(result["segments"]) == 2
+
+
+def test_a_step_after_a_weekend_starts_on_the_monday_not_the_weekend():
+    # Five weeks, a 15-point drop from the fourth Monday: the weekend before
+    # it is as low as every weekend, so it is not the change.
+    points = _weekly_step(35, 21, 15)
+    result = change_points.detect(points, min_effect=1)
+    assert result["is_noise"] is False
+    assert result["onset"]["t"] == T0 + timedelta(days=21)
+    assert result["onset"]["direction"] == "down"
+    # A split on that Saturday moves to the Monday; one on the Monday stays.
+    values = np.array([point["value"] for point in points])
+    times = [point["t"] for point in points]
+    assert change_points._refined(values, 0, 19, 35, times) == 21
+    assert change_points._refined(values, 0, 21, 35, times) == 21
+    # A step with no weekly rhythm under it is never moved.
+    flat = daily([90.0 + WIGGLE[i % 8] for i in range(19)] + [75.0] * 16)
+    flat_values = np.array([point["value"] for point in flat])
+    flat_times = [point["t"] for point in flat]
+    assert change_points._refined(flat_values, 0, 19, 35, flat_times) == 19
 
 
 def test_a_late_step_smaller_than_the_weekly_swing_is_found():
