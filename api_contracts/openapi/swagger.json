@@ -102868,7 +102868,10 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "Gzipped tar archive of the fix run's base source tree.",
+                        "schema": {
+                            "type": "file"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102877,6 +102880,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "application/gzip"
+                ],
                 "tags": [
                     "simulate"
                 ]
@@ -102897,7 +102903,16 @@
                 "parameters": [],
                 "responses": {
                     "200": {
-                        "description": ""
+                        "description": "Gzipped tar archive of the submitted candidate tree.",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
                     },
                     "default": {
                         "description": "Default error response",
@@ -102906,6 +102921,9 @@
                         }
                     }
                 },
+                "produces": [
+                    "application/gzip"
+                ],
                 "tags": [
                     "simulate"
                 ]
@@ -157532,6 +157550,146 @@
                 },
                 {
                     "name": "upload_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/v1/projects/{project_id}/topics/": {
+            "get": {
+                "operationId": "tracer_v1_projects_topics_list",
+                "description": "GET /tracer/v1/projects/<project_id>/topics/?lens=&measure=&range=7d:\nthe public Topics read that the page's ⋯ › Copy API call prints. It is\nthe overview's live list (the same rows, totals and compare), with the\nproject in the path and a window relative to when it runs. An API key\npair signs it, as every Topics read accepts.",
+                "parameters": [
+                    {
+                        "name": "lens",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "want",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "start",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "end",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "compare",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "default": "prev7",
+                        "maxLength": 48,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "measure",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 220,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "filters",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    {
+                        "name": "range",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 4,
+                        "minLength": 1
+                    },
+                    {
+                        "name": "sort",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "sessions",
+                            "unresolved",
+                            "measure",
+                            "change",
+                            "name",
+                            "position"
+                        ]
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/TopicOverviewResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "project_id",
                     "in": "path",
                     "required": true,
                     "type": "string"
@@ -313888,7 +314046,6 @@
         "HarnessLockedVersion": {
             "required": [
                 "id",
-                "label",
                 "environment_version_id",
                 "environment_label",
                 "suite_version_id",
@@ -313900,7 +314057,8 @@
                 "train",
                 "test",
                 "ready_release",
-                "comparable_with_ready"
+                "comparable_with_ready",
+                "label"
             ],
             "type": "object",
             "properties": {
@@ -313908,11 +314066,6 @@
                     "title": "Id",
                     "type": "string",
                     "format": "uuid"
-                },
-                "label": {
-                    "title": "Label",
-                    "type": "string",
-                    "minLength": 1
                 },
                 "environment_version_id": {
                     "title": "Environment version id",
@@ -313969,6 +314122,11 @@
                     "description": "Whether this lock's scores are comparable with every other lock of the ready release: true when the unchanged environment covers its full Test set, false for a copy or an edit of them (a new comparison line). Null for any other lock.",
                     "type": "boolean",
                     "x-nullable": true
+                },
+                "label": {
+                    "title": "Label",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -367177,6 +367335,19 @@
                     "type": "object",
                     "x-nullable": true
                 },
+                "last_fetched_at": {
+                    "title": "Last fetched at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "sync_health": {
+                    "title": "Sync health",
+                    "type": "object",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
                 "created_at": {
                     "title": "Created at",
                     "type": "string",
@@ -381441,6 +381612,12 @@
                 "day": {
                     "title": "Day",
                     "type": "integer"
+                },
+                "date": {
+                    "title": "Date",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
                 },
                 "placed": {
                     "title": "Placed",
@@ -400084,6 +400261,82 @@
             },
             "x-nullable": true
         },
+        "WhyRescoreFlips": {
+            "required": [
+                "worse",
+                "better",
+                "same",
+                "matched_on"
+            ],
+            "type": "object",
+            "properties": {
+                "worse": {
+                    "title": "Worse",
+                    "type": "integer"
+                },
+                "better": {
+                    "title": "Better",
+                    "type": "integer"
+                },
+                "same": {
+                    "title": "Same",
+                    "type": "integer"
+                },
+                "matched_on": {
+                    "title": "Matched on",
+                    "type": "string",
+                    "minLength": 1
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyRescoreOdds": {
+            "required": [
+                "p",
+                "bucket",
+                "range"
+            ],
+            "type": "object",
+            "properties": {
+                "p": {
+                    "title": "P",
+                    "type": "number"
+                },
+                "bucket": {
+                    "title": "Bucket",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "range": {
+                    "title": "Range",
+                    "type": "number"
+                }
+            },
+            "x-nullable": true
+        },
+        "WhyRescoreExample": {
+            "required": [
+                "trace_id",
+                "side"
+            ],
+            "type": "object",
+            "properties": {
+                "trace_id": {
+                    "title": "Trace id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "side": {
+                    "title": "Side",
+                    "type": "string",
+                    "enum": [
+                        "before",
+                        "after"
+                    ]
+                }
+            },
+            "x-nullable": true
+        },
         "WhyRescoreState": {
             "required": [
                 "id",
@@ -400097,7 +400350,10 @@
                 "windows",
                 "scores",
                 "days",
-                "split"
+                "split",
+                "flips",
+                "odds",
+                "example"
             ],
             "type": "object",
             "properties": {
@@ -400151,6 +400407,15 @@
                 },
                 "split": {
                     "$ref": "#/definitions/WhyRescoreSplit"
+                },
+                "flips": {
+                    "$ref": "#/definitions/WhyRescoreFlips"
+                },
+                "odds": {
+                    "$ref": "#/definitions/WhyRescoreOdds"
+                },
+                "example": {
+                    "$ref": "#/definitions/WhyRescoreExample"
                 }
             }
         },

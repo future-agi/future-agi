@@ -2577,6 +2577,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
         ["put"],
       "/tracer/v1/projects/{project_id}/attachments/uploads/{upload_id}/status":
         ["get"],
+      "/tracer/v1/projects/{project_id}/topics/": ["get"],
       "/tracer/why/actions/guard/": ["post"],
       "/tracer/why/actions/revert-eval/": ["post"],
       "/tracer/why/behaviour/": ["post"],
@@ -5139,6 +5140,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/v1/projects/{project_id}/attachments/uploads/{upload_id}/status": [
     "get",
   ],
+  "/tracer/v1/projects/{project_id}/topics/": ["get"],
   "/tracer/why/actions/guard/": ["post"],
   "/tracer/why/actions/revert-eval/": ["post"],
   "/tracer/why/behaviour/": ["post"],
