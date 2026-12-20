@@ -1098,17 +1098,22 @@ violations show in the browser console.
 
 ## Telemetry and outbound connections
 
-A self-hosted install sends **deployment telemetry** to Future AGI, on by
-default: it registers once, with the email addresses of its owner and
-administrator accounts, and then sends usage counts on a schedule and
-content-free journey events, such as sign-ins, API key creation and one per
-request made with a sign-in, an API key, or an agent or MCP client header
+A self-hosted install can send **deployment telemetry** to Future AGI. It is
+off by default: an install sends nothing, not even a registration, until you
+opt in with `FUTURE_AGI_ANALYTICS=true` and `FUTURE_AGI_TELEMETRY_DISABLED=false`
+in `.env` (Helm: `config.telemetry=true`). Once on, it registers once with the
+instance id, version and deployment type, and then sends usage counts on a
+schedule and content-free journey events, such as sign-ins, API key creation
+and one per request made with a sign-in, an API key, or an agent or MCP client header
 (including the route template, method, status, duration, auth method, a
 pseudonymous actor id, and organization and workspace ids). Recording an
 event starts a best-effort send; events not yet sent are retried every 60
-seconds by default. It never sends traces, prompts, completions, datasets or
-any other content. To opt out, install with `./bin/install --no-telemetry`
-(Windows: `-NoTelemetry`), or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in
+seconds by default. The registration carries the email addresses and email
+domains of the install's owner, admin and staff accounts only with a separate
+opt-in, `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true` (Helm:
+`config.telemetryShareAdminEmails=true`). It never sends traces, prompts,
+completions, datasets or any other content. To opt out, install with
+`./bin/install --no-telemetry` (Windows: `-NoTelemetry`), or set `FUTURE_AGI_TELEMETRY_DISABLED=true` in
 `.env` and run `docker compose up -d` (Helm: `config.telemetry=false`).
 Containers that read the setting send nothing, no registration included;
 running containers keep their settings until they are recreated with the same
