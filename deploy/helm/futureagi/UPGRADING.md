@@ -73,23 +73,26 @@ Review four release changes before upgrading an existing release:
 4. **Model Hub credential Fernet encryption (`FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET`, rolling upgrade and rollback).**
    Model Hub provider API keys (`ApiKey.key`, `ApiKey.config_json`), workspace
    secrets (`SecretModel.key`), and custom model credentials (`CustomAIModel.key_config`)
-   support a two-phase rolling rollout so **old writers** on earlier releases
-   can keep reading and writing safely during the upgrade:
-   - **Phase 1 (default `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false`):** new pods
-     read both `enc::` Fernet ciphertext and legacy salted-base64 values while
-     continuing to write legacy salted-base64 compatible with old pods. The
-     pre-upgrade bootstrap job runs `reconcile_oss_upgrade_data` in `expand`
-     phase and skips Model Hub credential backfill while old writers may still
-     be running.
-   - **Phase 2 (after all old writers have exited):** ensure
-     `INTEGRATION_ENCRYPTION_KEY` is persistent across restarts, set
-     `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true` in `config.extraEnv`, roll
-     the backend and worker Deployments, and run
-     `python manage.py encrypt_provider_credentials` (or
-     `python manage.py reconcile_oss_upgrade_data --phase post-rollout`) to
-     backfill legacy rows to `enc::`.
-   - **Rollback and repair:** if rolling back to an earlier release after
-     Phase 2 writes or backfill have produced `enc::` rows, first set
+   are written as `enc::` Fernet ciphertext by default, sealed with the
+   chart's persistent `INTEGRATION_ENCRYPTION_KEY`. New pods read both `enc::`
+   and the legacy salted-base64 values. The pre-upgrade bootstrap job runs
+   `reconcile_oss_upgrade_data` in `expand` phase, which never converts these
+   credentials; the post-rollout step
+   (`python manage.py reconcile_oss_upgrade_data --phase post-rollout`)
+   converts the remaining legacy rows in per-row transactions, is idempotent
+   and reports rows it could not convert in `failed_rows` without changing them.
+   - **Upgrading from a release that cannot read `enc::`:** pods of that
+     release cannot read keys that new pods save during the rollout. To avoid
+     that window, set `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` in
+     `config.extraEnv` for the rollout (new pods then keep writing legacy
+     salted-base64 and the post-rollout step skips the conversion), and remove
+     it once every old pod has exited, then run the post-rollout step.
+   - **No persistent key:** with the flag unset and no valid persistent
+     `INTEGRATION_ENCRYPTION_KEY`, credentials keep the legacy encoding and the
+     backend logs `model_hub_credential_fernet_default_unavailable`. Setting
+     the flag to `true` instead refuses to save a credential without a key.
+   - **Rollback and repair:** before rolling back to an earlier release that
+     cannot read `enc::` (v1.68.0 and older), with the writers stopped, set
      `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=false` and run
      `python manage.py encrypt_provider_credentials --reverse` so all `enc::`
      credentials are converted back to legacy salted-base64 readable by old
@@ -393,6 +396,16 @@ migration `0044_orgapikey_seal_secret_key`, run step 2 again with the command
 `["python", "manage.py", "migrate", "accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"]`;
 with the operator environment its post-migrate reconciliation runs only the
 expand step.
+
+**Model Hub credentials.** This release writes Model Hub provider and BYOK keys,
+dataset secrets and custom model credentials as `enc::` Fernet ciphertext and
+its `<release>-post-upgrade` Job converts older ones. Earlier releases (v1.68.0
+and older) cannot read `enc::`, so before step 3 also run step 2 again with
+the command `["python", "manage.py", "encrypt_provider_credentials", "--reverse"]`
+and `{name: "FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET", value: "false"}` added to
+its `env` list. It converts them back to the legacy encoding and prints one
+JSON line; continue only when `mode` is `reverse` and `skipped_undecryptable`
+is `0`. Running it again reports `reversed: 0`.
 
 ## Argo CD
 

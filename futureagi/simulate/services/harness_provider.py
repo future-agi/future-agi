@@ -2108,6 +2108,25 @@ def _key_requirement(name, *, required, status):
     }
 
 
+def _attach_requirement_source_files(
+    requirements: list[dict[str, Any]],
+    env_reads: Mapping[str, Sequence[tuple[str, int]]] | None,
+) -> None:
+    """Attach deduplicated relative source file paths (never values) to matching requirements."""
+    if not env_reads:
+        return
+    for item in requirements:
+        name = item.get("environment_name")
+        if not isinstance(name, str) or not name:
+            continue
+        locs = env_reads.get(name)
+        if not locs:
+            continue
+        files = list(dict.fromkeys(path for path, _line in locs if path))
+        if files:
+            item["source_files"] = files
+
+
 class _SourceAnalysis(tuple):
     prebuild_gate: dict[str, Any] | None
     gate_required_envs: list[str]
@@ -4014,6 +4033,10 @@ def run_preflight_checks(
     )
     if source_inspection is not None:
         secret_readiness["source_inspection"] = source_inspection
+        _attach_requirement_source_files(
+            secret_readiness["report"]["requirements"],
+            source_inspection.env_reads,
+        )
     secret_probe = _preflight_credential_probe(secret_payload)
     secret_readiness["report"]["probe"] = secret_probe
     picked_entry = _picked_entry_text(secret_payload)
@@ -8919,18 +8942,40 @@ class SandboxHarnessProvider:
         )
 
     @staticmethod
-    def _flatten_source(data: dict[str, Any]) -> dict[str, Any]:
+    def _extract_environment_values(data: dict[str, Any]) -> dict[str, str]:
+        secret_values = data.pop("credential_values", None) or {}
+        return {
+            str(alias): str(secret_value)
+            for alias, secret_value in secret_values.items()
+            if secret_value
+        }
+
+    @staticmethod
+    def _flatten_source(
+        data: dict[str, Any],
+        *,
+        environment_values: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         source = data["source"]
         agent = data["agent"]
+        env_values = dict(environment_values or {})
+        raw_secret_refs = agent.get("secret_refs", {}) or {}
+        secret_refs = {
+            alias: ref
+            for alias, ref in raw_secret_refs.items()
+            if alias not in env_values
+        }
         flat: dict[str, Any] = {
             "scenario_count": data.get("scenario_count", 10),
             "seed": data.get("seed"),
             "connector": agent.get("connector", "auto"),
             "connector_config": agent.get("config", {}) or {},
-            "secret_refs": agent.get("secret_refs", {}) or {},
+            "secret_refs": secret_refs,
             "platform_run_id": data.get("platform_run_id"),
             "metadata": data.get("metadata", {}) or {},
         }
+        if env_values:
+            flat["environment_values"] = env_values
         kind = source["kind"]
         if kind == "github":
             flat["github_repository"] = source.get("repository")
@@ -8976,20 +9021,29 @@ class SandboxHarnessProvider:
                 build_error_envelope("an organization is required"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        refused = _refuse_browser_on_sandbox(
-            request.validated_data
-        ) or _mint_sandbox_values(request)
+        refused = _refuse_browser_on_sandbox(request.validated_data)
         if refused is not None:
             return refused
+        environment_values = self._extract_environment_values(request.validated_data)
+        if environment_values:
+            agent = request.validated_data.get("agent")
+            if isinstance(agent, dict) and agent.get("secret_refs"):
+                agent["secret_refs"] = {
+                    alias: ref
+                    for alias, ref in agent["secret_refs"].items()
+                    if alias not in environment_values
+                }
         try:
-            payload = self._flatten_source(request.validated_data)
+            payload = self._flatten_source(
+                request.validated_data, environment_values=environment_values
+            )
             result = self._client().submit(payload)
             job_id = self._job_id(result)
             if job_id:
                 try:
                     save_environment_credentials(
                         job_id,
-                        environment_values={},
+                        environment_values=environment_values,
                         secret_refs=payload.get("secret_refs") or {},
                         organization=organization,
                         workspace=workspace,
