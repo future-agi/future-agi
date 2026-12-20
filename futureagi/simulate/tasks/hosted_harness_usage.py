@@ -80,3 +80,34 @@ def seal_unsealed_hosted_harness_usage() -> dict[str, int]:
     if attempt_ids:
         logger.info("hosted_harness_usage_seal_sweep", **counts)
     return counts
+
+
+@temporal_activity(time_limit=300, max_retries=10, retry_delay=30, queue="default")
+def bill_hosted_harness_builder_turn(conversation_id: str, payload: dict) -> dict:
+    """Retry billing one builder chat turn after an inline on_commit failure."""
+    from simulate.services.harness_usage import bill_builder_turn
+
+    bill_builder_turn(conversation_id, payload, raise_on_error=True)
+    return {"conversation_id": conversation_id, "billed": True}
+
+
+def schedule_builder_turn_billing(conversation_id: str, payload: dict) -> bool:
+    """Enqueue durable billing retry for one builder turn; duplicates coalesce by command."""
+    command_id = payload.get("command_message_id")
+    if not command_id:
+        return False
+    try:
+        bill_hosted_harness_builder_turn.apply_async(
+            args=[conversation_id, payload],
+            task_id=f"hosted-harness-builder-turn-bill-{command_id}",
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            dispatch_timeout_seconds=30,
+        )
+    except Exception:  # noqa: BLE001 - best-effort enqueue; replay also retries billing
+        logger.error(
+            "hosted_harness_builder_turn_bill_not_scheduled",
+            conversation_id=conversation_id,
+            command_message_id=str(command_id),
+        )
+        return False
+    return True

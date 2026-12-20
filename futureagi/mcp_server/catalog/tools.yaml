@@ -399,6 +399,8 @@ tools:
     description: Return an experiment by its identifier.
     operation: {method: GET, path: "/model-hub/experiments/v2/{experiment_id}/"}
     access: read
+    pagination:
+      limit: {maximum: 100}
   - name: create_experiment
     group: experiments
     description: Create and start an experiment. The new experiment's id is returned inside the `result` message as `experiment_id=<uuid>`; pass it to get_experiment to follow the run.

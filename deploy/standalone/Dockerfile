@@ -28,10 +28,10 @@
 #
 # Runs as uid 10001 (`futureagi`; https://docs.futureagi.com/docs/self-hosting/images#users):
 # supervisord and every program it starts (API, Temporal, Redis, MinIO,
-# nginx, collector, gateway) run as that uid. docker-compose.yml starts the
-# container as root only so bin/start can hand /data over to it (an install
-# upgraded from an image that ran as root); bin/start then drops to it with no
-# capabilities left. Code evals run in the dedicated `code-executor`
+# nginx, collector, gateway) run as that uid. The container starts as root
+# (the image's USER, and docker-compose.yml's) only so bin/start can hand
+# /data over to it (an install upgraded from an image that ran as root);
+# bin/start then drops to it with no capabilities left. Code evals run in the dedicated `code-executor`
 # container. FI_STANDALONE_RUN_AS_ROOT=true keeps the legacy root mode
 # (docker-compose.dev.yml) for bind-mounted hot reload.
 # The component image defaults float on :latest, the newest release, which
@@ -194,9 +194,14 @@ ENV FI_CDC_MODE=outbox
 
 VOLUME ["/data"]
 EXPOSE 3000 8000 4317 4318 8080 9005
-# See the header. Numeric, so a runtime can tell it is not root
-# (Kubernetes runAsNonRoot).
-USER 10001:10001
+# Starts as root, on purpose (TESTING.md, "A documented user"): bin/start
+# hands /data to uid 10001 and drops to it before any program runs. An install
+# upgraded from a release whose image ran as root keeps a root-owned /data, and
+# an automatic update runs this image with the installed release's compose
+# file, which sets no `user:`. Started as 10001, it could not take /data over
+# and would exit on every start.
+# hadolint ignore=DL3002
+USER root
 # supervisord stops every program (the API drains its Temporal worker for up
 # to 50 s, stopwaitsecs) on SIGTERM; give `docker stop` -t 60 or more.
 STOPSIGNAL SIGTERM

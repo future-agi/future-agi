@@ -180,7 +180,6 @@ from simulate.serializers.test_execution import (
     TestExecutionStatusSerializer,
 )
 from simulate.services.agent_definition import resolve_api_key_for_version
-from simulate.services.alk_simulate_ingestion import _HARNESS_EVAL_NAMESPACE
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
@@ -1187,7 +1186,11 @@ class RunTestDetailView(APIView):
             )
 
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             refusal = _environment_owned_refusal(self.gm, run_test)
@@ -1489,12 +1492,20 @@ class RunTestExecutionView(APIView):
         Creates TestExecution record and starts TestExecutionWorkflow.
         The workflow handles all orchestration (setup, call creation, execution).
         """
+        from simulate.services.alk_simulate_ingestion import (
+            NATIVE_TEMPORAL_RESULT_SINK,
+            with_result_sink,
+        )
         from simulate.services.harness_usage import (
             NATIVE_RUN_BUDGET_KEY,
             is_cloud_billing_active,
         )
+        from simulate.services.stranded_runs_sweep import (
+            REASON_TEST_EXEC_NOT_SCHEDULED,
+        )
         from simulate.temporal.client import start_test_execution_workflow
 
+        test_execution = None
         try:
             # Get simulator agent if provided
             simulator_agent = None
@@ -1511,9 +1522,10 @@ class RunTestExecutionView(APIView):
             else:
                 simulator_agent = run_test.simulator_agent
 
-            exec_metadata: dict = {
-                GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test),
-            }
+            exec_metadata: dict = with_result_sink(
+                {GRADING_SNAPSHOT_KEY: build_grading_snapshot(run_test)},
+                NATIVE_TEMPORAL_RESULT_SINK,
+            )
             if track_run_budget and (
                 max_credits is not None or is_cloud_billing_active()
             ):
@@ -1563,6 +1575,18 @@ class RunTestExecutionView(APIView):
 
         except Exception as e:
             logger.exception(f"Failed to start Temporal workflow: {str(e)}")
+            if test_execution is not None:
+                now = timezone.now()
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    status=TestExecution.ExecutionStatus.PENDING,
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    picked_up_by_executor=False,
+                    error_reason=REASON_TEST_EXEC_NOT_SCHEDULED,
+                    completed_at=now,
+                    updated_at=now,
+                )
             return {
                 "success": False,
                 "error": f"Failed to start test execution: {str(e)}",
@@ -1619,8 +1643,12 @@ class RunTestExecutionView(APIView):
             precreate_alk_sim_call_executions,
             with_result_sink,
         )
+        from simulate.services.stranded_runs_sweep import (
+            REASON_TEST_EXEC_NOT_SCHEDULED,
+        )
         from simulate.temporal.client import start_simulation_runner_workflow
 
+        test_execution = None
         try:
             simulator_agent = None
             if simulator_id:
@@ -1680,6 +1708,18 @@ class RunTestExecutionView(APIView):
             }
         except Exception as e:
             logger.exception(f"Failed to start hosted runner workflow: {str(e)}")
+            if test_execution is not None:
+                now = timezone.now()
+                TestExecution.objects.filter(
+                    id=test_execution.id,
+                    status=TestExecution.ExecutionStatus.PENDING,
+                ).update(
+                    status=TestExecution.ExecutionStatus.FAILED,
+                    picked_up_by_executor=False,
+                    error_reason=REASON_TEST_EXEC_NOT_SCHEDULED,
+                    completed_at=now,
+                    updated_at=now,
+                )
             return {
                 "success": False,
                 "error": f"Failed to start hosted test execution: {str(e)}",
@@ -3605,6 +3645,8 @@ class TestExecutionDetailView(APIView):
 
             return Response(response_data, status=status.HTTP_200_OK)
 
+        except Http404:
+            return _gm.not_found("Test execution not found")
         except RecordingVerdictUnavailable:
             return _recording_verdict_unavailable_response()
         except Exception as e:
@@ -4990,6 +5032,7 @@ class TestExecutionBulkDeleteView(APIView):
 
             run_test = get_object_or_404(
                 RunTest,
+                run_test_workspace_filter(request),
                 id=run_test_id,
                 organization=user_organization,
                 deleted=False,
@@ -5180,7 +5223,11 @@ class RunTestDeleteView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             # Check if run test has any running test executions
@@ -5638,7 +5685,11 @@ class AddEvalConfigView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             evaluations_config = request.validated_data["evaluations_config"]
@@ -5974,26 +6025,10 @@ class GetEvalConfigStructureView(APIView):
 
 
 def _is_harness_owned_eval_config(eval_config: SimulateEvalConfig) -> bool:
-    """Whether ``eval_config`` is a harness-filled result column on a harness run.
+    """Whether ``eval_config`` is a harness-filled result column on a harness run."""
+    from simulate.services.eval_config_edit import is_harness_owned_eval_config
 
-    User-created eval configs on hosted runs (such as agent evals configured for
-    Ask) may also leave ``mapping`` empty, so an empty mapping alone is not
-    sufficient: a harness-owned column either carries the deterministic harness
-    UUID5 primary key or has at least one ``source="harness"`` verdict recorded
-    under its ID on this run test.
-    """
-    if has_own_mapping(eval_config):
-        return False
-    expected_id = uuid.uuid5(
-        _HARNESS_EVAL_NAMESPACE,
-        f"{eval_config.run_test_id}:{eval_config.eval_template_id}:{eval_config.name}",
-    )
-    if eval_config.id == expected_id:
-        return True
-    return CallExecution.objects.filter(
-        test_execution__run_test_id=eval_config.run_test_id,
-        eval_outputs__contains={str(eval_config.id): {"source": "harness"}},
-    ).exists()
+    return is_harness_owned_eval_config(eval_config)
 
 
 class UpdateEvalConfigView(APIView):
@@ -6042,7 +6077,11 @@ class UpdateEvalConfigView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                RunTest,
+                run_test_workspace_filter(request),
+                id=run_test_id,
+                organization=user_organization,
+                deleted=False,
             )
 
             # Get the eval config and verify it belongs to the run test
@@ -6193,6 +6232,8 @@ class UpdateEvalConfigView(APIView):
                 status=status.HTTP_200_OK,
             )
 
+        except Http404:
+            return self._gm.not_found("Run test or evaluation config not found")
         except Exception as e:
             logger.exception(f"Error in updating the evaluation config: {str(e)}")
             traceback.print_exc()
@@ -9786,6 +9827,8 @@ class RunNewEvalsOnTestExecutionView(APIView):
             if eval_configs.count() != len(eval_config_ids):
                 return self._gm.bad_request(eval_config_not_found)
 
+            from simulate.services.hosted_harness import HostedHarnessError
+
             try:
                 call_execution_count = regrade_run_evals(
                     run_test,
@@ -9816,6 +9859,8 @@ class RunNewEvalsOnTestExecutionView(APIView):
                     status.HTTP_409_CONFLICT,
                     "Grading is already running on this run.",
                 )
+            except HostedHarnessError as exc:
+                return Response(exc.as_dict(), status=exc.status_code)
             except RegradeDispatchFailed as dispatch_failed:
                 # The runs and calls are back as they were, so the page can
                 # offer a retry instead of an error.

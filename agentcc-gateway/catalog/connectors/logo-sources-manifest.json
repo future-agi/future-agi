@@ -85,6 +85,11 @@
       "license": "CC0-1.0 / MIT / Official vendor mark",
       "light": "/assets/icons/apps/akaunting-mcp.svg"
     },
+    "akeneo": {
+      "source": "worldvectorlogo:akeneo-1.svg",
+      "license": "Official vendor mark (Akeneo)",
+      "light": "/assets/icons/apps/akeneo.svg"
+    },
     "aleph-finance": {
       "source": "vendor-official:https://www.getaleph.com/ (vectorized official 512px icon)",
       "license": "Official vendor mark (Aleph)",
@@ -270,6 +275,11 @@
       "source": "benc-uk/icon-collection:azure-docs/sql-database.svg",
       "license": "MIT (Microsoft Azure official)",
       "light": "/assets/icons/apps/azure-sql-db.svg"
+    },
+    "backstage-spotify": {
+      "source": "simple-icons:backstage",
+      "license": "CC0-1.0",
+      "light": "/assets/icons/apps/backstage-spotify.svg"
     },
     "bannerbear": {
       "source": "nango-providers:bannerbear.svg (vectorized official mark)",

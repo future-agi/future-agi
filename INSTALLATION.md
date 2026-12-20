@@ -488,11 +488,11 @@ FI_INGEST_BATCH_SIZE=5000
 FI_INGEST_MAX_WAIT=5s
 ```
 
-To inspect busy refusals on Standalone, scrape the collector's loopback admin endpoint inside the container:
+To inspect busy refusals on Standalone, scrape the collector's loopback admin endpoint inside the `app` container using Python (the Standalone image intentionally omits `curl` and `wget`). `/metrics` requires the collector admin bearer token (`FI_COLLECTOR_ADMIN_TOKEN`, generated into `.env` by `./bin/install` and passed into the `app` container; unauthenticated `/metrics` requests fail closed with HTTP `401`, while unauthenticated `/healthz` returns minimal status only):
 
 ```bash
-docker compose exec app curl -sf http://127.0.0.1:9464/metrics | grep -E 'fi_collector_(busy_refusals|ingest_rejected)_total'
-docker compose exec app curl -sf http://127.0.0.1:9464/healthz
+docker compose exec app python -c "import os, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); req = u.Request('http://127.0.0.1:9464/metrics', headers={'Authorization': 'Bearer ' + os.environ['FI_COLLECTOR_ADMIN_TOKEN']}); print(o.open(req, timeout=5).read().decode())" | grep -E 'fi_collector_(busy_refusals|ingest_rejected)_total'
+docker compose exec app python -c "import os, urllib.request as u; o = u.build_opener(u.ProxyHandler({})); req = u.Request('http://127.0.0.1:9464/healthz', headers={'Authorization': 'Bearer ' + os.environ['FI_COLLECTOR_ADMIN_TOKEN']}); print(o.open(req, timeout=5).read().decode())"
 ```
 
 ### Distributed (at scale)
@@ -1169,8 +1169,8 @@ changes nothing unless `METRICS_ENABLED=1` is set in `.env`.
 
 `post-rollout-reconcile` runs after the backend, the workers and fi-collector
 have started. It encrypts at rest credentials that earlier releases stored in
-plaintext (API key secrets, monitor delivery URLs, and Model Hub provider
-credentials with `FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET=true`). The UI starts
+plaintext or in a reversible encoding (API key secrets, monitor delivery URLs,
+and Model Hub provider and BYOK keys). The UI starts
 once it has finished, and on a fresh install or a restart it finds nothing to
 do. If fi-collector is built from the checkout, start the stack with
 `docker compose up -d --build` (as `./bin/install` does) so that it runs this
@@ -1187,6 +1187,11 @@ reaches through the Omega gateway
 ([services/omega-gateway/README.md](services/omega-gateway/README.md)). To
 start the `omega-gateway` sidecar with Compose (`--profile omega`, built from
 `services/omega-gateway` with health checks when `OMEGA_GATEWAY_IMAGE` is unset)
+— or run the full local Omega stack (`--profile omega --profile omega-console-bundle --profile omega-ee`,
+which `./bin/install --with-omega` enables automatically, using `OMEGA_EE_IMAGE`
+defaulting to `futureagi/omega-ee:local` and writing `OMEGA_REMOTE_BASE_URL=http://omega-ee:8787`
+in `.env` when unset while keeping overlay defaults untouched when `--profile omega-ee`
+is not active) —
 and toggle `VITE_OMEGA_CONSOLE` at runtime in `.env` (`/config.js`) without
 rebuilding the frontend image, see
 [deploy/README.md](deploy/README.md#omega-gateway---profile-omega-optional). An
@@ -1223,11 +1228,13 @@ organization can create a sandbox only when both of these are on:
 2. **Omega EE has its sandbox runtime on.** Admitting `sandboxes` in Future AGI
    does not turn it on. EE decides by its own rule, and until it is on EE
    refuses every sandbox call with `sandboxes_unavailable`:
-   - **Single node:** run Omega EE with the `selfhost` profile
-     (`OMEGA_RELEASE_PROFILE=selfhost`) or a local container binding
-     (`OMEGA_CONTAINER_SANDBOX=1` or `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`),
-     with `OMEGA_WORKSPACE_SANDBOXES=1`. No `OMEGA_RELEASED_PARTS=hosted_sandboxes`
-     declaration is needed on a single node.
+   - **Single node:** enable the opt-in Compose `--profile omega-ee` service
+     (included by `./bin/install --with-omega`, using `OMEGA_EE_IMAGE` defaulting
+     to `futureagi/omega-ee:local`), or run Omega EE directly with the `selfhost`
+     profile (`OMEGA_RELEASE_PROFILE=selfhost`) and local container sandbox env
+     (`OMEGA_WORKSPACE_SANDBOXES=1`, `OMEGA_CONTAINER_SANDBOX=1`,
+     `OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL=1`). No
+     `OMEGA_RELEASED_PARTS=hosted_sandboxes` declaration is needed on a single node.
    - **Two machines (a dedicated sandbox host):** declare
      `OMEGA_RELEASED_PARTS=hosted_sandboxes` on **both** the Console daemon and
      the sandbox-host daemon (the sandbox host runs under EE's hosted profile),
@@ -1781,10 +1788,18 @@ first-account step:
 `Opt in once to supported automatic updates? [y/N]`. `-y` alone never opts in.
 Answering `y` there is your consent: setup then prints the disclosure below and
 goes ahead without asking again. To read the disclosure before you agree, answer
-`N` and run `./bin/update setup --mode apply`. Updates need a signed update
-manifest on the GitHub release: while no recent release has one, setup prints a
-warning and the scheduled runs report it and update nothing, so upgrade
-manually as [Upgrading](#upgrading) describes. For an unattended opt-in,
+`N` and run `./bin/update setup --mode apply`.
+
+> **`--auto-update` needs a release with a signed update manifest.** Setup
+> verifies the release you are running against its signed
+> `future-agi-update-manifest.json` on the GitHub release. On a release that
+> does not publish one, setup stops with `Setup incomplete: release_incomplete`
+> and a `Failing check:` line saying the manifest is missing, and
+> `./bin/install --auto-update ...` finishes the install but exits `3`. Upgrade
+> manually as [Upgrading](#upgrading) describes until you run a release that
+> has one (`./bin/update check` says so when none does).
+
+For an unattended opt-in,
 `./bin/update setup --mode apply --yes` acknowledges the same text:
 
 > Automatic updates stop Future AGI, take a cold backup, and start the new
@@ -1832,10 +1847,14 @@ running cron daemon for the installer's default scheduler. On an existing
 installation, setup can instead use an already-usable systemd manager. `apply`
 and `download` also need a Linux host with a local Docker daemon whose storage
 the updater can measure: Docker Desktop and other VM-backed or remote contexts
-are refused. Setup installs nothing and
+are refused. The checkout, its `.env` and Compose files, their parent
+directories and your home directory must be owned by you (or root) and must not
+be group- or world-writable: a clone made with umask `0002` is, so run
+`chmod -R go-w` on the checkout first. Setup installs nothing and
 changes no global Docker or host setting. When something is missing it prints
-`Setup incomplete` with the reason and exits `3`; `./bin/install` still finishes
-and exits `3`. Distributed, production, Helm and native Windows installs are not
+`Setup incomplete` with the reason, then, where it can, a `Failing check:` line
+naming the prerequisite, and exits `3`; `./bin/install` still finishes and
+exits `3`. Distributed, production, Helm and native Windows installs are not
 supported. Choose `--window`, `--timezone`, `--check-interval`,
 `--backup-destination`, `--docker-context` or `--scheduler systemd` at setup:
 they cannot be changed afterwards. `--mode notify` and `--mode download` check (and

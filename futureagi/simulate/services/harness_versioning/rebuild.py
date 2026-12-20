@@ -1290,6 +1290,16 @@ def start_nudge_turn(nudge_id: Any, *, message_id: Any, started_at: Any) -> None
     logger.info("harness_nudge_running nudge=%s", nudge.id)
 
 
+def _is_post_build_check(command: Message | None) -> bool:
+    if command is None:
+        return False
+    payload = command.payload or {}
+    return bool(payload.get("from_platform")) and (
+        payload.get("command_kind") == "post_build_check"
+        or str(command.client_request_id or "").startswith("check-")
+    )
+
+
 def on_turn_event(
     conversation_id: str, kind: str, payload: Mapping[str, Any], sequence: int, at: Any
 ) -> None:
@@ -1332,6 +1342,10 @@ def on_turn_event(
         elif nudge is not None and kind == "turn_completed":
             end_nudge_turn(conversation_id, nudge.id, sequence, payload)
         elif (
+            nudge is None and kind == "turn_completed" and _is_post_build_check(command)
+        ):
+            stop_after_platform_turn(conversation_id)
+        elif (
             nudge is None
             and kind == "turn_completed"
             and _runs_as_another_agent(conversation)
@@ -1351,6 +1365,141 @@ def on_turn_event(
         logger.exception(
             "harness_nudge_turn_event_failed conversation=%s", conversation_id
         )
+
+
+def stop_after_platform_turn(conversation_id: str) -> None:
+    """Stop chat's own sandbox after a post-build check turn ends, unless a person is
+    using a same-agent sandbox. Wakes waiting commands immediately when no check
+    checkpoint is pending publish."""
+    from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
+    from simulate.services.hosted_harness_conversation import (
+        _unacked_commands,
+        platform_landing_pending,
+        settle_stop_only_queue,
+    )
+    from simulate.tasks import harness_nudges as tasks
+
+    ref = ""
+    waiting = False
+    job_id = None
+    conversation = None
+    with transaction.atomic():
+        conversation = (
+            HostedHarnessConversation.no_workspace_objects.select_for_update()
+            .filter(id=conversation_id)
+            .first()
+        )
+        if conversation is None:
+            return
+        lease = _chat_lease(conversation, live=True, lock=True)
+        if lease is None:
+            return
+        if (
+            conversation.blocking_input is None
+            and not conversation.active_invocation_id
+            and conversation.state
+            in (
+                HostedHarnessConversation.State.COLD,
+                HostedHarnessConversation.State.WARM_IDLE,
+                HostedHarnessConversation.State.DEGRADED,
+            )
+        ):
+            # A Stop sent after the turn's last poll has nothing left to stop.
+            settle_stop_only_queue(conversation)
+        if not _chat_idle(conversation):
+            other_agent = (
+                conversation.blocking_input is None
+                and conversation.state
+                in (
+                    HostedHarnessConversation.State.COLD,
+                    HostedHarnessConversation.State.WARM_IDLE,
+                    HostedHarnessConversation.State.DEGRADED,
+                )
+                and not runs_as_wanted_agent(
+                    lease, wanted_agent_version(conversation.job, conversation)
+                )
+            )
+            if not other_agent:
+                return
+            waiting = _unacked_commands(conversation).exists()
+        ref = _expire_chat_lease(
+            conversation, fence=(lease.id, str(lease.provider_ref or ""))
+        )
+        conversation.state = HostedHarnessConversation.State.COLD
+        conversation.save(update_fields=["state", "updated_at"])
+        job_id = conversation.job_id
+    logger.info(
+        "harness_platform_turn_sandbox_stopped conversation=%s", conversation_id
+    )
+    if ref:
+        try:
+            tasks.schedule_sandbox_stop(conversation_id, ref)
+        except Exception:  # noqa: BLE001 - durable marker covers the stop
+            logger.exception(
+                "harness_platform_turn_sandbox_stop_failed conversation=%s",
+                conversation_id,
+            )
+            retain_pending_sandbox_stop(conversation_id, ref)
+    if waiting and job_id is not None and conversation is not None:
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_related("environment")
+            .filter(id=job_id)
+            .first()
+        )
+        if job is not None and not platform_landing_pending(
+            job=job, conversation=conversation
+        ):
+            try:
+                _start_runtime(conversation_id)
+            except Exception:  # noqa: BLE001 - the recovery sweep starts it
+                logger.exception(
+                    "harness_platform_turn_runtime_schedule_failed conversation=%s",
+                    conversation_id,
+                )
+
+
+def _replay_finished_well(
+    conversation_id: str, sequence: int, payload: Mapping[str, Any]
+) -> bool:
+    """Whether a replayed rebuild turn with no outcome has no stop or failure since
+    its command's latest start."""
+    if payload.get("outcome") == "success":
+        return True
+    if "outcome" in payload or payload.get("interrupted"):
+        return False
+    command_id = payload.get("command_message_id")
+    if not payload.get("replayed") or not command_id:
+        return False
+    earlier = HostedHarnessConversationEvent.no_workspace_objects.filter(
+        conversation__id=conversation_id,
+        sequence__lt=sequence,
+        payload__command_message_id=command_id,
+    )
+    started = (
+        earlier.filter(kind="turn_started")
+        .order_by("-sequence")
+        .values_list("sequence", flat=True)
+        .first()
+    )
+    if started is not None:
+        earlier = earlier.filter(sequence__gt=started)
+    # Inspect in Python because missing JSON keys are SQL NULLs.
+    for kind, earlier_payload in earlier.filter(
+        kind__in=("turn_interrupted", "turn_completed")
+    ).values_list("kind", "payload"):
+        if kind == "turn_interrupted":
+            return False
+        earlier_payload = earlier_payload or {}
+        if earlier_payload.get("outcome") == "success":
+            continue
+        if (
+            earlier_payload.get("replayed")
+            and "outcome" not in earlier_payload
+            and not earlier_payload.get("interrupted")
+        ):
+            continue
+        return False
+    return True
 
 
 def end_nudge_turn(
@@ -1385,10 +1534,18 @@ def end_nudge_turn(
         )
         _expire_chat_lease(conversation)
     outcome = payload.get("outcome")
-    if payload.get("replayed"):
+    replayed = bool(payload.get("replayed"))
+    if replayed and (
+        outcome == "success"
+        or (
+            not snapshot.get("interrupted")
+            and _replay_finished_well(conversation_id, sequence, payload)
+        )
+    ):
         _schedule_checkpoint_promotion(conversation_id, sequence)
     elif (
-        outcome in ("failed", "interrupted")
+        replayed
+        or outcome in ("failed", "interrupted")
         or payload.get("interrupted")
         or snapshot.get("interrupted")
     ):
@@ -2300,7 +2457,11 @@ def check_nudges(environment_id: Any) -> None:
             _close_if_open(environment_id, nudge.id, "landing_failed")
         elif waited > NUDGE_LANDING_RETRY_AFTER and ended is not None:
             payload = ended.payload or {}
-            if payload.get("outcome") == "success" or payload.get("replayed"):
+            if payload.get("outcome") == "success" or (
+                payload.get("replayed")
+                and not snapshot.get("interrupted")
+                and _replay_finished_well(str(conversation.id), sequence, payload)
+            ):
                 try:
                     promote_turn_checkpoint(str(conversation.id), sequence)
                 except HostedHarnessError as exc:

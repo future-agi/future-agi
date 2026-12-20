@@ -664,6 +664,8 @@ ADDED_PRIVATE_PREFIXES = (
     "environment-contracts/",
     # Knowledge base files, read through short-lived signed URLs.
     "knowledge-base/",
+    # Compare datasets JSON payloads, read only by backend callers.
+    "compare/",
 )
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {

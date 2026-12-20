@@ -36,7 +36,7 @@ def _workspace(request, workspace_id=None, lock=False):
         is_active=True,
     )
     if lock:
-        queryset = queryset.select_for_update()
+        queryset = queryset.select_for_update(no_key=True)
     workspace = queryset.first()
     if (
         workspace is None

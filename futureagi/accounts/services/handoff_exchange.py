@@ -199,7 +199,7 @@ def issue(kind: str, payload: Mapping[str, Any], *, binder: str | None = None) -
         "expires_at": time.time() + HANDOFF_CODE_TTL_SECONDS,
     }
     if binder is not None:
-        record["binder_digest"] = _digest(binder)
+        record["binder_digest"] = binder_digest(binder)
     if not cache.add(
         f"{_RECORD_PREFIX}{_digest(code)}", record, timeout=HANDOFF_CODE_TTL_SECONDS
     ):
@@ -228,16 +228,30 @@ def _binder_matches(record: dict, kind: str, binder: object) -> bool:
     if expected is None:
         # A browser-bound kind fails closed when its record carries no binding.
         return kind not in BROWSER_BOUND_KINDS
-    if not isinstance(expected, str):
+    return binder_matches_digest(expected, binder)
+
+
+def binder_digest(binder: str) -> str:
+    """The stored form of a browser binder; the binder itself is never stored."""
+    return _digest(binder)
+
+
+def binder_matches_digest(expected_digest: object, presented: object) -> bool:
+    """Whether any presented binder hashes to ``expected_digest``.
+
+    ``presented`` is one value or a tuple of the values the browser sent under
+    the binder cookie's name; any one of them may match.
+    """
+    if not isinstance(expected_digest, str):
         return False
-    candidates = binder if isinstance(binder, tuple) else (binder,)
-    presented = [
+    candidates = presented if isinstance(presented, tuple) else (presented,)
+    shaped = [
         candidate
         for candidate in candidates
         if isinstance(candidate, str) and _BINDER_SHAPE.fullmatch(candidate)
     ]
     return any(
-        hmac.compare_digest(_digest(candidate), expected) for candidate in presented
+        hmac.compare_digest(_digest(candidate), expected_digest) for candidate in shaped
     )
 
 

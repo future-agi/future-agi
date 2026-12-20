@@ -164,7 +164,6 @@ def test_trace_shared_link_lifecycle_resolves_valid_token(
 
 SHARED_DASHBOARD_KEYS = {"name", "description", "widget_count", "widgets"}
 SHARED_WIDGET_KEYS = {
-    "id",
     "name",
     "description",
     "width",
@@ -264,14 +263,13 @@ def rich_dashboard(workspace, user):
     return dashboard, latency, cost
 
 
-def _expected_rich_dashboard(latency, cost):
+def _expected_rich_dashboard():
     return {
         "name": "Shared dashboard",
         "description": "Dashboard resolved through a share token",
         "widget_count": 2,
         "widgets": [
             {
-                "id": str(latency.id),
                 "name": "Latency widget",
                 "description": "p95 latency",
                 "width": 6,
@@ -286,7 +284,6 @@ def _expected_rich_dashboard(latency, cost):
                 },
             },
             {
-                "id": str(cost.id),
                 "name": "Cost widget",
                 "description": "",
                 "width": 12,
@@ -316,9 +313,13 @@ def test_public_dashboard_link_returns_only_the_fields_the_shared_page_renders(
     assert resolved.status_code == status.HTTP_200_OK
     payload = resolved.json()
     assert payload["resource_type"] == "dashboard"
-    assert payload["resource_id"] == str(dashboard.id)
+    assert "resource_id" not in payload
     _assert_shared_dashboard_keys(payload["data"])
-    assert payload["data"] == _expected_rich_dashboard(latency, cost)
+    assert payload["data"] == _expected_rich_dashboard()
+    body_text = resolved.content.decode()
+    assert str(dashboard.id) not in body_text
+    assert str(latency.id) not in body_text
+    assert str(cost.id) not in body_text
 
     # The in-app API keeps its full contract; only the share link is trimmed.
     in_app = auth_client.get(f"/tracer/dashboard/{dashboard.id}/")
@@ -334,7 +335,7 @@ def test_restricted_dashboard_link_enforces_acl_and_returns_the_same_fields(
     organization,
     rich_dashboard,
 ):
-    dashboard, latency, cost = rich_dashboard
+    dashboard, _latency, _cost = rich_dashboard
     response = _share_dashboard(
         auth_client,
         dashboard,
@@ -374,9 +375,11 @@ def test_restricted_dashboard_link_enforces_acl_and_returns_the_same_fields(
     assert allowed.status_code == status.HTTP_200_OK
     assert creator.status_code == status.HTTP_200_OK
     for resolved in (allowed, creator):
-        data = resolved.json()["data"]
+        payload = resolved.json()
+        assert "resource_id" not in payload
+        data = payload["data"]
         _assert_shared_dashboard_keys(data)
-        assert data == _expected_rich_dashboard(latency, cost)
+        assert data == _expected_rich_dashboard()
 
 
 @pytest.mark.django_db
@@ -389,14 +392,14 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
     dashboard = Dashboard.objects.create(
         workspace=workspace, name="Legacy dashboard", created_by=user
     )
-    scalar_configs = DashboardWidget.objects.create(
+    DashboardWidget.objects.create(
         dashboard=dashboard,
         name="Scalar configs",
         position=0,
         query_config="not-an-object",
         chart_config=["line"],
     )
-    bad_values = DashboardWidget.objects.create(
+    DashboardWidget.objects.create(
         dashboard=dashboard,
         name="Bad values",
         position=1,
@@ -414,7 +417,7 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
         },
         chart_config={"chart_type": "not_a_chart"},
     )
-    not_a_list = DashboardWidget.objects.create(
+    DashboardWidget.objects.create(
         dashboard=dashboard,
         name="Metrics not a list",
         position=2,
@@ -427,16 +430,18 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
     resolved = api_client.get(f"/tracer/shared/{response.json()['result']['token']}/")
 
     assert resolved.status_code == status.HTTP_200_OK
-    data = resolved.json()["data"]
+    payload = resolved.json()
+    assert "resource_id" not in payload
+    data = payload["data"]
     _assert_shared_dashboard_keys(data)
     assert data["widget_count"] == 3
     empty_query = {"metrics": [], "time_range": {"preset": None}}
     assert [
-        (w["id"], w["chart_config"], w["query_config"]) for w in data["widgets"]
+        (w["name"], w["chart_config"], w["query_config"]) for w in data["widgets"]
     ] == [
-        (str(scalar_configs.id), {"chart_type": None}, empty_query),
+        ("Scalar configs", {"chart_type": None}, empty_query),
         (
-            str(bad_values.id),
+            "Bad values",
             {"chart_type": None},
             {
                 "metrics": [
@@ -447,7 +452,7 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
                 "time_range": {"preset": None},
             },
         ),
-        (str(not_a_list.id), {"chart_type": None}, empty_query),
+        ("Metrics not a list", {"chart_type": None}, empty_query),
     ]
 
 

@@ -16,7 +16,12 @@ import axios, { endpoints } from "src/utils/axios";
  */
 export const kpisQueryOptions = (executionId) => ({
   queryKey: ["test-execution-detail", "KPIS", executionId],
-  queryFn: () => axios.get(endpoints.testExecutions.kpis(executionId)).then((res) => res.data),
+  queryFn: ({ signal } = {}) => {
+    const url = endpoints.testExecutions.kpis(executionId);
+    return (signal ? axios.get(url, { signal }) : axios.get(url)).then(
+      (res) => res.data,
+    );
+  },
   staleTime: 1000 * 60 * 5, // 5 minutes
 });
 

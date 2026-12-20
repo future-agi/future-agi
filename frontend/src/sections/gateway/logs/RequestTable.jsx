@@ -800,6 +800,7 @@ const RequestTable = ({
           severity="warning"
           action={
             <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => (onRetryRefresh ?? refetch)()}

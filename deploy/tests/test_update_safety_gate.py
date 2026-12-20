@@ -763,7 +763,7 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
         'fi-collector/pkg/ingestbench/integration_test.go':
             ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('9669ba8c4a5b2bfc8f1e98d356c8cf809252f9a5202e87e03192929c22822c99', 'CREATE USER', 370),
+            ('28f67c193c507021f93768d77d48f5650608f20f5dc690942d1fa1c07983d4f1', 'CREATE USER', 375),
         'futureagi/tracer/services/instant_eval_answers.py':
             ('043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7', 'DELETE FROM', 184),
     }
@@ -1555,7 +1555,7 @@ class LoaderChildTests(unittest.TestCase):
             file_map = {type(v[0]): str(v[1]) for v in migrations_by_key.values()}
             seen_states = []
 
-            def fake_risks(op, app, state, registry, fresh):
+            def fake_risks(op, app, state, registry, fresh, *_args, **_kwargs):
                 seen_states.append((op.label, list(state.applied)))
                 if op.label == fail_on:
                     raise gate.GateError(f"{op.label}: fixture failure")
@@ -1655,7 +1655,7 @@ class LoaderChildTests(unittest.TestCase):
                     replay_calls.append(tuple(parents))
                     return FakeProjectState(self.unmigrated_apps)
 
-            def fake_risks(op, app, state, registry, fresh):
+            def fake_risks(op, app, state, registry, fresh, *_args, **_kwargs):
                 seen.append(set(state.real_apps))
                 return []
 

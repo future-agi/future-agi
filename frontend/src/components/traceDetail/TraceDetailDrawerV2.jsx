@@ -35,6 +35,8 @@ import { useCreatePromptDraft } from "src/api/develop/prompt";
 import { getOutputFormatFromCatalogType } from "src/sections/develop-detail/RunPrompt/common";
 import logger from "src/utils/logger";
 import DrawerHeader from "./DrawerHeader";
+import DeleteTracesDialog from "./DeleteTracesDialog";
+import { TRACE_DELETE_NOTICE, useCanDeleteTraces } from "./traceDelete";
 import { TraceCustomDisplayCard } from "src/sections/projects/LLMTracing/TraceCustomDisplaySection";
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
@@ -555,8 +557,14 @@ const TraceDetailDrawerV2 = ({
   readOnly = false,
   sharedToken = null,
   displayTemplate = null,
+  // Offer Delete trace in the header. Only a host that lists the project's
+  // traces turns it on, so it can refresh that list after a delete.
+  allowDelete = false,
 }) => {
   const navigate = useNavigate();
+  const canDeleteTraces = useCanDeleteTraces();
+  const [deleteTraceOpen, setDeleteTraceOpen] = useState(false);
+  const deletable = Boolean(allowDelete && !readOnly && traceId && projectId);
 
   const { mutate: createPromptDraft, isPending: isCreatingDraft } =
     useCreatePromptDraft({
@@ -1492,6 +1500,9 @@ const TraceDetailDrawerV2 = ({
             }
           }}
           onShare={readOnly ? undefined : () => setShareDialogOpen(true)}
+          onDelete={deletable ? () => setDeleteTraceOpen(true) : undefined}
+          canDelete={canDeleteTraces}
+          deleteDisabledReason={TRACE_DELETE_NOTICE}
         />
 
         {/* Toolbar — tab bar + filter/display/save buttons */}
@@ -2320,12 +2331,30 @@ const TraceDetailDrawerV2 = ({
             </Button>
           }
         />
+
+        {/* Delete trace confirmation: on success the list refreshes and the
+            drawer closes; a refusal keeps the drawer open with the reason. */}
+        {deletable && (
+          <DeleteTracesDialog
+            open={deleteTraceOpen}
+            onClose={() => setDeleteTraceOpen(false)}
+            projectId={projectId}
+            traceIds={[traceId]}
+            traceName={data?.trace?.name || undefined}
+            onDeleted={() => {
+              setDeleteTraceOpen(false);
+              refreshParentGrid?.();
+              onClose?.();
+            }}
+          />
+        )}
       </SideDrawer>
     </Portal>
   );
 };
 
 TraceDetailDrawerV2.propTypes = {
+  allowDelete: PropTypes.bool,
   traceId: PropTypes.string,
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,

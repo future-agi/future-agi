@@ -45,6 +45,7 @@ import { useGatewayContext } from "../context/useGatewayContext";
 import { snippetBaseUrl } from "../utils/snippetBaseUrl";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useMCPStatus } from "../mcp/hooks/useMCPConfig";
+import { useMCPOAuthServerMetadata } from "../mcp/hooks/useMCPOAuthServerMetadata";
 import { usePendingApprovalCount } from "../mcp/hooks/usePendingApprovalCount";
 import {
   InnerPillSwitch,
@@ -67,6 +68,7 @@ import {
   isHostedClosed,
   isHostedDeployment,
 } from "../mcp/hooks/hostedAvailability";
+import { useApiKeys } from "../keys/hooks/useApiKeys";
 import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import {
@@ -535,6 +537,22 @@ export default function IntegrationsSection() {
     isPending: statusPending,
     isError: statusError,
   } = statusRead;
+  // Client OAuth for MCP clients (the same flag the MCP > Clients tab reads).
+  // Unknown or unreadable status counts as off, so the dialog never offers an
+  // OAuth sign-in the gateway will refuse.
+  const universalMcpClientOAuth =
+    !statusError && mcpStatus?.features?.client_oauth === true;
+  const universalMcpOAuthMetadataQuery = useMCPOAuthServerMetadata({
+    enabled: universalMcpOpen && universalMcpClientOAuth,
+  });
+  const universalMcpConfigQuery = useGatewayConfig(gatewayId, {
+    enabled: Boolean(gatewayId) && universalMcpOpen,
+    meta: { errorHandled: true },
+  });
+  const universalMcpKeysQuery = useApiKeys(gatewayId, {
+    enabled: Boolean(gatewayId) && universalMcpOpen,
+    meta: { errorHandled: true },
+  });
   const pendingApprovals = usePendingApprovalCount(
     gatewayId,
     Boolean(gatewayId) && !statusError && mcpStatus?.features?.approvals === true,
@@ -1122,16 +1140,32 @@ export default function IntegrationsSection() {
     let workspaceCount = 0;
     let personalTools = 0;
     let workspaceTools = 0;
+    let hasUnknownTools = false;
+    const connectedApps = [];
     for (const app of apps) {
       if (!isAppConnected(app, readinessByApp)) continue;
       const appScope = resolveConnectionScope(app);
-      const count = appToolCount(app) || 12;
+      const rawCount = appToolCount(app);
+      const count =
+        typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount > 0
+          ? rawCount
+          : null;
+      if (count === null) hasUnknownTools = true;
+      connectedApps.push({
+        id: app.id,
+        name: app.name,
+        serverIds: (app.servers || [])
+          .map((srv) => srv?.server_id || srv?.id)
+          .filter(Boolean),
+        toolCount: count,
+        scope: appScope,
+      });
       if (appScope === CONNECTION_SCOPES.PERSONAL) {
         personalCount += 1;
-        personalTools += count;
+        if (count !== null) personalTools += count;
       } else {
         workspaceCount += 1;
-        workspaceTools += count;
+        if (count !== null) workspaceTools += count;
       }
     }
     return {
@@ -1140,6 +1174,8 @@ export default function IntegrationsSection() {
       workspaceCount,
       personalTools,
       workspaceTools,
+      hasUnknownTools,
+      connectedApps,
     };
   }, [apps, readinessByApp]);
   const visible = useMemo(() => {
@@ -2290,6 +2326,24 @@ export default function IntegrationsSection() {
         workspaceCount={connectedSummary.workspaceCount}
         personalTools={connectedSummary.personalTools}
         workspaceTools={connectedSummary.workspaceTools}
+        hasUnknownInventoryTools={connectedSummary.hasUnknownTools}
+        mcpConfig={universalMcpConfigQuery.data?.mcp || null}
+        mcpConfigLoading={Boolean(universalMcpConfigQuery.isPending)}
+        mcpConfigError={Boolean(universalMcpConfigQuery.isError)}
+        gatewayKeys={universalMcpKeysQuery.data || []}
+        connectedApps={connectedSummary.connectedApps}
+        virtualServersEnabled={
+          !mcpOff && !releaseSwitchesOff(statusRead).virtualServers
+        }
+        onCreateVirtualServer={() => {
+          setUniversalMcpOpen(false);
+          setRouterOpen(true);
+        }}
+        clientOAuthEnabled={universalMcpClientOAuth}
+        oauthMetadata={universalMcpOAuthMetadataQuery.data || null}
+        oauthMetadataLoading={
+          universalMcpClientOAuth && universalMcpOAuthMetadataQuery.isPending
+        }
       />
     </GatewayPageFrame>
   );

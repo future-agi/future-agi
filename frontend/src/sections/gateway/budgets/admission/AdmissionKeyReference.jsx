@@ -14,6 +14,7 @@ export default function AdmissionKeyReference({ label, name, value, onEdit }) {
         </Typography>
         <CopyReference value={value} label={name} />
         <Button
+          variant="outlined"
           size="small"
           aria-label={`Edit ${label} reference`}
           onClick={onEdit}

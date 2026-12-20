@@ -1676,7 +1676,7 @@ def main():
             name=scenarios[kind].name,
         )
 
-    # Older run: COMPLETED job with one passed call and one lost result (platform_error, resumable=False).
+    # Older run: COMPLETED job with one passed call and one lost result (platform_error, resumable=True: its uncharged call can be resumed).
     completed_exec, completed_job = seed_run(
         organization=organization,
         workspace=workspace,

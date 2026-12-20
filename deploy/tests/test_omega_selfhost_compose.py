@@ -31,6 +31,7 @@ OVERLAY_ENV = {
 }
 LOCAL_GATEWAY_IMAGE = "futureagi/omega-gateway:local"
 LOCAL_CONSOLE_BUNDLE_IMAGE = "futureagi/omega-console-static:local"
+LOCAL_OMEGA_EE_IMAGE = "futureagi/omega-ee:local"
 OVERLAY_FILES = (
     ["docker-compose.yml", "deploy/docker-compose.omega.standalone.yml"],
     ["docker-compose.distributed.yml", "deploy/docker-compose.omega.distributed.yml"],
@@ -49,7 +50,14 @@ def _compose_run(
         k: v
         for k, v in os.environ.items()
         if k not in OVERLAY_ENV
-        and k not in {"COMPOSE_PROFILES", "OMEGA_CONSOLE_STATIC_IMAGE"}
+        and k
+        not in {
+            "COMPOSE_PROFILES",
+            "OMEGA_CONSOLE_STATIC_IMAGE",
+            "OMEGA_EE_IMAGE",
+            "OMEGA_REMOTE_BASE_URL",
+            "OMEGA_EE_INTERNAL_URL",
+        }
     }
     return subprocess.run(
         cmd,
@@ -1026,3 +1034,271 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
                     },
                 )
             self._docker("rmi", "-f", img_v1, img_v2, check=False)
+
+    def test_auth_revocation_redis_url_defaults_and_explicit_override(self) -> None:
+        dist_files = [
+            "docker-compose.distributed.yml",
+            "deploy/docker-compose.omega.distributed.yml",
+        ]
+        dist_default = _compose_config(
+            dist_files, "--profile", "omega", env=OVERLAY_ENV
+        )
+        self.assertEqual(
+            dist_default["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            "redis://redis:6379/0",
+        )
+        # Backend mounts the same host-events keyring and key id so Django publishes
+        # the signed Redis revocation heartbeat and accepts gateway HMAC batch requests.
+        backend_env = dist_default["services"]["backend"]["environment"]
+        self.assertEqual(
+            backend_env["OMEGA_HOST_EVENTS_SECRETS_FILE"],
+            "/etc/futureagi/omega-host-events-secrets.json",
+        )
+        self.assertEqual(
+            backend_env["OMEGA_HOST_EVENTS_KEY_ID"],
+            dist_default["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_HOST_EVENTS_KEY_ID"
+            ],
+        )
+        backend_mounts = {
+            v["target"]: v for v in dist_default["services"]["backend"]["volumes"]
+        }
+        self.assertIn("/etc/futureagi/omega-host-events-secrets.json", backend_mounts)
+        self.assertEqual(
+            backend_mounts["/etc/futureagi/omega-host-events-secrets.json"]["source"],
+            OVERLAY_ENV["OMEGA_HOST_EVENTS_SECRETS_FILE"],
+        )
+        self.assertTrue(
+            backend_mounts["/etc/futureagi/omega-host-events-secrets.json"]["read_only"]
+        )
+
+        custom_url = "rediss://django-redis.example.test:6380/0"
+        dist_override = _compose_config(
+            dist_files,
+            "--profile",
+            "omega",
+            env={**OVERLAY_ENV, "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL": custom_url},
+        )
+        self.assertEqual(
+            dist_override["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            custom_url,
+        )
+
+        standalone_files = [
+            "docker-compose.yml",
+            "deploy/docker-compose.omega.standalone.yml",
+        ]
+        standalone_default = _compose_config(
+            standalone_files, "--profile", "omega", env=OVERLAY_ENV
+        )
+        self.assertEqual(
+            standalone_default["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            "",
+        )
+        standalone_override = _compose_config(
+            standalone_files,
+            "--profile",
+            "omega",
+            env={**OVERLAY_ENV, "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL": custom_url},
+        )
+        self.assertEqual(
+            standalone_override["services"]["omega-gateway"]["environment"][
+                "OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"
+            ],
+            custom_url,
+        )
+
+    def test_no_profile_overlay_render_keeps_dev_defaults_intact(self) -> None:
+        for files in OVERLAY_FILES:
+            backend_svc = "app" if files[0] == "docker-compose.yml" else "backend"
+            no_profile = _compose_config(files, env=REQUIRED_OVERLAY_ENV)
+            self.assertNotIn("omega-gateway", no_profile["services"], files)
+            self.assertNotIn("omega-ee", no_profile["services"], files)
+            self.assertEqual(
+                no_profile["services"][backend_svc]["environment"][
+                    "OMEGA_EE_INTERNAL_URL"
+                ],
+                "",
+                files,
+            )
+
+    def test_opt_in_omega_ee_profile_defaults_sandbox_env_and_explicit_overrides(
+        self,
+    ) -> None:
+        custom_ee_image = "registry.example/omega-ee:1.2.3"
+        byo_remote = "https://external-ee.example.com"
+        explicit_internal = "https://internal-ee.example.com"
+        for files in OVERLAY_FILES:
+            backend_svc = "app" if files[0] == "docker-compose.yml" else "backend"
+
+            # Without --profile omega-ee, omega-ee does not render and dev defaults stay intact.
+            omega_only = _compose_config(
+                files, "--profile", "omega", env=REQUIRED_OVERLAY_ENV
+            )
+            self.assertNotIn("omega-ee", omega_only["services"], files)
+            self.assertEqual(
+                omega_only["services"]["omega-gateway"]["environment"][
+                    "OMEGA_REMOTE_BASE_URL"
+                ],
+                "http://host.docker.internal:8787",
+                files,
+            )
+            self.assertEqual(
+                omega_only["services"][backend_svc]["environment"][
+                    "OMEGA_EE_INTERNAL_URL"
+                ],
+                "",
+                files,
+            )
+
+            # A BYO-EE .env setting only OMEGA_REMOTE_BASE_URL resolves both gateway and backend to it.
+            byo_cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                env={**REQUIRED_OVERLAY_ENV, "OMEGA_REMOTE_BASE_URL": byo_remote},
+            )
+            self.assertEqual(
+                byo_cfg["services"]["omega-gateway"]["environment"][
+                    "OMEGA_REMOTE_BASE_URL"
+                ],
+                byo_remote,
+                files,
+            )
+            self.assertEqual(
+                byo_cfg["services"][backend_svc]["environment"][
+                    "OMEGA_EE_INTERNAL_URL"
+                ],
+                byo_remote,
+                files,
+            )
+
+            # With --profile omega-ee, omega-ee renders with local default image,
+            # self-host sandbox env, valid Node healthcheck, and omega-ee allowed in local hosts.
+            ee_cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                "--profile",
+                "omega-ee",
+                env={
+                    **REQUIRED_OVERLAY_ENV,
+                    "OMEGA_REMOTE_BASE_URL": "http://omega-ee:8787",
+                },
+            )
+            self.assertIn("omega-ee", ee_cfg["services"], files)
+            ee = ee_cfg["services"]["omega-ee"]
+            self.assertEqual(ee["profiles"], ["omega-ee"], files)
+            self.assertEqual(ee["image"], LOCAL_OMEGA_EE_IMAGE, files)
+            self.assertTrue(ee["read_only"], files)
+            self.assertEqual(ee["cap_drop"], ["ALL"], files)
+            self.assertIn("no-new-privileges:true", ee["security_opt"], files)
+            self.assertIn("healthcheck", ee, files)
+            hc_test = ee["healthcheck"]["test"]
+            self.assertEqual(hc_test[:3], ["CMD", "node", "-e"], files)
+            hc_script = hc_test[3]
+            self.assertNotIn("'''", hc_script, files)
+            if shutil.which("node"):
+                parse_proc = subprocess.run(
+                    ["node", "-e", "new Function(process.argv[1])", hc_script],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(
+                    parse_proc.returncode,
+                    0,
+                    f"healthcheck JS failed to parse for {files}: {parse_proc.stderr}",
+                )
+            ee_env = ee["environment"]
+            self.assertEqual(ee_env["OMEGA_RELEASE_PROFILE"], "selfhost", files)
+            self.assertEqual(str(ee_env["OMEGA_WORKSPACE_SANDBOXES"]), "1", files)
+            self.assertEqual(str(ee_env["OMEGA_CONTAINER_SANDBOX"]), "1", files)
+            self.assertEqual(
+                str(ee_env["OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL"]), "1", files
+            )
+            gw = ee_cfg["services"]["omega-gateway"]
+            self.assertEqual(
+                gw["environment"]["OMEGA_REMOTE_BASE_URL"],
+                "http://omega-ee:8787",
+                files,
+            )
+            self.assertIn(
+                "omega-ee",
+                gw["environment"]["OMEGA_GATEWAY_LOCAL_HOSTS"].split(","),
+                files,
+            )
+            self.assertEqual(
+                gw["depends_on"]["omega-ee"]["condition"], "service_healthy", files
+            )
+            self.assertFalse(gw["depends_on"]["omega-ee"]["required"], files)
+            self.assertEqual(
+                ee_cfg["services"][backend_svc]["environment"]["OMEGA_EE_INTERNAL_URL"],
+                "http://omega-ee:8787",
+                files,
+            )
+
+            # Explicit env wins for image, gateway remote URL, and backend internal URL.
+            override_cfg = _compose_config(
+                files,
+                "--profile",
+                "omega",
+                "--profile",
+                "omega-ee",
+                env={
+                    **REQUIRED_OVERLAY_ENV,
+                    "OMEGA_EE_IMAGE": custom_ee_image,
+                    "OMEGA_REMOTE_BASE_URL": byo_remote,
+                    "OMEGA_EE_INTERNAL_URL": explicit_internal,
+                },
+            )
+            self.assertEqual(
+                override_cfg["services"]["omega-ee"]["image"], custom_ee_image, files
+            )
+            self.assertEqual(
+                override_cfg["services"]["omega-gateway"]["environment"][
+                    "OMEGA_REMOTE_BASE_URL"
+                ],
+                byo_remote,
+                files,
+            )
+            self.assertEqual(
+                override_cfg["services"][backend_svc]["environment"][
+                    "OMEGA_EE_INTERNAL_URL"
+                ],
+                explicit_internal,
+                files,
+            )
+
+    def test_bin_install_with_omega_flag_wires_all_three_profiles(self) -> None:
+        install_script = (ROOT / "bin/install").read_text(encoding="utf-8")
+        self.assertIn("--with-omega)", install_script)
+        self.assertIn("deploy/docker-compose.omega.standalone.yml", install_script)
+        self.assertIn("deploy/docker-compose.omega.distributed.yml", install_script)
+        self.assertIn(
+            "for omega_profile in omega omega-console-bundle omega-ee; do",
+            install_script,
+        )
+        self.assertIn('new_omega_remote_setting="http://omega-ee:8787"', install_script)
+        # Verify bin/install --help documents --with-omega and passes bash -n.
+        syntax = subprocess.run(
+            ["bash", "-n", str(ROOT / "bin/install")],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        help_proc = subprocess.run(
+            ["bash", str(ROOT / "bin/install"), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(help_proc.returncode, 0, help_proc.stderr)
+        self.assertIn("--with-omega", help_proc.stdout)
