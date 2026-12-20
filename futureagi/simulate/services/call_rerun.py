@@ -17,8 +17,8 @@ from simulate.constants.hosted_harness import (
     TRIAL_STATE_KEY,
 )
 from simulate.models import CallExecution, TestExecution
-from simulate.models.chat_message import ChatMessageModel
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.chat_simulator import SDKPromptChatSend
 from simulate.models.test_execution import CallExecutionSnapshot, CallTranscript
 from simulate.selectors.call_transcripts import with_speakers

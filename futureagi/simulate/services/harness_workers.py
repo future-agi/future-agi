@@ -184,7 +184,9 @@ def timed_messages(call: CallExecution) -> list[dict[str, Any]]:
     ]
 
 
-def timed_messages_by_call(call_ids: Iterable[Any]) -> dict[Any, list[dict[str, Any]]]:
+def timed_messages_by_call(
+    call_ids: Iterable[Any],
+) -> dict[Any, list[dict[str, Any]]]:
     """`timed_messages` for many calls in one query: each call's rows in the same order, an empty list for a call with
     none."""
     ids = list(dict.fromkeys(call_ids))
