@@ -24297,6 +24297,8 @@ export type EvalTemplateVersionItemApiConfigSnapshot = {
   [key: string]: unknown;
 };
 
+export type EvalTemplateVersionItemApiTestMapping = { [key: string]: unknown };
+
 export interface EvalTemplateVersionItemApi {
   jev_mapping?: EvalTemplateVersionItemApiJevMapping;
   id: string;
@@ -24307,6 +24309,7 @@ export interface EvalTemplateVersionItemApi {
   config_snapshot?: EvalTemplateVersionItemApiConfigSnapshot;
   created_by_name?: string;
   created_at?: string;
+  test_mapping?: EvalTemplateVersionItemApiTestMapping;
 }
 
 export interface EvalTemplateVersionListResponseResultApi {
@@ -24328,17 +24331,27 @@ export type EvalTemplateVersionCreateRequestApiConfigSnapshot = {
   [key: string]: unknown;
 };
 
+export type EvalTemplateVersionCreateRequestApiTestMapping = {
+  [key: string]: unknown;
+};
+
 export interface EvalTemplateVersionCreateRequestApi {
   jev_mapping?: EvalTemplateVersionCreateRequestApiJevMapping;
   criteria?: string;
   model?: string;
   config_snapshot?: EvalTemplateVersionCreateRequestApiConfigSnapshot;
+  test_mapping?: EvalTemplateVersionCreateRequestApiTestMapping;
 }
+
+export type EvalTemplateVersionResponseResultApiTestMapping = {
+  [key: string]: unknown;
+};
 
 export interface EvalTemplateVersionResponseResultApi {
   id: string;
   version_number: number;
   is_default: boolean;
+  test_mapping?: EvalTemplateVersionResponseResultApiTestMapping;
 }
 
 export interface EvalTemplateVersionResponseApi {
@@ -24346,10 +24359,15 @@ export interface EvalTemplateVersionResponseApi {
   result: EvalTemplateVersionResponseResultApi;
 }
 
+export type EvalTemplateVersionRestoreResponseResultApiTestMapping = {
+  [key: string]: unknown;
+};
+
 export interface EvalTemplateVersionRestoreResponseResultApi {
   id: string;
   version_number: number;
   is_default: boolean;
+  test_mapping?: EvalTemplateVersionRestoreResponseResultApiTestMapping;
   restored_from: number;
 }
 
