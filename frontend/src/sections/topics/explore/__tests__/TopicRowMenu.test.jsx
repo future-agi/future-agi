@@ -235,6 +235,33 @@ describe("A topic row's ⋯ menu", () => {
     expect(onHide).toHaveBeenCalledWith(topic);
   });
 
+  // QA: the row of an added topic that couldn't sort said Hide topic while
+  // its page says Remove topic; the server removes it either way.
+  it("offers Remove topic for an added topic nothing was sorted into", () => {
+    const onHide = vi.fn();
+    const unsorted = { ...topic, sessions: 0, chips: ["new", "unsorted"] };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicRowMenu
+            live
+            topic={unsorted}
+            onOpen={vi.fn()}
+            onExplain={vi.fn()}
+            onCheck={vi.fn()}
+            onHide={onHide}
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refund status actions" }),
+    );
+    expect(screen.queryByRole("menuitem", { name: "Hide topic" })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove topic" }));
+    expect(onHide).toHaveBeenCalledWith(unsorted);
+  });
+
   it("opens a sorting topic's list, which says it is still sorting", () => {
     const sorting = {
       ...topic,

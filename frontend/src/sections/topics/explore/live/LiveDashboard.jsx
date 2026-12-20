@@ -27,6 +27,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
 import ErrorState from "src/components/error-state";
 import { HOST_API } from "src/config-global";
@@ -53,6 +54,7 @@ import { findTopics, topicQuery } from "../topicsSort";
 import { saveCsv, topicsCsvName } from "../topicsCsv";
 import { topicListName, topicSessionsLink } from "../topicSessionsLink";
 import { runTopicEdit } from "../topic/topicEdits";
+import { isUnsorted } from "../topic/topicChips";
 import { projectDetailQueryKey } from "src/api/project/project-detail";
 import { useTopicsRefetchInterval } from "../useTopicsRefetchInterval";
 import TopicAttention, { titleStyle } from "../TopicAttention";
@@ -95,7 +97,12 @@ import {
 import ReviewDrawer from "./customize/ReviewDrawer";
 import LiveTiles from "./LiveTiles";
 import LiveFeelView from "./LiveFeelView";
-import { feelShareOf, feelShareOptions } from "./feelModel";
+import {
+  feelShareOf,
+  feelShareOptions,
+  feelSortId,
+  feelSorts,
+} from "./feelModel";
 import LiveInsights from "./LiveInsights";
 import LiveSplitView from "./LiveSplitView";
 import { rowsWithoutSplitKey } from "./splitView";
@@ -312,7 +319,9 @@ function backfillLine(config) {
   const words = unitWords(config);
   const { done = 0, total } = config.backfill ?? {};
   if (!total) return "Sorting the last 30 days";
-  const pct = Math.round((100 * Math.min(done, total)) / total);
+  // Rounded down, as the status and the progress bar round it, so the
+  // three never disagree (4,300 of 18,700 is 22% everywhere).
+  const pct = Math.floor((100 * Math.min(done, total)) / total);
   return `Sorting the last 30 days · ${pct}% · ${asNumber(done)} of ${asNumber(total)} ${words.many}`;
 }
 
@@ -412,7 +421,7 @@ function statusDetail(config, view) {
     .join(" · ");
 }
 
-function StatusItem({ config, view }) {
+function StatusItem({ config, view, compact = false }) {
   const backfill =
     config.status === "backfilling" || resortProgress(config) != null;
   const paused = config.status === "paused_credits";
@@ -424,6 +433,7 @@ function StatusItem({ config, view }) {
         alignItems="center"
         tabIndex={0}
         data-testid="topics-status"
+        data-compact={compact ? "true" : undefined}
         sx={{ flexShrink: 0, mr: 0.5 }}
       >
         {backfill ? (
@@ -446,11 +456,17 @@ function StatusItem({ config, view }) {
             }}
           />
         )}
+        {/* Compact (while Find is open): the dot alone on screen; the
+            words stay for screen readers and in the tooltip. */}
         <Typography
           variant="s1"
           color="text.secondary"
           role="status"
-          sx={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}
+          sx={
+            compact
+              ? visuallyHidden
+              : { whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }
+          }
         >
           {statusText(config, view)}
         </Typography>
@@ -460,6 +476,7 @@ function StatusItem({ config, view }) {
 }
 StatusItem.propTypes = {
   config: PropTypes.object.isRequired,
+  compact: PropTypes.bool,
   // The page's period and filters, and the sessions it read for them.
   view: PropTypes.shape({
     days: PropTypes.string,
@@ -539,7 +556,9 @@ function StatusNotices({ config, canWrite, onSettings }) {
           aria-label="Sorting progress"
           variant={scheduled ? "determinate" : "indeterminate"}
           value={
-            scheduled ? Math.min(100, (100 * done) / scheduled) : undefined
+            scheduled
+              ? Math.min(100, Math.floor((100 * done) / scheduled))
+              : undefined
           }
         />
       )}
@@ -916,6 +935,8 @@ function ReadyDashboard({
   const date = reportWindow(periods.id, stamp);
   const diagnostic = DIAGNOSTICS.some((entry) => entry.id === view);
   const grid = !map && !diagnostic;
+  // Find's box is open (the Explore views have no Find).
+  const searching = !diagnostic && (finding || Boolean(query));
   const choices = useLiveRead(
     "measures",
     { project_id: projectId, lens: lensId },
@@ -1002,7 +1023,7 @@ function ReadyDashboard({
       measure: feelShare.id,
       // Highest share first (lowest for Satisfied), unless the Sort asks
       // for most sessions or A to Z.
-      sort: ["sessions", "name"].includes(sort?.id) ? sort.id : "measure",
+      sort: feelSortId(sort?.id),
     },
     enabled && feelPicture,
   );
@@ -1185,9 +1206,14 @@ function ReadyDashboard({
   // A Table header sort is the sort in use there, and the Sort button names
   // it ("Users, highest first"); a pick from the button replaces it.
   const tableSorted = view === "table" && Boolean(tableSort?.key);
-  const sortShown = tableSorted
-    ? { id: "table", label: tableSort.label }
-    : sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
+  // How users feel's picture sorts by the chosen share, Most sessions or
+  // A to Z only (overview.js:2091-2094): its menu offers those three.
+  const feelSortList = feelPicture ? feelSorts(feelShare, counted.many) : null;
+  const sortShown = feelSortList
+    ? feelSortList.find((s) => s.id === feelSortId(sort?.id))
+    : tableSorted
+      ? { id: "table", label: tableSort.label }
+      : sorts.find((s) => s.id === sortUsed.id) ?? sorts[0];
   // The Explore views a control leaves as they are, named in its menu as
   // the View menu names them ("Where call time goes" on a voice project).
   const viewTitles = new Map(views.map((v) => [v.id, v.label]));
@@ -1451,7 +1477,11 @@ function ReadyDashboard({
             projectId,
             lens: lensId,
             body: { op: "hide", topic_ids: [topic.id] },
-            message: `Hid "${topic.name}". Its ${counted.many} still count under Other.`,
+            // An added topic nothing was sorted into is removed (its menu
+            // says Remove topic), as its page words it.
+            message: isUnsorted(topic)
+              ? `Removed "${topic.name}". Nothing was sorted into it.`
+              : `Hid "${topic.name}". Its ${counted.many} still count under Other.`,
             // The row goes at once, and comes back at once on Undo.
             optimistic: hideInLists(client, projectId, topic.id),
           })
@@ -1773,6 +1803,7 @@ function ReadyDashboard({
             feelTopics={topics}
             read={feelRead}
             share={feelShare}
+            sort={feelSortId(sort?.id)}
             units={counted}
             topicPath={topicPath}
           />
@@ -1948,12 +1979,19 @@ function ReadyDashboard({
               data-testid="topics-toolbar-end"
               sx={{ ml: "auto", flexShrink: 0 }}
             >
-              <StatusItem config={config} view={statusView} />
-              {why.on && <ChangesPill projectId={projectId} />}
+              {/* While Find is open its box takes the room of the status's
+                  words and the changes pill, so the group keeps its row
+                  and the page below does not move. */}
+              <StatusItem
+                config={config}
+                view={statusView}
+                compact={searching}
+              />
+              {why.on && !searching && <ChangesPill projectId={projectId} />}
               {grid && (
                 <SortButton
                   sort={sortShown}
-                  options={sorts}
+                  options={feelSortList ?? sorts}
                   onSort={(id) => {
                     setTableSort(null);
                     change({ sort: id });
@@ -1970,7 +2008,7 @@ function ReadyDashboard({
               )}
               {!diagnostic && (
                 <FindTopic
-                  open={finding || Boolean(query)}
+                  open={searching}
                   query={query}
                   onOpen={() => setFinding(true)}
                   onQuery={setQuery}

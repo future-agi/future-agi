@@ -971,7 +971,13 @@ function dropTitle(name, value) {
   const way = delta < 0 ? "down" : "up";
   if (value.unit !== "pct")
     return `${name} ${way} ${metric(Math.abs(delta), value.unit)}`;
-  const n = Math.round(Math.abs(delta) * 100);
+  // The points between the two rounded rates the card prints (74% and 70%
+  // read "down 4 points", even when 73.9 to 70.4 is 3.5).
+  const shown =
+    Number.isFinite(value.now) && Number.isFinite(value.before)
+      ? Math.round(value.now * 100) - Math.round(value.before * 100)
+      : null;
+  const n = Math.abs(shown ?? Math.round(delta * 100));
   return `${name} ${way} ${n} ${n === 1 ? "point" : "points"}`;
 }
 
@@ -1065,24 +1071,36 @@ function PeakBars({ peak, labels = ["That ask", "All"] }) {
     peak.unit && peak.unit !== "pct"
       ? Math.max(Math.abs(peak.now) || 0, Math.abs(peak.before) || 0) || 1
       : 1;
+  // The names take the room the longer one needs (a group such as
+  // "Concierge 3.1" is not cut short), up to a third of the card; both bars
+  // start at the same place.
   return (
-    <Stack gap={0.25} sx={{ width: "100%" }}>
+    <Box
+      sx={{
+        width: "100%",
+        display: "grid",
+        gridTemplateColumns: "minmax(36px, max-content) minmax(0, 1fr)",
+        alignItems: "center",
+        columnGap: 0.75,
+        rowGap: 0.25,
+      }}
+    >
       {rows.map(([label, value, color]) => (
-        <Stack key={label} direction="row" alignItems="center" gap={0.75}>
-          <Box
-            title={label}
-            sx={{
-              ...caption,
-              width: 52,
-              flexShrink: 0,
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-              whiteSpace: "nowrap",
-            }}
-          >
-            {label}
-          </Box>
-          <Box sx={{ flex: 1, height: 6, bgcolor: "action.hover" }}>
+        <React.Fragment key={label}>
+          <Tooltip title={label} arrow placement="top-start">
+            <Box
+              sx={{
+                ...caption,
+                maxWidth: 120,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {label}
+            </Box>
+          </Tooltip>
+          <Box sx={{ height: 6, bgcolor: "action.hover" }}>
             <Box
               sx={{
                 height: 6,
@@ -1092,9 +1110,9 @@ function PeakBars({ peak, labels = ["That ask", "All"] }) {
               }}
             />
           </Box>
-        </Stack>
+        </React.Fragment>
       ))}
-    </Stack>
+    </Box>
   );
 }
 PeakBars.propTypes = {
@@ -1278,7 +1296,10 @@ function Side({
       `vs ${metric(peak.before, "pct")} across all`,
     ];
     chart = <PeakBars peak={peak} />;
-    figureTip = null;
+    // What the big number counts: the share of that ask's units this
+    // topic holds, against its share of all ("…peaks on refund status").
+    const ask = String(topic.cardTitle ?? "").split(" peaks on ")[1];
+    figureTip = `${metric(peak.now, "pct")} of ${ask ? `${ask} ` : "that ask's "}${units.many} end ${topic.name.toLowerCase()}, against ${metric(peak.before, "pct")} across all ${units.many}`;
   } else if (concentrated) {
     const unit = concentrated.unit || measure.unit;
     figure = [

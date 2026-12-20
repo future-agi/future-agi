@@ -649,3 +649,26 @@ it("waits for the initial sort before mounting any live result requests", async 
   expect(item(/^Export CSV/)).toHaveAttribute("aria-disabled", "true");
   expect(item(/^Settings/)).not.toHaveAttribute("aria-disabled", "true");
 });
+
+// QA: the status said "Sorting 22%" while the line said 23% for the same
+// 4,300 of 18,700; all three now round down alike.
+it("rounds the first sort's progress the same way everywhere", async () => {
+  state.config = {
+    ...state.config,
+    status: "backfilling",
+    enabled: true,
+    lenses: [{ id: "want", name: "What users want" }],
+    backfill: { done: 4300, total: 18700 },
+  };
+  setup();
+  expect(await screen.findByText("Finding your first topics")).toBeVisible();
+  expect(screen.getByTestId("topics-status")).toHaveTextContent(
+    /^Sorting 22%$/,
+  );
+  expect(screen.getByTestId("backfill-progress")).toHaveTextContent(
+    "Sorting the last 30 days · 22% · 4,300 of 18,700 sessions",
+  );
+  expect(
+    screen.getByRole("progressbar", { name: "Sorting progress" }),
+  ).toHaveAttribute("aria-valuenow", "22");
+});

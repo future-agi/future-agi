@@ -157,6 +157,55 @@ describe("Over time's colours", () => {
   });
 });
 
+describe("Over time's order and chips", () => {
+  const steady = (id, sessions) => ({
+    ...refund(null),
+    id,
+    name: id,
+    sessions,
+    measure: { value: 0.9, delta: 0.001, previous: 0.9 },
+    measure_daily: DAYS.map((date) => ({ date, value: 0.9 })),
+  });
+
+  // QA: unchanged cards came in the server's change order (Change delivery
+  // address 3.4k third, Track an order 47.9k eighth); the design orders
+  // them by size after the changed ones (overview.js:2612).
+  it("puts the changed cards first, then the unchanged ones by size", () => {
+    renderGrid([
+      steady("small", 3400),
+      refund(null),
+      steady("big", 47900),
+      steady("mid", 9000),
+    ]);
+    const names = screen
+      .getAllByRole("link")
+      .map((card) => card.getAttribute("href"));
+    expect(names).toEqual([
+      "/topics/refund",
+      "/topics/big",
+      "/topics/mid",
+      "/topics/small",
+    ]);
+  });
+
+  // QA: the New card had no New chip (overview.js:2626).
+  it("marks a new card New, with when it was first seen", async () => {
+    const fresh = {
+      ...steady("cancel", 7369),
+      chips: ["new"],
+      first_seen_at: "2026-12-14T03:00:00Z",
+    };
+    renderGrid([fresh, steady("track", 47900)]);
+    const chips = screen.getAllByTestId("time-card-new");
+    expect(chips).toHaveLength(1);
+    expect(chips[0]).toHaveTextContent("New");
+    fireEvent.mouseOver(chips[0]);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      `New since ${shortDay("2026-12-14T03:00:00Z")}`,
+    );
+  });
+});
+
 describe("Over time's day readout", () => {
   const hoverDay = (chart, index, days = 14) => {
     vi.spyOn(chart, "getBoundingClientRect").mockReturnValue({

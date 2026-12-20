@@ -4,7 +4,10 @@ import {
   averageAt,
   feelRows,
   feelShareOf,
+  feelHow,
   feelShareOptions,
+  feelSortId,
+  feelSorts,
   feelingTotals,
 } from "../feelModel";
 
@@ -113,5 +116,44 @@ describe("the feel picture's model", () => {
     expect(averageAt(SATISFIED, 0.6)).toBeCloseTo(0.6);
     expect(averageAt(CONFUSED, 0.1)).toBeNull();
     expect(averageAt(FRUSTRATED, null)).toBeNull();
+  });
+});
+
+// QA: the Sort menu offered outcome sorts that did nothing on the picture,
+// and the heading said "Highest satisfied share first (lowest for
+// Satisfied)" and named a dashed line Confused share never draws.
+describe("the feel picture's sort and heading", () => {
+  it("offers only the sorts the picture draws", () => {
+    expect(feelSorts(FRUSTRATED).map((s) => s.label)).toEqual([
+      "Highest frustrated share",
+      "Most sessions",
+      "Name A–Z",
+    ]);
+    expect(feelSorts(SATISFIED, "calls").map((s) => s.label)).toEqual([
+      "Lowest satisfied share",
+      "Most calls",
+      "Name A–Z",
+    ]);
+    expect(feelSortId(undefined)).toBe("measure");
+    expect(feelSortId("unresolved")).toBe("measure");
+    expect(feelSortId("sessions")).toBe("sessions");
+    expect(feelSortId("name")).toBe("name");
+  });
+
+  it("names the sort in use and the dashed line only where it is drawn", () => {
+    const satisfied = feelHow(SATISFIED, "measure", 0.52);
+    expect(satisfied).toContain("Lowest satisfied share first.");
+    expect(satisfied).not.toContain("Highest");
+    expect(satisfied).toContain(
+      "The dashed line is the average across all sessions (52% satisfied).",
+    );
+    const confused = feelHow(CONFUSED, "measure", 0.1);
+    expect(confused).toContain("Highest confused share first.");
+    expect(confused).not.toContain("dashed");
+    expect(confused).toContain("Across all sessions, 10% ended confused.");
+    expect(feelHow(FRUSTRATED, "sessions", 0.13)).toContain(
+      "Most sessions first.",
+    );
+    expect(feelHow(FRUSTRATED, "name", 0.13)).toContain("A to Z.");
   });
 });

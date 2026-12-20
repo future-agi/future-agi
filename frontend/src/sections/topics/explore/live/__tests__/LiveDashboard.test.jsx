@@ -1169,6 +1169,13 @@ describe("the toolbar's menus", () => {
     expect(
       within(end).getByRole("button", { name: /^Sort: / }),
     ).toBeInTheDocument();
+    // The open box takes the room of the status's words and the changes
+    // pill, so the group keeps its row (at 1440 it wrapped to a new one).
+    expect(screen.getByTestId("topics-status")).toHaveAttribute(
+      "data-compact",
+      "true",
+    );
+    expect(within(end).queryByTestId("why-changes-pill")).toBeNull();
     fireEvent.change(box, { target: { value: "ref" } });
     expect(await screen.findByTestId("topics-found")).toHaveTextContent(
       "508 sessions · “ref”",
@@ -1422,6 +1429,38 @@ describe("How users feel, by request", () => {
     await waitFor(() => expect(readsOf("changes")).toBeGreaterThan(2));
     await settle();
     expect(wantCards()).toBe(1);
+  });
+
+  // QA: the picture's Sort offered outcome sorts that did nothing, and its
+  // legend could not be clicked, so the feelings were never defined there.
+  it("sorts only by the share, size or name, and defines the feelings from its legend", async () => {
+    answerFeel();
+    setup({ entry: "/?lens=feel", config: feelConfig });
+    const picture = await screen.findByRole(
+      "region",
+      { name: "How users feel, by request" },
+      { timeout: 8000 },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sort: Highest frustrated share" }),
+    );
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual([
+      expect.stringMatching(/^Highest frustrated share/),
+      expect.stringMatching(/^Most sessions/),
+      "Name A–Z",
+    ]);
+    fireEvent.keyDown(screen.getAllByRole("menuitem")[0], { key: "Escape" });
+    fireEvent.click(
+      within(picture).getByRole("button", { name: "What the colours mean" }),
+    );
+    const meaning = await screen.findByTestId("feel-legend-meaning");
+    expect(meaning).toHaveTextContent(
+      "Frustrated: Complained, swore, or gave up angry.",
+    );
+    expect(meaning).not.toHaveTextContent("Ended badly");
+    expect(meaning).not.toHaveTextContent("Resolved");
   });
 
   it("re-reads the requests by the share picked in Measure", async () => {

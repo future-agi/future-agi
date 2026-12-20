@@ -1,7 +1,14 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
 import { Link as RouterLink } from "react-router-dom";
-import { Box, Stack, Tooltip, Typography, useTheme } from "@mui/material";
+import {
+  Box,
+  Chip,
+  Stack,
+  Tooltip,
+  Typography,
+  useTheme,
+} from "@mui/material";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { Delta } from "../TopicAttention";
@@ -44,6 +51,13 @@ const OUTLINE = {
 };
 
 const dayOf = (t) => new Date(t).toISOString().slice(0, 10);
+
+// A new card's chip tooltip: "New since Dec 14" (overview.js:2626), from
+// when the server first saw the topic.
+const newSince = (topic) =>
+  Number.isFinite(Date.parse(topic?.first_seen_at))
+    ? `New since ${shortDay(topic.first_seen_at)}`
+    : "New this week";
 
 // The line's colour follows the card's outline: red worse, green better,
 // purple new; the design's neutral chart line (the data palette's blue)
@@ -382,9 +396,19 @@ export default function LiveTimeGrid({
   comparison,
   units = "sessions",
 }) {
+  // Changes first, in the server's order (the biggest change first); the
+  // unchanged cards after them by size, most sessions first, as the design
+  // orders its flat cards (overview.js:2612).
   const cards = topics
     .map((topic, i) => ({ topic, tone: toneOf(topic, measure), i }))
-    .sort((a, b) => ORDER[a.tone] - ORDER[b.tone] || a.i - b.i);
+    .sort(
+      (a, b) =>
+        ORDER[a.tone] - ORDER[b.tone] ||
+        (a.tone === "same"
+          ? (b.topic.sessions || 0) - (a.topic.sessions || 0)
+          : 0) ||
+        a.i - b.i,
+    );
   const worse = cards.filter((card) => card.tone === "worse").length;
   const better = cards.filter((card) => card.tone === "better").length;
   const fresh = cards.filter((card) => card.tone === "new").length;
@@ -486,6 +510,16 @@ export default function LiveTimeGrid({
               <Typography variant="s1">
                 {metric(topic.measure?.value, measure.unit)}
               </Typography>
+              {tone === "new" && (
+                <Tooltip title={newSince(topic)} arrow>
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label="New"
+                    data-testid="time-card-new"
+                  />
+                </Tooltip>
+              )}
               {strongChange(topic.measure, measure.unit) && (
                 <Delta
                   reading={topic.measure}
