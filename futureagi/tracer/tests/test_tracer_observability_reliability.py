@@ -134,7 +134,14 @@ def test_retrieve_loading_keeps_400_when_observation_span_id_is_missing() -> Non
     assert response.data["message"] == "observation_span_id is required"
 
 
-def test_kb_task_status_saves_pass_update_fields_preserving_null_workspace() -> None:
+def test_kb_task_status_saves_pass_update_fields_preserving_null_workspace(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The activity wrapper recycles DB connections; after a DB test in the same
+    # worker that would touch the blocked test connection.
+    monkeypatch.setattr(
+        "tfc.temporal.drop_in.decorator.close_old_connections", lambda: None
+    )
     saved_calls: list[dict] = []
 
     class _FakeKB:

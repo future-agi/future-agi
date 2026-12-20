@@ -185272,87 +185272,30 @@ export const TracerProjectDeleteParams = zod.object({
 });
 
 /**
- * Update tags for a project.
+ * Update tags for a project (full replacement or atomic add/remove ops).
  */
 export const TracerProjectUpdateTagsParams = zod.object({
   id: zod.string(),
 });
 
-export const tracerProjectUpdateTagsBodyNameMax = 255;
-
-export const tracerProjectUpdateTagsBodySamplingContactAttributeMax = 200;
-
 export const TracerProjectUpdateTagsBody = zod.object({
-  model_type: zod.enum([
-    "Numeric",
-    "ScoreCategorical",
-    "Ranking",
-    "BinaryClassification",
-    "Regression",
-    "ObjectDetection",
-    "Segmentation",
-    "GenerativeLLM",
-    "GenerativeImage",
-    "GenerativeVideo",
-    "TTS",
-    "STT",
-    "MultiModal",
-  ]),
-  name: zod.string().min(1).max(tracerProjectUpdateTagsBodyNameMax),
-  trace_type: zod.enum(["experiment", "observe"]),
-  metadata: zod.looseObject({}).optional(),
-  config: zod.looseObject({}).optional().describe("Any valid JSON value."),
-  source: zod.enum(["demo", "prototype", "simulator"]).optional(),
-  session_config: zod
-    .looseObject({})
-    .optional()
-    .describe("Any valid JSON value."),
-  sampling_contact_attribute: zod
-    .string()
-    .max(tracerProjectUpdateTagsBodySamplingContactAttributeMax)
-    .optional(),
   tags: zod.looseObject({}).optional().describe("Any valid JSON value."),
+  add: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  remove: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
-export const tracerProjectUpdateTagsResponseNameMax = 255;
-
-export const tracerProjectUpdateTagsResponseSamplingContactAttributeMax = 200;
-
 export const TracerProjectUpdateTagsResponse = zod.object({
-  id: zod.guid().optional(),
-  model_type: zod.enum([
-    "Numeric",
-    "ScoreCategorical",
-    "Ranking",
-    "BinaryClassification",
-    "Regression",
-    "ObjectDetection",
-    "Segmentation",
-    "GenerativeLLM",
-    "GenerativeImage",
-    "GenerativeVideo",
-    "TTS",
-    "STT",
-    "MultiModal",
-  ]),
-  name: zod.string().min(1).max(tracerProjectUpdateTagsResponseNameMax),
-  trace_type: zod.enum(["experiment", "observe"]),
-  metadata: zod.looseObject({}).optional(),
-  organization: zod.guid().optional(),
-  workspace: zod.guid().optional(),
-  created_at: zod.iso.datetime({ offset: true }).optional(),
-  updated_at: zod.iso.datetime({ offset: true }).optional(),
-  config: zod.looseObject({}).optional().describe("Any valid JSON value."),
-  source: zod.enum(["demo", "prototype", "simulator"]).optional(),
-  session_config: zod
-    .looseObject({})
-    .optional()
-    .describe("Any valid JSON value."),
-  sampling_contact_attribute: zod
-    .string()
-    .max(tracerProjectUpdateTagsResponseSamplingContactAttributeMax)
-    .optional(),
   tags: zod.looseObject({}).optional().describe("Any valid JSON value."),
+  add: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  remove: zod
+    .array(zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const TracerProjectOtlpForwardingListParams = zod.object({

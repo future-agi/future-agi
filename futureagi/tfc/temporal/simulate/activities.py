@@ -308,12 +308,17 @@ async def generate_synthetic_data_activity(
                 act_props["raw_cost_usd"] = str(actual_cost)
                 if cost_unknown:
                     act_props["pricing_source"] = "unknown"
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(),
+                    "generate_synthetic_data",
+                )
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,
                         event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
                         amount=credits,
                         properties=act_props,
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
             except Exception:
@@ -703,6 +708,10 @@ async def generate_column_data_activity(
 
                 actual_cost = (agent.llm.cost or {}).get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+                event_id = _scenario_usage_event_id(
+                    _scenario_usage_scope(),
+                    "generate_column_data",
+                )
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,
@@ -713,6 +722,7 @@ async def generate_column_data_activity(
                             "raw_cost_usd": str(actual_cost),
                             **token_usage_properties(agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
             except Exception:
@@ -3530,6 +3540,7 @@ async def process_branches_activity(
 
     activity.logger.info(f"Processing branches for graph_id={input.graph_id}")
 
+    usage_scope = _scenario_usage_scope()
     try:
         async with Heartbeater():
             result = await otel_sync_to_async(
@@ -3540,6 +3551,7 @@ async def process_branches_activity(
                 input.custom_instruction,
                 input.no_of_rows,
                 input.mode,
+                usage_scope=usage_scope,
             )
 
         if result["status"] == "COMPLETED":
@@ -3568,6 +3580,8 @@ def _process_branches_sync(
     custom_instruction: str | None,
     no_of_rows: int,
     mode: str,
+    *,
+    usage_scope: tuple[str, str] | None = None,
 ) -> dict:
     """Synchronous implementation of branch processing."""
     from django.db import close_old_connections
@@ -3651,6 +3665,9 @@ def _process_branches_sync(
 
                 _total_cost = agent.llm.cost.get("total_cost") or 0
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
+                event_id = _scenario_usage_event_id(
+                    usage_scope, "process_branches", graph_id
+                )
                 emit(
                     UsageEvent(
                         org_id=_pb_org_id,
@@ -3662,6 +3679,7 @@ def _process_branches_sync(
                             "raw_cost_usd": str(_total_cost),
                             **token_usage_properties(agent.llm.token_usage),
                         },
+                        **_usage_event_id_kwargs(event_id),
                     )
                 )
         except Exception:
@@ -3730,6 +3748,7 @@ async def generate_cases_for_intent_activity(
                 input.batch_size,
             )
 
+            usage_scope = _scenario_usage_scope()
             result = await otel_sync_to_async(
                 _generate_cases_for_intent_sync, thread_sensitive=False
             )(
@@ -3745,6 +3764,7 @@ async def generate_cases_for_intent_activity(
                 agent_context=input.agent_context,
                 custom_instruction=input.custom_instruction,
                 configuration_snapshot=input.configuration_snapshot,
+                usage_scope=usage_scope,
             )
 
         # Claim-check: store cases in Redis for v3 path only.
@@ -3799,6 +3819,7 @@ def _generate_cases_for_intent_sync(
     agent_context: dict[str, Any] | None = None,
     custom_instruction: str | None = None,
     configuration_snapshot: dict[str, Any] | None = None,
+    usage_scope: tuple[str, str] | None = None,
 ) -> dict:
     """Synchronous implementation of case generation for a single intent.
 
@@ -3821,7 +3842,15 @@ def _generate_cases_for_intent_sync(
             except ImportError:
                 check_usage = None
 
-            _gc_org_id = agent_context.get("organization_id") if agent_context else None
+            _gc_org_id = (
+                agent_context.get("organization_id")
+                if agent_context
+                else (
+                    agent_definition_data.get("organization_id")
+                    if isinstance(agent_definition_data, dict)
+                    else None
+                )
+            )
             if _gc_org_id:
                 usage_check = check_usage(
                     str(_gc_org_id), BillingEventType.SYNTHETIC_DATA_GENERATION
@@ -3918,6 +3947,9 @@ def _generate_cases_for_intent_sync(
                         emit = None
 
                     _cost = agent.llm.cost.get("total_cost") or 0
+                    event_id = _scenario_usage_event_id(
+                        usage_scope, "generate_cases_for_intent", intent_id
+                    )
                     emit(
                         UsageEvent(
                             org_id=str(_gc_org_id),
@@ -3929,6 +3961,7 @@ def _generate_cases_for_intent_sync(
                                 "raw_cost_usd": str(_cost),
                                 **token_usage_properties(agent.llm.token_usage),
                             },
+                            **_usage_event_id_kwargs(event_id),
                         )
                     )
             except Exception:

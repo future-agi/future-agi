@@ -54,7 +54,7 @@ services:
   post-rollout-reconcile:
     <<: *dev-worker
     entrypoint: ["python", "manage.py", "seal_org_api_keys"]
-    command: ["--status"]
+    command: ["--status", "--check"]
     environment:
       NO_STARTUP_DB_MUTATIONS: "true"
       STARTUP_DB_MUTATION_MODE: disabled
