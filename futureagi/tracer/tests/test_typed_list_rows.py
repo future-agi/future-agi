@@ -48,6 +48,43 @@ def test_trace_row_pins_core_cells_and_preserves_extras():
     assert not bad.is_valid()
 
 
+def test_trace_row_accepts_every_tags_shape_the_list_returns():
+    # Saved tags off: the stored JSON text as read. Saved tags on: a parsed
+    # list whose items may be strings, {name, color} objects or ingested
+    # numbers. None of these may fail the row.
+    for tags in (
+        '["a"]',
+        "[]",
+        [],
+        ["a", "b"],
+        ["a", {"name": "b", "color": "#abc"}],
+        [1, "x"],
+        None,
+    ):
+        valid = TraceListTableRowSerializer(data={"trace_id": "t-1", "tags": tags})
+        assert valid.is_valid(), (tags, valid.errors)
+        assert valid.validated_data["tags"] == tags
+        assert TraceListTableRowSerializer({"tags": tags}).data["tags"] == tags
+
+
+def test_trace_row_check_accepts_a_datetime_start_time():
+    # The list view puts the ClickHouse datetime in the row as it is; the JSON
+    # renderer writes it as ISO 8601 text.
+    for start in (datetime(2026, 1, 1), datetime(2026, 1, 1, tzinfo=UTC)):
+        valid = TraceListTableRowSerializer(
+            data={"trace_id": "t-1", "start_time": start}
+        )
+        assert valid.is_valid(), valid.errors
+        assert valid.validated_data["start_time"].startswith("2026-01-01T00:00:00")
+    aware = TraceListTableRowSerializer(
+        {"start_time": datetime(2026, 1, 1, tzinfo=UTC)}
+    ).data
+    assert aware["start_time"] == "2026-01-01T00:00:00Z"
+
+    bad = TraceListTableRowSerializer(data={"start_time": {"wrong": "shape"}})
+    assert not bad.is_valid()
+
+
 def test_voice_row_pins_core_cells_and_preserves_extras():
     row = {
         "id": "t-1",

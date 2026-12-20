@@ -162,7 +162,7 @@ describe("generated Observe response contracts", () => {
       total_tokens: null,
       prompt_tokens: null,
       completion_tokens: null,
-      tags: ["prod", null],
+      tags: ["prod", { name: "saved", color: "#abc" }, 3],
       input: null,
       output: null,
       eval_cell: { fail: 3 },
@@ -173,13 +173,21 @@ describe("generated Observe response contracts", () => {
     });
 
     expect(parsed.result.table[0]).toEqual(traceRow);
+    // With saved tags off the list returns the stored JSON text as is.
+    const textTagsRow = { ...recursiveRow, tags: '["prod"]' };
+    expect(
+      TracerTraceListTracesOfSessionResponse.parse({
+        status: true,
+        result: { config: [column], metadata, table: [textTagsRow] },
+      }).result.table[0],
+    ).toEqual(textTagsRow);
     expect(
       TracerTraceListTracesOfSessionResponse.safeParse({
         status: true,
         result: {
           config: [column],
           metadata,
-          table: [{ ...recursiveRow, tags: [123] }],
+          table: [{ ...recursiveRow, latency: { wrong: "shape" } }],
         },
       }),
     ).toMatchObject({ success: false });

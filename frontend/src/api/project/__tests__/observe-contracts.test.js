@@ -28,6 +28,33 @@ describe("Observe API response contracts", () => {
   });
 
   it.each([
+    ["stored JSON text (saved tags off)", '["a"]'],
+    ["empty stored JSON text", "[]"],
+    ["string tags", ["prod"]],
+    ["saved {name, color} tags", ["a", { name: "b", color: "#abc" }]],
+    ["ingested numbers", [1, "x"]],
+    ["no tags", null],
+  ])("keeps every trace row whose tags are %s", (_label, tags) => {
+    const row = {
+      trace_id: "t-1",
+      trace_name: "checkout",
+      start_time: "2026-01-01T00:00:00",
+      latency: 1.5,
+      cost: null,
+      tags,
+    };
+    const result = parseTraceObserveListResponse({
+      status: true,
+      result: {
+        ...emptyObserveListBody.result,
+        metadata: { total_rows: 1 },
+        table: [row],
+      },
+    });
+    expect(result.table).toEqual([row]);
+  });
+
+  it.each([
     ["trace", parseTraceObserveListResponse],
     ["span", parseSpanObserveListResponse],
   ])("returns only the canonical %s-list result", (_label, parse) => {

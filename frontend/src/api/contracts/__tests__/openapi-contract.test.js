@@ -1074,6 +1074,14 @@ describe("OpenAPI runtime contract", () => {
             cost: null,
             tags: [],
           },
+          {
+            trace_id: "a2f1c9d0-0000-4000-8000-000000000003",
+            tags: '["prod"]',
+          },
+          {
+            trace_id: "a2f1c9d0-0000-4000-8000-000000000004",
+            tags: ["a", { name: "b", color: "#abc" }, 1],
+          },
         ]),
       ),
     ).toMatchObject({ ok: true });

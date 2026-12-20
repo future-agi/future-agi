@@ -1,5 +1,6 @@
 import json
 from collections.abc import Iterable
+from datetime import date, datetime
 
 from rest_framework import serializers
 
@@ -451,19 +452,47 @@ def _optional_char():
     return serializers.CharField(required=False, allow_null=True, allow_blank=True)
 
 
+class _TimestampCellField(serializers.CharField):
+    """A timestamp cell, a string on the wire.
+
+    List views put ClickHouse ``datetime`` values in rows as they are and the
+    JSON renderer writes them as ISO 8601 text, so the response check accepts
+    a ``datetime`` or ``date`` as well as a string.
+    """
+
+    @staticmethod
+    def _iso(value):
+        text = value.isoformat()
+        return text[:-6] + "Z" if text.endswith("+00:00") else text
+
+    def to_internal_value(self, data):
+        if isinstance(data, (datetime, date)):
+            data = self._iso(data)
+        return super().to_internal_value(data)
+
+    def to_representation(self, value):
+        if isinstance(value, (datetime, date)):
+            return self._iso(value)
+        return super().to_representation(value)
+
+
+def _optional_timestamp():
+    return _TimestampCellField(required=False, allow_null=True, allow_blank=True)
+
+
 class TraceListTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serializer):
     """Typed core cells for one ``list_traces_of_session`` row.
 
     ClickHouse ``start_time`` values serialize without a guaranteed timezone
-    suffix, so timestamp cells stay strings while eval, annotation, metadata,
-    and attribute columns pass through unchanged as JSON.
+    suffix, so timestamp cells stay strings while tags, eval, annotation,
+    metadata, and attribute columns pass through unchanged as JSON.
     """
 
     trace_id = _optional_char()
     project_id = _optional_char()
     trace_name = _optional_char()
-    start_time = _optional_char()
-    created_at = _optional_char()
+    start_time = _optional_timestamp()
+    created_at = _optional_timestamp()
     latency = serializers.FloatField(required=False, allow_null=True)
     status = _optional_char()
     node_type = _optional_char()
@@ -474,11 +503,10 @@ class TraceListTableRowSerializer(_ExtraSessionCellsMixin, serializers.Serialize
     total_tokens = serializers.IntegerField(required=False, allow_null=True)
     prompt_tokens = serializers.IntegerField(required=False, allow_null=True)
     completion_tokens = serializers.IntegerField(required=False, allow_null=True)
-    tags = serializers.ListField(
-        child=serializers.CharField(allow_null=True, allow_blank=True),
-        required=False,
-        allow_null=True,
-    )
+    # Tags keep the shape the list returns: the stored JSON text with saved
+    # tags off, and with them on a list whose items may be strings,
+    # ``{name, color}`` objects or ingested numbers.
+    tags = JsonValueField(required=False, allow_null=True)
     input = JsonValueField(required=False, allow_null=True)
     output = JsonValueField(required=False, allow_null=True)
 
@@ -731,9 +759,9 @@ class TraceVoiceCallRowSerializer(_ExtraSessionCellsMixin, serializers.Serialize
     call_type = _optional_char()
     ended_reason = _optional_char()
     call_summary = _optional_char()
-    started_at = _optional_char()
-    created_at = _optional_char()
-    ended_at = _optional_char()
+    started_at = _optional_timestamp()
+    created_at = _optional_timestamp()
+    ended_at = _optional_timestamp()
     duration_seconds = serializers.FloatField(required=False, allow_null=True)
     cost_cents = serializers.FloatField(required=False, allow_null=True)
 
