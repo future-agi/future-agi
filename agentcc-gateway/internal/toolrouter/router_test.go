@@ -61,7 +61,7 @@ func TestCatalogHonestVerificationAndExcludesUnservedRestApps(t *testing.T) {
 	}
 
 	// Sunset/unvalidated long-tail template REST apps and unfixed self-hosted apps must serve 0 REST tools.
-	for _, sunsetRestSlug := range []string{"abacum", "woodpecker-ci", "gerrit-code-review", "jfrog-artifactory", "dev-to", "openweather", "sec-edgar"} {
+	for _, sunsetRestSlug := range []string{"abacum", "woodpecker-ci", "gerrit-code-review", "jfrog-artifactory", "akeneo", "backstage-spotify", "harbor-registry", "moodle-lms", "orthanc-dicom", "prometheus-api", "dev-to", "openweather", "sec-edgar"} {
 		matches, _ := cat.ListConnectors("", "", sunsetRestSlug, 0, 50)
 		for _, m := range matches {
 			if m.Slug == sunsetRestSlug && (m.ToolCount != 0 || m.RestRuntimeServed) {

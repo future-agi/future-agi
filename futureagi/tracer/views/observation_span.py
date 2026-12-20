@@ -280,7 +280,7 @@ from tracer.utils.helper import (
 from tracer.utils.otel import (
     NumberFieldError,
     ResourceLimitError,
-    calculate_cost_from_tokens,
+    calculate_cost,
 )
 from tracer.utils.pii_scrubber import PIIScrubError
 from tracer.utils.property_registry import validate_property_graph_namespace
@@ -2435,7 +2435,12 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 prompt_tokens = observation_span.get("prompt_tokens") or 0
                 completion_tokens = observation_span.get("completion_tokens") or 0
                 model = observation_span.get("model")
-                cost = calculate_cost_from_tokens(
+                raw_span_attrs = observation_span.get("span_attributes")
+                cost_attrs = (
+                    dict(raw_span_attrs) if isinstance(raw_span_attrs, dict) else {}
+                )
+                cost = calculate_cost(
+                    attributes=cost_attrs,
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     model=model,
@@ -2450,7 +2455,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         observation_span.get("start_time"),
                         observation_span.get("end_time"),
                     ),
+                    observation_type=observation_span.get("observation_type") or "",
+                    total_tokens=observation_span.get("total_tokens"),
                 )
+                if isinstance(raw_span_attrs, dict) and "fi.cost.kind" in cost_attrs:
+                    raw_span_attrs["fi.cost.kind"] = cost_attrs["fi.cost.kind"]
 
                 observation_span["cost"] = cost
 

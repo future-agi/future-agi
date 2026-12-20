@@ -1978,6 +1978,28 @@ def _ingest_event(
                 "event_id is already bound to different content",
                 status_code=409,
             )
+        if chat_only and existing.kind == "turn_completed":
+            existing_payload = existing.payload or {}
+            command_id = existing_payload.get("command_message_id")
+            if command_id and isinstance(existing_payload.get("usage"), dict):
+                try:
+                    parsed_command_id = uuid.UUID(str(command_id))
+                except (ValueError, TypeError):
+                    parsed_command_id = None
+                if parsed_command_id is not None:
+                    from simulate.models import HostedHarnessBuilderTurnUsage
+                    from simulate.services.harness_usage import bill_builder_turn
+
+                    if not HostedHarnessBuilderTurnUsage.no_workspace_objects.filter(
+                        command_message_id=parsed_command_id
+                    ).exists():
+                        transaction.on_commit(
+                            partial(
+                                bill_builder_turn,
+                                str(conversation.id),
+                                existing_payload,
+                            )
+                        )
         return
     expected = conversation.event_acked_through + 1
     if event["sequence"] != expected:

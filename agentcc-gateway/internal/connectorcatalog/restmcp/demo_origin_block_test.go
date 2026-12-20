@@ -244,35 +244,13 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		t.Fatalf("missing compiled active REST app azure-devops")
 	}
 
-	// The 6 un-sunset self-hosted REST apps compile active with required self_hosted host selectors.
-	for slug, wantHeader := range map[string]string{
-		"akeneo":            "X-Akeneo-URL",
-		"backstage-spotify": "X-Backstage-URL",
-		"harbor-registry":   "X-Harbor-URL",
-		"moodle-lms":        "X-Moodle-URL",
-		"orthanc-dicom":     "X-Orthanc-URL",
-		"prometheus-api":    "X-Prometheus-URL",
-	} {
-		compiled := byID[slug]
-		if compiled == nil {
-			t.Fatalf("missing compiled active self-hosted REST app %s", slug)
-		}
-		if compiled.cred == nil || compiled.cred.host == nil {
-			t.Fatalf("%s: expected host_selector on compiled credentialSpec", slug)
-		}
-		if compiled.cred.host.name != wantHeader {
-			t.Errorf("%s: host header = %q, want %q", slug, compiled.cred.host.name, wantHeader)
-		}
-		if !compiled.cred.host.selfHosted {
-			t.Errorf("%s: expected selfHosted=true on host_selector", slug)
-		}
-	}
-
-	// Remaining 12 unbacked template REST apps stay sunset and excluded from compiled active REST apps.
+	// All 18 unbacked template REST apps are sunset and excluded from compiled active REST apps.
 	for _, slug := range []string{
-		"argocd", "coder-workspaces", "dev-to", "discourse",
-		"finix", "forgejo", "gitea", "jenkins", "marqeta",
-		"openweather", "sec-edgar", "worldpay",
+		"akeneo", "argocd", "backstage-spotify", "coder-workspaces",
+		"dev-to", "discourse", "finix", "forgejo", "gitea",
+		"harbor-registry", "jenkins", "marqeta", "moodle-lms",
+		"openweather", "orthanc-dicom", "prometheus-api",
+		"sec-edgar", "worldpay",
 	} {
 		if byID[slug] != nil {
 			t.Errorf("sunset unbacked template REST app %s must not be compiled as active", slug)

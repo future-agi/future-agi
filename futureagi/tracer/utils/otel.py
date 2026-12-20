@@ -2092,6 +2092,21 @@ DETAILED_USAGE_KEYS = (
     "gen_ai.usage.reasoning.output_tokens",
 )
 
+# Keep in sync with detailedUsageKeys in
+# fi-collector/exporter/clickhouse25exporter/converter.go.
+_DETAILED_USAGE_LOOKUP_KEYS = tuple(
+    dict.fromkeys(
+        (
+            *DETAILED_USAGE_KEYS,
+            *AttributeAliases.CACHE_READ_TOKENS,
+            *AttributeAliases.CACHE_WRITE_TOKENS,
+            "llm.token_count.prompt_details.cache_read",
+            "llm.token_count.prompt_details.cache_write",
+            "llm.token_count.completion_details.reasoning",
+        )
+    )
+)
+
 
 def _alias_values(attributes: dict, key: str):
     """The flat value of key, then its nested-dict value."""
@@ -2135,6 +2150,42 @@ def _reported_cost(
     return summed if math.isfinite(summed) else None
 
 
+def _reported_span_cost(attributes: dict) -> float | None:
+    """User-provided gen_ai.cost.* / llm.cost.* amount, else gen_ai.usage.*_cost."""
+    for keys in (
+        (
+            AttributeAliases.COST_TOTAL,
+            AttributeAliases.COST_INPUT,
+            AttributeAliases.COST_OUTPUT,
+        ),
+        (
+            _SENDER_COST_TOTAL_KEYS,
+            _SENDER_COST_INPUT_KEYS,
+            _SENDER_COST_OUTPUT_KEYS,
+        ),
+    ):
+        reported = _reported_cost(attributes, *keys)
+        if reported is not None:
+            return reported
+    return None
+
+
+def _has_detailed_usage(attributes: dict) -> bool:
+    """Whether attributes carry any cache or reasoning count (flat or nested)."""
+    for key in _DETAILED_USAGE_LOOKUP_KEYS:
+        for value in _alias_values(attributes, key):
+            if value is None:
+                continue
+            if isinstance(value, str) and not value.strip():
+                continue
+            return True
+    return False
+
+
+def _is_positive_count(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
 def _resolve_converted_span_cost(
     cost: Any,
     attributes: dict,
@@ -2152,12 +2203,7 @@ def _resolve_converted_span_cost(
     if cost is not None:
         validated = _finite_float(cost)
         return validated if validated is not None and validated >= 0 else 0.0
-    reported = _reported_cost(
-        attributes,
-        (),
-        AttributeAliases.COST_INPUT,
-        AttributeAliases.COST_OUTPUT,
-    )
+    reported = _reported_span_cost(attributes)
     if reported is not None:
         return reported
     if dropped_counts:
@@ -2247,35 +2293,24 @@ def calculate_cost_with_availability(
     # even without a producer profile. Only the unknown label is added here;
     # qualified-only rules (detailed usage) keep keying on track_cost.
     llm_usage = observation_type == "llm" and any(
-        (count or 0) > 0 for count in (prompt_tokens, completion_tokens, total_tokens)
+        _is_positive_count(count)
+        for count in (prompt_tokens, completion_tokens, total_tokens)
     )
 
     # A user-provided gen_ai.cost.* / llm.cost.* amount wins, then a sender's
     # billed gen_ai.usage.*_cost. Malformed, non-finite, negative or boolean
     # values, and component sums that overflow, count as absent.
-    for keys in (
-        (
-            AttributeAliases.COST_TOTAL,
-            AttributeAliases.COST_INPUT,
-            AttributeAliases.COST_OUTPUT,
-        ),
-        (
-            _SENDER_COST_TOTAL_KEYS,
-            _SENDER_COST_INPUT_KEYS,
-            _SENDER_COST_OUTPUT_KEYS,
-        ),
-    ):
-        reported = _reported_cost(attributes, *keys)
-        if reported is not None:
-            if track_cost:
-                attributes["fi.cost.kind"] = "provider_reported"
-            return reported, True
+    reported = _reported_span_cost(attributes)
+    if reported is not None:
+        if track_cost:
+            attributes["fi.cost.kind"] = "provider_reported"
+        return reported, True
 
     # Cache/reasoning units may have different billing rates. A two-count
     # fallback is not a valid estimate for a qualified producer that reports
     # these units without a billed USD amount. Keep usage, but mark coverage
     # unknown rather than writing a manufactured monetary total.
-    if track_cost and any(key in attributes for key in DETAILED_USAGE_KEYS):
+    if track_cost and _has_detailed_usage(attributes):
         attributes["fi.cost.kind"] = "unknown"
         return 0, False
 

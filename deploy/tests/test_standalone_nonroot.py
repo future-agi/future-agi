@@ -4,7 +4,8 @@ deploy/standalone/bin/start starts as root only to hand /data over to that
 uid, then drops to it with setpriv; the baked supervisord.conf sets no user=
 and has no in-container sandbox (code evals run in the dedicated code-executor container). The
 compose file starts the app with CapDrop ALL, a short CapAdd list and
-no-new-privileges, and the three images default to non-root users.
+no-new-privileges. The backend and frontend images default to non-root users;
+the Standalone image starts as root so bin/start can always hand /data over.
 
 Files are parsed and bin/start's helpers run in bash with stubbed commands:
 no Docker, no root.
@@ -263,14 +264,23 @@ class StartHelpers(unittest.TestCase):
 
 
 class ImageUsers(unittest.TestCase):
-    def test_the_three_images_default_to_numeric_non_root_users(self):
+    def test_the_backend_and_frontend_images_default_to_numeric_non_root_users(self):
         for dockerfile, user in (
-            (STANDALONE / "Dockerfile", "10001:10001"),
             (ROOT / "futureagi" / "Dockerfile.oss", "1000:1000"),
             (ROOT / "frontend" / "Dockerfile", "101:101"),
         ):
             with self.subTest(dockerfile=dockerfile.name):
                 self.assertEqual(final_users(dockerfile)[-1:], [user])
+
+    def test_the_standalone_image_starts_as_root_for_the_hand_over(self):
+        # An automatic update runs the new image with the installed release's
+        # compose file. Before docker-compose.yml set `user: "0"` it set no
+        # user, so the image's USER decides: as 10001, bin/start could not take
+        # over a root-owned /data and the app would exit on every start.
+        self.assertEqual(final_users(STANDALONE / "Dockerfile")[-1:], ["root"])
+        start = START.read_text(encoding="utf-8")
+        self.assertIn('if [ "$(id -u)" = 0 ]; then', start)
+        self.assertIn("hand_over_data /data", start)
 
     def test_the_standalone_user_matches_bin_start(self):
         dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")

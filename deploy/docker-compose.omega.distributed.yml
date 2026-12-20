@@ -15,6 +15,16 @@ services:
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-http://omega-gateway:8088}
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-http://omega-gateway:8089}
 
+  backend:
+    environment:
+      # Inherit OMEGA_REMOTE_BASE_URL for Django's internal Omega EE URL when set; explicit OMEGA_EE_INTERNAL_URL wins and unset stays empty.
+      OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-${OMEGA_REMOTE_BASE_URL:-}}
+      # Shared host-events keyring so Django emits the Redis revocation heartbeat and accepts gateway HMAC-signed API-key assertion batches by default.
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/futureagi/omega-host-events-secrets.json
+      OMEGA_HOST_EVENTS_KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
+    volumes:
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/futureagi/omega-host-events-secrets.json:ro
+
   omega-gateway:
     # No omega-gateway image is published yet. With OMEGA_GATEWAY_IMAGE unset,
     # Compose builds the gateway from this checkout's services/omega-gateway and
@@ -37,7 +47,7 @@ services:
       HOST: "0.0.0.0"
       PORT: "8088"
       OMEGA_GATEWAY_BASE_PATH: /omega/api
-      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,backend,redis}
+      OMEGA_GATEWAY_LOCAL_HOSTS: ${OMEGA_GATEWAY_LOCAL_HOSTS:-host.docker.internal,backend,redis,omega-ee}
       OMEGA_REMOTE_BASE_URL: ${OMEGA_REMOTE_BASE_URL:-http://host.docker.internal:8787}
       OMEGA_SESSION_EXCHANGE_URL: ${OMEGA_SESSION_EXCHANGE_URL:-http://backend/accounts/omega/session-exchange/}
       OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
@@ -66,6 +76,9 @@ services:
         condition: service_healthy
       omega-console-bundle:
         condition: service_completed_successfully
+        required: false
+      omega-ee:
+        condition: service_healthy
         required: false
     read_only: true
     cap_drop: [ALL]
@@ -138,5 +151,52 @@ services:
       - /tmp:size=16m,noexec,nosuid
     restart: "no"
 
+  omega-ee:
+    # Optional opt-in self-hosted Omega EE runtime (`--profile omega-ee`).
+    # No omega-ee image is published yet. Enable with `--profile omega-ee`
+    # after building a local image (`futureagi/omega-ee:local`) or setting
+    # `OMEGA_EE_IMAGE` to a published/pinned registry image.
+    image: ${OMEGA_EE_IMAGE:-futureagi/omega-ee:local}
+    profiles: ["omega-ee"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8787"
+      OMEGA_RELEASE_PROFILE: ${OMEGA_RELEASE_PROFILE:-selfhost}
+      OMEGA_WORKSPACE_SANDBOXES: ${OMEGA_WORKSPACE_SANDBOXES:-1}
+      OMEGA_CONTAINER_SANDBOX: ${OMEGA_CONTAINER_SANDBOX:-1}
+      OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL: ${OMEGA_WORKSPACE_SANDBOX_ALLOW_LOCAL:-1}
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/omega-ee/host-events-secrets.json
+      OMEGA_EE_INTERNAL_TOKEN: ${OMEGA_EE_INTERNAL_TOKEN:-}
+    volumes:
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/omega-ee/host-events-secrets.json:ro
+      - omega_ee_data:/var/lib/omega-ee
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=128m,noexec,nosuid
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8787/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: "2"
+    restart: unless-stopped
+
 volumes:
   omega_console_static: {}
+  omega_ee_data: {}
