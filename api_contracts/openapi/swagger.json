@@ -388102,6 +388102,10 @@
                     "items": {
                         "$ref": "#/definitions/TopicAttributeKey"
                     }
+                },
+                "attributes_whole": {
+                    "title": "Attributes whole",
+                    "type": "boolean"
                 }
             }
         },
@@ -399634,7 +399638,8 @@
                     "enum": [
                         "prompt",
                         "model",
-                        "release"
+                        "release",
+                        "agent"
                     ]
                 },
                 "value": {
@@ -400794,6 +400799,33 @@
                 }
             }
         },
+        "WhyGroupSplit": {
+            "required": [
+                "key",
+                "a",
+                "b"
+            ],
+            "type": "object",
+            "properties": {
+                "key": {
+                    "title": "Key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "a": {
+                    "title": "A",
+                    "type": "string",
+                    "maxLength": 1000,
+                    "minLength": 1
+                },
+                "b": {
+                    "title": "B",
+                    "type": "string",
+                    "maxLength": 1000,
+                    "minLength": 1
+                }
+            }
+        },
         "WhyScopeFilter": {
             "required": [
                 "key",
@@ -400874,7 +400906,8 @@
                     "type": "string",
                     "enum": [
                         "auto",
-                        "before_marker"
+                        "before_marker",
+                        "groups"
                     ],
                     "default": "auto"
                 },
@@ -400882,6 +400915,9 @@
                     "title": "Marker id",
                     "type": "string",
                     "format": "uuid"
+                },
+                "split": {
+                    "$ref": "#/definitions/WhyGroupSplit"
                 },
                 "scope": {
                     "$ref": "#/definitions/WhyScope"

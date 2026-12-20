@@ -83786,6 +83786,7 @@ export interface SplitTopicSplitSuggestResultApi {
   suggested: SplitTopicSplitSuggestionApi[];
   groupings?: TopicGroupingPickApi[];
   attributes?: TopicAttributeKeyApi[];
+  attributes_whole?: boolean;
 }
 
 export interface SplitTopicSplitSuggestResponseApi {
@@ -88614,6 +88615,7 @@ export const WhyCandidateApiKind = {
   prompt: "prompt",
   model: "model",
   release: "release",
+  agent: "agent",
 } as const;
 
 export interface WhyCandidateApi {
@@ -89047,6 +89049,7 @@ export type WhyExplanationRequestApiCompare =
 export const WhyExplanationRequestApiCompare = {
   auto: "auto",
   before_marker: "before_marker",
+  groups: "groups",
 } as const;
 
 export type WhyExplanationRequestApiTopicFiltersItemFilterConfigAttributeValueTypesItem =
@@ -89129,6 +89132,21 @@ export interface WhyExplanationMetricApi {
   lens?: string;
 }
 
+export interface WhyGroupSplitApi {
+  /** @minLength 1 */
+  key: string;
+  /**
+   * @minLength 1
+   * @maxLength 1000
+   */
+  a: string;
+  /**
+   * @minLength 1
+   * @maxLength 1000
+   */
+  b: string;
+}
+
 export type WhyScopeFilterApiOp =
   (typeof WhyScopeFilterApiOp)[keyof typeof WhyScopeFilterApiOp];
 
@@ -89159,6 +89177,7 @@ export interface WhyExplanationRequestApi {
   bucket?: WhyExplanationRequestApiBucket;
   compare?: WhyExplanationRequestApiCompare;
   marker_id?: string;
+  split?: WhyGroupSplitApi;
   scope?: WhyScopeApi;
   topic_filters?: WhyExplanationRequestApiTopicFiltersItem[];
   filters_from?: string;
