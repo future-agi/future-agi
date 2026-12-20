@@ -161,6 +161,7 @@ def test_openrouter_provider_hint_prefers_router_entry_after_normalization() -> 
     assert with_hint is routed
     assert without_hint is direct
 
+
 def test_provider_prefixed_non_claude_uses_live_model_cost_over_archive() -> None:
     live_entry = {
         "o1-mini": {
