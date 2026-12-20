@@ -805,7 +805,33 @@ describe("Worth your attention on live Topics", () => {
         "Same answers for less: Order status on a cheaper route (estimated 43% lower cost)",
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText("Could run cheaper")).toBeInTheDocument();
+    // The design drops a kind chip that repeats the title (overview.js
+    // chipRepeats): a cost card shows none, whichever the server sent.
+    expect(screen.queryByText("Could run cheaper")).not.toBeInTheDocument();
+    expect(screen.queryByText("Costs the most")).not.toBeInTheDocument();
+  });
+
+  it("shows no Costs the most chip on a cost card", () => {
+    const route = {
+      ...refund,
+      id: "status",
+      name: "Order status",
+      hero: false,
+      kind: "cost",
+      chip: "costs_most",
+      chips: ["costs_most"],
+      goal: null,
+      marker: null,
+      cardTitle: "Same answers for less: Order status on a cheaper route",
+      cardValue: { now: 0.07, before: null, unit: "usd", delta: null },
+    };
+    renderCards({ ranked: [refund, route] });
+    expect(
+      screen.getByText(
+        "Same answers for less: Order status on a cheaper route",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Costs the most")).not.toBeInTheDocument();
   });
 
   it("labels the days the chart spans, days with no reading included", () => {

@@ -14,6 +14,8 @@ vi.mock("../../useTopicsRefetchInterval", () => ({
 
 import { topicsKeys } from "../topicsKeys";
 import {
+  DETAIL_SORTING_POLL_MS,
+  detailPoll,
   fetchTopicConcentration,
   fetchTopicDetail,
   fetchTopicUnits,
@@ -157,6 +159,57 @@ describe("retry", () => {
     expect(topicRetry(0, { statusCode: 500 })).toBe(true);
     expect(topicRetry(1, new Error("network"))).toBe(true);
     expect(topicRetry(2, { statusCode: 500 })).toBe(false);
+  });
+});
+
+// QA: after a split the Topics list hid the source topic while its page,
+// read once, still said it kept its place until the parts finished.
+describe("detailPoll", () => {
+  const splitting = {
+    topic: {
+      id: "t1",
+      chips: ["sorting"],
+      origin_ref: { split_into: ["a", "b"] },
+    },
+  };
+
+  it("reads again every few seconds while the topic sorts", () => {
+    expect(detailPoll({ data: splitting, dataUpdateCount: 1 }, false)).toBe(
+      DETAIL_SORTING_POLL_MS,
+    );
+    expect(
+      detailPoll({ data: { topic: { id: "t1", sorting: {} } } }, 10000),
+    ).toBe(DETAIL_SORTING_POLL_MS);
+  });
+
+  it("falls back to the auto refresh once the sort is done", () => {
+    const done = { topic: { id: "t1", chips: [], sorting: null } };
+    expect(detailPoll({ data: done, dataUpdateCount: 2 }, false)).toBe(false);
+    expect(detailPoll({ data: done, dataUpdateCount: 2 }, 10000)).toBe(10000);
+  });
+
+  it("stops polling a failed read or a sort that never finishes", () => {
+    expect(detailPoll({ data: splitting, error: new Error("x") }, false)).toBe(
+      false,
+    );
+    expect(detailPoll({ data: splitting, dataUpdateCount: 60 }, false)).toBe(
+      false,
+    );
+  });
+
+  it("is the page read's interval", async () => {
+    http.get.mockResolvedValue({ data: { status: true, result: splitting } });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const provide = ({ children }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useTopicDetail("p1", "t1", SCOPE), {
+      wrapper: provide,
+    });
+    await waitFor(() => expect(result.current.data).toEqual(splitting));
+    const [query] = client.getQueryCache().getAll();
+    expect(query.options.refetchInterval(query)).toBe(DETAIL_SORTING_POLL_MS);
   });
 });
 

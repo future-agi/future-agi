@@ -448,17 +448,17 @@ def _cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
     return best
 
 
-def _route_chip(by_id: dict, topic_id: str) -> str:
-    """The cheaper-route card's chip: "costs_most" when its topic has the
-    biggest spend of the lens, as the topic list marks it; else "cheaper"
-    (Could run cheaper), so one page never names two topics as costing the
-    most."""
-    spend = {
-        tid: float((row.get("cost") or {}).get("total_usd") or 0)
-        for tid, row in by_id.items()
-    }
-    top = max(spend, key=lambda tid: (spend[tid], tid == topic_id), default=None)
-    return "costs_most" if top == topic_id else "cheaper"
+def _route_chip(row: dict, cheaper: dict | None) -> str:
+    """The cheaper-route card's chip. "costs_most" only on the row the topic
+    list marks Costs the most (its chips, read from the same rows: the top
+    spend holding COSTS_MOST_SHARE of it), so one page never names two
+    topics, or a topic the list does not mark. Else "cheaper" (Could run
+    cheaper) only when a cheaper model already serves the topic, as its tip
+    says; else "worth_a_look". The overview shows no chip on a cost card (its
+    title says it); the chip is for the API's other readers."""
+    if "costs_most" in (row.get("chips") or []):
+        return "costs_most"
+    return "cheaper" if cheaper else "worth_a_look"
 
 
 def cheaper_model(project, lens, topic_id, window, unit_ids, resolution, cost):
@@ -1159,9 +1159,8 @@ def _cards_body(
                 "cost",
                 tid,
                 row["cost"]["total_usd"],
-                # "Costs the most" only on the topic that does, as the topic
-                # list's chip says; a smaller spend reads "Could run cheaper".
-                chip=_route_chip(by_id, tid),
+                # "Costs the most" only where the topic list says it.
+                chip=_route_chip(row, cheaper),
                 title=title,
                 tooltip=(
                     f"{_pct(resolution)} resolved and {_pct(row['share'])} of "

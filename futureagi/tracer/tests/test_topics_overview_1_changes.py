@@ -19,7 +19,14 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
-from tracer.services.topics import changes, release_attribution, scope, split, store
+from tracer.services.topics import (
+    analytics,
+    changes,
+    release_attribution,
+    scope,
+    split,
+    store,
+)
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -543,6 +550,61 @@ def test_the_cost_card_says_costs_the_most_only_on_the_biggest_spend(
     many(observe_project, status, 100, 100, metrics={"cost_usd": 0.1})
     refactor = topic(observe_project, "Refactor a module")
     many(observe_project, refactor, 100, 30, metrics={"cost_usd": 0.5})
+    card = by_topic(cards(observe_project))[str(status.id)]
+    assert card["kind"] == "cost"
+    # Not the list's biggest spend, and no cheaper model serves it: neither
+    # "Costs the most" nor "Could run cheaper" (whose tip names one).
+    assert card["chip"] == "worth_a_look"
+
+
+def test_the_cost_card_says_could_run_cheaper_where_a_cheaper_model_serves_it(
+    observe_project,
+):
+    live(observe_project)
+    status = topic(observe_project, "Order status")
+    for model, cost in (("big", 0.1), ("small", 0.04)):
+        many(
+            observe_project,
+            status,
+            50,
+            50,
+            metrics={"cost_usd": cost},
+            attrs={"model": model},
+        )
+    refactor = topic(observe_project, "Refactor a module")
+    many(observe_project, refactor, 100, 30, metrics={"cost_usd": 0.5})
+    card = by_topic(cards(observe_project))[str(status.id)]
+    assert card["kind"] == "cost"
+    assert card["chip"] == "cheaper"
+
+
+def test_the_cost_card_follows_the_lists_spend_share_rule(observe_project):
+    # The list marks the top spend "Costs the most" only when it holds 20%
+    # of the spend: here Order status is the biggest at 18%, so the list
+    # marks none and the card does not say it either.
+    live(observe_project)
+    status = topic(observe_project, "Order status")
+    for model, cost in (("big", 0.14), ("small", 0.06)):
+        many(
+            observe_project,
+            status,
+            50,
+            50,
+            metrics={"cost_usd": cost},
+            attrs={"model": model},
+        )
+    for name in ("Billing", "Returns", "Shipping", "Coupons", "Accounts"):
+        other = topic(observe_project, name)
+        many(observe_project, other, 100, 100, metrics={"cost_usd": 0.09})
+    rows = analytics.topic_rows(
+        observe_project,
+        "want",
+        window=WINDOW,
+        compare="prev7",
+        measure_id="resolution_rate",
+        unit_ids=None,
+    )
+    assert not [row for row in rows if "costs_most" in row["chips"]]
     card = by_topic(cards(observe_project))[str(status.id)]
     assert card["kind"] == "cost"
     assert card["chip"] == "cheaper"

@@ -1238,11 +1238,16 @@ function Side({
     Number.isFinite(topic.measure.value);
   const story = [topic.tooltip, topic.filteredNote].filter(Boolean).join(" ");
   // The card's one chip, from the server; the drop itself is the delta chip.
-  const chips = topic.chip
-    ? shownChips([topic.chip], ["got_worse"])
-    : topic.chips.includes("new")
-      ? ["new"]
-      : [];
+  // A live cost card shows none: its title says the cost ("…on a cheaper
+  // route"), and the design drops a kind chip that repeats it.
+  const chips =
+    live && kind === "cost"
+      ? []
+      : topic.chip
+        ? shownChips([topic.chip], ["got_worse"])
+        : topic.chips.includes("new")
+          ? ["new"]
+          : [];
   const menu = Boolean(live) && topic.action?.id === "copy_request";
   let figure;
   let chart;
@@ -1833,9 +1838,10 @@ export default function TopicAttention({
           .filter(Boolean)
           .join(" · ");
   // The title already says a drop, a cost or where it is concentrated.
-  const chips = lead.chip
-    ? shownChips([lead.chip], ["got_worse", "costs_most", "concentrated"])
-    : [];
+  const chips =
+    lead.chip && lead.kind !== "cost"
+      ? shownChips([lead.chip], ["got_worse", "costs_most", "concentrated"])
+      : [];
   const story = [lead.tooltip, lead.filteredNote].filter(Boolean).join(" ");
   const name = (
     <>
