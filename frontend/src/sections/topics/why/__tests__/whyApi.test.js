@@ -1361,7 +1361,10 @@ describe("howChecks", () => {
     ).toEqual([
       {
         id: "timing",
-        label: "Outside the normal range",
+        // Named by where the number is, as the design's checkLabel does:
+        // "Outside the normal range" beside "It stays within" contradicted
+        // itself.
+        label: "Inside normal range",
         state: "fail",
         text: "It stays within its normal range.",
       },

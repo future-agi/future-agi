@@ -1342,6 +1342,7 @@ function nearOnset(model, t, width = null) {
 // in px at the chart's 11px type.
 const MARKED_NOTE_ROOM = 170;
 // How far a crowded note drops: one line of 11px type.
+// eslint-disable-next-line react-refresh/only-export-components
 export const MARKED_NOTE_DROP = 14;
 
 /**
@@ -1349,6 +1350,7 @@ export const MARKED_NOTE_DROP = 14;
  * label: a break just left of the note's line, its label reaching right
  * into the note, on a plot `width` px wide. The note then drops a line.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function markedNoteCrowded(model, width = null) {
   const span = model?.to - model?.from;
   if (!isNumber(model?.markedAt) || !(span > 0)) return false;

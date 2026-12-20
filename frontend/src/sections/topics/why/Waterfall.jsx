@@ -33,6 +33,7 @@ const BAR = 60;
  * "The 31-point drop, split by cause.", with how to reach a part's row when
  * a part names a change. "" with no model.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function waterfallCaption(model) {
   if (!model) return "";
   const { total, unit, digits } = model;
@@ -116,6 +117,7 @@ const valueText = (column, model) =>
  * joined by " · ", and "Click to check it." for sources not yet checked.
  * The lane's own name stands in for a source with no words.
  */
+// eslint-disable-next-line react-refresh/only-export-components
 export function leadTip(leads, result) {
   const sources = stripSources(result);
   const words = leads.lanes.map((lane) => {

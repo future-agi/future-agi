@@ -1832,9 +1832,7 @@ describe("markedNoteCrowded", () => {
     // A break days before, or right of the note's line, leaves it be.
     expect(markedNoteCrowded(model(from + 2 * DAY), 1100)).toBe(false);
     expect(markedNoteCrowded(model(from + 11 * DAY), 1100)).toBe(false);
-    expect(markedNoteCrowded({ ...crowded, markedAt: null }, 1100)).toBe(
-      false,
-    );
+    expect(markedNoteCrowded({ ...crowded, markedAt: null }, 1100)).toBe(false);
     expect(MARKED_NOTE_DROP).toBeGreaterThan(0);
   });
 });

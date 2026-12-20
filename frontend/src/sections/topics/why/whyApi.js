@@ -422,15 +422,19 @@ export function shownChecks(result) {
 const RESCORED_CHECK = "Re-scored old sessions";
 // The check the server names first for normal ups and downs.
 const OUTSIDE_RANGE_CHECK = "Outside the normal range";
+// Its name in the ⓘ when the number stayed inside (the design's words).
+const INSIDE_RANGE_CHECK = "Inside normal range";
 
 // A check's name in the ⓘ, which no first-time reader can take for a
 // control: "Timing fits", "Same-day check", "Re-scored old sessions",
 // "Replay agrees" or "Replay not run".
 function checkName(check) {
   if (check.id === "timing") {
-    return check.label === OUTSIDE_RANGE_CHECK
-      ? OUTSIDE_RANGE_CHECK
-      : "Timing fits";
+    if (check.label !== OUTSIDE_RANGE_CHECK) return "Timing fits";
+    // A number that stayed inside its range is named by where it is, as
+    // the design's checkLabel does, so the row never reads "Outside the
+    // normal range · It stays within its normal range".
+    return check.state === "pass" ? OUTSIDE_RANGE_CHECK : INSIDE_RANGE_CHECK;
   }
   if (check.id === "same_days") {
     return check.label === RESCORED_CHECK ? RESCORED_CHECK : "Same-day check";
