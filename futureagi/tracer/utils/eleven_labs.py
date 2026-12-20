@@ -1,8 +1,10 @@
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 import structlog
 
 from simulate.temporal.utils.async_storage import convert_audio_url_to_s3_sync
+from tracer.constants.external_endpoints import ObservabilityRoutes
 from tracer.utils.otel import (
     CallAttributes,
     ConversationAttributes,
@@ -19,7 +21,12 @@ _ELEVEN_LABS_COMBINED_RECORDING_KEY = (
 )
 
 
-def normalize_eleven_labs_data(log: dict, *, project_id: str | None = None) -> dict:
+def normalize_eleven_labs_data(
+    log: dict,
+    *,
+    project_id: str | None = None,
+    api_key: str | None = None,
+) -> dict:
     """
     Normalizes a single log entry from ElevenLabs.
     """
@@ -28,7 +35,7 @@ def normalize_eleven_labs_data(log: dict, *, project_id: str | None = None) -> d
 
     eval_attributes = _extract_eval_attributes(log)
     rehost_uploads = _rehost_recording_url_sync(
-        log, eval_attributes, project_id=project_id
+        log, eval_attributes, project_id=project_id, api_key=api_key
     )
     start_time, end_time = _extract_timestamps(log)
     transcript = log.get("transcript")
@@ -55,7 +62,11 @@ def normalize_eleven_labs_data(log: dict, *, project_id: str | None = None) -> d
 
 
 def _rehost_recording_url_sync(
-    log: dict, eval_attributes: dict, *, project_id: str | None
+    log: dict,
+    eval_attributes: dict,
+    *,
+    project_id: str | None,
+    api_key: str | None = None,
 ) -> dict[str, int]:
     """Best-effort inline rehost of ElevenLabs combined recording to storage."""
     if not project_id:
@@ -72,6 +83,7 @@ def _rehost_recording_url_sync(
             audio_url=source_url,
             url_type="mono_combined",
             provider="eleven_labs",
+            api_key=api_key,
             artifact_type="mono_combined",
             project_id=project_id,
         )
@@ -122,6 +134,17 @@ def _extract_recording(log: dict, eval_attributes: dict):
         if isinstance(raw, str) and raw.strip():
             eval_attributes[_ELEVEN_LABS_COMBINED_RECORDING_KEY] = raw.strip()
             return
+
+    conversation_id = log.get("conversation_id")
+    if (
+        log.get("has_audio") is True
+        and isinstance(conversation_id, str)
+        and conversation_id.strip()
+    ):
+        base_url = ObservabilityRoutes.ELEVEN_LABS_CONVERSATIONS_URL.value.rstrip("/")
+        eval_attributes[_ELEVEN_LABS_COMBINED_RECORDING_KEY] = (
+            f"{base_url}/{quote(conversation_id.strip(), safe='')}/audio"
+        )
 
 
 def _extract_llm_details(log: dict, eval_attributes: dict):

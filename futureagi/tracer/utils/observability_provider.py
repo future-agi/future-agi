@@ -1986,6 +1986,19 @@ def process_and_store_logs(
             api_key = ObservabilityService.resolve_vapi_configuration(provider).api_key
         if not api_key.strip():
             raise ValueError("Vapi API key is not configured")
+    elif api_key is None and provider.provider in (
+        ProviderChoices.ELEVEN_LABS,
+        ProviderChoices.TWILIO,
+    ):
+        provider_label = (
+            "ElevenLabs"
+            if provider.provider == ProviderChoices.ELEVEN_LABS
+            else "Twilio"
+        )
+        agent = ObservabilityService._get_agent_definition(provider)
+        api_key = ObservabilityService._validate_agent_api_key(
+            agent, provider, provider_label
+        )
 
     raw_org_id = getattr(project, "organization_id", None)
     if not raw_org_id:
@@ -2003,13 +2016,13 @@ def process_and_store_logs(
             log, project_id=str(project.id)
         ),
         ProviderChoices.ELEVEN_LABS: lambda log: normalize_eleven_labs_data(
-            log, project_id=str(project.id)
+            log, project_id=str(project.id), api_key=api_key
         ),
         ProviderChoices.BLAND: lambda log: normalize_bland_data(
             log, project_id=str(project.id)
         ),
         ProviderChoices.TWILIO: lambda log: normalize_twilio_data(
-            log, project_id=str(project.id)
+            log, project_id=str(project.id), api_key=api_key
         ),
     }
 
