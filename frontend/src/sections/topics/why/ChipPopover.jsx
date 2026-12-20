@@ -100,7 +100,7 @@ function MiniTimeline({ explanation, event }) {
     ticks.push(t);
   }
   const onset = timeOf(explanation?.result?.change?.onset?.t);
-  const at = timeOf(event?.at);
+  const at = timeOf(landedAt(event));
   const inside = (t) => t !== null && t >= start && t <= end;
   return (
     <svg

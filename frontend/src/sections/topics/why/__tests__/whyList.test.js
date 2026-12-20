@@ -272,6 +272,23 @@ describe("groupExplanations", () => {
     ]);
   });
 
+  it("keeps the saved noise run over a newer unsaved one of the same number", () => {
+    const noise = (id, end, saved_at = null) =>
+      row({
+        id,
+        family: "noise",
+        saved_at,
+        metric: { type: "topic_measure", id: "x" },
+        window: { start: "2026-12-06T00:00:00+00:00", end },
+      });
+    const groups = groupExplanations([
+      noise("newer", "2026-12-20T00:00:00+00:00"),
+      noise("saved", "2026-12-19T12:00:00+00:00", "2026-12-19T13:00:00Z"),
+      noise("older", "2026-12-19T00:00:00+00:00"),
+    ]);
+    expect(ids(groups[GROUP.NOISE])).toEqual(["saved"]);
+  });
+
   it("names the group of working and failed runs for both", () => {
     expect(GROUP_TITLE[GROUP.UNFINISHED]).toBe("In progress or failed");
   });

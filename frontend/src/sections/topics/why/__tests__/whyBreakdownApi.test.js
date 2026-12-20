@@ -818,6 +818,44 @@ describe("causeRows", () => {
     expect(causeRows(resultWith({}))[0].members).toEqual([]);
   });
 
+  it("dates changes that landed together as their own lines do", () => {
+    // The version read at Nov 24, 23:00 was shipped by its release of the
+    // same name at 22:10: the row's header and its member line give 22:10.
+    const events = breakdownExplanation().result.events.map((event) =>
+      event.id === PROMPT_EVENT
+        ? {
+            ...event,
+            at: "2026-11-24T23:00:00+00:00",
+            release: {
+              kind: "agent",
+              label: event.label,
+              at: "2026-11-24T22:10:00+00:00",
+            },
+          }
+        : event,
+    );
+    const [row] = causeRows(
+      resultWith({
+        events,
+        cause_event_id: null,
+        waterfall: [
+          { kind: "anchor", label: "Before", value: 92 },
+          {
+            kind: "joint",
+            label: "Prompt v2.4 + claude-haiku-5-5",
+            d: -31,
+            event_ids: [PROMPT_EVENT, MODEL_EVENT],
+            sources: ["prompt", "model"],
+          },
+          { kind: "rest", label: "Not explained", d: 0, leads: null },
+          { kind: "anchor", label: "After", value: 61 },
+        ],
+      }),
+    );
+    expect(row.at).toBe("2026-11-24T22:10:00+00:00");
+    expect(row.members[0].at).toBe(row.at);
+  });
+
   it("leaves changes that landed together undated when none is saved", () => {
     expect(jointRow(["missing:1", "missing:2"])).toMatchObject({
       at: null,
@@ -1412,6 +1450,25 @@ describe("ruledOutRows", () => {
       comparison: null,
       reason: "Landed Nov 27, after it started Nov 24",
     });
+  });
+
+  it("dates a change that came after by the release that shipped it", () => {
+    // Read at Nov 27, 10:00; its release of the same name shipped at 09:30.
+    const base = explanation().result;
+    const shipped = {
+      ...AGENT_AFTER_EVENT,
+      release: {
+        kind: "agent",
+        label: AGENT_AFTER_EVENT.label,
+        at: "2026-11-27T09:30:00+00:00",
+      },
+    };
+    const [row] = ruledOutRows({
+      ...base,
+      events: [...base.events, shipped],
+      sources: [AGENT_AFTER_SOURCE],
+    });
+    expect(row.at).toBe("2026-11-27T09:30:00+00:00");
   });
 
   it("writes the day once with both times for a change that came after on the day it started", () => {

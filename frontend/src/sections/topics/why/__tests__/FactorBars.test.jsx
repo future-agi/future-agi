@@ -225,6 +225,16 @@ describe("costFactorsModel", () => {
       "Price per token",
     ]);
     expect(costFactorsModel(base).per).toBe("run");
+    // A topic that counts traces costs per trace, as the server divides it.
+    const traces = costFactorsModel({
+      ...topic,
+      request: {
+        ...topic.request,
+        metric: { ...topic.request.metric, unit: "traces" },
+      },
+    });
+    expect(traces.per).toBe("trace");
+    expect(traces.rows[0].label).toBe("Tokens per trace");
     // Another of a topic's measures has no cost split.
     const rate = costOverlapExplanation({
       request: {

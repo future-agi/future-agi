@@ -2881,11 +2881,12 @@ export function releaseNotes(event) {
     }));
 }
 
-// When the first and the last of some changes landed, as the snapshot
-// writes them, `{ at, until }`. Both are null unless every one has a time.
+// When the first and the last of some changes landed, each as its own line
+// dates it (landedAt), `{ at, until }`. Both are null unless every one has a
+// time.
 function landedSpan(result, eventIds) {
   const times = eventIds.map((id) => {
-    const at = eventById(result, id)?.at;
+    const at = landedAt(eventById(result, id));
     return { t: timeOf(at), at };
   });
   if (!times.length || times.some(({ t }) => t === null)) {
@@ -3236,7 +3237,8 @@ export function ruledOutRows(result, sources = stripSources(result)) {
       )
       .map((source) => {
         const event = eventById(result, source.eventId);
-        const at = event?.at ?? null;
+        // The time its chip and its dot give it (landedAt).
+        const at = landedAt(event);
         const after = state === STATE.AFTER;
         // The strip's word for one that came after ends "after it started",
         // which its reason already says.
@@ -3734,6 +3736,13 @@ function factorValues(key, factor) {
   return `${before} → ${after} tokens`;
 }
 
+// One of what a topic's measure counts: "trace" for a topic of traces,
+// else "session".
+function topicUnitOne(metric) {
+  const unit = isText(metric?.unit) ? metric.unit.trim().toLowerCase() : "";
+  return unit === "traces" || unit === "trace" ? "trace" : "session";
+}
+
 /**
  * The cost split for changes that landed together on the cost metric, from
  * the saved split's factors (`result.decompose.split.factors`): `{ rows,
@@ -3750,8 +3759,9 @@ function factorValues(key, factor) {
  * which change it moved with. `width` is its bar's share of the track, by
  * the size of the factor's log ratio, so the factor that moved cost per run
  * more has the longer bar even when the two pull apart. `per` is what the
- * cost is counted per, "session" for a topic's cost per session and "run"
- * for the project's, and the tokens row says it ("Tokens per session").
+ * cost is counted per: one of the topic's own unit ("session" or "trace",
+ * as the server counts its facts) for a topic, "run" for the project's;
+ * the tokens row says it ("Tokens per session").
  */
 export function costFactorsModel(explanation) {
   const result = explanation?.result;
@@ -3785,7 +3795,7 @@ export function costFactorsModel(explanation) {
   const whole = Math.abs(Math.log1p(total));
   const scale = Math.max(isNumber(whole) ? whole : 0, ...sizes) || 1;
   const metric = explanation?.request?.metric ?? explanation?.metric;
-  const per = metric?.type === "topic_measure" ? "session" : "run";
+  const per = metric?.type === "topic_measure" ? topicUnitOne(metric) : "run";
   const rows = read.map(({ key, label: named, factor }, i) => {
     const label =
       key === "tokens_per_trace" ? named.replace(/run$/, per) : named;

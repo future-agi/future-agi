@@ -380,24 +380,37 @@ function causeName(snapshot) {
 }
 
 // "Not a real change": runs of one number over days that end within a day
-// of each other found the same normal range, and show once, the newest
-// (the list's first).
+// of each other found the same normal range, and show once, as a move's
+// card does: the one saved to the project's changes, else the newest (the
+// list's first). The list keeps its order.
 function oneNoiseCard(rows, snapshots) {
-  const kept = [];
-  const seen = new Map();
+  const cards = new Map();
+  const shown = new Set();
   rows.forEach((row) => {
     const snapshot = snapshots?.get?.(String(row.id));
     const end = timeOf(snapshot?.request?.window?.end ?? row?.window?.end);
     const key = numberOf(row, snapshot);
     const day = moveDay(end);
-    const days = seen.get(key) ?? [];
-    if (day !== null && days.some((d) => Math.abs(d - day) <= SAME_MOVE)) {
+    if (day === null) {
+      shown.add(row);
       return;
     }
-    seen.set(key, day === null ? days : [...days, day]);
-    kept.push(row);
+    const held = cards.get(key) ?? [];
+    const card = held.find((one) =>
+      one.days.some((d) => Math.abs(d - day) <= SAME_MOVE),
+    );
+    if (!card) {
+      cards.set(key, [...held, { row, days: [day] }]);
+      shown.add(row);
+      return;
+    }
+    if (row.saved_at && !card.row.saved_at) {
+      shown.delete(card.row);
+      card.row = row;
+      shown.add(row);
+    }
   });
-  return kept;
+  return rows.filter((row) => shown.has(row));
 }
 
 // A run's measure, as the same number's runs share it: its kind, id,
