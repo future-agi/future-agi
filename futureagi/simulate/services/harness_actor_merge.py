@@ -264,6 +264,7 @@ RESPONSE_ONLY_FIELDS = (
     "when_label",
     "timeout_label",
     "scenarios",
+    "scenario_names",
     "arrival_overrides",
     "facts",
     "files",

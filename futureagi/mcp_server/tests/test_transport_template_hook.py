@@ -1,4 +1,12 @@
-"""Opening a prompt template is the tool-call route's only skip of the write check."""
+"""The tool-call route skips the outer write check for every tool.
+
+Each tool call is a POST whether it reads or writes, so authentication no
+longer judges the call by its method. The write check runs on the resolved
+inner route inside ``executor.execute_sync`` instead; see
+``test_transport_viewer_access.py`` for the viewer read and write cases and the
+catalog check that every write tool reaches it. The tenant check still runs
+here first.
+"""
 
 import json
 
@@ -14,7 +22,6 @@ from accounts.tests.test_rbac_regressions import reader_auth as reader_auth
 from mcp_server.generated_registry import registry
 
 TOOL_CALL_URL = "/mcp/internal/tool-call/"
-OPEN_TEMPLATE = "get_prompt_template"
 
 
 def _tool_call(body, content_type="application/json"):
@@ -34,59 +41,41 @@ def _call_for(tool_name):
     return _tool_call(json.dumps({"tool_name": tool_name, "params": {}}))
 
 
-def test_only_opening_a_template_skips_the_write_check():
-    others = [tool.name for tool in registry.list_all() if tool.name != OPEN_TEMPLATE]
-    assert registry.get(OPEN_TEMPLATE) is not None
-    assert others
-    assert _is_workspace_write(_call_for(OPEN_TEMPLATE)) is False
+def test_no_tool_call_takes_the_outer_write_check():
+    names = [tool.name for tool in registry.list_all()]
+    assert names
 
-    skipped = [name for name in others if not _is_workspace_write(_call_for(name))]
-    assert skipped == []
-
-
-@pytest.mark.parametrize(
-    "body",
-    [
-        {"tool_name": OPEN_TEMPLATE.upper()},
-        {"tool_name": f" {OPEN_TEMPLATE} "},
-        {"tool_name": [OPEN_TEMPLATE]},
-        {"params": {"tool_name": OPEN_TEMPLATE}},
-        [{"tool_name": OPEN_TEMPLATE}],
-        OPEN_TEMPLATE,
-    ],
-    ids=["upper-case", "padded", "list-name", "nested", "list-body", "string-body"],
-)
-def test_a_near_miss_body_keeps_the_write_check(body):
-    assert _is_workspace_write(_tool_call(json.dumps(body))) is True
+    checked = [name for name in names if _is_workspace_write(_call_for(name))]
+    assert checked == []
 
 
 @pytest.mark.parametrize(
     ("body", "content_type"),
     [
-        (json.dumps({"tool_name": OPEN_TEMPLATE})[:-1], "application/json"),
-        (json.dumps({"tool_name": OPEN_TEMPLATE}), "text/plain"),
+        (json.dumps({"tool_name": "get_prompt_template"})[:-1], "application/json"),
+        (json.dumps({"tool_name": "get_prompt_template"}), "text/plain"),
     ],
     ids=["malformed-json", "unparsed-content-type"],
 )
-def test_an_unreadable_body_keeps_the_write_check(body, content_type):
-    assert _is_workspace_write(_tool_call(body, content_type)) is True
+def test_the_skip_does_not_read_the_body(body, content_type):
+    # The view rejects these bodies itself before any tool runs.
+    assert _is_workspace_write(_tool_call(body, content_type)) is False
 
 
-def test_a_viewer_may_open_a_template_and_nothing_else(reader_auth):
+def test_a_viewer_passes_authentication_for_any_tool(reader_auth):
+    # The inner route refuses a viewer's write; authentication only sets the
+    # workspace for the view.
     auth, user, workspace, _ = reader_auth
-    request = _call_for(OPEN_TEMPLATE)
-    assert auth.authenticate(request) == (user, "fixture-token")
-    assert request.workspace is workspace
-
-    malformed = json.dumps({"tool_name": OPEN_TEMPLATE})[:-1]
-    for refused in (_call_for("create_prompt_template"), _tool_call(malformed)):
-        with pytest.raises(PermissionDenied, match="Write access denied"):
-            auth.authenticate(refused)
+    for tool_name in ("get_prompt_template", "create_prompt_template"):
+        request = _call_for(tool_name)
+        assert auth.authenticate(request) == (user, "fixture-token")
+        assert request.workspace is workspace
 
 
-def test_opening_a_template_still_needs_access_to_the_workspace(reader_auth):
+def test_a_tool_call_still_needs_access_to_the_workspace(reader_auth):
     # The skip comes after the tenant check, never in place of it.
     auth, _, _, access = reader_auth
     access.return_value = False
-    with pytest.raises(PermissionDenied, match="Access denied to this workspace"):
-        auth.authenticate(_call_for(OPEN_TEMPLATE))
+    for tool_name in ("get_prompt_template", "create_prompt_template"):
+        with pytest.raises(PermissionDenied, match="Access denied to this workspace"):
+            auth.authenticate(_call_for(tool_name))

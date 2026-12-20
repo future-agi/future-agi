@@ -26,14 +26,13 @@ const PROJECT_DELETE = '/tracer/project/';
 // the standard refusal the page accepts as well.
 const DATASET_GONE = 'The specified dataset does not exist or has been deleted.';
 const PROJECT_GONE = 'Project Not Found';
-// sections/common/ResourceUnavailable/ResourceUnavailable.jsx, with the labels
-// DevelopDetailView.jsx and ObservePage.jsx pass it.
-const DATASET_TITLE = "This dataset doesn't exist or you don't have access";
+// DatasetNotFound.jsx (data-testid="dataset-not-found") and ObservePage.jsx ResourceUnavailable.
+const DATASET_TITLE = 'Dataset not found';
 const PROJECT_TITLE = "This project doesn't exist or you don't have access";
-const DATASET_BACK = 'Back to datasets';
+const DATASET_BACK = 'Back to Datasets';
 const PROJECT_BACK = 'Back to Observe';
 // The dataset list's primary action, as DATA-E2E-001/002 open it.
-const ADD_DATASET = /^add dataset$/i;
+const NEW_DATASET = /^new dataset$/i;
 // README: one browser action's first-paint budget, not a storage poll.
 const UI_READY = 60_000;
 
@@ -65,7 +64,7 @@ test('DATA-E2E-005: a missing dataset or deleted Observe project link shows a re
     userGoal: 'A user who opens a link to a dataset that does not exist, or to an Observe project that was deleted, sees that it is unavailable and goes back to the list instead of waiting on a loading page.',
     steps: [
       'open a dataset link whose id matches no dataset',
-      'read the "doesn\'t exist or you don\'t have access" message and click Back to datasets',
+      'read the "Dataset not found" message and click Back to Datasets',
       'land on the dataset list',
       'create two Observe projects through the API and open one of them',
       'delete that project through the API (the Observe list\'s delete request) and reopen its link',
@@ -97,15 +96,15 @@ test('DATA-E2E-005: a missing dataset or deleted Observe project link shows a re
     const read = browserRead(page, datasetRead(missingDatasetId));
     await page.goto(`${DATASET_LIST_PAGE}/${missingDatasetId}`, { waitUntil: 'domcontentloaded' });
     await expectNotFoundRefusal(await read, DATASET_GONE);
-    const state = page.getByRole('alert').filter({ hasText: DATASET_TITLE });
+    const state = page.getByTestId('dataset-not-found');
     await expect(state.getByText(DATASET_TITLE, { exact: true })).toBeVisible({ timeout: UI_READY });
     await expect(state.getByRole('link', { name: DATASET_BACK })).toHaveAttribute('href', DATASET_LIST_PAGE);
   });
 
-  await test.step('UI: Back to datasets returns to the dataset list', async () => {
+  await test.step('UI: Back to Datasets returns to the dataset list', async () => {
     await page.getByRole('link', { name: DATASET_BACK }).click();
     await expect(page).toHaveURL((url) => url.pathname === DATASET_LIST_PAGE, { timeout: UI_READY });
-    await expect(page.getByRole('button', { name: ADD_DATASET }).first()).toBeVisible({ timeout: UI_READY });
+    await expect(page.getByRole('button', { name: NEW_DATASET }).first()).toBeVisible({ timeout: UI_READY });
     await expect(page.getByText(DATASET_TITLE)).toHaveCount(0);
   });
 

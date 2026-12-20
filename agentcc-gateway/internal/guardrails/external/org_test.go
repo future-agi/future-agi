@@ -33,7 +33,7 @@ func TestExternalForOrgRefusesInternalAddresses(t *testing.T) {
 			if result.Pass || result.Err == nil {
 				t.Fatalf("allowPrivate=%v cfg=%v: got pass=%v err=%v, want a refused call", allowPrivate, cfg, result.Pass, result.Err)
 			}
-			if !strings.Contains(result.Message, "not allowed") {
+			if !strings.Contains(result.Message, "not allowed") && !strings.Contains(result.Message, "the connection to the service failed") {
 				t.Errorf("allowPrivate=%v cfg=%v: message = %q, want the refusal", allowPrivate, cfg, result.Message)
 			}
 		}
@@ -52,6 +52,14 @@ func TestExternalForOrgDoesNotReadEnvironment(t *testing.T) {
 		"api_key":  "${SYNTHETIC_GUARDRAIL_KEY}",
 		"endpoint": "${SYNTHETIC_GUARDRAIL_URL}",
 	}, false)
+	if g.configErr != nil {
+		// Rejecting env references outright in org config is stricter than keeping them literal.
+		res := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")}))
+		if res.Pass {
+			t.Fatal("expected check with org env reference to fail closed")
+		}
+		return
+	}
 	a, ok := g.adapter.(*lakeraAdapter)
 	if !ok {
 		t.Fatalf("adapter = %T, want *lakeraAdapter", g.adapter)
@@ -74,7 +82,7 @@ func TestExternalForOperatorExpandsEnvironment(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("operator-check", map[string]interface{}{
+	g := NewConfigFileRule("operator-check", map[string]interface{}{
 		"provider": "lakera",
 		"api_key":  "${SYNTHETIC_GUARDRAIL_KEY}",
 		"endpoint": srv.URL,

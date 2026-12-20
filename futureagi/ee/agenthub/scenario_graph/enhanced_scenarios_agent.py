@@ -1,42 +1,44 @@
 import ast
 import asyncio
+import copy
 import json
 import math
+import random
 import re
-import copy
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any
+
 import pandas as pd
-import random
-from tfc.telemetry import wrap_for_async, wrap_for_thread
-from simulate.models import (
-    AgentDefinition,
-    Scenarios,
-)
-from simulate.models.agent_definition import AgentTypeChoices
-from ee.agenthub.scenario_graph.prompt import (
-    UNIFIED_CATEGORY_PROMPT,
-    SITUATION_NODE_GENERATION_PROMPT,
-    BRANCH_DESCRIPTION_PROMPT,
-)
-from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.models.choices import (
-    DataTypeChoices,
-    DatasetSourceChoices,
-    SourceChoices,
-)
-from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
-    SyntheticDataAgent,
-)
-from simulate.models.scenario_graph import NodeType, ScenarioGraph
+
+from agentic_eval.core.llm.llm import LLM
 from ee.agenthub.scenario_graph.graph_generator import (
     ConversationGraphGenerator,
 )
 from ee.agenthub.scenario_graph.persona_configurator import (
     PersonaConfigurator,
 )
-from agentic_eval.core.llm.llm import LLM
+from ee.agenthub.scenario_graph.prompt import (
+    BRANCH_DESCRIPTION_PROMPT,
+    SITUATION_NODE_GENERATION_PROMPT,
+    UNIFIED_CATEGORY_PROMPT,
+)
+from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
+    SyntheticDataAgent,
+)
+from model_hub.models.choices import (
+    DatasetSourceChoices,
+    DataTypeChoices,
+    SourceChoices,
+)
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from simulate.models import (
+    AgentDefinition,
+    Scenarios,
+)
+from simulate.models.agent_definition import AgentTypeChoices
+from simulate.models.scenario_graph import NodeType, ScenarioGraph
+from tfc.telemetry import wrap_for_async, wrap_for_thread
 
 try:
     from ee.usage.models.usage import APICallTypeChoices
@@ -78,8 +80,8 @@ class EnhancedScenariosAgent:
     def __init__(
         self,
         agent_definition_id: str = None,
-        no_of_rows: Optional[int] = 20,
-        custom_columns: Optional[List[Dict]] = None,
+        no_of_rows: int | None = 20,
+        custom_columns: list[dict] | None = None,
         simulation_mode: str = None,
         agent_definition=None,
     ):
@@ -135,9 +137,9 @@ class EnhancedScenariosAgent:
         )
         self.no_of_rows = no_of_rows
         self.custom_columns = custom_columns or []
-        self.custom_instruction: Optional[str] = None
-        self.intent_dict: Optional[Dict[str, str]] = None
-        self.configuration_snapshot: Optional[Dict] = None
+        self.custom_instruction: str | None = None
+        self.intent_dict: dict[str, str] | None = None
+        self.configuration_snapshot: dict | None = None
         # Store LLM config for creating thread-local instances
         self._llm_config = {
             "model_name": "vertex_ai/gemini-3.7-flash",
@@ -160,7 +162,7 @@ class EnhancedScenariosAgent:
     # Serialization methods for Temporal activity data passing
     # =========================================================================
 
-    def serialize_agent_definition(self) -> Dict[str, Any]:
+    def serialize_agent_definition(self) -> dict[str, Any]:
         """Serialize agent definition to a dict for passing between Temporal activities.
 
         Returns a dict that can be used to reconstruct the agent definition.
@@ -186,10 +188,10 @@ class EnhancedScenariosAgent:
     @classmethod
     def from_serialized_agent_definition(
         cls,
-        agent_definition_data: Dict[str, Any],
+        agent_definition_data: dict[str, Any],
         no_of_rows: int = 20,
-        custom_columns: Optional[List[Dict]] = None,
-        simulation_mode: Optional[str] = None,
+        custom_columns: list[dict] | None = None,
+        simulation_mode: str | None = None,
     ) -> "EnhancedScenariosAgent":
         """Create an EnhancedScenariosAgent from serialized agent definition data.
 
@@ -251,8 +253,8 @@ class EnhancedScenariosAgent:
     def process_branches(
         self,
         graph_id: str,
-        custom_instruction: Optional[str] = None,
-    ) -> Tuple[List[Dict], Dict[str, Dict]]:
+        custom_instruction: str | None = None,
+    ) -> tuple[list[dict], dict[str, dict]]:
         """Process branches from graph and return metadata.
 
         This is Step 3 in the Temporal workflow - extract and process branches.
@@ -278,8 +280,8 @@ class EnhancedScenariosAgent:
         needed_branches = min(self.no_of_rows, len(branches))
 
         # Process branches in parallel
-        detailed_branches: List[Dict] = []
-        detailed_branches_metadata: List[Dict] = []
+        detailed_branches: list[dict] = []
+        detailed_branches_metadata: list[dict] = []
 
         num_workers = min(len(branches), MAX_BRANCH_WORKERS)
         logger.info(
@@ -294,7 +296,7 @@ class EnhancedScenariosAgent:
                 for idx, branch in enumerate(branches)
             }
 
-            results: List[Optional[Tuple[Dict, Dict]]] = [None] * len(branches)
+            results: list[tuple[dict, dict] | None] = [None] * len(branches)
             for future in as_completed(future_to_idx):
                 idx = future_to_idx[future]
                 try:
@@ -326,7 +328,7 @@ class EnhancedScenariosAgent:
             )
 
         # Create lookup
-        branch_metadata_lookup: Dict[str, Dict] = {
+        branch_metadata_lookup: dict[str, dict] = {
             md["branch_name"]: md for md in detailed_branches_metadata
         }
 
@@ -345,11 +347,11 @@ class EnhancedScenariosAgent:
         self,
         intent_id: str,
         intent_value: str,
-        branches_metadata: List[Dict],
+        branches_metadata: list[dict],
         batch_size: int,
-        property_list: Optional[List[Dict]] = None,
-        graph_id: Optional[str] = None,
-    ) -> List[Dict]:
+        property_list: list[dict] | None = None,
+        graph_id: str | None = None,
+    ) -> list[dict]:
         """Generate cases for a single intent.
 
         This is Step 4 in the Temporal workflow - called in parallel for each intent.
@@ -427,7 +429,7 @@ class EnhancedScenariosAgent:
             logger.exception(f"Error generating cases for intent '{intent_value}': {e}")
             return []
 
-    def _create_single_branch_metadata_string(self, metadata: Dict) -> str:
+    def _create_single_branch_metadata_string(self, metadata: dict) -> str:
         """Create a single branch metadata string for SDA."""
         branch_name = metadata.get("branch_name", "unknown")
         metadata_lines = [
@@ -442,9 +444,9 @@ class EnhancedScenariosAgent:
 
     def categorize_and_validate_cases(
         self,
-        cases: List[Dict],
-        branch_metadata_lookup: Dict[str, Dict],
-    ) -> List[Dict]:
+        cases: list[dict],
+        branch_metadata_lookup: dict[str, dict],
+    ) -> list[dict]:
         """Categorize branches and validate personas in cases.
 
         This is Step 5 in the Temporal workflow.
@@ -463,7 +465,7 @@ class EnhancedScenariosAgent:
 
         # Build branch -> situations mapping for categorization
         # Filter out None/NaN branch names to prevent None keys in dict
-        branch_to_situations: Dict[str, List[str]] = {}
+        branch_to_situations: dict[str, list[str]] = {}
         for case in cases:
             branch_name = case.get("conversation_branch", "")
             situation = case.get("situation", "")
@@ -477,7 +479,7 @@ class EnhancedScenariosAgent:
                     branch_to_situations[branch_name].append(situation)
 
         # Parallelize branch categorization
-        branch_to_category: Dict[str, str] = {}
+        branch_to_category: dict[str, str] = {}
         if branch_to_situations:
             num_category_workers = min(len(branch_to_situations), MAX_BRANCH_WORKERS)
             logger.info(
@@ -550,7 +552,7 @@ class EnhancedScenariosAgent:
     def create_scenario_dataset_from_cases(
         self,
         scenario_id: str,
-        cases: List[Dict],
+        cases: list[dict],
         name: str,
         description: str,
     ) -> Dataset:
@@ -574,12 +576,12 @@ class EnhancedScenariosAgent:
         self,
         name: str,
         description: str = "",
-        user_requirements: Optional[Dict] = None,
-        graph_id: Optional[str] = None,
-        property_list: Optional[List[Dict]] = None,
-        mode: Optional[str] = None,
-        intent_dict: Optional[Dict[str, str]] = None,
-    ) -> Tuple[Scenarios, Dataset]:
+        user_requirements: dict | None = None,
+        graph_id: str | None = None,
+        property_list: list[dict] | None = None,
+        mode: str | None = None,
+        intent_dict: dict[str, str] | None = None,
+    ) -> tuple[Scenarios, Dataset]:
         """
         Create a GRAPH scenario using an existing graph from the database.
 
@@ -641,12 +643,12 @@ class EnhancedScenariosAgent:
         effective_mode = mode or self.mode
         logger.info("Step 3: Generating cases for each branch...")
         if self.intent_dict:
-            cases: List[Dict] = []
+            cases: list[dict] = []
             logger.info(
                 f"Using intent dict with {len(self.intent_dict)} intents for case generation"
             )
             # Parallelize case generation per intent to match other parallel patterns in this file
-            cases: List[Dict] = []
+            cases: list[dict] = []
             if self.intent_dict:
                 logger.info(
                     f"Generating cases for {len(self.intent_dict)} intents in parallel"
@@ -658,7 +660,7 @@ class EnhancedScenariosAgent:
 
                 def _intent_worker(
                     uid: str, intent: str, batch_size: int = 0
-                ) -> List[Dict]:
+                ) -> list[dict]:
                     try:
                         # thread-safety: close old DB connections for this thread
                         close_old_connections()
@@ -738,12 +740,12 @@ class EnhancedScenariosAgent:
 
     def _select_branches(
         self,
-        detailed_branches: List[Dict],
-        detailed_branches_metadata: List[Dict],
+        detailed_branches: list[dict],
+        detailed_branches_metadata: list[dict],
         needed_branches: int,
         strategy: str = "keep_all",
-        no_of_rows: Optional[int] = None,
-    ) -> Tuple[List[Dict], List[Dict]]:
+        no_of_rows: int | None = None,
+    ) -> tuple[list[dict], list[dict]]:
         """Select branches using the specified strategy.
 
         Args:
@@ -785,10 +787,10 @@ class EnhancedScenariosAgent:
 
     def _filter_branches_with_llm(
         self,
-        detailed_branches: List[Dict],
-        detailed_branches_metadata: List[Dict],
+        detailed_branches: list[dict],
+        detailed_branches_metadata: list[dict],
         needed_branches: int,
-    ) -> Tuple[List[Dict], List[Dict]]:
+    ) -> tuple[list[dict], list[dict]]:
         """Use LLM to filter branches based on custom instruction."""
         try:
             # Build prompt with indexed branches
@@ -805,7 +807,7 @@ class EnhancedScenariosAgent:
 
             # Add branches WITH indices
 
-            stringified_branch_metadata: Dict[int, str] = {}
+            stringified_branch_metadata: dict[int, str] = {}
             for idx, md in enumerate(detailed_branches_metadata):
                 try:
                     stringified_branch_metadata[idx] = json.dumps(
@@ -834,7 +836,7 @@ class EnhancedScenariosAgent:
             resp_text = resp.strip()
 
             # Parse response
-            kept_indices: List[int] = []
+            kept_indices: list[int] = []
             try:
                 parsed = json.loads(resp_text)
                 if isinstance(parsed, list):
@@ -895,7 +897,7 @@ class EnhancedScenariosAgent:
                 strategy="sample",
             )
 
-    def _process_branch(self, branch: Dict, graph_id: str) -> Tuple[Dict, Dict]:
+    def _process_branch(self, branch: dict, graph_id: str) -> tuple[dict, dict]:
         """Process a single branch and return (detailed_branch, metadata).
 
         This method is designed to be called in parallel via ThreadPoolExecutor.
@@ -914,7 +916,7 @@ class EnhancedScenariosAgent:
         )
         return detailed_branch, branch_metadata
 
-    def _categorize_branch(self, branch: str, situations: List[str]) -> Tuple[str, str]:
+    def _categorize_branch(self, branch: str, situations: list[str]) -> tuple[str, str]:
         """Categorize a single branch using LLM. Returns (branch_name, category).
 
         This method is designed to be called in parallel via ThreadPoolExecutor.
@@ -938,14 +940,14 @@ class EnhancedScenariosAgent:
 
     def _generate_cases_for_branches(
         self,
-        branches: List[Dict],
-        user_requirements: Dict,
-        graph_id: Optional[str] = None,
-        property_list: Optional[List[Dict]] = None,
+        branches: list[dict],
+        user_requirements: dict,
+        graph_id: str | None = None,
+        property_list: list[dict] | None = None,
         mode: str = "voice",
-    ) -> List[Dict]:
+    ) -> list[dict]:
         """Generate cases for each conversation branch using SDA agent."""
-        cases: List[Dict] = []
+        cases: list[dict] = []
 
         try:
             sda = SyntheticDataAgent(simulation_mode=mode)
@@ -965,8 +967,8 @@ class EnhancedScenariosAgent:
             needed_branches = min(self.no_of_rows, len(branches))
 
             # Get detailed branches with messages and prompts (parallelized)
-            detailed_branches: List[Dict] = []
-            detailed_branches_metadata: List[Dict] = []
+            detailed_branches: list[dict] = []
+            detailed_branches_metadata: list[dict] = []
 
             # Parallelize branch processing - each branch makes LLM calls for description
             num_workers = min(len(branches), MAX_BRANCH_WORKERS)
@@ -985,7 +987,7 @@ class EnhancedScenariosAgent:
                 }
 
                 # Collect results maintaining original order
-                results: List[Optional[Tuple[Dict, Dict]]] = [None] * len(branches)
+                results: list[tuple[dict, dict] | None] = [None] * len(branches)
                 for future in as_completed(future_to_idx):
                     idx = future_to_idx[future]
                     try:
@@ -1036,7 +1038,7 @@ class EnhancedScenariosAgent:
             )
 
             # Create lookup for enriching cases later
-            branch_metadata_lookup: Dict[str, Dict] = {
+            branch_metadata_lookup: dict[str, dict] = {
                 md["branch_name"]: md for md in detailed_branches_metadata
             }
 
@@ -1072,10 +1074,10 @@ class EnhancedScenariosAgent:
 
     def _sda_worker(
         self,
-        payload_template: Dict,
-        branch_meta: Dict,
+        payload_template: dict,
+        branch_meta: dict,
         batch_size: int,
-        prop_choice: Optional[Dict],
+        prop_choice: dict | None,
         mode: str = "voice",
     ):
         try:
@@ -1103,10 +1105,10 @@ class EnhancedScenariosAgent:
 
     async def _sda_worker_async(
         self,
-        payload_template: Dict,
-        branch_meta: Dict,
+        payload_template: dict,
+        branch_meta: dict,
         batch_size: int,
-        prop_choice: Optional[Dict],
+        prop_choice: dict | None,
         mode: str = "voice",
     ):
         try:
@@ -1130,14 +1132,14 @@ class EnhancedScenariosAgent:
 
     def _generate_raw_cases_from_sda(
         self,
-        template_branch: Dict,
+        template_branch: dict,
         sda: SyntheticDataAgent,
-        user_requirements: Dict,
+        user_requirements: dict,
         rows: int,
-        property_list: Optional[List[Dict]] = None,
-        branch_metadata_payloads: Optional[List[Dict]] = None,
+        property_list: list[dict] | None = None,
+        branch_metadata_payloads: list[dict] | None = None,
         mode: str = "voice",
-    ) -> Optional[List[Dict]]:
+    ) -> list[dict] | None:
         """Generate raw cases using SDA, distributed across all branches.
 
         Args:
@@ -1221,7 +1223,7 @@ class EnhancedScenariosAgent:
                     async def run_workers():
                         semaphore = asyncio.Semaphore(num_workers)
 
-                        async def run_one(i: int, branch_meta: Dict):
+                        async def run_one(i: int, branch_meta: dict):
                             bs = (
                                 batch_sizes[i]
                                 if i < len(batch_sizes)
@@ -1389,9 +1391,9 @@ class EnhancedScenariosAgent:
 
     def _enrich_cases_with_branch_data(
         self,
-        cases: List[Dict],
-        branch_metadata_lookup: Dict[str, Dict],
-    ) -> List[Dict]:
+        cases: list[dict],
+        branch_metadata_lookup: dict[str, dict],
+    ) -> list[dict]:
         """Enrich cases with branch-specific data and normalize.
 
         Args:
@@ -1400,7 +1402,7 @@ class EnhancedScenariosAgent:
 
         Returns normalized cases with correct detailed_path per branch.
         """
-        enriched: List[Dict] = []
+        enriched: list[dict] = []
         unmatched_branches: set = set()
 
         for case in cases:
@@ -1423,13 +1425,13 @@ class EnhancedScenariosAgent:
 
         return self._normalize_cases(enriched)
 
-    def _normalize_cases(self, cases: List[Dict]) -> List[Dict]:
+    def _normalize_cases(self, cases: list[dict]) -> list[dict]:
         """Normalize cases to allowed node types.
 
         Allowed node types in output: message, condition, end.
         Start is implicit and removed if present.
         """
-        normalized: List[Dict] = []
+        normalized: list[dict] = []
         # Map of raw type strings to normalized NodeType values
         type_mapping = {
             NodeType.MESSAGE: NodeType.MESSAGE,
@@ -1441,7 +1443,7 @@ class EnhancedScenariosAgent:
         for c in cases:
             name = str(c.get("name", "Case")).strip() or "Case"
             persona_raw = c.get("persona", "")
-            persona: Union[Dict, str]
+            persona: dict | str
             if isinstance(persona_raw, dict):
                 persona = persona_raw
             else:
@@ -1450,7 +1452,7 @@ class EnhancedScenariosAgent:
             single_situation = str(c.get("situation", "")).strip()
             outcome = str(c.get("outcome", "")).strip()
 
-            nodes: List[Dict] = []
+            nodes: list[dict] = []
             for n in c.get("nodes", []):
                 t_raw = str(n.get("type", "")).lower()
 
@@ -1507,13 +1509,13 @@ class EnhancedScenariosAgent:
 
         return normalized
 
-    def _convert_sda_data_to_cases(self, generated_data) -> List[Dict]:
+    def _convert_sda_data_to_cases(self, generated_data) -> list[dict]:
         """Convert SDA generated data into scenario cases with nodes for each situation.
 
         When more rows are generated than requested (to ensure branch diversity),
         this method samples evenly across branches to get the requested number of rows.
         """
-        all_cases: List[Dict] = []
+        all_cases: list[dict] = []
 
         try:
             # Handle None or empty data
@@ -1611,8 +1613,8 @@ class EnhancedScenariosAgent:
         return cases
 
     def _sample_cases_across_branches(
-        self, cases: List[Dict], target_count: int
-    ) -> List[Dict]:
+        self, cases: list[dict], target_count: int
+    ) -> list[dict]:
         """Sample cases evenly across branches to ensure diversity.
 
         Args:
@@ -1626,7 +1628,7 @@ class EnhancedScenariosAgent:
             return []
 
         # Group cases by branch
-        branch_to_cases: Dict[str, List[Dict]] = {}
+        branch_to_cases: dict[str, list[dict]] = {}
         for case in cases:
             branch = case.get("conversation_branch", "unknown")
             if branch not in branch_to_cases:
@@ -1644,7 +1646,7 @@ class EnhancedScenariosAgent:
         base_per_branch = target_count // num_branches
         remainder = target_count % num_branches
 
-        sampled_cases: List[Dict] = []
+        sampled_cases: list[dict] = []
         for i, branch in enumerate(branches):
             branch_cases = branch_to_cases[branch]
             # Take base + 1 for first 'remainder' branches, else just base
@@ -1666,7 +1668,7 @@ class EnhancedScenariosAgent:
 
     def _create_nodes_for_situation(
         self, situation: str, outcome: str
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Use LLM to create appropriate nodes for a given situation and its possible outcomes."""
         try:
             sda = SyntheticDataAgent()
@@ -1731,7 +1733,7 @@ class EnhancedScenariosAgent:
                 ],
             }
 
-    def _create_conversation_flow_description(self, detailed_path: List[Dict]) -> str:
+    def _create_conversation_flow_description(self, detailed_path: list[dict]) -> str:
         """Create a conversation flow description from detailed path"""
         try:
             flow_parts = []
@@ -1763,7 +1765,7 @@ class EnhancedScenariosAgent:
             logger.exception(f"Error creating conversation flow description: {e}")
             return "Error creating conversation flow"
 
-    def _extract_conversation_flow(self, detailed_branch: Dict) -> str:
+    def _extract_conversation_flow(self, detailed_branch: dict) -> str:
         """Extract conversation flow from detailed_branch path, keeping only required data"""
         path = detailed_branch.get("path", [])
         detailed_path = detailed_branch.get("detailedPath", [])
@@ -1798,7 +1800,7 @@ class EnhancedScenariosAgent:
         return json.dumps(flow_nodes, indent=2)
 
     def _generate_branch_description(
-        self, detailed_branch: Dict, use_thread_local_llm: bool = False
+        self, detailed_branch: dict, use_thread_local_llm: bool = False
     ) -> str:
         """Generate branch description using LLM from node names in the path.
 
@@ -1830,10 +1832,10 @@ class EnhancedScenariosAgent:
             return f"conversation ending at {end_node.lower().replace('_', ' ')}"
 
     def _create_branch_metadata_strings(
-        self, branch_metadatas: List[Dict]
-    ) -> List[Dict]:
+        self, branch_metadatas: list[dict]
+    ) -> list[dict]:
         """Create formatted metadata strings for each branch."""
-        metadata_payloads: List[Dict] = []
+        metadata_payloads: list[dict] = []
         for metadata in branch_metadatas:
             branch_name = metadata.get("branch_name", "unknown")
             metadata_lines = [
@@ -1854,9 +1856,9 @@ class EnhancedScenariosAgent:
 
     def _create_branch_metadata_dict(
         self,
-        detailed_branch: Dict,
+        detailed_branch: dict,
         use_thread_local_llm: bool = False,
-    ) -> Dict:
+    ) -> dict:
         """
         Build a metadata dictionary for a branch so downstream agents can inject
         branch-specific context into otherwise branch-agnostic payloads.
@@ -1894,12 +1896,12 @@ class EnhancedScenariosAgent:
 
     def _create_branch_sda_payload(
         self,
-        detailed_branch: Dict,
-        user_requirements: Dict,
+        detailed_branch: dict,
+        user_requirements: dict,
         rows: int,
-        property_list: List[Dict] = None,
+        property_list: list[dict] = None,
         mode: str = "voice",
-    ) -> Dict:
+    ) -> dict:
         """Create SDA payload for a specific branch using the standard format"""
 
         # languages = self.agent_definition.languages
@@ -1925,7 +1927,7 @@ class EnhancedScenariosAgent:
             "Do not describe environmental sounds. Focus on the context in which the user is texting (e.g., 'texting while in a meeting', 'messaging from a noisy cafe', 'using voice-to-text while driving'). Include typos or short phrasing if appropriate for the situation. Write in third-person.",
         )
 
-        def build_property_dict(prop_dict: Dict = None) -> Dict:
+        def build_property_dict(prop_dict: dict = None) -> dict:
             """Build property dict from user input or defaults."""
             prop_dict = prop_dict or {}
             result = {}
@@ -2079,7 +2081,7 @@ class EnhancedScenariosAgent:
 
         return persona_payload
 
-    def _create_fallback_cases(self, branches: List[Dict]) -> List[Dict]:
+    def _create_fallback_cases(self, branches: list[dict]) -> list[dict]:
         """Create simple fallback cases"""
         cases = []
 
@@ -2089,9 +2091,9 @@ class EnhancedScenariosAgent:
 
             case = {
                 "name": f"Fallback_Case_{i + 1}",
-                "persona": f"Sample customer persona",
-                "situation": f"Sample customer situation",
-                "outcome": f"Sample outcome",
+                "persona": "Sample customer persona",
+                "situation": "Sample customer situation",
+                "outcome": "Sample outcome",
                 "branch_id": branch.get("branch_id"),
                 "branch_type": branch.get("branch_type", "standard_flow"),
                 "conversation_flow": branch_metadata.get("conversation_flow", []),
@@ -2103,7 +2105,7 @@ class EnhancedScenariosAgent:
         return cases
 
     def _create_scenario_dataset(
-        self, scenario: Scenarios, cases: List[Dict], name: str, description: str
+        self, scenario: Scenarios, cases: list[dict], name: str, description: str
     ) -> Dataset:
         """Create a Dataset with scenario data stored as rows."""
         try:
@@ -2173,9 +2175,9 @@ class EnhancedScenariosAgent:
                         }
 
                 # Create columns and store references (avoid N+1 query later)
-                columns_by_name: Dict[str, Column] = {}
-                column_uuids: List[str] = []
-                column_config: Dict[str, Any] = {}
+                columns_by_name: dict[str, Column] = {}
+                column_uuids: list[str] = []
+                column_config: dict[str, Any] = {}
 
                 for col_name, col_info in column_schema.items():
                     column: Column = Column.objects.create(  # type: ignore[misc]

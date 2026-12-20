@@ -14,7 +14,7 @@ func scheduledPluginFixture(t *testing.T) (*authpkg.KeyStore, *Plugin, authpkg.S
 	t.Helper()
 	keys := authpkg.NewKeyStore(config.AuthConfig{Enabled: true})
 	sk := authpkg.SyncedKey{ID: "sync-id", KeyHash: authpkg.HashKey("synthetic-sync-key"), Metadata: map[string]string{"org_id": "org-x"}}
-	keys.LoadFromHashes([]authpkg.SyncedKey{sk})
+	keys.SyncFromHashes([]authpkg.SyncedKey{sk})
 	return keys, New(keys, true), sk
 }
 

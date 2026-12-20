@@ -85,7 +85,7 @@ func TestRemediatorFailurePolicyMatrixOrgAndKeyPolicy(t *testing.T) {
 							var cfg *tenant.GuardrailConfig
 							if scope == "org" {
 								cfg = &tenant.GuardrailConfig{
-									FailOpen:     failOpen,
+									FailOpen:     kpBoolPtr(failOpen),
 									PipelineMode: pipelineMode,
 									TimeoutMs:    30,
 									Checks: map[string]*tenant.GuardrailCheck{
@@ -95,7 +95,7 @@ func TestRemediatorFailurePolicyMatrixOrgAndKeyPolicy(t *testing.T) {
 								}
 							} else {
 								cfg = &tenant.GuardrailConfig{
-									FailOpen:     failOpen,
+									FailOpen:     kpBoolPtr(failOpen),
 									PipelineMode: pipelineMode,
 									TimeoutMs:    30,
 									KeyPolicies: []*tenant.KeyGuardrailPolicy{
@@ -163,7 +163,7 @@ func TestInspectionOnlyWarnAndLogContinueOnFailure(t *testing.T) {
 				mode:    stubFailError,
 			}
 			cfg := &tenant.GuardrailConfig{
-				FailOpen:     false,
+				FailOpen:     kpBoolPtr(false),
 				PipelineMode: "sequential",
 				TimeoutMs:    30,
 				Checks: map[string]*tenant.GuardrailCheck{
@@ -188,7 +188,7 @@ func TestKeyPolicyMonitorModeDoesNotBlockOnRemediatorFailure(t *testing.T) {
 		mutateBeforeErr: true,
 	}
 	cfg := &tenant.GuardrailConfig{
-		FailOpen:     false,
+		FailOpen:     kpBoolPtr(false),
 		PipelineMode: "sequential",
 		TimeoutMs:    30,
 		KeyPolicies: []*tenant.KeyGuardrailPolicy{

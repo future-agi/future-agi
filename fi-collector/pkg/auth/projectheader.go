@@ -63,6 +63,12 @@ func ProjectNameMetadataValues(md metadata.MD) ProjectNameValues {
 	return ProjectNameValues{md.Get(ProjectNameHeader), md.Get(ProjectNameHeaderAlias)}
 }
 
+// Present reports whether either project header was sent, whatever its
+// value. Refusal log lines carry only this, never the value.
+func (v ProjectNameValues) Present() bool {
+	return len(v.Canonical) > 0 || len(v.Alias) > 0
+}
+
 // ApplyProjectNameHeader writes the project named by the header into the
 // `project_name` resource attribute of every ResourceSpans that has no usable
 // one: absent, empty, or not a string (the cases StampResourceAttrs counts as

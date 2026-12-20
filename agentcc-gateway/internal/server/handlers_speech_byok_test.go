@@ -1795,7 +1795,7 @@ func TestSpeechRelayOrgBYOKAttributionMeteringCostAndDialErrors(t *testing.T) {
 		cost := costplugin.New(true, dbPtr.Load, tenantStore, nil)
 		capture := newSpeechCapturePlugin()
 		srv, gateway := newSpeechBYOKGatewayWithDeps(t, cfg, tenantStore, &dbPtr, nil, nil, cost, capture)
-		cost.SetPriceTables(srv.ServedPriceTableName)
+		cost.SetPriceTables(srv.PriceTableName)
 
 		// 1. Deepgram BYOK custom provider ID ("deepgram-prod"): send 1 second of linear16/16kHz (32000 bytes).
 		dgConn, _, err := dialSpeechRelay(t, gateway, "/deepgram/v1/listen?model=nova-3&encoding=linear16&sample_rate=16000",

@@ -83,6 +83,7 @@ def _make_template(
     *,
     owner: str = OwnerChoices.USER.value,
     name: str | None = None,
+    template_type: str = EvalTemplateType.LLM.value,
 ) -> EvalTemplate:
     uid = uuid.uuid4().hex[:8]
     tpl_name = name or f"tpl-{uid}"
@@ -92,7 +93,7 @@ def _make_template(
         organization=org,
         workspace=workspace,
         owner=owner,
-        template_type=EvalTemplateType.LLM.value,
+        template_type=template_type,
         deleted=False,
     )
 
@@ -261,3 +262,126 @@ def test_eval_sdk_code_route_hides_other_workspace_eval_template():
         assert own_resp.status_code == status.HTTP_200_OK
     finally:
         client.stop_workspace_injection()
+
+
+def _make_dataset(org: Organization, workspace: Workspace, user: User):
+    from model_hub.models.develop_dataset import Dataset
+
+    return Dataset.no_workspace_objects.create(
+        name=f"ds-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        workspace=workspace,
+        user=user,
+        column_order=[],
+        column_config={},
+    )
+
+
+@pytest.mark.django_db
+def test_dataset_delete_template_eval_route_restricts_org_level_template():
+    org, default_ws, _ = _make_org_and_workspaces()
+    member = _make_user(
+        org, OrganizationRoles.MEMBER, default_ws, OrganizationRoles.WORKSPACE_ADMIN
+    )
+    admin = _make_user(
+        org, OrganizationRoles.ADMIN, default_ws, OrganizationRoles.WORKSPACE_ADMIN
+    )
+    dataset = _make_dataset(org, default_ws, admin)
+    org_tpl = _make_template(org, None, name="dataset-route-org-level")
+    url = f"/model-hub/develops/{dataset.id}/delete_template_eval/{org_tpl.id}/"
+
+    member_client = _client_for(member, default_ws)
+    try:
+        member_resp = member_client.delete(url)
+    finally:
+        member_client.stop_workspace_injection()
+    assert member_resp.status_code == status.HTTP_403_FORBIDDEN
+    org_tpl.refresh_from_db()
+    assert org_tpl.deleted is False
+
+    admin_client = _client_for(admin, default_ws)
+    try:
+        admin_resp = admin_client.delete(url)
+    finally:
+        admin_client.stop_workspace_injection()
+    assert admin_resp.status_code == status.HTTP_200_OK
+    org_tpl.refresh_from_db()
+    assert org_tpl.deleted is True
+
+
+@pytest.mark.django_db
+def test_dataset_delete_template_eval_route_allows_member_own_workspace_template():
+    org, default_ws, _ = _make_org_and_workspaces()
+    member = _make_user(
+        org, OrganizationRoles.MEMBER, default_ws, OrganizationRoles.WORKSPACE_ADMIN
+    )
+    dataset = _make_dataset(org, default_ws, member)
+    ws_tpl = _make_template(org, default_ws, name="dataset-route-own-ws")
+
+    client = _client_for(member, default_ws)
+    try:
+        resp = client.delete(
+            f"/model-hub/develops/{dataset.id}/delete_template_eval/{ws_tpl.id}/"
+        )
+    finally:
+        client.stop_workspace_injection()
+    assert resp.status_code == status.HTTP_200_OK
+    ws_tpl.refresh_from_db()
+    assert ws_tpl.deleted is True
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("suffix", ["detail", "versions"])
+def test_template_detail_and_versions_hide_other_workspace_template(suffix):
+    org, default_ws, other_ws = _make_org_and_workspaces()
+    member = _make_user(
+        org, OrganizationRoles.MEMBER, default_ws, OrganizationRoles.WORKSPACE_MEMBER
+    )
+    own_tpl = _make_template(
+        org, default_ws, name=f"{suffix}-own-ws", template_type="single"
+    )
+    other_tpl = _make_template(
+        org, other_ws, name=f"{suffix}-other-ws", template_type="single"
+    )
+
+    client = _client_for(member, default_ws)
+    try:
+        other_resp = client.get(f"/model-hub/eval-templates/{other_tpl.id}/{suffix}/")
+        own_resp = client.get(f"/model-hub/eval-templates/{own_tpl.id}/{suffix}/")
+    finally:
+        client.stop_workspace_injection()
+    assert other_resp.status_code == status.HTTP_404_NOT_FOUND
+    assert own_resp.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_trace_eval_view_hides_other_organization_template(monkeypatch):
+    from model_hub.views.separate_evals import TraceEvalView
+    from tracer.models.trace import Trace
+
+    trace_id = str(uuid.uuid4())
+    # The trace resolves, so only the template lookup can answer 404.
+    monkeypatch.setattr(
+        Trace.objects,
+        "get",
+        lambda **_kw: SimpleNamespace(
+            id=trace_id, input={"input": "Synthetic content"}, output={}
+        ),
+    )
+    org, default_ws, _ = _make_org_and_workspaces()
+    other_org, other_default_ws, _ = _make_org_and_workspaces()
+    member = _make_user(
+        org, OrganizationRoles.MEMBER, default_ws, OrganizationRoles.WORKSPACE_MEMBER
+    )
+    foreign_tpl = _make_template(other_org, other_default_ws, name="trace-foreign")
+
+    request = SimpleNamespace(
+        data={"trace_id": trace_id, "model": "turing_large"},
+        user=member,
+        organization=org,
+        workspace=default_ws,
+    )
+    response = TraceEvalView().post(request, foreign_tpl.id)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    assert "Eval template not found" in str(response.data)

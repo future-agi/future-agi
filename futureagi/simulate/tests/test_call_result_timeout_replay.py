@@ -41,6 +41,7 @@ gating = pytest.importorskip("ee.voice.utils.processing_gating")
 
 TRUST_MARKER = "call-result-trust-v1"
 MONITOR_MARKER = "monitor-unreadable-bill-v1"
+CANCEL_MARKER = "cancel-vapi-result-read-v1"
 # Markers the current workflow evaluates on an admitted inbound Vapi call.
 ADMITTED = {
     "native-run-credit-limit",
@@ -213,6 +214,9 @@ class _CurrentInboundVapiCall:
                     policy=NO_RETRY_POLICY if short_read else PROVIDER_RETRY_POLICY,
                 )
             except ActivityError as exc:
+                if workflow.memo().get("record_trust_marker", False):
+                    workflow.patched(TRUST_MARKER)
+                    raise
                 cause = exc.cause
                 if not (
                     isinstance(cause, ApplicationError)
@@ -1082,4 +1086,207 @@ async def test_enrichment_not_registered_is_retried_then_skipped(
     scheduled = _scheduled(history)
     assert scheduled.count("fetch_verified_client_call_data") == 1
     assert {"calculate_voice_csat_score", "run_simulate_evaluations"} <= set(scheduled)
+    await _replay(history)
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.asyncio
+async def test_cancelling_vapi_result_read_bills_and_replays(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    pending = asyncio.Event()
+    release = asyncio.Event()
+    updates: list[dict[str, Any]] = []
+
+    async def held(_arg: dict[str, Any]) -> dict[str, Any]:
+        pending.set()
+        await release.wait()
+        return {"success": True}
+
+    @activity.defn(name="update_call_status")
+    async def record_update(arg: dict[str, Any]) -> None:
+        updates.append(arg)
+
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with (
+            Worker(
+                env.client,
+                task_queue=QUEUE_L,
+                workflows=[voice.CallExecutionWorkflow],
+                activities=_queue_l(_fetch(held)),
+                workflow_runner=UnsandboxedWorkflowRunner(),
+            ),
+            Worker(
+                env.client,
+                task_queue=QUEUE_S,
+                activities=_queue_s(update=record_update),
+            ),
+            Worker(env.client, task_queue=QUEUE_XL, activities=_queue_xl()),
+        ):
+            handle = await env.client.start_workflow(
+                voice.CallExecutionWorkflow.run,
+                CALL_INPUT,
+                id="cancel-vapi-result-read",
+                task_queue=QUEUE_L,
+            )
+            try:
+                await handle.signal("slot_granted", "call")
+                await asyncio.wait_for(pending.wait(), timeout=30)
+                await handle.cancel()
+                result = await asyncio.wait_for(handle.result(), timeout=60)
+            finally:
+                release.set()
+            history = await handle.fetch_history()
+
+    assert result.status == "cancelled"
+    recorded = _markers(history)
+    assert any(TRUST_MARKER.encode() in data for data in recorded)
+    assert any(CANCEL_MARKER.encode() in data for data in recorded)
+    assert not any(b"livekit-cancel-cleanup" in data for data in recorded)
+    scheduled = _scheduled(history)
+    read = scheduled.index("fetch_and_persist_call_result")
+    assert scheduled[read + 1 :] == [
+        "deduct_call_cost",
+        "update_call_status",
+        "signal_call_completed",
+    ]
+    assert scheduled.count("fetch_and_persist_call_result") == 1
+    assert updates[-1]["status"] == "cancelled"
+    assert updates[-1]["result_storage_error"] == "cancelled"
+    await _replay(history)
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "with_trust_marker",
+    [False, True],
+    ids=["pre-trust", "post-trust-pre-cancel"],
+)
+async def test_pre_cancel_patch_cancelled_result_read_replays_cleanly(
+    temporal_test_server_options: dict[str, str], with_trust_marker: bool
+) -> None:
+    pending = asyncio.Event()
+    release = asyncio.Event()
+
+    async def held(_arg: dict[str, Any]) -> dict[str, Any]:
+        pending.set()
+        await release.wait()
+        return {"success": True}
+
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with (
+            Worker(
+                env.client,
+                task_queue=QUEUE_L,
+                workflows=[_CurrentInboundVapiCall],
+                activities=_queue_l(_fetch(held)),
+                workflow_runner=UnsandboxedWorkflowRunner(),
+            ),
+            Worker(env.client, task_queue=QUEUE_S, activities=_queue_s()),
+            Worker(
+                env.client,
+                task_queue=QUEUE_XL,
+                activities=_queue_xl(enrichment=False),
+            ),
+        ):
+            handle = await env.client.start_workflow(
+                _CurrentInboundVapiCall.run,
+                CALL_INPUT,
+                id=f"pre-cancel-read-{with_trust_marker}",
+                task_queue=QUEUE_L,
+                memo={"record_trust_marker": True} if with_trust_marker else {},
+            )
+            try:
+                await handle.signal("slot_granted", "call")
+                await asyncio.wait_for(pending.wait(), timeout=30)
+                await handle.cancel()
+                result = await asyncio.wait_for(handle.result(), timeout=60)
+            finally:
+                release.set()
+            history = await handle.fetch_history()
+
+    assert result.status == "failed"
+    recorded = _markers(history)
+    assert any(TRUST_MARKER.encode() in data for data in recorded) is with_trust_marker
+    assert not any(CANCEL_MARKER.encode() in data for data in recorded)
+    scheduled = _scheduled(history)
+    read = scheduled.index("fetch_and_persist_call_result")
+    assert scheduled[read + 1 :] == [
+        "report_workflow_error",
+        "update_call_status",
+        "fetch_and_persist_call_result",
+        "persist_processing_skip_state",
+        "signal_call_completed",
+    ]
+    await _replay(history)
+
+
+@pytest.mark.integration
+@pytest.mark.requires_ee
+@pytest.mark.asyncio
+async def test_in_flight_cancelled_vapi_read_takes_the_new_path(
+    temporal_test_server_options: dict[str, str],
+) -> None:
+    pending = asyncio.Event()
+    release = asyncio.Event()
+
+    async def held(_arg: dict[str, Any]) -> dict[str, Any]:
+        pending.set()
+        await release.wait()
+        return {"success": True}
+
+    async with await WorkflowEnvironment.start_time_skipping(
+        **temporal_test_server_options
+    ) as env:
+        async with (
+            Worker(env.client, task_queue=QUEUE_L, activities=_queue_l(_fetch(held))),
+            Worker(env.client, task_queue=QUEUE_S, activities=_queue_s()),
+            Worker(env.client, task_queue=QUEUE_XL, activities=_queue_xl()),
+        ):
+            try:
+                async with Worker(
+                    env.client,
+                    task_queue=QUEUE_L,
+                    workflows=[_CurrentInboundVapiCall],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                    max_cached_workflows=0,
+                ):
+                    handle = await env.client.start_workflow(
+                        _CurrentInboundVapiCall.run,
+                        CALL_INPUT,
+                        id="in-flight-cancelled-read",
+                        task_queue=QUEUE_L,
+                    )
+                    await handle.signal("slot_granted", "call")
+                    await asyncio.wait_for(pending.wait(), timeout=30)
+                async with Worker(
+                    env.client,
+                    task_queue=QUEUE_L,
+                    workflows=[voice.CallExecutionWorkflow],
+                    workflow_runner=UnsandboxedWorkflowRunner(),
+                ):
+                    await handle.cancel()
+                    result = await asyncio.wait_for(handle.result(), timeout=60)
+                    history = await handle.fetch_history()
+            finally:
+                release.set()
+
+    assert result.status == "cancelled"
+    recorded = _markers(history)
+    assert any(TRUST_MARKER.encode() in data for data in recorded)
+    assert any(CANCEL_MARKER.encode() in data for data in recorded)
+    scheduled = _scheduled(history)
+    read = scheduled.index("fetch_and_persist_call_result")
+    assert scheduled[read + 1 :] == [
+        "deduct_call_cost",
+        "update_call_status",
+        "signal_call_completed",
+    ]
     await _replay(history)

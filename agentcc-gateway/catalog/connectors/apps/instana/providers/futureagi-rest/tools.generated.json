@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://instana.github.io/openapi/",
+    "sha256": "925e0612d5f9978b439da8c032c296c59959270885e8a1602900a74ba77d973c"
+  },
+  "tools": [
+    {
+      "name": "list_instana_apps",
+      "title": "List IBM Instana instana apps",
+      "description": "Retrieve a paginated list of instana apps from IBM Instana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/application-monitoring/settings/application"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instana apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instana_app",
+      "title": "Get IBM Instana instana app",
+      "description": "Fetch full details for one IBM Instana instana app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/application-monitoring/settings/application/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "IBM Instana instana app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instana_app",
+      "title": "Create IBM Instana instana app",
+      "description": "Create a new instana app record in IBM Instana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/application-monitoring/settings/application"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Application perspective name"
+          },
+          "scope": {
+            "type": "string",
+            "description": "INCLUDE_ALL_DOWNSTREAM or INCLUDE_NO_DOWNSTREAM"
+          },
+          "tagFilterExpression": {
+            "type": "object",
+            "description": "Tag filter tree"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "label",
+          "scope",
+          "tagFilterExpression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_instana_app",
+      "title": "Update IBM Instana instana app",
+      "description": "Update fields on an existing IBM Instana instana app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/application-monitoring/settings/application/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "IBM Instana instana app identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Application perspective name"
+          },
+          "scope": {
+            "type": "string",
+            "description": "INCLUDE_ALL_DOWNSTREAM or INCLUDE_NO_DOWNSTREAM"
+          },
+          "tagFilterExpression": {
+            "type": "object",
+            "description": "Tag filter tree"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instana_app",
+      "title": "Delete IBM Instana instana app",
+      "description": "Permanently delete a instana app from IBM Instana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/application-monitoring/settings/application/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "IBM Instana instana app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_instana_smart_alerts",
+      "title": "List IBM Instana instana smart alerts",
+      "description": "Retrieve a paginated list of instana smart alerts from IBM Instana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/events/settings/application-alert-configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instana smart alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instana_smart_alert",
+      "title": "Get IBM Instana instana smart alert",
+      "description": "Fetch full details for one IBM Instana instana smart alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/events/settings/application-alert-configs/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "IBM Instana instana smart alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instana_smart_alert",
+      "title": "Create IBM Instana instana smart alert",
+      "description": "Create a new instana smart alert record in IBM Instana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/events/settings/application-alert-configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Smart Alert name"
+          },
+          "applicationIds": {
+            "type": "array",
+            "description": "Target app IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rule": {
+            "type": "object",
+            "description": "Latency/error rule spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "name",
+          "applicationIds",
+          "rule"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_instana_smart_alert",
+      "title": "Update IBM Instana instana smart alert",
+      "description": "Update fields on an existing IBM Instana instana smart alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/events/settings/application-alert-configs/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "IBM Instana instana smart alert identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Smart Alert name"
+          },
+          "applicationIds": {
+            "type": "array",
+            "description": "Target app IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rule": {
+            "type": "object",
+            "description": "Latency/error rule spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instana_smart_alert",
+      "title": "Delete IBM Instana instana smart alert",
+      "description": "Permanently delete a instana smart alert from IBM Instana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/events/settings/application-alert-configs/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "IBM Instana instana smart alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_instana_slos",
+      "title": "List IBM Instana instana slos",
+      "description": "Retrieve a paginated list of instana slos from IBM Instana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/slo/config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instana slos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instana_slo",
+      "title": "Get IBM Instana instana slo",
+      "description": "Fetch full details for one IBM Instana instana slo by slo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/slo/config/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "IBM Instana instana slo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instana_slo",
+      "title": "Create IBM Instana instana slo",
+      "description": "Create a new instana slo record in IBM Instana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/slo/config"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SLO config name"
+          },
+          "target": {
+            "type": "number",
+            "description": "Target ratio (e.g. 0.999)"
+          },
+          "entity": {
+            "type": "object",
+            "description": "App or synthetic entity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "name",
+          "target",
+          "entity"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instana_slo",
+      "title": "Delete IBM Instana instana slo",
+      "description": "Permanently delete a instana slo from IBM Instana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/slo/config/{slo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slo_id": {
+            "type": "string",
+            "description": "IBM Instana instana slo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "slo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_instana_synthetics",
+      "title": "List IBM Instana instana synthetics",
+      "description": "Retrieve a paginated list of instana synthetics from IBM Instana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/synthetics/settings/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum instana synthetics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_instana_synthetic",
+      "title": "Get IBM Instana instana synthetic",
+      "description": "Fetch full details for one IBM Instana instana synthetic by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/synthetics/settings/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "IBM Instana instana synthetic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_instana_synthetic",
+      "title": "Create IBM Instana instana synthetic",
+      "description": "Create a new instana synthetic record in IBM Instana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/synthetics/settings/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Synthetic test name"
+          },
+          "locations": {
+            "type": "array",
+            "description": "PoP location IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "configuration": {
+            "type": "object",
+            "description": "HTTP/Browser test config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "label",
+          "locations",
+          "configuration"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_instana_synthetic",
+      "title": "Delete IBM Instana instana synthetic",
+      "description": "Permanently delete a instana synthetic from IBM Instana.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/synthetics/settings/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "IBM Instana instana synthetic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_instana_calls",
+      "title": "Analyze Instana trace calls",
+      "description": "Query latency, call counts, and errors across Instana traced calls.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/application-monitoring/analyze/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "timeFrame": {
+            "type": "object",
+            "description": "Window size and end timestamp"
+          },
+          "tagFilterExpression": {
+            "type": "object",
+            "description": "Service/endpoint filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "timeFrame"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_instana_incidents",
+      "title": "List Instana active incidents",
+      "description": "Retrieve open service degradation and outage incidents detected by Instana.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/events/incidents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "windowSize": {
+            "type": "integer",
+            "description": "Lookback window ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.instana.io",
+        "required": [
+          "windowSize"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

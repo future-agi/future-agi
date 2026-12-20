@@ -4,6 +4,7 @@ import json
 import re
 from functools import cache
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from jsonschema import Draft7Validator
@@ -67,6 +68,23 @@ def assert_contract(response):
     return response.json().get("result")
 
 
+def test_library_content_and_overflow_match_schema(
+    client, hub_skill, publish_skill, monkeypatch
+):
+    from model_hub.services.skills_hub import limits
+
+    publish_skill(hub_skill)
+    matched = assert_contract(client.get(BASE, {"content_search": "request"}))
+    assert len(matched["results"][0]["content_matches"]) == 1
+    monkeypatch.setattr(limits, "MAX_CONTENT_FILES", 0)
+    overflow = client.get(BASE, {"content_search": "request"})
+    assert (
+        overflow.status_code == 503
+        and overflow.data["code"] == "content_search_too_large"
+    )
+    assert_contract(overflow)
+
+
 def test_actual_success_and_error_payloads_match_schema(client, make_skill_files):
     created = assert_contract(
         client.post(
@@ -90,6 +108,10 @@ def test_actual_success_and_error_payloads_match_schema(client, make_skill_files
                 "frontmatter_value": "x",
             },
         )
+    )
+    # Repeated filter keys leave the page shape unchanged.
+    assert_contract(
+        client.get(BASE, {"tag": ["a", "b"], "label": ["latest", "production"]})
     )
     assert_contract(client.get(BASE + "templates/"))
     assert_contract(client.get(path + "draft/"))
@@ -147,6 +169,88 @@ def test_actual_success_and_error_payloads_match_schema(client, make_skill_files
             format="multipart",
         )
     )
+
+
+def test_upload_plan_responses_match_schema(client, make_skill_files):
+    plan = assert_contract(
+        client.post(
+            BASE + "import/plans/",
+            {"files": archive(make_skill_files(name="plan-import"))},
+            format="multipart",
+        )
+    )
+    item = plan["inventory"]["items"][0]
+    revised = assert_contract(
+        client.post(
+            BASE + f"import/plans/{plan['id']}/revise/",
+            {
+                "expected_fingerprint": plan["fingerprint"],
+                "items": [{"item_key": item["key"], "name": "plan-import-renamed"}],
+            },
+            format="json",
+        )
+    )
+    renamed = revised["inventory"]["items"][0]
+    assert renamed["rename"] == {"from": "plan-import", "to": "plan-import-renamed"}
+    published = assert_contract(
+        client.post(
+            BASE + f"import/plans/{revised['id']}/publish/",
+            {
+                "item_key": renamed["key"],
+                "expected_fingerprint": revised["fingerprint"],
+                "expected_head_version": None,
+                "expected_head_digest": None,
+                "expected_digest": renamed["digest"],
+                "acknowledge_warnings": True,
+                "labels": [],
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=str(uuid4()),
+        )
+    )
+    assert published["status"] == "created"
+    # An error answer keeps the structured error contract.
+    assert_contract(
+        client.post(
+            BASE + f"import/plans/{revised['id']}/revise/",
+            {
+                "expected_fingerprint": "sha256:" + "0" * 64,
+                "items": [{"item_key": renamed["key"]}],
+            },
+            format="json",
+        )
+    )
+
+
+def test_list_queries_declare_tag_and_label_as_repeated_keys():
+    """Both list routes, as the generator documents them from current code.
+
+    Generated clients must send ?tag=a&tag=b: bracket keys are unknown fields.
+    """
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from model_hub.views import skills_context_authoring as contexts
+    from model_hub.views import skills_hub as views
+
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Skills lists", default_version="v1"),
+        patterns=[
+            path("model-hub/skills/", views.SkillListView.as_view()),
+            path("model-hub/skills/contexts/", contexts.ContextListView.as_view()),
+        ],
+    ).get_schema(request=None, public=True)
+    contract = json.loads(json.dumps(schema))
+    operations = [item["get"] for item in contract["paths"].values()]
+    assert len(operations) == 2
+    for operation in operations:
+        parameters = {row["name"]: row for row in operation["parameters"]}
+        for name in ("tag", "label"):
+            parameter = parameters[name]
+            assert (parameter["in"], parameter["type"]) == ("query", "array"), name
+            assert parameter["items"]["type"] == "string", name
+            assert parameter["collectionFormat"] == "multi", name
 
 
 @pytest.mark.parametrize(
@@ -405,3 +509,80 @@ def test_generated_error_union_validates_structured_details_without_broad_fallba
         validator.validate({"status": False, "detail": detail})
     for invalid_detail in [{"revision": "wrong"}, {"undocumented": True}, []]:
         assert not validator.is_valid({"status": False, "detail": invalid_detail})
+
+
+@cache
+def live_by_hash_contract():
+    """The by-hash read as the generator documents it from current code."""
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from model_hub.views import skills_hub as views
+
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Skills by hash", default_version="v1"),
+        patterns=[
+            path(
+                "model-hub/skills/<uuid:skill_id>/versions/<int:number>/files/by-hash/",
+                views.SkillFilesByHashView.as_view(),
+            )
+        ],
+    ).get_schema(request=None, public=True)
+    return json.loads(json.dumps(schema))
+
+
+def assert_live_by_hash_contract(response):
+    contract = live_by_hash_contract()
+    (item,) = contract["paths"].values()
+    schema = item["get"]["responses"][str(response.status_code)]["schema"]
+    Draft7Validator(
+        json_schema({**schema, "definitions": contract["definitions"]})
+    ).validate(json.loads(response.content))
+
+
+def test_file_refs_bodies_match_the_live_contract(client, settings, make_skill_files):
+    settings.SKILLS_FILE_REFS_ENABLED = True
+    from model_hub.services.skills_hub.packages import file_sha256
+
+    policy = "Policy."
+    files = make_skill_files(
+        extra=[{"path": "references/policy.md", "content": policy}]
+    )
+    created = assert_live_push_contract(
+        client.post(BASE + "publish/", {"files": files}, format="json")
+    )["result"]
+    digest = file_sha256(policy)
+    changed = make_skill_files(body="A changed instruction.")[0]
+
+    def post(body):
+        return client.post(BASE + "publish/", body, format="json")
+
+    refused = post(
+        {"files": [changed, {"path": "references/other.md", "sha256": "0" * 64}]}
+    )
+    assert refused.status_code == 422, refused.data
+    assert refused.data["code"] == "file_refs_unresolved"
+    assert_live_push_contract(refused)
+    assert_live_unprocessable_outer_shape(refused)
+    published = post(
+        {"files": [changed, {"path": "references/policy.md", "sha256": digest}]}
+    )
+    assert published.status_code == 201, published.data
+    assert_live_push_contract(published)
+    invalid = post({"files": [changed, {"path": "references/policy.md"}]})
+    assert invalid.status_code == 400 and invalid.data["code"] == "invalid_file_input"
+    assert_live_push_contract(invalid)
+    # The request documents both optional fields; exactly one is enforced at runtime.
+    item = live_push_contract()["definitions"]["SkillsHubPushFileInput"]
+    assert set(item["properties"]) == {"path", "content", "sha256"}
+    assert item["required"] == ["path"]
+    # The by-hash read, its empty-hash error and its missing-hash list.
+    url = f"{BASE}{created['skill']['id']}/versions/1/files/by-hash/"
+    found = client.get(url, {"hashes": f"{digest},{'0' * 64}"})
+    assert found.status_code == 200, found.data
+    assert found.data["result"]["missing"] == ["0" * 64]
+    assert_live_by_hash_contract(found)
+    bad = client.get(url, {"hashes": "not-a-hash"})
+    assert bad.status_code == 400
+    assert_live_by_hash_contract(bad)

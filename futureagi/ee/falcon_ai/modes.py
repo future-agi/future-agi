@@ -1,5 +1,6 @@
 import structlog
 from ai_tools.registry import registry as tool_registry
+from tfc.ee_gating import FeatureUnavailable, check_ee_feature
 
 logger = structlog.get_logger(__name__)
 
@@ -54,6 +55,11 @@ ALL_CATEGORIES = [
     # `agents` holds list_agents, get_agent and list_test_executions. Without it
     # here auto mode cannot browse agents or find earlier runs.
     "agents",
+    # Debug failures, evidence imports and Epochs. The Epoch tools need a plan
+    # feature; drop_unentitled_tools removes them for an organization without it.
+    "epoch",
+    # Versioned skills and agent contexts. Their views check workspace access.
+    "skills",
 ]
 
 MODES = {
@@ -63,10 +69,21 @@ MODES = {
     },
     "datasets": {
         "categories": ["context", "datasets", "annotations"],
+        # Dataset eval setup often needs a template made or read first.
+        "extra_tools": ["create_eval_template", "get_eval_template"],
         "description": "Dataset management",
     },
     "evaluations": {
         "categories": ["context", "evaluations", "web"],
+        # 'add evals' / 'run evals' lands here on any page (keyword match), and
+        # the prompt points those asks at dataset eval tools, which the catalog
+        # files under `datasets`. Tool calls resolve only from the mode's list.
+        "extra_tools": [
+            "configure_dataset_evaluation",
+            "run_dataset_evals",
+            "list_dataset_evaluations",
+            "list_datasets",
+        ],
         "description": "Evaluation analysis",
     },
     "tracing": {
@@ -314,6 +331,9 @@ def load_tools_for_mode(mode, active_skill=None):
     if active_skill and hasattr(active_skill, "tool_names"):
         skill_tool_names = active_skill.tool_names or []
         for name in skill_tool_names:
+            # The widget canvas is only offered in Imagine mode.
+            if name == "render_widget" and mode != "imagine":
+                continue
             tool = tool_registry.get(name)
             if tool and name not in seen:
                 tools.append(tool)
@@ -326,3 +346,30 @@ def load_tools_for_mode(mode, active_skill=None):
         tools = tools[:MAX_TOOLS]
 
     return tools
+
+
+def drop_unentitled_tools(tools, organization):
+    """Drop catalog tools whose plan feature the organization lacks.
+
+    The same check the MCP listing and the tool's REST view make, so a tool the
+    plan lacks is not offered. A denial, including an entitlement service that
+    cannot answer, hides the tool. Without an organization it is hidden too.
+    """
+    entitled = {}
+
+    def has_entitlement(feature):
+        if feature not in entitled:
+            entitled[feature] = organization is not None
+            if entitled[feature]:
+                try:
+                    check_ee_feature(feature, org_id=str(organization.id))
+                except FeatureUnavailable:
+                    entitled[feature] = False
+        return entitled[feature]
+
+    kept = []
+    for tool in tools:
+        feature = getattr(getattr(tool, "generated", None), "entitlement", None)
+        if feature is None or has_entitlement(feature):
+            kept.append(tool)
+    return kept

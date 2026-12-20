@@ -1192,6 +1192,11 @@ class TestSandboxLogsEndpoints:
         assert scan_res.json()["scope"] == "scan"
         assert scan_res.json()["available"] is True
         assert scan_res.json()["sandbox_id"] == "sbx-scan-9"
+        scan_start = next(
+            s for s in scan_res.json()["steps"] if s["id"] == "start-sandbox"
+        )
+        assert "sbx-scan-9" not in scan_start["summary"]
+        assert scan_start["summary"] == "Sandbox started"
 
         # Version preflight endpoint
         agent = AgentDefinition.objects.create(
@@ -1243,6 +1248,11 @@ class TestSandboxLogsEndpoints:
         assert ver_res.json()["scope"] == "connect"
         assert ver_res.json()["available"] is True
         assert ver_res.json()["sandbox_id"] == "sbx-pf-1"
+        pf_start = next(
+            s for s in ver_res.json()["steps"] if s["id"] == "start-sandbox"
+        )
+        assert "sbx-pf-1" not in pf_start["summary"]
+        assert pf_start["summary"] == "Sandbox started"
 
         # Cross-org 404
         other_client, _, _ = _make_other_org_client()
@@ -1359,6 +1369,9 @@ class TestSandboxLogsEndpoints:
             assert body["scope"] == "epoch"
             assert body["available"] is True
             assert body["sandbox_id"] == "sbx-epoch-9"
+            ep_start = next(s for s in body["steps"] if s["id"] == "start-sandbox")
+            assert "sbx-epoch-9" not in ep_start["summary"]
+            assert ep_start["summary"] == "Sandbox started (attempt 1)"
             cand_step = next(s for s in body["steps"] if s["id"] == "try-candidate-1")
             assert cand_step["status"] == "warning"
             assert cand_step["summary"] == "Not kept: Regressed escalation case"
@@ -3101,4 +3114,33 @@ class TestPR5700ReviewAndCIRegressions:
             ("try-candidate-1", "Try candidate 1"),
             ("try-candidate-102", "Try candidate 2"),
             ("try-candidate-104", "Try candidate 3"),
+        ]
+
+
+class TestHeldBuildLogs:
+    def test_a_build_that_failed_while_held_names_the_check_step(
+        self, organization, workspace
+    ):
+        job, _ = create_hosted_job(
+            organization,
+            _payload(),
+            idempotency_key=f"held-fail-{uuid.uuid4().hex[:8]}",
+            workspace=workspace,
+        )
+        job.state = HostedHarnessJob.State.FAILED
+        job.terminal_at = timezone.now()
+        job.failure = {
+            "stage": "waiting_for_agent_check",
+            "code": "credentials_rejected",
+            "message": "This version failed its check: Rejected by the provider:"
+            " VAPI_API_KEY",
+        }
+        job.save(update_fields=["state", "terminal_at", "failure", "updated_at"])
+
+        logs = build_job_sandbox_logs(job, scope="build")
+
+        assert logs["available"] is True
+        failed = [step for step in logs["steps"] if step["status"] == "failed"]
+        assert [step["name"] for step in failed] == [
+            "Wait for the agent version's check"
         ]

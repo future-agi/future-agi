@@ -1,0 +1,712 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.copper.com/introduction/overview.html",
+    "sha256": "c097d415df8bd61e0a5f76525820c68df5028700358a61995704b7637c71bcbc"
+  },
+  "tools": [
+    {
+      "name": "list_copper_people",
+      "title": "List Copper CRM copper people",
+      "description": "Retrieve a paginated list of copper people from Copper CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/developer_api/v1/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum copper people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_copper_person",
+      "title": "Get Copper CRM copper person",
+      "description": "Fetch full details for one Copper CRM copper person by person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/developer_api/v1/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Copper CRM copper person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_copper_person",
+      "title": "Create Copper CRM copper person",
+      "description": "Create a new copper person record in Copper CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/developer_api/v1/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Full person name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email address"
+          },
+          "company_id": {
+            "type": "integer",
+            "description": "Associated company ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_copper_person",
+      "title": "Update Copper CRM copper person",
+      "description": "Update fields on an existing Copper CRM copper person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/developer_api/v1/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Copper CRM copper person identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Full person name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Primary email address"
+          },
+          "company_id": {
+            "type": "integer",
+            "description": "Associated company ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_copper_person",
+      "title": "Delete Copper CRM copper person",
+      "description": "Permanently delete a copper person from Copper CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/developer_api/v1/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Copper CRM copper person identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_copper_leads",
+      "title": "List Copper CRM copper leads",
+      "description": "Retrieve a paginated list of copper leads from Copper CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/developer_api/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum copper leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_copper_lead",
+      "title": "Get Copper CRM copper lead",
+      "description": "Fetch full details for one Copper CRM copper lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/developer_api/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Copper CRM copper lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_copper_lead",
+      "title": "Create Copper CRM copper lead",
+      "description": "Create a new copper lead record in Copper CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/developer_api/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Lead full name"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Lead company name"
+          },
+          "monetary_value": {
+            "type": "number",
+            "description": "Estimated value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_copper_lead",
+      "title": "Update Copper CRM copper lead",
+      "description": "Update fields on an existing Copper CRM copper lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/developer_api/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Copper CRM copper lead identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Lead full name"
+          },
+          "company_name": {
+            "type": "string",
+            "description": "Lead company name"
+          },
+          "monetary_value": {
+            "type": "number",
+            "description": "Estimated value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_copper_opportunities",
+      "title": "List Copper CRM copper opportunities",
+      "description": "Retrieve a paginated list of copper opportunities from Copper CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/developer_api/v1/opportunities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum copper opportunities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_copper_opportunity",
+      "title": "Get Copper CRM copper opportunity",
+      "description": "Fetch full details for one Copper CRM copper opportunity by opportunity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/developer_api/v1/opportunities/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Copper CRM copper opportunity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_copper_opportunity",
+      "title": "Create Copper CRM copper opportunity",
+      "description": "Create a new copper opportunity record in Copper CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/developer_api/v1/opportunities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Opportunity title"
+          },
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline identifier"
+          },
+          "monetary_value": {
+            "type": "number",
+            "description": "Deal value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "name",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_copper_opportunity",
+      "title": "Update Copper CRM copper opportunity",
+      "description": "Update fields on an existing Copper CRM copper opportunity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/developer_api/v1/opportunities/{opportunity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "opportunity_id": {
+            "type": "string",
+            "description": "Copper CRM copper opportunity identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Opportunity title"
+          },
+          "pipeline_id": {
+            "type": "integer",
+            "description": "Pipeline identifier"
+          },
+          "monetary_value": {
+            "type": "number",
+            "description": "Deal value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "opportunity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_copper_activities",
+      "title": "List Copper CRM copper activities",
+      "description": "Retrieve a paginated list of copper activities from Copper CRM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/developer_api/v1/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum copper activities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_copper_activity",
+      "title": "Get Copper CRM copper activity",
+      "description": "Fetch full details for one Copper CRM copper activity by activity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/developer_api/v1/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Copper CRM copper activity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_copper_activity",
+      "title": "Create Copper CRM copper activity",
+      "description": "Create a new copper activity record in Copper CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/developer_api/v1/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "integer",
+            "description": "Parent entity ID"
+          },
+          "details": {
+            "type": "string",
+            "description": "Activity notes"
+          },
+          "activity_type_id": {
+            "type": "integer",
+            "description": "Activity type ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "parent_id",
+          "details"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_copper_activity",
+      "title": "Delete Copper CRM copper activity",
+      "description": "Permanently delete a copper activity from Copper CRM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/developer_api/v1/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "Copper CRM copper activity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "convert_copper_lead",
+      "title": "Convert Copper lead",
+      "description": "Convert a qualified Copper lead into a person, company, and opportunity.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/developer_api/v1/leads/{lead_id}/convert"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "integer",
+            "description": "Lead identifier"
+          },
+          "opportunity_name": {
+            "type": "string",
+            "description": "New opportunity name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_copper_records",
+      "title": "Search Copper records",
+      "description": "Run filtered search queries across Copper people and opportunity records.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/developer_api/v1/opportunities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_size": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 250
+          },
+          "status_ids": {
+            "type": "array",
+            "description": "Status ID filters",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.copper.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

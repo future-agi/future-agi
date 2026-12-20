@@ -1,6 +1,12 @@
-from django.db.models import Q
+from typing import Any
 
-from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
+from django.db.models import Q, QuerySet
+
+from tfc.utils.base_viewset import (
+    no_rows_q,
+    withholds_workspace_rows,
+    workspace_read_allowed,
+)
 from tracer.models.project import Project
 
 
@@ -8,6 +14,24 @@ def get_request_organization(request):
     return getattr(request, "organization", None) or getattr(
         getattr(request, "user", None), "organization", None
     )
+
+
+def _project_in_workspace_q(
+    organization: Any, workspace: Any, project_prefix: str = "project__"
+) -> Q:
+    """Resolved-workspace predicate for a Project relation, with no identity resolution."""
+    if getattr(workspace, "is_default", False):
+        return (
+            Q(**{f"{project_prefix}workspace": workspace})
+            | Q(
+                **{
+                    f"{project_prefix}workspace__is_default": True,
+                    f"{project_prefix}workspace__organization": organization,
+                }
+            )
+            | Q(**{f"{project_prefix}workspace__isnull": True})
+        )
+    return Q(**{f"{project_prefix}workspace": workspace})
 
 
 def project_workspace_scope_q(request, project_prefix="project__"):
@@ -28,19 +52,7 @@ def project_workspace_scope_q(request, project_prefix="project__"):
     if not workspace and withholds_workspace_rows(request):
         return no_rows_q()
     if workspace:
-        if getattr(workspace, "is_default", False):
-            scope &= (
-                Q(**{f"{project_prefix}workspace": workspace})
-                | Q(
-                    **{
-                        f"{project_prefix}workspace__is_default": True,
-                        f"{project_prefix}workspace__organization": organization,
-                    }
-                )
-                | Q(**{f"{project_prefix}workspace__isnull": True})
-            )
-        else:
-            scope &= Q(**{f"{project_prefix}workspace": workspace})
+        scope &= _project_in_workspace_q(organization, workspace, project_prefix)
 
     return scope
 
@@ -49,6 +61,32 @@ def project_queryset_for_request(request):
     manager = getattr(Project, "no_workspace_objects", Project.objects)
     return manager.filter(
         project_workspace_scope_q(request, project_prefix=""),
+        deleted=False,
+    )
+
+
+def request_project_scope_q(
+    request: Any, project_prefix: str = "project__", *, organization: Any
+) -> Q:
+    """Strict explicit-organization scope for a Project relation.
+
+    Checks :func:`workspace_read_allowed` first and never falls back to user-side
+    workspace or organization attributes.
+    """
+    if not workspace_read_allowed(request, organization):
+        return Q(**{f"{project_prefix}pk__in": []})
+    scope = Q(**{f"{project_prefix}organization": organization})
+    workspace = request.workspace
+    if workspace is not None:
+        scope &= _project_in_workspace_q(organization, workspace, project_prefix)
+    return scope
+
+
+def request_project_queryset(request: Any, *, organization: Any) -> QuerySet[Project]:
+    """Live non-deleted Projects visible to ``request`` under explicit ``organization``."""
+    manager = getattr(Project, "no_workspace_objects", Project.objects)
+    return manager.filter(
+        request_project_scope_q(request, project_prefix="", organization=organization),
         deleted=False,
     )
 

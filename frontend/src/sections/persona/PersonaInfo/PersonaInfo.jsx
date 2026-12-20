@@ -1,4 +1,5 @@
-import { Box, Divider, Typography } from "@mui/material";
+import { Box, Button, Divider, Typography } from "@mui/material";
+import Iconify from "src/components/iconify";
 import React from "react";
 import PersonaBasicInfo from "./PersonaBasicInfo";
 import PersonaBehaviouralInfo from "./PersonaBehaviouralInfo";
@@ -20,6 +21,7 @@ const PersonaInfo = ({
   onCancel: _onCancel,
   editPersona,
   persona,
+  onUseInEnvironment,
 }) => {
   const _isEditMode = Boolean(editPersona);
   const form = useForm({
@@ -81,6 +83,20 @@ const PersonaInfo = ({
             <PersonaChatSettingsInfo persona={persona} />
           </ShowComponent>
         </Box>
+        {onUseInEnvironment && persona?.id ? (
+          <Box sx={{ pt: 1, borderTop: "1px solid", borderColor: "divider" }}>
+            <Button
+              variant="contained"
+              color="primary"
+              size="small"
+              fullWidth
+              startIcon={<Iconify icon="solar:play-linear" width={16} />}
+              onClick={() => onUseInEnvironment(persona)}
+            >
+              Use in environment
+            </Button>
+          </Box>
+        ) : null}
         {/* <Box sx={{ display: "flex", gap: 2 }}>
           <Button
             variant="outlined"
@@ -111,6 +127,7 @@ PersonaInfo.propTypes = {
   onCancel: PropTypes.func,
   editPersona: PropTypes.object,
   persona: PropTypes.object,
+  onUseInEnvironment: PropTypes.func,
 };
 
 export default PersonaInfo;

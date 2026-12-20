@@ -17,13 +17,16 @@ const STATUS_KEY = {
 };
 const STATUS_ROLE = { Completed: "success" };
 
+export const kbStatusLabel = (value) =>
+  value === "PartialCompleted" ? "Some files failed" : value;
+
 export const ProcessingStatusCell = ({
   value,
   data,
   onRetry,
   retrying = false,
 }) => {
-  const status = value === "PartialCompleted" ? "Processing" : value;
+  const status = value === "PartialCompleted" ? "Failed" : value;
 
   return (
     <Box
@@ -39,7 +42,7 @@ export const ProcessingStatusCell = ({
       <StatusBadge
         status={STATUS_KEY[status] || "queued"}
         role={STATUS_ROLE[status]}
-        label={status}
+        label={kbStatusLabel(value)}
       />
       {status === "Failed" && data?.error && (
         <CustomTooltip show={true} title={data.error} arrow>

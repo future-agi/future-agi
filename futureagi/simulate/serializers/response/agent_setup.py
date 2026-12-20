@@ -63,10 +63,22 @@ class StoredModelSourceSerializer(serializers.Serializer):
     line = serializers.IntegerField(allow_null=True)
 
 
+class StoredToolBindingEntrySerializer(serializers.Serializer):
+    name = serializers.CharField()
+    binding = serializers.CharField()
+    path = serializers.CharField(allow_null=True)
+    line = serializers.IntegerField(allow_null=True)
+
+
+class StoredToolBindingSerializer(serializers.Serializer):
+    tools = StoredToolBindingEntrySerializer(many=True)
+
+
 class StoredExtensionSerializer(serializers.Serializer):
     framework = StoredFrameworkSerializer(allow_null=True)
     source = StoredSourceEchoSerializer(allow_null=True)  # type: ignore[assignment]  # the API field is named source, as Field's own
     model_source = StoredModelSourceSerializer(allow_null=True)
+    tool_binding = StoredToolBindingSerializer(allow_null=True)
 
 
 class StoredAgentSerializer(serializers.Serializer):

@@ -423,7 +423,7 @@ class Checks(unittest.TestCase):
         answer = {"runs": green()}
 
         class Counting(train.GitHub):
-            def check_runs(self, sha, required):
+            def check_runs(self, sha, required, own=None):
                 reads.append(sha)
                 return answer["runs"]
 
@@ -452,7 +452,7 @@ class Checks(unittest.TestCase):
         reads = []
 
         class Counting(train.GitHub):
-            def check_runs(self, sha, required):
+            def check_runs(self, sha, required, own=None):
                 reads.append(sha)
                 return green()
 
@@ -981,6 +981,71 @@ class ChecksOverGraphQL(unittest.TestCase):
                     states = train.check_states(runs[head], req)
                     self.assertEqual(states[name], "missing")
 
+    @staticmethod
+    def fork_payload(nodes, with_ids, state="SUCCESS"):
+        for node in nodes:
+            del node["_check_runs"]
+            commit = node["commits"]["nodes"][0]["commit"]
+            commit["oid"] = node["headRefOid"]
+            commit["statusCheckRollup"] = {"state": state}
+            if with_ids:
+                commit["statusCheckRollup"]["id"] = "SCR_" + node["headRefOid"]
+        return data(nodes)
+
+    def test_a_fork_pull_requests_own_suites_supply_its_required_checks(self):
+        # #7510 criterion 3: the checks of the pull request being judged
+        # count. A fork's own runs come from suites with the fork as head.
+        for with_ids in (True, False):
+            for suites, head_repo, expected in (
+                ("fork/r", {"nameWithOwner": "Fork/R"}, "success"),
+                ("other/r", {"nameWithOwner": "fork/r"}, "missing"),  # another fork
+                ("fork/r", None, "missing"),  # the fork's repository is gone
+            ):
+                with self.subTest(graphql=with_ids, suites=suites, head=head_repo):
+                    gh = FixtureChecks()
+                    node = pr_node(1, isCrossRepository=True, headRepository=head_repo)
+                    payload = self.fork_payload([node], with_ids)
+                    gh.by_sha[sha(1)] = ([dict(attempt(r["context"]), repo=suites) for r in REQUIRED], [])
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    out = train.plan(payload, REQUIRED, cfg())
+                    checks = out["_members"][1]["checks"]
+                    self.assertEqual(set(checks.values()), {expected}, checks)
+                    if expected == "success":
+                        self.assertEqual(out["excluded"][1], "fork: goes alone")
+                    else:
+                        self.assertIn("checks not green", out["excluded"][1])
+
+    def test_a_forks_suites_never_count_for_another_pull_request_on_its_commit(self):
+        for with_ids in (True, False):
+            with self.subTest(graphql=with_ids):
+                gh = FixtureChecks()
+                fork = pr_node(1, isCrossRepository=True, headRepository={"nameWithOwner": "fork/r"})
+                base = pr_node(2, head=sha(1))
+                gh.by_sha[sha(1)] = ([dict(attempt(r["context"]), repo="fork/r") for r in REQUIRED], [])
+                for _ in range(2):  # the second tick reads the green fork from the cache
+                    for node in (fork, base):
+                        node["_check_runs"] = None
+                    payload = self.fork_payload([fork, base], with_ids)
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    out = train.plan(payload, REQUIRED, cfg())
+                    self.assertEqual(set(out["_members"][1]["checks"].values()), {"success"})
+                    self.assertEqual(set(out["_members"][2]["checks"].values()), {"missing"})
+                self.assertEqual(set(gh.check_cache), {(sha(1), "fork/r")})
+
+    def test_a_fork_pull_requests_own_red_check_is_not_discounted(self):
+        for with_ids in (True, False):
+            for red_repo, expected in (("fork/r", "FAILURE"), ("other/r", "SUCCESS")):
+                with self.subTest(graphql=with_ids, red=red_repo):
+                    gh = FixtureChecks()
+                    node = pr_node(1, isCrossRepository=True, headRepository={"nameWithOwner": "fork/r"})
+                    payload = self.fork_payload([node], with_ids, state="FAILURE")
+                    own = [dict(attempt(r["context"]), repo="fork/r") for r in REQUIRED]
+                    red = dict(attempt("Frontend Lint", "FAILURE", suite=9), repo=red_repo)
+                    gh.by_sha[sha(1)] = ([*own, red], [])
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    self.assertEqual(train.rollup_state(node), expected)
+                    self.assertEqual(set(train.check_states(node["_check_runs"], REQUIRED).values()), {"success"})
+
     def test_a_fork_failure_does_not_clear_other_aggregate_blockers(self):
         foreign = {**run("other", "FAILURE"), "checkSuite": {"id": "fork"}}
         suites = {"fork": False}
@@ -990,7 +1055,7 @@ class ChecksOverGraphQL(unittest.TestCase):
             ({"__typename": "StatusContext", "state": "ERROR"}, "FAILURE"),
         ):
             with self.subTest(context=ctx):
-                state = train.scoped_rollup_state("FAILURE", [foreign, ctx], suites)
+                state = train.scoped_rollup_state("FAILURE", [foreign, ctx], suites.get)
                 self.assertEqual(state, expected)
 
     def test_small_batches_page_each_head(self):
@@ -7304,6 +7369,120 @@ class SmartBoarder(unittest.TestCase):
         self.assertIn("high-risk path", mixed_reason)
 
 
+class FastTick(unittest.TestCase):
+    """Slow-tick safeguards and per-tick observability: consistent read_at
+    clock, unread solo_red caching, and breaker_calls reporting."""
+
+    def unmergeable_payload(self):
+        node = rollup_node(70, [(1, sha(1)), (2, sha(2))], in_queue=True)
+        payload = data([pr_node(1), pr_node(2)], [node], base_red=[7540])
+        payload["repository"]["mergeQueue"]["entries"]["nodes"] = [
+            {"position": 1, "state": "AWAITING_CHECKS", "headCommit": {"oid": "g9"},
+             "pullRequest": {"number": 9, "headRefOid": sha(9), "files": {"nodes": []}}},
+            {"position": 6, "state": "UNMERGEABLE", "headCommit": None,
+             "pullRequest": {"number": 70, "headRefOid": sha(70), "files": {"nodes": []}}},
+        ]
+        return payload
+
+    def test_slow_tick_over_unmergeable_seconds_does_not_rebuild_on_first_sighting(self):
+        app = CountingApp()
+        live = train.Live("o/r", app, FakeGitHub({}), cfg(conflict_check="on"))
+        clock = [1_800_000_000.0]
+
+        class Slow(RedReader):
+            def attach_checks(self, d, required, c):
+                clock[0] += train.UNMERGEABLE_SECONDS + 220  # 400 s tick
+
+        with mock.patch.object(train.time, "time", lambda: clock[0]), mock.patch("sys.stdout"):
+            first = train.tick(Slow(self.unmergeable_payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+            self.assertEqual(first["rollup_actions"], [{"action": "wait", "rollup": 70}])
+            self.assertEqual(live.unmergeable, {70: 1_800_000_000.0})
+            self.assertEqual(app.log, [], "first sighting must wait even on a >180 s tick")
+            second = train.tick(RedReader(self.unmergeable_payload(), []), REQUIRED, cfg(conflict_check="on"), live)
+        self.assertEqual(second["rollup_actions"], [
+            {"action": "rebuild", "drop": [], "why": "unmergeable in the merge queue for 6 min", "rollup": 70}
+        ])
+        self.assertIn(("GRAPHQL", "dequeuePullRequest", {"id": "PR_70"}), app.log)
+        self.assertIn(("PATCH", "repos/o/r/pulls/70", {"state": "closed"}), app.log)
+
+    def test_solo_red_unread_cache_skips_repeat_scans_and_invalidates_on_change(self):
+        listing = "repos/o/r/actions/runs?event=merge_group&per_page=100&page="
+        other = [{"id": i, "conclusion": "success", "created_at": "2026-12-08T11:00:00Z",
+                  "head_sha": sha(i), "head_branch": f"gh-readonly-queue/dev/pr-9-{sha(i)}",
+                  "workflow_id": i} for i in range(100)]
+
+        def solo_node(head_num, removed_at):
+            n = pr_node(21, files=(".github/workflows/x.yml",))
+            n["headRefOid"] = sha(head_num)
+            for r in n["reviews"]["nodes"]:
+                r["commit"] = {"oid": sha(head_num)}
+            n["comments"] = {"nodes": [
+                comment_by_train(f"sent alone\n\n<!-- devflow-train:solo pr=21 sha={sha(head_num)} -->", 1)
+            ]}
+            n["timelineItems"] = {"nodes": [
+                {"__typename": "AddedToMergeQueueEvent"},
+                {"__typename": "RemovedFromMergeQueueEvent", "reason": "FAILED_CHECKS",
+                 "createdAt": removed_at, "actor": {"__typename": "Bot", "login": "github-merge-queue"}},
+            ]}
+            return n
+
+        routes = [(listing + str(i), {"workflow_runs": other}) for i in range(1, train.QUEUE_RUN_PAGES + 1)]
+        reader = RedReader(data(admitted=[solo_node(21, "2026-12-08T10:00:00Z")]), routes)
+
+        with mock.patch("sys.stdout"):
+            t1 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t1["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+        self.assertIn(21, reader.solo_red_unread)
+
+        # Tick 2: same head_sha and queue_last -> cached unread, zero merge_group scans.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(21, "2026-12-08T10:00:00Z")])
+        with mock.patch("sys.stdout"):
+            t2 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t2["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), 0)
+
+        # Tick 3: queue_last changes -> cache invalidated, scans again.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(21, "2026-12-08T10:30:00Z")])
+        with mock.patch("sys.stdout"):
+            t3 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t3["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+
+        # Tick 4: head_sha moves -> cache invalidated, scans again.
+        reader.paths.clear()
+        reader.payload = data(admitted=[solo_node(22, "2026-12-08T10:30:00Z")])
+        with mock.patch("sys.stdout"):
+            t4 = train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(t4["excluded"][21], train.SOLO_RED_UNREAD)
+        self.assertEqual(sum(p.startswith(listing) for p in reader.paths), train.QUEUE_RUN_PAGES)
+
+        # Tick 5: PR no longer needs solo_red classification -> cache entry pruned.
+        reader.paths.clear()
+        reader.payload = data(admitted=[pr_node(21)])
+        with mock.patch("sys.stdout"):
+            train.tick(reader, REQUIRED, cfg(), None)
+        self.assertEqual(reader.solo_red_unread, {})
+
+    def test_breaker_calls_delta_reported_in_api_block(self):
+        class CountingBreaker:
+            def __init__(self):
+                self.request_count = 10
+
+        breaker = CountingBreaker()
+
+        def fake_breaker(api, file_trips):
+            api.request_count += 7
+            return set()
+
+        with mock.patch.object(train, "run_breaker", side_effect=fake_breaker), mock.patch("sys.stdout"):
+            with_breaker = train.tick(RedReader(data([pr_node(1)]), []), REQUIRED, cfg(), None, breaker)
+            without_breaker = train.tick(RedReader(data([pr_node(1)]), []), REQUIRED, cfg(), None, None)
+        self.assertEqual(with_breaker["api"]["breaker_calls"], 7)
+        self.assertEqual(without_breaker["api"]["breaker_calls"], 0)
+
 
 class RiskyBatchCapConfigTests(unittest.TestCase):
     def test_config_reads_risky_batch_cap_from_env(self):
@@ -7370,6 +7549,76 @@ class RiskyBatchCapConfigTests(unittest.TestCase):
         mig_batches = [b for b in batches if any(m["number"] == 200 for m in b)]
         self.assertEqual(len(mig_batches), 1)
         self.assertLessEqual(len(mig_batches[0]), train.MIGRATION_BATCH_CAP)
+
+
+
+class PathDisjointLanes(unittest.TestCase):
+    """Pure agentcc-gateway/ and fi-collector/ PRs partition into fast lanes."""
+
+    def test_pr_lane_classifies_gateway_and_collector_and_respects_cache_busters(self):
+        self.assertEqual(
+            train.pr_lane({"files": ("agentcc-gateway/internal/proxy/handler.go",)}),
+            "gateway",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("fi-collector/pkg/auth/pgresolver.go",)}),
+            "collector",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("frontend/src/App.jsx",)}),
+            "frontend",
+        )
+        self.assertEqual(
+            train.pr_lane(
+                {"files": ("agentcc-gateway/internal/proxy/handler.go", "futureagi/a.py")}
+            ),
+            "backend",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("agentcc-gateway/Dockerfile",)}),
+            "cache_buster",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("fi-collector/Dockerfile",)}),
+            "cache_buster",
+        )
+
+    def test_plan_batches_keeps_gateway_collector_frontend_and_backend_disjoint(self):
+        eligible = [
+            {"number": 1, "files": ("agentcc-gateway/a.go",)},
+            {"number": 2, "files": ("frontend/src/a.jsx",)},
+            {"number": 3, "files": ("fi-collector/pkg/a.go",)},
+            {"number": 4, "files": ("agentcc-gateway/b.go",)},
+            {"number": 5, "files": ("frontend/src/b.jsx",)},
+            {"number": 6, "files": ("fi-collector/pkg/b.go",)},
+            {"number": 7, "files": ("futureagi/a.py",)},
+            {"number": 8, "files": ("futureagi/b.py",)},
+        ]
+        batches = train.plan_batches(eligible, slots=4, max_batch=4, min_batch=2)
+        grouped = [[m["number"] for m in b] for b in batches]
+        self.assertEqual(grouped, [[1, 4], [2, 5], [3, 6], [7, 8]])
+
+    def test_plan_batches_rescues_overdue_gateway_pr_across_lanes(self):
+        eligible = [
+            {"number": 10, "files": ("agentcc-gateway/only.go",)},
+            {"number": 11, "files": ("futureagi/a.py",)},
+            {"number": 12, "files": ("futureagi/b.py",)},
+        ]
+        batches = train.plan_batches(
+            eligible, slots=1, max_batch=3, min_batch=2, overdue={10}
+        )
+        self.assertEqual(len(batches), 1)
+        self.assertIn(10, [m["number"] for m in batches[0]])
+
+        eligible_donor = eligible + [{"number": 13, "files": ("futureagi/c.py",)}]
+        batches_donor = train.plan_batches(
+            eligible_donor, slots=2, max_batch=3, min_batch=2, overdue={10}
+        )
+        self.assertEqual(len(batches_donor), 2)
+        self.assertTrue(
+            any(10 in [m["number"] for m in b] for b in batches_donor)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

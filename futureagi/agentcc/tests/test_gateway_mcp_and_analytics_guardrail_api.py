@@ -6,6 +6,7 @@ import pytest
 
 from accounts.models.organization import Organization
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services.config_push import clear_last_bulk_sync, remember_last_bulk_sync
 from agentcc.services.gateway_client import GatewayClientError
 
 
@@ -75,6 +76,14 @@ class TestGatewayMCPStatus:
             "resources": 0,
             "prompts": 0,
             "servers": [{"id": "server-a", "status": "configured"}],
+            "features": {
+                "approvals": True,
+                "virtual_servers": True,
+                "catalog": True,
+                "credential_vault": True,
+                "client_oauth": True,
+            },
+            "reason": "gateway_unreachable",
         }
         mock_client.assert_not_called()
 
@@ -89,10 +98,183 @@ class TestGatewayMCPTools:
         assert response.status_code == 200
         assert response.json()["result"] == []
 
+    @patch("agentcc.views.gateway.get_gateway_client")
+    def test_mcp_tools_empty_when_mcp_disabled_does_not_call_gateway(
+        self, mock_client, auth_client, gateway_id, user
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": False,
+                "servers": {"docs": {"url": "https://docs.example/mcp"}},
+            },
+        )
+
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-tools/")
+        assert response.status_code == 200
+        assert response.json()["result"] == []
+        mock_client.assert_not_called()
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_tools_fetches_org_scoped_tools_and_filters_to_org_servers(
+        self, gateway_request, auth_client, gateway_id, user
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": {
+                    "aws-knowledge": {
+                        "url": "https://knowledge.example/mcp",
+                        "transport": "http",
+                    },
+                    "docs": {"url": "https://docs.example/mcp", "transport": "http"},
+                },
+            },
+        )
+        gateway_request.return_value = {
+            "tools": [
+                {
+                    "name": "aws-knowledge__list_regions",
+                    "server_id": "aws-knowledge",
+                    "upstream_name": "list_regions",
+                    "annotations": {"readOnlyHint": True},
+                },
+                {
+                    "name": "docs__search_docs",
+                    "server_id": "docs",
+                    "upstream_name": "search_docs",
+                    "annotations": {"readOnlyHint": True},
+                },
+                {
+                    "name": "foreign__drop_table",
+                    "server_id": "foreign",
+                    "upstream_name": "drop_table",
+                },
+            ]
+        }
+
+        response = auth_client.get(
+            f"/agentcc/gateways/{gateway_id}/mcp-tools/?vs=vs_research"
+        )
+        assert response.status_code == 200
+        gateway_request.assert_called_once_with(
+            "GET",
+            "/-/mcp/tools",
+            params={"org_id": str(user.organization_id), "vs": "vs_research"},
+        )
+        tools = response.json()["result"]
+        assert [t["name"] for t in tools] == [
+            "aws-knowledge__list_regions",
+            "docs__search_docs",
+        ]
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_tools_org_not_found_returns_empty_list(
+        self, gateway_request, auth_client, gateway_id, user
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": {"docs": {"url": "https://docs.example/mcp"}},
+            },
+        )
+        gateway_request.side_effect = GatewayClientError(
+            "no MCP configuration for this org_id",
+            status_code=404,
+            error_code="org_not_found",
+        )
+
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-tools/")
+        assert response.status_code == 200
+        assert response.json()["result"] == []
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_tools_virtual_server_not_found_returns_404(
+        self, gateway_request, auth_client, gateway_id, user
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": {"docs": {"url": "https://docs.example/mcp"}},
+            },
+        )
+        gateway_request.side_effect = GatewayClientError(
+            "virtual server not found",
+            status_code=404,
+            error_code="virtual_server_not_found",
+        )
+
+        response = auth_client.get(
+            f"/agentcc/gateways/{gateway_id}/mcp-tools/?vs=vs_missing"
+        )
+        assert response.status_code == 404
+        assert response.json()["code"] == "virtual_server_not_found"
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_tools_gateway_404_without_org_code_maps_disabled(
+        self, gateway_request, auth_client, gateway_id, user
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": {"docs": {"url": "https://docs.example/mcp"}},
+            },
+        )
+        gateway_request.side_effect = GatewayClientError(
+            "Gateway returned 404: 404 page not found",
+            status_code=404,
+            error_code=None,
+        )
+
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-tools/")
+        assert response.status_code == 404
+        assert response.json()["code"] == "gateway_mcp_disabled"
+
+    @patch("agentcc.services.gateway_client.GatewayClient._request")
+    def test_mcp_tools_gateway_unavailable_returns_503(
+        self, gateway_request, auth_client, gateway_id, user
+    ):
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=user.organization,
+            version=1,
+            is_active=True,
+            mcp={
+                "enabled": True,
+                "servers": {"docs": {"url": "https://docs.example/mcp"}},
+            },
+        )
+        gateway_request.side_effect = GatewayClientError(
+            "Cannot connect to gateway at http://agentcc-gateway:8080/-/mcp/tools: secret-detail"
+        )
+
+        response = auth_client.get(f"/agentcc/gateways/{gateway_id}/mcp-tools/")
+        assert response.status_code == 503
+        assert "secret-detail" not in response.content.decode()
+
 
 @pytest.mark.integration
 @pytest.mark.api
 class TestGatewayMCPUpdates:
+    @pytest.fixture(autouse=True)
+    def _bulk_served(self, user):
+        remember_last_bulk_sync([user.organization_id])
+        yield
+        clear_last_bulk_sync()
+
     @pytest.mark.parametrize("synced", [True, False])
     @patch("agentcc.services.gateway_client.GatewayClient._request")
     def test_save_and_reload_are_not_connections(
@@ -140,10 +322,19 @@ class TestGatewayMCPUpdates:
         assert "does not connect" in test.json()["message"]
         # Neither a matching server name nor knowledge of a tool name permits
         # reading or dispatching into the operator's startup catalog.
-        assert gateway_request.call_count == 2
-        for call in gateway_request.call_args_list:
+        # mcp-status probes GET /-/config once for runtime capability flags;
+        # only update-mcp-server and reload push the org config.
+        put_calls = [
+            call for call in gateway_request.call_args_list if call.args[0] == "PUT"
+        ]
+        probe_calls = [
+            call for call in gateway_request.call_args_list if call.args[0] != "PUT"
+        ]
+        assert len(put_calls) == 2
+        for call in put_calls:
             assert call.args == ("PUT", f"/-/orgs/{user.organization_id}/config")
             assert call.kwargs["json_body"]["mcp"]["servers"]["qa-catalog"] == server
+        assert [call.args for call in probe_calls] == [("GET", "/-/config")]
 
     @patch("agentcc.views.gateway.push_org_config", return_value=True)
     def test_remove_mcp_server_strips_server(

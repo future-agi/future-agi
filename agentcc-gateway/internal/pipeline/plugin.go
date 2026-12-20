@@ -75,11 +75,15 @@ type PostParallel interface {
 	IsPostParallel() bool
 }
 
-// PostPriority is an optional interface for a plugin whose response-side work
-// must run at another point than its request-side check. Budgets check spend
-// early, before guardrails, but record it only after the cost plugin has
-// priced the request. Sequential post-plugins run in PostPriority order, and a
-// plugin without it keeps its Priority.
+// PostOrdered is an optional interface for a plugin whose post-processing
+// must run at a different point than its Priority puts it. Sequential post
+// plugins run in ascending PostPriority, which defaults to Priority.
+type PostOrdered interface {
+	PostPriority() int
+}
+
+// PostPriority is an alias for PostOrdered used by plugins that customize
+// their sequential post-processing order.
 type PostPriority interface {
 	PostPriority() int
 }
@@ -94,30 +98,19 @@ type PostCommit interface {
 	IsPostCommit() bool
 }
 
+func postPriority(p Plugin) int {
+	if po, ok := p.(PostOrdered); ok {
+		return po.PostPriority()
+	}
+	return p.Priority()
+}
+
 // AccessGate is an optional interface for a plugin whose request-side check
 // decides whether the caller may use the gateway at all, such as the address
 // lists and the key's own restrictions. Engine.CheckAccess runs these checks
 // alone, for handlers that call a provider without the whole pipeline.
 type AccessGate interface {
 	IsAccessGate() bool
-}
-
-// ModelAdmission is an optional interface for a plugin whose request-side
-// check depends on the model, such as role permissions and per-model budgets.
-// AdmitModel applies that check to model in place of rc.Model, so a model the
-// gateway substitutes for the requested one, a model fallback, is held to the
-// same rules. It must not record spend or change rc.
-type ModelAdmission interface {
-	AdmitModel(ctx context.Context, rc *models.RequestContext, model string) *models.APIError
-}
-
-// ProviderAdmission is an optional interface for a plugin whose request-side
-// check depends on the provider, such as role provider permissions.
-// AdmitProvider applies that check to provider in place of rc.Provider, so a
-// provider the gateway moves a request to after the pre-plugins ran is held to
-// the same rules. It must not change rc.
-type ProviderAdmission interface {
-	AdmitProvider(ctx context.Context, rc *models.RequestContext, provider string) *models.APIError
 }
 
 // SkipOnCacheHit is an optional interface plugins can implement to indicate

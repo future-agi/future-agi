@@ -5,8 +5,15 @@ logical span version is identified by ``(project_id, trace_id, id,
 start_time)``; a bare span id or ``FINAL`` is not a safe identity. This module
 first discovers a bounded set of light physical identities, then hydrates only
 those exact identities in small partition-pruned batches. Eval and annotation
-reads are scoped to the same trace/span candidates and resolve versions with
-``argMax`` instead of merging an unbounded table with ``FINAL``.
+reads resolve versions with ``argMax`` instead of merging an unbounded table
+with ``FINAL``.
+
+Eval reads on ``tracer_eval_logger`` are scoped to the trace, pick the latest
+version of each record (``argMax(tuple(...), version).1`` keeps a NULL span)
+and only then require that latest span to be one of the trace's live spans.
+Filtering spans before the collapse would resurrect an older version after its
+newest version left the span. Eval reads on ``tracer_eval_logger_v2`` are
+scoped to the same trace/span candidates.
 """
 
 from __future__ import annotations
@@ -26,6 +33,19 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_query_error,
     is_clickhouse_unknown_identifier,
     is_read_budget_error,
+)
+from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.clickhouse.v2.saved_tags_guard import read_saved_tags_tolerant
+from tracer.services.clickhouse.v2.saved_tags_overlay import (
+    build_saved_tags_query,
+    saved_tags_from_rows,
+)
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    TrajectoryHydrationUnavailable,
+    TrajectoryReadState,
+    hydrate_span_dicts,
+    items_query_row_cap,
+    trajectory_read_state,
 )
 from tracer.services.simulation_recordings import (
     recording_resource_marks,
@@ -59,6 +79,19 @@ _READ_SETTINGS = {
     "read_overflow_mode": "throw",
     "result_overflow_mode": "throw",
 }
+
+
+# The per-column content projections replaced by the packed tuple when the
+# pointer columns are read (exact text of the flag-off SQL).
+_PACKED_CONTENT_LINES = (
+    """
+                    argMax(input, _version) AS latest_input,""",
+    """
+                    argMax(output, _version) AS latest_output,""",
+    """
+                    argMax(tuple(attributes_extra), _version).1
+                        AS latest_attributes_extra,""",
+)
 
 
 def _read_max_threads() -> int:
@@ -161,6 +194,13 @@ class TraceDetailRead:
 class TraceDetailReadBuilder:
     TABLE = "spans"
     SCORE_TABLE = "model_hub_score"
+    # The authorized config tuple is written into the SQL text once, bound to
+    # this alias, and both config checks name the alias. The driver inlines
+    # parameters client-side, so two copies of 4,096 UUID configs took
+    # 327,680 bytes, past ClickHouse's 262,144-byte max_query_size. The name
+    # must never be a column of an eval table: inside the subquery a column
+    # would win over the outer alias.
+    _EVAL_CONFIG_SET = "detail_eval_config_set"
 
     def __init__(self, *, project_ids: list[str], trace_id: str) -> None:
         normalized = tuple(dict.fromkeys(str(value) for value in project_ids if value))
@@ -255,8 +295,12 @@ class TraceDetailReadBuilder:
         )
 
     def build_content_query(
-        self, identities: list[PhysicalSpanIdentity]
+        self,
+        identities: list[PhysicalSpanIdentity],
+        *,
+        state: TrajectoryReadState | None = None,
     ) -> tuple[str, dict[str, Any]]:
+        """``state`` is the caller's read-state snapshot (resolved when None)."""
         if not identities:
             return "", {}
         if len(identities) > _CONTENT_BATCH_SIZE:
@@ -283,11 +327,9 @@ class TraceDetailReadBuilder:
             ),
             "detail_content_limit": len(identities) + 1,
         }
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            is_trajectory_store_read_enabled,
-        )
-
-        include_traj = is_trajectory_store_read_enabled()
+        if state is None:
+            state = trajectory_read_state()
+        include_traj = state.projects_pointers
         traj_outer = (
             """,
                 latest_input_item_hashes AS input_item_hashes,
@@ -295,28 +337,46 @@ class TraceDetailReadBuilder:
                 latest_tool_def_hashes AS tool_def_hashes,
                 latest_item_scope_id AS item_scope_id,
                 latest_payload_encoding AS payload_encoding,
-                latest_payload_envelope AS payload_envelope"""
+                latest_payload_envelope AS payload_envelope,
+                latest_created_at AS created_at"""
             if include_traj
             else ""
         )
+        # With pointers, the content columns and pointers come from ONE
+        # argMax over a tuple: two physical rows with an equal _version (an
+        # items_v1 row and its inline copy) can never mix into a preview
+        # labelled inline.
         traj_inner = (
             """
-                    argMax(input_item_hashes, _version)
+                    argMax(
+                        tuple(
+                            input, output, attributes_extra,
+                            input_item_hashes, output_item_hashes,
+                            tool_def_hashes, item_scope_id,
+                            payload_encoding, payload_envelope, created_at
+                        ),
+                        _version
+                    ) AS latest_content_tuple,
+                    tupleElement(latest_content_tuple, 1) AS latest_input,
+                    tupleElement(latest_content_tuple, 2) AS latest_output,
+                    tupleElement(latest_content_tuple, 3)
+                        AS latest_attributes_extra,
+                    tupleElement(latest_content_tuple, 4)
                         AS latest_input_item_hashes,
-                    argMax(output_item_hashes, _version)
+                    tupleElement(latest_content_tuple, 5)
                         AS latest_output_item_hashes,
-                    argMax(tool_def_hashes, _version)
+                    tupleElement(latest_content_tuple, 6)
                         AS latest_tool_def_hashes,
-                    argMax(item_scope_id, _version) AS latest_item_scope_id,
-                    argMax(payload_encoding, _version)
+                    tupleElement(latest_content_tuple, 7) AS latest_item_scope_id,
+                    tupleElement(latest_content_tuple, 8)
                         AS latest_payload_encoding,
-                    argMax(payload_envelope, _version)
-                        AS latest_payload_envelope,"""
+                    tupleElement(latest_content_tuple, 9)
+                        AS latest_payload_envelope,
+                    tupleElement(latest_content_tuple, 10) AS latest_created_at,"""
             if include_traj
             else ""
         )
-        return (
-            f"""
+        sql = f"""
             SELECT
                 toString(grouped_project_id) AS project_id,
                 grouped_id AS id,
@@ -405,9 +465,13 @@ class TraceDetailReadBuilder:
             WHERE latest_is_deleted = 0
             ORDER BY grouped_start_time ASC, grouped_id ASC
             LIMIT %(detail_content_limit)s
-            """,  # noqa: S608 - Only internal SQL fragments are interpolated.
-            params,
-        )
+            """  # noqa: S608 - Only internal SQL fragments are interpolated.
+        if include_traj:
+            for packed in _PACKED_CONTENT_LINES:
+                if packed not in sql:
+                    raise RuntimeError("trace detail content projection drifted")
+                sql = sql.replace(packed, "")
+        return sql, params
 
     def build_eval_query(
         self,
@@ -440,8 +504,30 @@ class TraceDetailReadBuilder:
                 f"coalesce(argMax(deleted, {version}), 0))"
             )
         )
+        if v2:
+            # tracer_eval_logger_v2 is not sorted by trace_id, so a trace-scoped
+            # scan is not bounded by its primary key. It keeps the span
+            # candidate filter until it has its own latest-first read.
+            span_aggregate = f"argMax(observation_span_id, {version})"
+            span_candidate_filter = (
+                "AND observation_span_id IN %(detail_eval_span_ids)s"
+            )
+            live_span_filter = ""
+        else:
+            # tracer_eval_logger is sorted by trace_id first: one trace-scoped
+            # scan reads only this trace's granules, so every version of an id
+            # is read and the latest one is chosen before its span is tested.
+            # In PREWHERE the live-span check would drop a newer version that
+            # moved to a NULL, tombstoned or foreign span, and argMax would then
+            # serve the older version still on a live span. ``tuple(...).1``
+            # keeps a NULL latest span (plain argMax skips NULLs), so the outer
+            # IN drops it.
+            span_aggregate = f"argMax(tuple(observation_span_id), {version}).1"
+            span_candidate_filter = ""
+            live_span_filter = "AND latest_span_id IN %(detail_eval_span_ids)s"
         return (
             f"""
+            WITH %(detail_eval_config_ids)s AS {self._EVAL_CONFIG_SET}
             SELECT
                 latest_span_id AS span_id,
                 toString(latest_eval_config_id) AS eval_config_id,
@@ -460,7 +546,7 @@ class TraceDetailReadBuilder:
             FROM (
                 SELECT
                     id AS grouped_eval_id,
-                    argMax(observation_span_id, {version}) AS latest_span_id,
+                    {span_aggregate} AS latest_span_id,
                     argMax(custom_eval_config_id, {version})
                         AS latest_eval_config_id,
                     argMax(tuple(output_float), {version}).1 AS latest_output_float,
@@ -480,14 +566,15 @@ class TraceDetailReadBuilder:
                     {deleted} AS latest_is_deleted
                 FROM {table}
                 PREWHERE trace_id = %(detail_eval_trace_id)s
-                  AND observation_span_id IN %(detail_eval_span_ids)s
+                  {span_candidate_filter}
                   AND toString(custom_eval_config_id)
-                        IN %(detail_eval_config_ids)s
+                        IN {self._EVAL_CONFIG_SET}
                 GROUP BY id
             ) AS latest_trace_evals
             WHERE latest_is_deleted = 0
+              {live_span_filter}
               AND toString(latest_eval_config_id)
-                    IN %(detail_eval_config_ids)s
+                    IN {self._EVAL_CONFIG_SET}
             ORDER BY span_id ASC, eval_config_id ASC
             LIMIT {_MAX_EVAL_ROWS + 1}
             """,
@@ -579,6 +666,12 @@ def read_trace_detail(
     """Execute the finite identity/content/eval/annotation read plan."""
 
     builder = TraceDetailReadBuilder(project_ids=project_ids, trace_id=trace_id)
+    try:
+        # One snapshot for the whole read: the content SQL and its hydration
+        # agree even if the cached state changes meanwhile.
+        read_state = trajectory_read_state(analytics)
+    except TrajectoryHydrationUnavailable as exc:
+        raise TraceDetailReadUnavailable("trajectory_read_state_unavailable") from exc
     started = monotonic()
     deadline = started + deadline_ms / 1000
     query_count = 0
@@ -677,7 +770,7 @@ def read_trace_detail(
     resource_json_by_span: dict[str, str] = {}
     for offset in range(0, len(identities), _CONTENT_BATCH_SIZE):
         batch = identities[offset : offset + _CONTENT_BATCH_SIZE]
-        query, params = builder.build_content_query(batch)
+        query, params = builder.build_content_query(batch, state=read_state)
         rows = execute(query, params, max_result_rows=len(batch) + 1)
         if len(rows) != len(batch):
             raise TraceDetailReadUnavailable("incomplete_content_replay")
@@ -696,14 +789,22 @@ def read_trace_detail(
                 )
         content_rows.extend(rows)
 
-    from tracer.services.clickhouse.v2.trajectory_hydration import hydrate_span_dicts
-
-    hydrate_span_dicts(
-        content_rows,
-        lambda sql, params: execute(sql, params, max_result_rows=10_000),
-        project_id_fallback=project_id,
-        attr_key="span_attributes",
-    )
+    if read_state.projects_pointers:
+        try:
+            hydrate_span_dicts(
+                content_rows,
+                lambda sql, params: execute(
+                    sql, params, max_result_rows=items_query_row_cap(params)
+                ),
+                project_id_fallback=project_id,
+                attr_key="span_attributes",
+                state=read_state,
+                surface="trace_detail",
+            )
+        except TrajectoryHydrationUnavailable as exc:
+            raise TraceDetailReadUnavailable(
+                "trajectory_hydration_unavailable"
+            ) from exc
 
     span_ids = [identity.span_id for identity in identities]
 
@@ -801,6 +902,53 @@ def read_trace_detail(
     )
 
 
+def read_saved_tags(
+    *,
+    analytics: _Analytics,
+    project_id: str,
+    entity_type: str,
+    entity_ids: Iterable[str],
+) -> dict[str, list[str | dict[str, str]]]:
+    """``{entity_id: tags}`` saved through Observe for the project's span or
+    trace ids, each tag a name string or a ``{"name", "color"}`` object as
+    stored. An id with no saved row is absent, so the caller keeps its
+    ingested tags. A failed read also returns nothing, like the other optional
+    detail enrichments, and nothing is read while ``FI_SAVED_TAGS_ENABLED`` is
+    off."""
+
+    if not saved_tags_enabled():
+        return {}
+    ids = list(dict.fromkeys(str(value) for value in entity_ids if value))
+    if not ids:
+        return {}
+    query, params = build_saved_tags_query(
+        project_id=project_id, entity_type=entity_type, entity_ids=ids
+    )
+    try:
+        # A missing saved_tags table (UNKNOWN_TABLE) reads as no saved rows.
+        result = read_saved_tags_tolerant(
+            lambda: analytics.execute_ch_query(
+                query,
+                params,
+                timeout_ms=_QUERY_TIMEOUT_MS,
+                settings={**_READ_SETTINGS, "max_result_rows": len(ids) + 1},
+            ),
+            default=None,
+        )
+    except Exception as exc:
+        if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
+            logger.warning(
+                "trace_detail_saved_tags_unavailable", entity_type=entity_type
+            )
+            return {}
+        raise
+    if result is None:
+        return {}
+    return saved_tags_from_rows(
+        (row.get("entity_id"), row.get("latest_tags")) for row in result.data or []
+    )
+
+
 def read_span_detail(
     *,
     analytics: _Analytics,
@@ -886,6 +1034,7 @@ __all__ = [
     "TraceDetailRead",
     "TraceDetailReadBuilder",
     "TraceDetailReadUnavailable",
+    "read_saved_tags",
     "read_span_detail",
     "read_trace_detail",
 ]

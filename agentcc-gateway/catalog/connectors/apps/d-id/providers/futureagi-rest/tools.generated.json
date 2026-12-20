@@ -1,0 +1,657 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.d-id.com/reference/api-overview",
+    "sha256": "375c26cc49cc4254c51ed71748826f4f392978d201edf81d5e703f2cf4737c23"
+  },
+  "tools": [
+    {
+      "name": "list_talk_clips",
+      "title": "List D-ID talk clips",
+      "description": "Retrieve a paginated list of talk clips from D-ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/talks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum talk clips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_talk_clip",
+      "title": "Get D-ID talk clip",
+      "description": "Fetch full details for one D-ID talk clip by talk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/talks/{talk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "talk_id": {
+            "type": "string",
+            "description": "D-ID talk clip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "talk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_talk_clip",
+      "title": "Create D-ID talk clip",
+      "description": "Create a new talk clip record in D-ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/talks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_url": {
+            "type": "string",
+            "description": "Portrait image HTTPS URL"
+          },
+          "script": {
+            "type": "object",
+            "description": "Text or audio driver script"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "source_url",
+          "script"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_talk_clip",
+      "title": "Delete D-ID talk clip",
+      "description": "Permanently delete a talk clip from D-ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/talks/{talk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "talk_id": {
+            "type": "string",
+            "description": "D-ID talk clip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "talk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_presenter_clips",
+      "title": "List D-ID presenter clips",
+      "description": "Retrieve a paginated list of presenter clips from D-ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum presenter clips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_presenter_clip",
+      "title": "Get D-ID presenter clip",
+      "description": "Fetch full details for one D-ID presenter clip by clip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/clips/{clip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "D-ID presenter clip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_presenter_clip",
+      "title": "Create D-ID presenter clip",
+      "description": "Create a new presenter clip record in D-ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/clips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "presenter_id": {
+            "type": "string",
+            "description": "Studio presenter ID"
+          },
+          "script": {
+            "type": "object",
+            "description": "Voice script payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "presenter_id",
+          "script"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_presenter_clip",
+      "title": "Delete D-ID presenter clip",
+      "description": "Permanently delete a presenter clip from D-ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/clips/{clip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clip_id": {
+            "type": "string",
+            "description": "D-ID presenter clip identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "clip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_stream_sessions",
+      "title": "List D-ID stream sessions",
+      "description": "Retrieve a paginated list of stream sessions from D-ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/talks/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum stream sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_stream_session",
+      "title": "Get D-ID stream session",
+      "description": "Fetch full details for one D-ID stream session by stream_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/talks/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "D-ID stream session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_stream_session",
+      "title": "Create D-ID stream session",
+      "description": "Create a new stream session record in D-ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/talks/streams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_url": {
+            "type": "string",
+            "description": "Avatar face source URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "source_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_stream_session",
+      "title": "Delete D-ID stream session",
+      "description": "Permanently delete a stream session from D-ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/talks/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "D-ID stream session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "stream_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_did_agents",
+      "title": "List D-ID did agents",
+      "description": "Retrieve a paginated list of did agents from D-ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum did agents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_did_agent",
+      "title": "Get D-ID did agent",
+      "description": "Fetch full details for one D-ID did agent by agent_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "D-ID did agent identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_did_agent",
+      "title": "Create D-ID did agent",
+      "description": "Create a new did agent record in D-ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/agents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "preview_name": {
+            "type": "string",
+            "description": "Interactive avatar agent name"
+          },
+          "presenter_config": {
+            "type": "object",
+            "description": "Avatar appearance and voice config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "preview_name",
+          "presenter_config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_did_agent",
+      "title": "Update D-ID did agent",
+      "description": "Update fields on an existing D-ID did agent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "D-ID did agent identifier"
+          },
+          "preview_name": {
+            "type": "string",
+            "description": "Interactive avatar agent name"
+          },
+          "presenter_config": {
+            "type": "object",
+            "description": "Avatar appearance and voice config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_did_agent",
+      "title": "Delete D-ID did agent",
+      "description": "Permanently delete a did agent from D-ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/agents/{agent_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agent_id": {
+            "type": "string",
+            "description": "D-ID did agent identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "agent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_did_credits",
+      "title": "Check D-ID credit balance",
+      "description": "Inspect remaining D-ID video generation credits and plan allocation.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/credits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_stream_utterance",
+      "title": "Speak on D-ID WebRTC stream",
+      "description": "Push a real-time speech script frame to an active D-ID avatar stream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/talks/streams/{stream_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "stream_id": {
+            "type": "string",
+            "description": "Active WebRTC stream ID"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "SDP session cookie"
+          },
+          "text": {
+            "type": "string",
+            "description": "Utterance text to speak"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.d-id.com",
+        "required": [
+          "stream_id",
+          "session_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,691 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.loyaltylion.com/",
+    "sha256": "f6d7c1b74fadd20449ec17d63ecb0dc8bf7a040a4d044beb069ae899bc5d8efe"
+  },
+  "tools": [
+    {
+      "name": "list_ll_customers",
+      "title": "List LoyaltyLion ll customers",
+      "description": "Retrieve a paginated list of ll customers from LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ll customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ll_customer",
+      "title": "Get LoyaltyLion ll customer",
+      "description": "Fetch full details for one LoyaltyLion ll customer by merchant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers/{merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "LoyaltyLion ll customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ll_customer",
+      "title": "Create LoyaltyLion ll customer",
+      "description": "Create a new ll customer record in LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Store customer ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ll_customer",
+      "title": "Update LoyaltyLion ll customer",
+      "description": "Update fields on an existing LoyaltyLion ll customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/customers/{merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Store customer ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ll_rewards",
+      "title": "List LoyaltyLion ll rewards",
+      "description": "Retrieve a paginated list of ll rewards from LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rewards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ll rewards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ll_reward",
+      "title": "Get LoyaltyLion ll reward",
+      "description": "Fetch full details for one LoyaltyLion ll reward by reward_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rewards/{reward_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reward_id": {
+            "type": "string",
+            "description": "LoyaltyLion ll reward identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "reward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ll_reward",
+      "title": "Create LoyaltyLion ll reward",
+      "description": "Create a new ll reward record in LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/rewards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Redeemable reward name"
+          },
+          "point_cost": {
+            "type": "integer",
+            "description": "Required points"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "title",
+          "point_cost"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ll_reward",
+      "title": "Update LoyaltyLion ll reward",
+      "description": "Update fields on an existing LoyaltyLion ll reward.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/rewards/{reward_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reward_id": {
+            "type": "string",
+            "description": "LoyaltyLion ll reward identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Redeemable reward name"
+          },
+          "point_cost": {
+            "type": "integer",
+            "description": "Required points"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "reward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ll_orders",
+      "title": "List LoyaltyLion ll orders",
+      "description": "Retrieve a paginated list of ll orders from LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ll orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ll_order",
+      "title": "Get LoyaltyLion ll order",
+      "description": "Fetch full details for one LoyaltyLion ll order by merchant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/orders/{merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "LoyaltyLion ll order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ll_order",
+      "title": "Create LoyaltyLion ll order",
+      "description": "Create a new ll order record in LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Store order ID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "total": {
+            "type": "number",
+            "description": "Order total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id",
+          "customer_id",
+          "total"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ll_order",
+      "title": "Update LoyaltyLion ll order",
+      "description": "Update fields on an existing LoyaltyLion ll order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/orders/{merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Store order ID"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "total": {
+            "type": "number",
+            "description": "Order total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ll_order",
+      "title": "Delete LoyaltyLion ll order",
+      "description": "Permanently delete a ll order from LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/orders/{merchant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "LoyaltyLion ll order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ll_activities",
+      "title": "List LoyaltyLion ll activities",
+      "description": "Retrieve a paginated list of ll activities from LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ll activities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ll_activity",
+      "title": "Get LoyaltyLion ll activity",
+      "description": "Fetch full details for one LoyaltyLion ll activity by activity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "LoyaltyLion ll activity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ll_activity",
+      "title": "Create LoyaltyLion ll activity",
+      "description": "Create a new ll activity record in LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Custom earn rule name"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "name",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ll_activity",
+      "title": "Delete LoyaltyLion ll activity",
+      "description": "Permanently delete a ll activity from LoyaltyLion.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/activities/{activity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "activity_id": {
+            "type": "string",
+            "description": "LoyaltyLion ll activity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "grant_loyaltylion_points",
+      "title": "Credit LoyaltyLion shopper points",
+      "description": "Award bonus approved or pending loyalty points to an ecommerce customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/customers/{merchant_id}/points"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Merchant customer ID"
+          },
+          "points": {
+            "type": "integer",
+            "description": "Points amount"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Earn reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id",
+          "points"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "redeem_loyaltylion_reward",
+      "title": "Redeem LoyaltyLion reward voucher",
+      "description": "Exchange a shopper's points balance for a checkout discount voucher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/customers/{merchant_id}/claimed_rewards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "merchant_id": {
+            "type": "string",
+            "description": "Merchant customer ID"
+          },
+          "reward_id": {
+            "type": "integer",
+            "description": "Reward ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loyaltylion.com",
+        "required": [
+          "merchant_id",
+          "reward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

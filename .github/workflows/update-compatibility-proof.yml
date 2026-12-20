@@ -14,7 +14,13 @@ on:
       - scripts/rehearse_update_compatibility.py
       - scripts/update_rehearsal_shipping.py
       - scripts/update_rehearsal_milestone.py
+      - scripts/update_rehearsal_qualification.py
+      - scripts/update_rehearsal_resources.py
+      - scripts/update_rehearsal_spool.py
+      - scripts/verify_release_update_manifest.py
       - deploy/tests/test_update_qualify_assembly.py
+      - deploy/tests/test_update_qualification_*.py
+      - deploy/tests/test_update_promotion_gate.py
       - deploy/standalone/**
       - deploy/update/high-volume-tables.json
       - .github/workflows/build-image-multiarch.yml
@@ -75,6 +81,8 @@ jobs:
           python3 -m unittest discover -s deploy/tests -p 'test_update*release*.py' -v
           python3 -m unittest discover -s deploy/tests -p 'test_update_rehearsal_driver.py' -v
           python3 -m unittest discover -s deploy/tests -p 'test_update_qualify_assembly.py' -v
+          python3 -m unittest discover -s deploy/tests -p 'test_update_qualification_*.py' -v
+          python3 -m unittest discover -s deploy/tests -p 'test_update_promotion_gate.py' -v
           python3 -m unittest deploy.tests.update_e2e.test_automatic_publisher -v
           python3 -m unittest deploy.tests.test_update_standalone_state -v
 
@@ -115,9 +123,10 @@ jobs:
           # and packaging inside this 360-minute job. Startup is 4200s, not 900s.
           # Wave-3 PR CI may call the same entrypoint with --purpose pr-validation;
           # that evidence is deliberately ineligible for this product packager.
-          # The product producer selects a matching six-suite milestone for
-          # every authenticated predecessor/layout and connects its in-process
-          # QualificationSession. Until that plan exists this job refuses.
+          # The product producer selects the six-suite qualification milestone for
+          # every authenticated predecessor/layout, connects its in-process
+          # QualificationSession, executes all six suites, and emits evidence.json
+          # and policy.json. Any refusal or failed suite exits nonzero.
           # A new workspace is mandatory. No artifact is executed or imported.
           python3 -I scripts/rehearse_update_compatibility.py \
             --target "$RUNNER_TEMP/candidate/future-agi-update-manifest.json" \

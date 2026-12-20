@@ -262,6 +262,40 @@ class TestUserAlertMonitorCreateAPI:
         user_alert_monitor.refresh_from_db()
         assert user_alert_monitor.notification_emails == ["a@example.com"]
 
+    def test_edit_changing_recipients_keeps_unsubscribed_address_out(
+        self, auth_client, user_alert_monitor
+    ):
+        """An edit that adds or updates recipients from a stale list must not
+        silently restore another recipient who unsubscribed in the meantime."""
+        from tfc.utils import email_unsubscribe as eu
+
+        user_alert_monitor.notification_emails = ["a@example.com", "b@example.com"]
+        user_alert_monitor.save(update_fields=["notification_emails"])
+        eu.set_subscribed(
+            eu.Link("b@example.com", eu.MONITOR_ALERTS, str(user_alert_monitor.id)),
+            False,
+        )
+
+        # Simulate a stale edit form that still carried b@example.com while adding c@example.com.
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {
+                "notification_emails": [
+                    "a@example.com",
+                    "b@example.com",
+                    "c@example.com",
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.notification_emails == [
+            "a@example.com",
+            "c@example.com",
+        ]
+
     @pytest.mark.requires_ee
     def test_create_monitor_rejects_other_workspace_project(
         self, auth_client, organization, user
@@ -438,16 +472,15 @@ class TestUserAlertMonitorCreateAPI:
             response.json()
         )
 
-    def test_create_score_eval_without_choice_succeeds(
-        self, auth_client, organization, workspace, observe_project
+    @pytest.mark.parametrize("output, accepted", [("score", True), ("float", False)])
+    def test_create_score_eval_without_choice(
+        self, auth_client, organization, workspace, observe_project, output, accepted
     ):
-        """The frontend no longer sends threshold_metric_value for score evals;
-        that must be accepted even when the template carries labels."""
         eval_config = self._create_eval_config(
             organization,
             workspace,
             observe_project,
-            "score",
+            output,
             ["Complete", "Partial", "Incomplete"],
         )
 
@@ -465,6 +498,16 @@ class TestUserAlertMonitorCreateAPI:
             },
             format="json",
         )
+
+        if not accepted:
+            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert "This evaluation output is not supported for alerts." in str(
+                response.json()
+            )
+            assert not UserAlertMonitor.objects.filter(
+                metric=str(eval_config.id)
+            ).exists()
+            return
 
         assert response.status_code == status.HTTP_200_OK
         monitor = UserAlertMonitor.objects.get(name="Score Eval Alert No Choice")

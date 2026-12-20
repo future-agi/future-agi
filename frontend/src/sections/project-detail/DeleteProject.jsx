@@ -101,7 +101,7 @@ const DeleteProject = ({
 
         <LoadingButton
           size="small"
-          aria-label="update-project"
+          aria-label="delete-project"
           onClick={() => mutate()}
           disabled={isPending}
           sx={{

@@ -1,18 +1,17 @@
+import { ClosableDialog } from "src/components/custom-dialog";
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
 import {
-  Dialog,
   DialogContent,
   Box,
   CircularProgress,
   Typography,
   styled,
   Backdrop,
-  IconButton,
   useTheme,
 } from "@mui/material";
 import PropTypes from "prop-types";
 import { alpha } from "@mui/material/styles";
 import React, { useState, useEffect } from "react";
-import Iconify from "src/components/iconify";
 const CustomBackdrop = styled(Backdrop)(({ theme }) => ({
   backgroundColor:
     theme.palette.mode === "light"
@@ -21,16 +20,16 @@ const CustomBackdrop = styled(Backdrop)(({ theme }) => ({
 }));
 export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
   const theme = useTheme();
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
     if (open) {
-      setIsLoading(true);
+      setIsLoading(false);
     }
   }, [open]);
 
   const handleClose = () => {
-    setIsLoading(true);
+    setIsLoading(false);
     onClose();
   };
 
@@ -38,7 +37,7 @@ export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
     "https://meetings.hubspot.com/salil-kolhe/help-futureagi-app?uuid=e62632d9-9a9b-4fc3-b051-c2022d735bc0&embed=true&hideBranding=true";
 
   return (
-    <Dialog
+    <ClosableDialog
       onClose={handleClose}
       open={open}
       maxWidth={false}
@@ -109,7 +108,8 @@ export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
           </Box>
         )}
 
-        <iframe
+        <ExternalContentFrame
+          onRequestLoad={() => setIsLoading(true)}
           src={hubspotUrl}
           width="100%"
           height="100%"
@@ -132,31 +132,8 @@ export const HubspotMeetingModalWrapper = ({ open, onClose }) => {
             onClose();
           }}
         />
-        {!isLoading && (
-          <IconButton
-            onClick={onClose}
-            sx={{
-              width: "30px",
-              position: "absolute",
-              marginLeft: "8px",
-              top: 0,
-              right: 1,
-              zIndex: 11,
-              "&:hover": { backgroundColor: "action.hover" },
-            }}
-          >
-            <Iconify
-              icon="solar:close-linear"
-              sx={{
-                width: (theme) => theme.spacing(2),
-                height: (theme) => theme.spacing(2),
-                color: "text.primary",
-              }}
-            />
-          </IconButton>
-        )}
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

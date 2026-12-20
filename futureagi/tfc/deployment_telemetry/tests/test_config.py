@@ -10,6 +10,7 @@ from tfc.deployment_telemetry.config import (
     get_event_flush_seconds,
     get_telemetry_interval_hours,
     get_telemetry_jitter_seconds,
+    get_telemetry_url,
     get_version,
     is_self_hosted_deployment,
     telemetry_is_disabled,
@@ -19,13 +20,13 @@ from tfc.deployment_telemetry.config import (
 @pytest.mark.parametrize(
     ("do_not_track", "analytics", "legacy", "expected"),
     [
-        (None, None, None, False),
+        (None, None, None, True),
         ("1", None, None, True),
         ("true", None, None, True),
         ("false", "on", None, True),
-        ("0", None, None, False),
-        (" 0 ", None, None, False),
-        ("", None, None, False),
+        ("0", None, None, True),
+        (" 0 ", "true", None, False),
+        ("", None, None, True),
         (None, "off", None, True),
         (None, "0", None, True),
         (None, "false", None, True),
@@ -35,13 +36,13 @@ from tfc.deployment_telemetry.config import (
         (None, "1", None, False),
         (None, "true", None, False),
         (None, " YES ", None, False),
-        (None, "", None, False),
+        (None, "", None, True),
         (None, "on", "true", True),
         (None, None, "1", True),
         (None, None, " TRUE ", True),
         (None, None, "yes", True),
         (None, None, "on", True),
-        (None, None, "false", False),
+        (None, None, "false", True),
     ],
 )
 def test_telemetry_is_disabled(monkeypatch, do_not_track, analytics, legacy, expected):
@@ -56,6 +57,24 @@ def test_telemetry_is_disabled(monkeypatch, do_not_track, analytics, legacy, exp
             monkeypatch.setenv(name, value)
 
     assert telemetry_is_disabled() is expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, "https://api.futureagi.com"),
+        ("", "https://api.futureagi.com"),
+        ("   ", "https://api.futureagi.com"),
+        ("https://example.com/", "https://example.com"),
+        ("https://example.com", "https://example.com"),
+    ],
+)
+def test_telemetry_url_empty_means_unset(monkeypatch, raw, expected):
+    if raw is None:
+        monkeypatch.delenv("FUTURE_AGI_TELEMETRY_URL", raising=False)
+    else:
+        monkeypatch.setenv("FUTURE_AGI_TELEMETRY_URL", raw)
+    assert get_telemetry_url() == expected
 
 
 @pytest.mark.parametrize("interval", [1, 2, 3, 4, 6, 8, 12, 24])

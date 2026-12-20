@@ -13,9 +13,6 @@ import { useRunReliability } from "src/api/simulate-environments/runAnalytics";
 
 import { flakyTrialsOf } from "../../scenarios/trialsLimits";
 
-// MenuItem gives its icon a 36px box, which beats an sx on the icon; set it from the item.
-const itemSx = { "& .MuiListItemIcon-root": { minWidth: 0, mr: 1.5 } };
-
 const itemText = {
   primaryTypographyProps: { typography: "s2", fontWeight: 500 },
   secondaryTypographyProps: {
@@ -78,7 +75,7 @@ export default function RunAgainMenu({
         slotProps={{ paper: { sx: { mt: 0.5, width: 340 } } }}
       >
         {failed.length > 0 && (
-          <MenuItem sx={itemSx} onClick={pick(() => onRerun("failed", runTrials, failed))}>
+          <MenuItem onClick={pick(() => onRerun("failed", runTrials, failed))}>
             <ListItemIcon>
               <Iconify icon="solar:restart-linear" width={16} />
             </ListItemIcon>
@@ -90,7 +87,7 @@ export default function RunAgainMenu({
           </MenuItem>
         )}
         {flaky.length > 0 && (
-          <MenuItem sx={itemSx} onClick={pick(() => onRerun("flaky", flakyTrials, flaky))}>
+          <MenuItem onClick={pick(() => onRerun("flaky", flakyTrials, flaky))}>
             <ListItemIcon>
               <Iconify icon="solar:shuffle-linear" width={16} />
             </ListItemIcon>
@@ -101,7 +98,7 @@ export default function RunAgainMenu({
             />
           </MenuItem>
         )}
-        <MenuItem sx={itemSx} onClick={pick(onRunAll)}>
+        <MenuItem onClick={pick(onRunAll)}>
           <ListItemIcon>
             <Iconify icon="solar:play-linear" width={16} />
           </ListItemIcon>

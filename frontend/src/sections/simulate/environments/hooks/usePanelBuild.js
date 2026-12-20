@@ -9,6 +9,7 @@ import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { hasBlockingPreflightCheck } from "src/api/simulate-environments/preflightChecks";
 import { useRuntimePreflight } from "src/api/simulate-environments/useRuntimePreflight";
 import { useBuildEnvironment } from "src/api/simulate-environments/environments";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
@@ -20,7 +21,7 @@ import {
 } from "../parallelism.constants";
 import { useCreditExhaustion } from "src/hooks/use-credit-exhaustion";
 import useBuildSources from "../buildDrawer/forms/shared/useBuildSources";
-import { clearBuildDrafts } from "../buildDrawer/buildDraft";
+import { REPLACES_PARAM, clearBuildDrafts } from "../buildDrawer/buildDraft";
 import {
   agentOfCreateError,
   heldByAgent,
@@ -59,6 +60,8 @@ export default function usePanelBuild() {
   const navigate = useNavigate();
   const setDraft = useEnvironmentsStore((s) => s.setDraft);
   const preflight = useRuntimePreflight();
+  const preflightRef = useRef(preflight);
+  preflightRef.current = preflight;
   const build = useBuildEnvironment();
   const sources = useBuildSources();
   const {
@@ -66,7 +69,10 @@ export default function usePanelBuild() {
     handleError: handleCreditError,
     handleUpgradeClick,
     handleDismiss,
-  } = useCreditExhaustion({ feature: "hosted_harness" });
+  } = useCreditExhaustion({
+    feature: "hosted_harness",
+    openUpgradeInNewTab: true,
+  });
   // The create POST is a real network step, so the CTA shows a pending state
   // through it and the guard blocks a second submit until it resolves.
   const [committing, setCommitting] = useState(false);
@@ -193,13 +199,13 @@ export default function usePanelBuild() {
     setCreateRefusal([]);
     setRefusedAgentId(null);
     buildAfterCheck.current = false;
-    if (preflight.data || preflight.error || preflight.isPending)
-      preflight.reset();
+    const latest = preflightRef.current;
+    if (latest.data || latest.error || latest.isPending) latest.reset();
     setPrepared(null);
     setSentNames([]);
     heldValues.current = null;
     buildKey.current = null;
-  }, [preflight]);
+  }, []);
 
   const setParallelism = useCallback(
     (value) => {
@@ -213,6 +219,7 @@ export default function usePanelBuild() {
     if (
       !prepared ||
       !keyGate(preflight.data).proceed ||
+      hasBlockingPreflightCheck(preflight.data) ||
       !preflight.data?.credentials ||
       sources.blocked ||
       committing ||
@@ -263,11 +270,20 @@ export default function usePanelBuild() {
             return;
           }
           clearBuildDrafts();
+          // New build on a stopped build passes the stopped one on, so its page can offer to delete it.
+          const replaces = new URLSearchParams(window.location.search).get(
+            REPLACES_PARAM,
+          );
+          const detail = paths.dashboard.simulate.environments.detail(envId);
           // A transition keeps this page, drawer included, until the
           // environment page has loaded: a plain navigate suspends the page
           // behind a loader but leaves the portalled drawer on top of it.
           startTransition(() =>
-            navigate(paths.dashboard.simulate.environments.detail(envId)),
+            navigate(
+              replaces
+                ? `${detail}?${REPLACES_PARAM}=${encodeURIComponent(replaces)}`
+                : detail,
+            ),
           );
         },
         // A create failure (e.g. the sandbox is unavailable) must surface, not
@@ -355,12 +371,14 @@ export default function usePanelBuild() {
     : { formRows: refusedRows, agentRows: [] };
 
   const keys = preflight.data ? keyGate(preflight.data) : null;
-  const passed = preflight.data?.ready_to_submit === true;
+  const hasBlock = hasBlockingPreflightCheck(preflight.data);
+  const passed = preflight.data?.ready_to_submit === true && !hasBlock;
   const canCommit =
     !createRefusal.length &&
     !(
       parallelismEnabled !== false && isParallelismOverLimit(parallelismInput)
     ) &&
+    !hasBlock &&
     Boolean(keys?.proceed) &&
     !!preflight.data?.credentials;
 

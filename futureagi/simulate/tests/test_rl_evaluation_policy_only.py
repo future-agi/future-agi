@@ -1802,7 +1802,6 @@ def test_dedupe_is_workspace_scoped_for_ready_environment(
             organization=lock.environment.organization,
         )
         eval_b, created = rl_evaluations.start_evaluation(
-            req,
             {
                 "env_name": "ready-env-scope",
                 "checkpoint_id": "ckpt-ws",
@@ -1814,7 +1813,11 @@ def test_dedupe_is_workspace_scoped_for_ready_environment(
                 },
                 "trials": 1,
             },
-            idempotency_key=None,
+            organization=lock.environment.organization,
+            workspace=other_key.workspace,
+            api_key=other_key,
+            env_name="ready-env-scope",
+            request=req,
         )
     assert created is True
     assert eval_b.id != eval_a.id

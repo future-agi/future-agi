@@ -1100,6 +1100,17 @@ func (s *RedisStore) CountPendingByOrg(orgID string) int {
 	return count
 }
 
+func (s *RedisStore) GetForOrg(id, orgID string) (*ScheduledJob, error) {
+	j, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	if j.OrgID != orgID {
+		return nil, ErrJobNotFound
+	}
+	return j, nil
+}
+
 func (s *RedisStore) GarbageCollect(now time.Time) {
 	_, _ = s.ReapExpiredLeases(now)
 }

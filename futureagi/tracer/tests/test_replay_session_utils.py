@@ -292,6 +292,13 @@ class TestGetAgentSuggestions:
 class TestUpdateAgentDefinition:
     """Tests for _update_agent_definition function."""
 
+    @pytest.fixture(autouse=True)
+    def _not_environment_owned(self, monkeypatch):
+        # These agents are mocks with no row to look the owner up by.
+        monkeypatch.setattr(
+            "tracer.utils.replay_session.environment_owned", lambda _pk: False
+        )
+
     def test_updates_changed_fields(self):
         """Should update fields that have changed."""
         mock_agent_def = MagicMock()

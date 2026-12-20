@@ -5,6 +5,7 @@ rising order (job, agent, the agent's runtime rows)."""
 import hashlib
 import re
 import threading
+import uuid
 from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
@@ -72,7 +73,10 @@ RANKS = {JOB: 2, DEFINITION: 3, RUNTIME: 4, PROJECT: "P"}
 _ROW_LOCK = re.compile(r"\bFOR (?:NO KEY )?UPDATE\b")
 _FROM = re.compile(r'\bFROM\s+"([^"]+)"')
 _UPDATE = re.compile(r'^\s*UPDATE\s+"([^"]+)"')
-_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_UUID = re.compile(
+    r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}",
+    re.IGNORECASE,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -281,6 +285,7 @@ def test_an_entry_claim_and_a_bind_of_one_version_never_deadlock(
         ),
     }
 
+    jobs_before = HostedHarnessJob.no_workspace_objects.count()
     built, done = _at_once(
         lambda: _post(_client(user), workspace, _repo(entry=E1)), others[other]
     )
@@ -288,6 +293,14 @@ def test_an_entry_claim_and_a_bind_of_one_version_never_deadlock(
     # Neither side failed, a deadlock (40P01) included.
     assert not isinstance(built, Exception), built
     assert not isinstance(done, Exception), done
+    if other == "first_reading":
+        assert built.status_code == 409, built.content
+        assert built.json()["error"] == "version_not_ready"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs_before
+        assert done.status == "stored"
+        agent.refresh_from_db()
+        assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+        return
     job = HostedHarnessJob.no_workspace_objects.get(id=built.json()["job"]["job_id"])
     assert job.agent_version_id == admitted.id
     assert _entry_of(first) == E1
@@ -383,7 +396,7 @@ class _Ranks:
             known = [one for one in params if one in self.definitions]
             return (kind, known[0]) if known else None
         if kind in (JOB, PROJECT):
-            ids = [one for one in params if _UUID.fullmatch(one)]
+            ids = [str(uuid.UUID(one)) for one in params if _UUID.fullmatch(one)]
             return (kind, ids[0]) if ids else None
         return None
 

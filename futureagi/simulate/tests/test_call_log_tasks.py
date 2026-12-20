@@ -403,19 +403,21 @@ class TestCallLogCredentials:
         legacy_url = "https://example.com/call.log.gz"
         responses = [Mock(status_code=401), Mock(content=gzip.compress(b"{}\n"))]
         with patch(
-            "tracer.utils.vapi_recording.requests.get", side_effect=responses
-        ) as get:
+            "tracer.utils.vapi_recording.safe_fetch", side_effect=responses
+        ) as fetch:
             assert ingest_call_logs_task(
                 str(call_execution.pk), legacy_url, call_id="call-1"
             )
 
-        authenticated, legacy = get.call_args_list
+        authenticated, legacy = fetch.call_args_list
         assert authenticated.args == ("https://api.vapi.ai/call/call-1/call-logs",)
+        assert authenticated.kwargs["method"] == "GET"
         assert authenticated.kwargs["headers"] == {"Authorization": "Bearer bound-key"}
-        assert authenticated.kwargs["verify"] is True
+        assert "verify" not in authenticated.kwargs
         assert legacy.args == (legacy_url,)
+        assert legacy.kwargs["method"] == "GET"
         assert "headers" not in legacy.kwargs
-        assert legacy.kwargs["verify"] is False
+        assert "verify" not in legacy.kwargs
 
     def test_keyless_task_reads_execution_pin(self, call_execution, log_version):
         agent = log_version.agent_definition
@@ -465,15 +467,16 @@ class TestCallLogCredentials:
         agent.save(update_fields=["provider", "api_key"])
         legacy_url = "https://example.com/call.log.gz"
         with patch(
-            "tracer.utils.vapi_recording.requests.get",
+            "tracer.utils.vapi_recording.safe_fetch",
             return_value=Mock(content=gzip.compress(b"{}\n")),
-        ) as get:
+        ) as fetch:
             assert ingest_call_logs_task(
                 str(call_execution.pk), legacy_url, call_id="call-1"
             )
 
-        (only,) = get.call_args_list
+        (only,) = fetch.call_args_list
         assert only.args == (legacy_url,)
+        assert only.kwargs["method"] == "GET"
         assert "headers" not in only.kwargs
 
     def test_bound_key_follows_the_exact_pin(
@@ -615,9 +618,15 @@ class TestCallLogCredentials:
         agent.provider = "vapi"
         agent.api_key = "definition"
         agent.save(update_fields=["provider", "api_key"])
-        ProviderCredentials.objects.create(
-            agent_version=log_version, provider_type=provider, api_key=stored_key
+        row = ProviderCredentials.objects.create(
+            agent_version=log_version,
+            provider_type=provider,
+            api_key="" if stored_key.startswith("enc::") else stored_key,
         )
+        if stored_key.startswith("enc::"):
+            ProviderCredentials.no_workspace_objects.filter(pk=row.pk).update(
+                api_key=stored_key
+            )
         _assert_log_download(call_execution, expected)
 
     @pytest.mark.parametrize("snapshot_provider", ["bland", ""])

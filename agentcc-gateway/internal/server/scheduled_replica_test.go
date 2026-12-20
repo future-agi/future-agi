@@ -31,6 +31,9 @@ func (s *failingScheduledStore) Create(*scheduled.ScheduledJob) error { return s
 func (s *failingScheduledStore) Get(string) (*scheduled.ScheduledJob, error) {
 	return nil, s.err
 }
+func (s *failingScheduledStore) GetForOrg(string, string) (*scheduled.ScheduledJob, error) {
+	return nil, s.err
+}
 func (s *failingScheduledStore) GetForPrincipal(string, string) (*scheduled.ScheduledJob, error) {
 	return nil, s.err
 }

@@ -11,11 +11,15 @@ from agentcc.serializers.email_alert import (
     AgentccEmailAlertTestSerializer,
     AgentccEmailAlertWriteSerializer,
 )
-from agentcc.services.email_sender import send_alert_email
+from agentcc.services.email_sender import (
+    alert_email_worker_available,
+    send_alert_email,
+)
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+TEST_EMAIL_DELIVERY_ERROR = "Failed to send test email."
 
 
 class AgentccEmailAlertViewSet(
@@ -31,7 +35,18 @@ class AgentccEmailAlertViewSet(
     def list(self, request, *args, **kwargs):
         try:
             queryset = self.get_queryset()
-            serializer = AgentccEmailAlertSerializer(queryset, many=True)
+            # Asked only when an alert could email: with no worker on the
+            # queue, events are queued but never sent, and the page warns.
+            worker_available = (
+                alert_email_worker_available()
+                if queryset.filter(is_active=True).exists()
+                else None
+            )
+            serializer = AgentccEmailAlertSerializer(
+                queryset,
+                many=True,
+                context={"delivery_worker_available": worker_available},
+            )
             return self._gm.success_response(serializer.data)
         except Exception as e:
             logger.exception("email_alert_list_error", error=str(e))
@@ -124,10 +139,9 @@ class AgentccEmailAlertViewSet(
                 return self._gm.success_response(
                     {"message": "Test email sent successfully."}
                 )
-            return self._gm.bad_request(
-                result.get("error", "Failed to send test email.")
-            )
+            error_message = result.get("error") or TEST_EMAIL_DELIVERY_ERROR
+            return self._gm.bad_request(error_message)
 
-        except Exception as e:
-            logger.exception("email_alert_test_error", error=str(e))
-            return self._gm.bad_request(str(e))
+        except Exception as e:  # noqa: BLE001 - test send returns a fixed error
+            logger.warning("email_alert_test_error", error_type=type(e).__name__)
+            return self._gm.bad_request(TEST_EMAIL_DELIVERY_ERROR)

@@ -13,6 +13,7 @@ import {
   InlineCode,
   Or,
 } from "src/sections/auth/signal/parts";
+import { FI_BASE_URL } from "src/sections/common/commands/requestSnippets";
 import { useSetupChecks } from "src/api/ossSetup/oss-setup";
 import { HOST_API } from "src/config-global";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
@@ -90,8 +91,8 @@ export default function ValidationStep({
       nextSteps({
         authenticated,
         accountExists,
-        apiUrl,
         collectorUrl,
+        apiUrl: apiUrl || FI_BASE_URL,
       }),
     [authenticated, accountExists, apiUrl, collectorUrl],
   );

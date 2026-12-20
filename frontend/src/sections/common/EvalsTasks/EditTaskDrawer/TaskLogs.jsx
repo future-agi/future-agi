@@ -7,7 +7,7 @@ import Iconify from "src/components/iconify";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { ShowComponent } from "src/components/show";
-import { format } from "date-fns";
+import { formatTraceTimestamp, toValidDate } from "src/utils/format-time";
 import { readEvalTaskLogs } from "../task_log_read";
 import {
   warningMessage,
@@ -204,10 +204,10 @@ const TaskLogs = ({ evalTaskId }) => {
           <Typography fontSize="12px">
             Task Run:{" "}
             {(() => {
-              const startTime = data?.start_time ?? data?.startTime;
-              const endTime = data?.end_time ?? data?.endTime;
-              if (!startTime || !endTime) return "";
-              return `${format(new Date(startTime), "MM/dd/yy h:mma")} - ${format(new Date(endTime), "MM/dd/yy h:mma")}`;
+              const start = toValidDate(data?.start_time ?? data?.startTime);
+              const end = toValidDate(data?.end_time ?? data?.endTime);
+              if (!start || !end) return "";
+              return `${formatTraceTimestamp(start)} – ${formatTraceTimestamp(end)}`;
             })()}
           </Typography>
         </Box>

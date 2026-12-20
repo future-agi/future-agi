@@ -142,6 +142,7 @@ func TestProviderLockOrgBuildErrorSyncHTTP(t *testing.T) {
 				"a": {
 					Enabled:   true,
 					APIKey:    "synthetic-org-a",
+					BaseURL:   "http://203.0.113.7:8080",
 					APIFormat: "unsupported-format",
 					Models:    []string{"primary-model", "backup-model"},
 				},
@@ -239,6 +240,7 @@ func TestProviderLockOrgBuildErrorAsyncWorkerHTTP(t *testing.T) {
 				"a": {
 					Enabled:   true,
 					APIKey:    "synthetic-org-a",
+					BaseURL:   "http://203.0.113.7:8080",
 					APIFormat: "unsupported-format",
 					Models:    []string{"primary-model", "backup-model"},
 				},
@@ -288,6 +290,11 @@ func TestProviderLockOrgBuildErrorAsyncWorkerHTTP(t *testing.T) {
 					TTL:       time.Minute,
 					ExpiresAt: now.Add(time.Hour),
 				}
+				job.Exec = func(ctx context.Context) (*async.Execution, error) {
+					rc := &models.RequestContext{Metadata: job.Metadata}
+					_, _, err := srv.handlers.queuedOrgProvider(ctx, rc, job.Request.Model)
+					return nil, err
+				}
 				srv.handlers.asyncWorker.Submit(job)
 
 				jobResp := pollLockedAsyncJobHTTP(t, gateway.URL, k.key, job.ID)
@@ -317,6 +324,7 @@ func TestQueuedOrgProviderPopulatesModelOnBuildError(t *testing.T) {
 		"a": {
 			Enabled:   true,
 			APIKey:    "synthetic-org-a",
+			BaseURL:   "http://203.0.113.7:8080",
 			APIFormat: "unsupported-format",
 			Models:    []string{"backup-model"},
 		},

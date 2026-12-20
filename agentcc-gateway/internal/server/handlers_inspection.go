@@ -225,7 +225,7 @@ func inspectionScalarFields(obj map[string]json.RawMessage, stringsOnly, numbers
 			}
 			switch group.kind {
 			case 's':
-				if _, ok := jsonString(raw); !ok {
+				if _, ok := inspectJSONString(raw); !ok {
 					return false
 				}
 			case 'n':
@@ -244,7 +244,7 @@ func inspectionScalarFields(obj map[string]json.RawMessage, stringsOnly, numbers
 	return true
 }
 
-func jsonString(raw json.RawMessage) (string, bool) {
+func inspectJSONString(raw json.RawMessage) (string, bool) {
 	var s string
 	if !strings.HasPrefix(strings.TrimSpace(string(raw)), `"`) || json.Unmarshal(raw, &s) != nil {
 		return "", false
@@ -256,7 +256,7 @@ func jsonString(raw json.RawMessage) (string, bool) {
 // partial text success. Empty strings/arrays are valid text; null is unknown.
 func strictTextContent(raw json.RawMessage, kind string, allowString bool) (string, bool) {
 	if allowString {
-		if s, ok := jsonString(raw); ok {
+		if s, ok := inspectJSONString(raw); ok {
 			return s, true
 		}
 	}
@@ -282,7 +282,7 @@ func strictTextContent(raw json.RawMessage, kind string, allowString bool) (stri
 				return "", false
 			}
 		} else {
-			typ, _ := jsonString(obj["type"])
+			typ, _ := inspectJSONString(obj["type"])
 			want := kind
 			if want == "anthropic" {
 				want = "text"
@@ -300,7 +300,7 @@ func strictTextContent(raw json.RawMessage, kind string, allowString bool) (stri
 				return "", false
 			}
 		}
-		text, ok := jsonString(obj["text"])
+		text, ok := inspectJSONString(obj["text"])
 		if !ok {
 			return "", false
 		}
@@ -411,7 +411,7 @@ func completeResponsesInput(req *models.ResponsesRequest) bool {
 	if req == nil || req.PreviousResponseID != "" || presentJSON(req.Tools) || len(req.Extra) > 0 {
 		return false
 	}
-	if _, ok := jsonString(req.Input); ok {
+	if _, ok := inspectJSONString(req.Input); ok {
 		return true
 	}
 	var items []json.RawMessage
@@ -424,7 +424,7 @@ func completeResponsesInput(req *models.ResponsesRequest) bool {
 			return false
 		}
 		if typ, exists := item["type"]; exists {
-			if s, _ := jsonString(typ); s != "message" {
+			if s, _ := inspectJSONString(typ); s != "message" {
 				return false
 			}
 		}
@@ -513,11 +513,11 @@ func nativeOutputProjection(dialect string, body []byte) (*models.ChatCompletion
 			if !ok {
 				return nil, false
 			}
-			if typ, _ := jsonString(format["type"]); typ != "text" {
+			if typ, _ := inspectJSONString(format["type"]); typ != "text" {
 				return nil, false
 			}
 			if raw, exists := textConfig["verbosity"]; exists {
-				verbosity, _ := jsonString(raw)
+				verbosity, _ := inspectJSONString(raw)
 				if verbosity != "low" && verbosity != "medium" && verbosity != "high" {
 					return nil, false
 				}
@@ -544,7 +544,7 @@ func nativeOutputProjection(dialect string, body []byte) (*models.ChatCompletion
 			if !ok || !inspectionScalarFields(item, "type id role status", "", "") {
 				return nil, false
 			}
-			if typ, _ := jsonString(item["type"]); typ != "message" {
+			if typ, _ := inspectJSONString(item["type"]); typ != "message" {
 				return nil, false
 			}
 			part, ok := strictTextContent(item["content"], "output_text", false)

@@ -13,8 +13,20 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
+
+// These tests reach httptest servers on loopback; the org constructor
+// now dials through the guarded egress dialer, so newGuard is New with a
+// dialer that lists loopback (mustGuard is in webhook_egress_test.go).
+func newGuard(name string, cfg map[string]interface{}) *WebhookGuardrail {
+	d, err := egress.New(egress.Options{PrivateAllow: []string{"127.0.0.0/8", "::1"}})
+	if err != nil {
+		panic(err)
+	}
+	return New(name, cfg, d)
+}
 
 func makeInput(content string) *guardrails.CheckInput {
 	raw, _ := json.Marshal(content)
@@ -40,7 +52,7 @@ func TestWebhook_Pass(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-hook", map[string]interface{}{"url": srv.URL})
+	g := newGuard("test-hook", map[string]interface{}{"url": srv.URL})
 	r := g.Check(context.Background(), makeInput("Hello"))
 	if !r.Pass {
 		t.Fatal("expected pass")
@@ -57,7 +69,7 @@ func TestWebhook_Block(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-hook", map[string]interface{}{"url": srv.URL})
+	g := newGuard("test-hook", map[string]interface{}{"url": srv.URL})
 	r := g.Check(context.Background(), makeInput("Bad content"))
 	if r.Pass {
 		t.Fatal("expected block")
@@ -75,7 +87,7 @@ func TestWebhook_CustomHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-hook", map[string]interface{}{
+	g := newGuard("test-hook", map[string]interface{}{
 		"url": srv.URL,
 		"headers": map[string]interface{}{
 			"Authorization": "Bearer my-token",
@@ -96,7 +108,7 @@ func TestWebhook_ReceivesPayload(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-hook", map[string]interface{}{"url": srv.URL})
+	g := newGuard("test-hook", map[string]interface{}{"url": srv.URL})
 	g.Check(context.Background(), makeInput("Test message"))
 
 	if received.Metadata["key"] != "value" {
@@ -142,7 +154,7 @@ func TestWebhook_PayloadSendsOnlyCallerDimensionsAndIDs(t *testing.T) {
 	input.CallerMetadataKeys = []string{"custom_tag", "session_ref", "api_key", "upstream_ref"}
 	before := maps.Clone(input.Metadata)
 
-	g := New("test-hook", map[string]interface{}{"url": srv.URL})
+	g := newGuard("test-hook", map[string]interface{}{"url": srv.URL})
 	if r := g.Check(context.Background(), input); !r.Pass {
 		t.Fatalf("expected pass, got %+v", r)
 	}
@@ -212,7 +224,7 @@ func TestWebhook_ServerError_Retry(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-hook", map[string]interface{}{
+	g := newGuard("test-hook", map[string]interface{}{
 		"url":   srv.URL,
 		"retry": 2,
 	})
@@ -231,7 +243,7 @@ func TestWebhook_AllRetriesFail(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-hook", map[string]interface{}{
+	g := newGuard("test-hook", map[string]interface{}{
 		"url":   srv.URL,
 		"retry": 1,
 	})
@@ -254,7 +266,7 @@ func TestWebhook_Timeout(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 
-	g := New("test-hook", map[string]interface{}{"url": srv.URL})
+	g := newGuard("test-hook", map[string]interface{}{"url": srv.URL})
 	r := g.Check(ctx, makeInput("Test"))
 	if r.Pass {
 		t.Fatal("expected fail on timeout")
@@ -262,7 +274,7 @@ func TestWebhook_Timeout(t *testing.T) {
 }
 
 func TestWebhook_EmptyURL(t *testing.T) {
-	g := New("test-hook", nil)
+	g := newGuard("test-hook", nil)
 	r := g.Check(context.Background(), makeInput("Test"))
 	if r.Pass || r.Err == nil {
 		t.Fatal("empty URL must be a typed execution failure")
@@ -275,7 +287,7 @@ func TestWebhook_InvalidJSON_Response(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-hook", map[string]interface{}{"url": srv.URL})
+	g := newGuard("test-hook", map[string]interface{}{"url": srv.URL})
 	r := g.Check(context.Background(), makeInput("Test"))
 	if r.Pass {
 		t.Fatal("expected fail on invalid JSON response")
@@ -283,7 +295,7 @@ func TestWebhook_InvalidJSON_Response(t *testing.T) {
 }
 
 func TestWebhook_Name(t *testing.T) {
-	g := New("my-custom-guard", nil)
+	g := newGuard("my-custom-guard", nil)
 	if g.Name() != "my-custom-guard" {
 		t.Errorf("expected custom name, got %s", g.Name())
 	}
@@ -302,7 +314,7 @@ func TestWebhook_Details(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	g := New("test-hook", map[string]interface{}{"url": srv.URL})
+	g := newGuard("test-hook", map[string]interface{}{"url": srv.URL})
 	r := g.Check(context.Background(), makeInput("Test"))
 	if r.Details["reason"] != "custom_policy" {
 		t.Error("expected custom details passed through")

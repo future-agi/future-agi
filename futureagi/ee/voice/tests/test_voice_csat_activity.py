@@ -15,6 +15,9 @@ from unittest.mock import patch
 
 import pytest
 
+# Force-import so patch targets resolve.
+import ee.evals.llm.agent_evaluator.evaluator  # noqa: F401
+from ee.voice.temporal.activities import voice_xl
 from model_hub.models.choices import DatasetSourceChoices, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import AgentDefinition, Scenarios
@@ -23,11 +26,6 @@ from simulate.models.simulator_agent import SimulatorAgent
 from simulate.models.test_execution import CallExecution
 from simulate.models.test_execution import TestExecution as _TestExecution
 from simulate.temporal.types.activities import CalculateVoiceCSATInput
-
-from ee.voice.temporal.activities import voice_xl
-
-# Force-import so patch targets resolve.
-import ee.evals.llm.agent_evaluator.evaluator  # noqa: F401
 
 
 @pytest.fixture

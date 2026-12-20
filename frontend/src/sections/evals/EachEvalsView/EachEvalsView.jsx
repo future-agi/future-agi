@@ -269,8 +269,6 @@ const EachEvalsView = ({ evaluation, onClose, open }) => {
           height: "100vh",
           position: "fixed",
           zIndex: 10,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{

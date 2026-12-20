@@ -20,6 +20,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import (
+    code_sandbox_error_code,
+)
 from tracer.services.clickhouse.query_builders.trace_detail import (
     TraceDetail,
     TraceDetailHandler,
@@ -28,9 +31,14 @@ from tracer.services.clickhouse.query_builders.trace_detail import (
 )
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_UNAVAILABLE_KEY,
+    content_unavailable_sides,
+)
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
+from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -39,7 +47,7 @@ if TYPE_CHECKING:
     from rest_framework.request import Request
 
     from tracer.services.clickhouse.query_service import AnalyticsQueryService
-    from tracer.services.simulation_recordings import SpanEvidence
+    from tracer.services.clickhouse.read_budget import ReadDeadline
     from tracer.views.trace import TraceView
 
 logger = structlog.get_logger(__name__)
@@ -90,6 +98,20 @@ def _span_total_tokens(row: dict[str, Any], span_attrs: dict[str, Any]) -> Any:
     if any(_is_reported_count(span_attrs.get(key)) for key in _TOKEN_USAGE_KEYS):
         return total
     return None
+
+
+def _eval_error_fields(row, explanation, *, is_errored: bool) -> dict:
+    """An errored eval's stored error message, and the code of the code
+    sandbox's sentence when the message (or, without one, the explanation)
+    carries one, so the Evals tab names that cause. None for both otherwise."""
+    if not is_errored:
+        return {"error_code": None, "error_message": None}
+    message = row.get("error_message") or None
+    return {
+        "error_code": code_sandbox_error_code(message)
+        or code_sandbox_error_code(explanation),
+        "error_message": message,
+    }
 
 
 def _parse_output_str_list(raw) -> list[str]:
@@ -193,11 +215,15 @@ def _withhold_trace_recordings(
     trace_data: dict[str, Any] | None,
     *,
     resource_json_by_span: dict[str, str],
-    span_evidence: tuple[SpanEvidence, ...] = (),
-    evidence_strict: bool = False,
+    project_id: str,
+    trace_id: str,
+    read_deadline: ReadDeadline,
+    analytics: AnalyticsQueryService,
+    unserved_rows: bool = False,
     test_execution_id: UUID | None = None,
     call_execution_id: UUID | None = None,
-) -> dict[str, Any] | None:
+    header_tags: list[Any] | None = None,
+) -> tuple[dict[str, Any] | None, bool]:
     """Serve the trace without recordings where its run keeps none.
 
     Ingestion marks only the span of the pulled call, so where any span of
@@ -205,17 +231,29 @@ def _withhold_trace_recordings(
     simulation call whose run keeps no recordings, every span of the trace
     is served without them. The gate also checks the runs named by each
     origin-marked span, including marks and run references held only in its
-    resource attributes. ``span_evidence`` holds what every stored version of
-    the trace's spans names, those not served included (the trace lists read
-    the same rows), and ``evidence_strict`` is set where that read found the
-    trace over its bounds: the trace is then served in strict mode. A run or
-    call the request names
-    (``test_execution_id`` / ``call_execution_id``) is asked too, in the
-    caller's organization: it can only withhold more, never serve a trace
-    another link withholds. Where the organization is unknown, a provider
-    call id is matched to no call, so a trace any span of which (or its
-    trace row) names one is withheld too, in strict mode
-    (``_names_a_provider_call_id``), as the trace lists withhold it.
+    resource attributes. Where the trace has a stored row that is not served
+    (``unserved_rows``: a superseded or deleted version), what every stored
+    version of the trace's spans names is read too, those not served included
+    (the trace lists read the same rows), under what is left of
+    ``read_deadline``. Where neither the rows served nor the organization
+    start that read, one probe of every stored row, older and deleted
+    versions included, sent through ``analytics`` as the detail's other
+    statements are, asks first: the read runs only where a stored row is a
+    candidate of it, the trace has more rows than it takes, the probe ran
+    under an overflow mode other than ``throw``, it ran with ``final`` on or
+    with a table filter, or the probe overruns its caps
+    (``read_detail_trace_evidence``). The probe reads every
+    column the read's statement reads, under that statement's caps at half
+    its memory cap, except on a client that keeps its server's read-only
+    mode, which sends it with none of them. The trace is served in strict
+    mode where the read found it over its bounds.
+    A run or call the request names (``test_execution_id`` /
+    ``call_execution_id``) is asked too, in the caller's organization: it can
+    only withhold more, never serve a trace another link withholds. Where the
+    organization is unknown, a provider call id is matched to no call, so a
+    trace any span of which (or its trace row) names one is withheld too, in
+    strict mode (``_names_a_provider_call_id``), as the trace lists withhold
+    it.
 
     Each span entry is served without them whole: the span, and the parts
     attached to it (its eval scores, annotations and eval rollup). The
@@ -227,12 +265,20 @@ def _withhold_trace_recordings(
     is known and the links resolve: a withheld trace is served with no URL
     at all, as a withheld call is on the simulate reads.
 
-    Changes the entries in place and returns the trace header as served:
-    the Postgres trace row, when there is one, is served without them, and
-    with no URL at all, as the shared trace link serves its header. A trace
-    of a run that keeps its recordings is returned as it is. A lookup that
-    fails or runs out of time raises ``RecordingLookupUnavailable``, and the
-    trace is not served.
+    Changes the entries in place and returns the trace header as served, and
+    whether the trace is withheld, so what is attached to the trace later
+    (its Error Feed annotation) is served as the trace is. The Postgres trace
+    row, when there is one, is served without them, and with no URL at all,
+    as the shared trace link serves its header. For a trace with no Postgres
+    row, ``header_tags`` (the tags its header will show, read outside the span
+    entries) are passed through the same cleaning as the trace row, in place:
+    each tag name is cut as a span's tag is, an object keeps its colour, and an
+    item whose name is cut to empty stays, with the empty name, as it does on
+    the span. A trace of a run that keeps its recordings is returned as it is,
+    not withheld. A lookup that fails or runs out of time raises
+    ``RecordingLookupUnavailable``, and an evidence read or a candidate probe
+    that fails or runs out of time raises ``TraceDetailReadUnavailable``: the
+    trace is not served either way.
     """
     from simulate.utils.recording_visibility import (
         execution_recordings_kept,
@@ -242,8 +288,10 @@ def _withhold_trace_recordings(
     )
     from tracer.services.simulation_recordings import (
         PageRecordingGate,
+        read_detail_trace_evidence,
         recording_lookups,
         request_organization,
+        request_recording_memo,
         withhold_trace_spans,
     )
 
@@ -260,6 +308,22 @@ def _withhold_trace_recordings(
         span_attributes.append({})
         span_metadata.append(trace_data.get("metadata"))
         span_resources.append(None)
+    # A superseded or deleted stored row can still decide the recording
+    # verdict the trace lists reach. Read its evidence, not its content,
+    # where the rows served, the organization or one probe of every stored
+    # row start the read, as the span detail and the voice call detail do.
+    trace_evidence = read_detail_trace_evidence(
+        organization,
+        list(zip(span_attributes, span_metadata, span_resources, strict=True)),
+        project_id,
+        trace_id,
+        unserved_rows=unserved_rows,
+        deadline=read_deadline,
+        analytics=analytics,
+        memo=request_recording_memo(request),
+    )
+    evidence_strict = trace_evidence.strict
+    span_evidence = trace_evidence.elements
     recording_gate = PageRecordingGate(
         organization,
         span_attributes,
@@ -284,7 +348,7 @@ def _withhold_trace_recordings(
         )
     )
     if named_run_kept and not recording_gate.withholds_any and not strict_mode:
-        return trace_data
+        return trace_data, False
     parts = [
         {key: value for key, value in entry.items() if key not in _ENTRY_TREE_KEYS}
         for entry in entries
@@ -302,12 +366,18 @@ def _withhold_trace_recordings(
         )
     if trace_data is None:
         # A trace with no Postgres row is built from the root span, which is
-        # already served without them.
-        return None
+        # already served without them. Its header tags are read apart from the
+        # span entries, so they are cleaned here, as the trace row's are.
+        if header_tags is not None:
+            payload: dict[str, Any] = {"tags": list(header_tags)}
+            withhold_span_payload(payload, urls=trace_urls | recording_urls_in(payload))
+            withhold_every_url(payload)
+            header_tags[:] = payload["tags"]
+        return None, True
     trace_data = dict(trace_data)
     withhold_span_payload(trace_data, urls=trace_urls | recording_urls_in(trace_data))
     withhold_every_url(trace_data)
-    return trace_data
+    return trace_data, True
 
 
 class TraceDetailHandlerV2(V2RewriteMixin, TraceDetailHandler):
@@ -386,14 +456,19 @@ def retrieve_trace_detail_ch(
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
     from tracer.models.trace import Trace
-    from tracer.services import simulation_recordings
     from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+    from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
+    from tracer.services.clickhouse.v2.saved_tags_writer import (
+        ENTITY_SPAN,
+        ENTITY_TRACE,
+    )
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         MAX_TRACE_DETAIL_ANNOTATION_LABELS,
         MAX_TRACE_DETAIL_EVAL_CONFIGS,
         TRACE_DETAIL_DEADLINE_MS,
         TraceDetailNotFound,
-        TraceDetailReadUnavailable,
+        read_saved_tags,
         read_trace_detail,
     )
     from tracer.views.trace import _project_workspace_scope_q
@@ -522,27 +597,9 @@ def retrieve_trace_detail_ch(
         span_count=len(detail_read.spans),
         authorized_project_count=len(authorized_project_ids),
         project_pinned=project_pinned,
-        has_unserved_span_rows=detail_read.has_unserved_span_rows,
+        has_unserved_span_rows=getattr(detail_read, "has_unserved_span_rows", False),
     )
     project_id = detail_read.project_id
-    span_evidence: tuple[SpanEvidence, ...] = ()
-    evidence_strict = False
-    if detail_read.has_unserved_span_rows:
-        # A superseded or deleted row can still decide the recording verdict
-        # the trace lists reach. Read its evidence, not its content, under
-        # what is left of the detail's wall.
-        key = simulation_recordings.trace_evidence_key(project_id, trace_id)
-        try:
-            evidence = simulation_recordings.read_trace_evidence(
-                [key],
-                execute=simulation_recordings.evidence_execute,
-                deadline=read_deadline,
-            )
-        except simulation_recordings.TraceEvidenceUnavailable as exc:
-            raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
-        evidence_strict = key in evidence.strict
-        if not evidence_strict:
-            span_evidence = evidence.elements.get(key, ())
     span_rows = list(detail_read.spans)
     authorized_eval_config_ids = set(detail_read.eval_config_ids)
 
@@ -557,6 +614,25 @@ def retrieve_trace_detail_ch(
         logger.exception("trace_detail: PG Trace lookup failed")
         raise
     trace_data = view.get_serializer(trace).data if trace is not None else None
+
+    # Tags saved through Observe replace the ingested tags, for a trace with a
+    # Postgres row and for a collector-only one alike. An explicit empty saved
+    # list shows no tags.
+    saved_trace_tags = read_saved_tags(
+        analytics=analytics,
+        project_id=project_id,
+        entity_type=ENTITY_TRACE,
+        entity_ids=[str(trace_id)],
+    ).get(str(trace_id))
+    saved_span_tags = read_saved_tags(
+        analytics=analytics,
+        project_id=project_id,
+        entity_type=ENTITY_SPAN,
+        entity_ids=[str(row.get("id", "")) for row in span_rows],
+    )
+    if trace_data is not None and saved_trace_tags is not None:
+        trace_data["tags"] = saved_trace_tags
+    ingested_span_tags: dict[str, Any] = {}
 
     # Build span tree
     span_map = {}  # id -> span data
@@ -597,14 +673,14 @@ def retrieve_trace_detail_ch(
             row.get("span_attributes"),
         )
         # Build metadata from CH JSON column
-        metadata_raw = row.get("metadata_json") or "{}"
-        metadata = _parse_json(metadata_raw, default={})
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         raw_custom_eval_config_id = (
             str(row["custom_eval_config_id"])
             if row.get("custom_eval_config_id")
             else None
         )
+        ingested_span_tags[span_id] = _parse_json(row.get("tags"), default=[])
         span_data = {
             "id": span_id,
             "project": project_id,
@@ -639,9 +715,9 @@ def retrieve_trace_detail_ch(
             ),
             "status": row.get("status"),
             "status_message": row.get("status_message"),
-            "tags": _parse_json(row.get("tags"), default=[]),
+            "tags": saved_span_tags.get(span_id, ingested_span_tags[span_id]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": (
                 PROVIDER_LOGOS.get(provider.lower()) if provider else None
@@ -655,6 +731,11 @@ def retrieve_trace_detail_ch(
             "eval_status": None,
             "prompt_version": None,
         }
+        unavailable = content_unavailable_sides(row)
+        if unavailable:
+            # The stored preview is shown; the UI marks it as not the full
+            # content.
+            span_data[CONTENT_UNAVAILABLE_KEY] = unavailable
 
         span_map[span_id] = {
             "observation_span": span_data,
@@ -803,6 +884,7 @@ def retrieve_trace_detail_ch(
                     ),
                     "status": status or None,
                     "error": is_errored,
+                    **_eval_error_fields(row, explanation, is_errored=is_errored),
                     "skipped": status == "skipped",
                     "skipped_reason": skipped_reason,
                     "target_type": row.get("target_type"),
@@ -901,15 +983,31 @@ def retrieve_trace_detail_ch(
     # Run once every part of each span entry is attached (its eval scores,
     # annotations and eval rollup), so none of them serves a recording the
     # span itself is served without.
-    trace_data = _withhold_trace_recordings(
+    # With FI_SAVED_TAGS_ENABLED on, a collector-only trace shows saved trace
+    # tags, else the root span's ingested tags (never the span's saved tags).
+    # Both are read outside the span entries the step below cleans, so they go
+    # through it as ``header_tags`` and are served cleaned where the trace is
+    # withheld. With it off the header shows the root span's tags, as before.
+    header_tags: list[Any] | None = None
+    if trace_data is None and saved_tags_enabled():
+        header_tags = list(
+            saved_trace_tags
+            if saved_trace_tags is not None
+            else parse_ingested_tags(ingested_span_tags.get(root_span_id or ""))
+        )
+    trace_data, trace_withheld = _withhold_trace_recordings(
         request,
         span_map,
         trace_data,
-        resource_json_by_span=detail_read.resource_json_by_span,
-        span_evidence=span_evidence,
-        evidence_strict=evidence_strict,
+        resource_json_by_span=getattr(detail_read, "resource_json_by_span", None) or {},
+        project_id=project_id,
+        trace_id=trace_id,
+        read_deadline=read_deadline,
+        analytics=analytics,
+        unserved_rows=bool(getattr(detail_read, "has_unserved_span_rows", False)),
         test_execution_id=test_execution_id,
         call_execution_id=call_execution_id,
+        header_tags=header_tags,
     )
 
     # Clean up internal fields. A stack of child iterators visits the entries
@@ -959,8 +1057,14 @@ def retrieve_trace_detail_ch(
             "error": summary["error_count"] > 0,
             "session": session_id,
             "external_id": None,
-            "tags": root_obs.get("tags") or [],
+            "tags": (
+                header_tags if header_tags is not None else (root_obs.get("tags") or [])
+            ),
         }
+        # The header copies the root's input/output: when a side is only the
+        # stored preview, the header says so too (inline roots are unchanged).
+        if root_unavailable := root_obs.get(CONTENT_UNAVAILABLE_KEY):
+            trace_data[CONTENT_UNAVAILABLE_KEY] = list(root_unavailable)
 
     result: TraceDetail = {
         "trace": trace_data,
@@ -983,12 +1087,16 @@ def retrieve_trace_detail_ch(
             entitlement_org = getattr(request, "organization", None)
             entitlement_org_id = getattr(entitlement_org, "id", None)
             if is_error_feed_entitled(organization_id=entitlement_org_id):
+                # The annotation quotes the investigation of this trace (its
+                # statement and explanations), so it is served as the trace
+                # is: in strict mode where the trace is withheld.
                 issues, active_cluster_id = annotate_trace_detail_with_error_feed(
                     project_id=str(project_id),
                     trace_id=str(trace_id),
                     observation_spans=observation_spans_response,
                     cluster_id=cluster_id or None,
                     restrict_to_cluster=restrict_to_cluster,
+                    strict_mode=trace_withheld,
                 )
                 if issues:
                     result["issues"] = issues

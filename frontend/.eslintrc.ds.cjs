@@ -128,6 +128,17 @@ module.exports = {
       },
     },
     {
+      // Screens carried to dev from the release line before these checks
+      // applied to them. Each is removed from the list once migrated; the
+      // import warnings still apply.
+      files: require("./scripts/eslint-rules/ds-release-carryover.cjs"),
+      rules: {
+        "ds-no-bare-dialog": "off",
+        "ds-no-bare-right-drawer": "off",
+        "no-restricted-syntax": "off",
+      },
+    },
+    {
       // The shared side drawers are built on MUI Drawer. Style checks still apply.
       files: require("./scripts/eslint-rules/drawer-wrappers.cjs"),
       rules: {
@@ -169,6 +180,9 @@ module.exports = {
     ],
     "ds-no-bare-dialog": "error",
     "ds-no-bare-right-drawer": "error",
+    // Solar icons only. Existing mdi/eva/mingcute names are counted in
+    // scripts/ds-lint-baseline.json; that count can only go down.
+    "ds-no-non-solar-icon": "error",
     "no-restricted-syntax": ["error", ...styleRestrictions],
   },
 };

@@ -17,10 +17,16 @@ from django.utils import timezone
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import WorkspaceMembership
 from simulate.models import AgentFixCandidate, AgentFixIssueJob, AgentFixRun
+from simulate.selectors.agent_fix import resume_segment
 from simulate.services.harness_environment import environment_name
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import EPOCH_COMPLETION
+from tracer.services.feed_alerts.events import notify_issue_epoch_ended
+from webhooks.core import ids as webhook_ids
+from webhooks.core.payloads import canonical as canonical_webhook_json
+from webhooks.publish import publish as publish_webhook
+from webhooks.publish import source_hash_of as webhook_source_hash
 
 logger = structlog.get_logger(__name__)
 
@@ -223,12 +229,163 @@ def _issue_url(cluster_id: str) -> str:
     return f"{base}/dashboard/error-feed/{quote(cluster_id, safe='')}"
 
 
+def _epoch_webhook_url(fix_run: AgentFixRun) -> str | None:
+    url = _epoch_url(fix_run)
+    if url:
+        return url
+    base = str(getattr(settings, "BASE_URL", "") or "").rstrip("/")
+    if not base:
+        return None
+    return (
+        f"{base}/dashboard/simulate/environments/"
+        f"{fix_run.environment_id}/improvements/{fix_run.id}"
+    )
+
+
+def _publish_epoch_webhooks(
+    fix_run: AgentFixRun,
+    *,
+    number: int,
+    status_label: str,
+    summary: str,
+    has_winner: bool,
+    env_name: str,
+    agent_name: str,
+) -> None:
+    occurred_at = fix_run.updated_at or timezone.now()
+    proposer_model = (
+        fix_run.request.get("proposer_model")
+        if isinstance(fix_run.request, dict)
+        else None
+    )
+    data = {
+        "epoch": {
+            "id": str(fix_run.id),
+            "number": number or None,
+            "state": fix_run.state,
+            "status_label": status_label,
+            "summary": summary,
+            "has_winner": has_winner,
+            "proposer_model": proposer_model
+            if isinstance(proposer_model, str)
+            else None,
+            "finished_at": webhook_ids.iso_ms(webhook_ids.datetime_ms(occurred_at)),
+        },
+        "environment": {
+            "id": str(fix_run.environment_id),
+            "name": env_name,
+        },
+        "agent": {"name": agent_name} if agent_name else None,
+        "links": {
+            "epoch": _epoch_webhook_url(fix_run),
+        },
+    }
+    event_types: list[str] = []
+    if fix_run.state == AgentFixRun.State.FAILED:
+        event_types.append("epoch.failed")
+    else:
+        event_types.append("epoch.completed")
+        if fix_run.state == AgentFixRun.State.READY or (
+            fix_run.state in AgentFixRun.PAUSE_STATES and has_winner
+        ):
+            event_types.append("epoch.ready_for_review")
+
+    source_hash = webhook_source_hash(canonical_webhook_json(data))
+    # A continued Epoch keeps its id and finishes again: key each segment apart, or the
+    # continuation's outcome collides with the first one and is never delivered.
+    segment = resume_segment(getattr(fix_run, "engine_notes", None))
+    key_prefix = f"epoch:{fix_run.id}:" + (f"s{segment}:" if segment else "")
+    for event_type in event_types:
+        try:
+            with transaction.atomic():
+                publish_webhook(
+                    type=event_type,
+                    organization_id=fix_run.organization_id,
+                    workspace_id=fix_run.workspace_id,
+                    data=data,
+                    source_key=f"{key_prefix}{event_type}",
+                    source_hash=source_hash,
+                    producer="simulate.agent_fix",
+                    occurred_at=occurred_at,
+                    subject_kind="epoch",
+                    subject_id=str(fix_run.id),
+                )
+        except Exception:  # noqa: BLE001 - fail open so emails/lifecycle never break
+            logger.exception(
+                "agent_fix_webhook_publish_failed",
+                fix_run=str(fix_run.id),
+                event_type=event_type,
+            )
+
+
+def _root_fix_run_id(fix_run: AgentFixRun) -> Any:
+    """Walk ``retried_from`` and ``attempt_of`` links back to the root fix run ID."""
+    current_id = fix_run.id
+    parent_id = getattr(fix_run, "retried_from_id", None) or getattr(
+        fix_run, "attempt_of_id", None
+    )
+    seen: set[Any] = {current_id}
+    while parent_id and parent_id not in seen and len(seen) < 32:
+        seen.add(parent_id)
+        current_id = parent_id
+        row = (
+            AgentFixRun.no_workspace_objects.filter(id=current_id)
+            .values("retried_from_id", "attempt_of_id")
+            .first()
+        )
+        if not row:
+            break
+        parent_id = row.get("retried_from_id") or row.get("attempt_of_id")
+    return current_id
+
+
+def _notify_issue_slack_thread(
+    fix_run: AgentFixRun, *, status_label: str, number: int
+) -> bool:
+    """Post a one-line Slack notice on the Error Feed issue's alert thread, if any."""
+    try:
+        root_run_id = _root_fix_run_id(fix_run)
+        issue_job = (
+            AgentFixIssueJob.no_workspace_objects.select_related(
+                "evidence_import__source_issue__project"
+            )
+            .filter(fix_run_id=root_run_id)
+            .first()
+        )
+        if issue_job is None or not issue_job.evidence_import_id:
+            return False
+        issue = issue_job.evidence_import.source_issue
+        if issue is None:
+            return False
+        pr_url = next(
+            (
+                cand.pull_request_url
+                for cand in fix_run.candidates.all()
+                if cand.outcome == AgentFixCandidate.Outcome.WINNER
+                and cand.pull_request_url
+            ),
+            "",
+        )
+        epoch_label = f"Epoch {number}" if number else "Epoch"
+        return notify_issue_epoch_ended(
+            cluster=issue,
+            ending=status_label,
+            epoch_url=_epoch_url(fix_run),
+            pr_url=pr_url,
+            epoch_label=epoch_label,
+        )
+    except Exception:  # noqa: BLE001 - Slack notice never blocks completion emails
+        logger.exception("agent_fix_slack_notify_failed", fix_run=str(fix_run.id))
+        return False
+
+
 def notify_fix_run_completed(fix_run_id: Any) -> int:
-    """Send completion email(s) for a terminal Epoch at most once.
+    """Send completion webhooks and opt-in email(s) for a terminal Epoch at most once.
 
     Claims atomically via ``UPDATE ... WHERE id=%s AND notified_at IS NULL`` so
-    concurrent closes or Temporal retries never double-email. Re-checks active org
-    membership at send time and fails open with logging.
+    concurrent closes or Temporal retries never double-notify. Publishes team
+    webhook events regardless of per-user email opt-in, then re-checks active org
+    membership for email subscribers and fails open with logging.
     """
     try:
         fix_run = (
@@ -240,27 +397,6 @@ def notify_fix_run_completed(fix_run_id: Any) -> int:
             .first()
         )
         if fix_run is None or fix_run.state in AgentFixRun.ACTIVE_STATES:
-            return 0
-        subscribers = _dedupe_ids(fix_run.notify_user_ids or [])
-        if not subscribers:
-            return 0
-        # Atomic single-send claim: only the first caller past terminal transition wins.
-        claimed = (
-            AgentFixRun.no_workspace_objects.filter(
-                id=fix_run.id, notified_at__isnull=True
-            )
-            .exclude(state__in=AgentFixRun.ACTIVE_STATES)
-            .update(notified_at=timezone.now())
-        )
-        if not claimed:
-            return 0
-
-        recipients = _active_org_recipient_emails(
-            fix_run.organization_id,
-            subscribers,
-            workspace_id=fix_run.workspace_id,
-        )
-        if not recipients:
             return 0
 
         status_label, dot_color, default_summary = _STATE_COPY.get(
@@ -294,6 +430,45 @@ def notify_fix_run_completed(fix_run_id: Any) -> int:
             and fix_run.base_agent_version.agent_definition_id
             else ""
         )
+
+        # Atomic single-send claim + outbox publish: only the first caller past terminal transition wins.
+        with transaction.atomic():
+            claimed = (
+                AgentFixRun.no_workspace_objects.filter(
+                    id=fix_run.id, notified_at__isnull=True
+                )
+                .exclude(state__in=AgentFixRun.ACTIVE_STATES)
+                .update(notified_at=timezone.now())
+            )
+            if not claimed:
+                return 0
+            _publish_epoch_webhooks(
+                fix_run,
+                number=number,
+                status_label=status_label,
+                summary=summary,
+                has_winner=has_winner,
+                env_name=env_name,
+                agent_name=agent_name,
+            )
+            transaction.on_commit(
+                lambda: _notify_issue_slack_thread(
+                    fix_run, status_label=status_label, number=number
+                )
+            )
+
+        subscribers = _dedupe_ids(fix_run.notify_user_ids or [])
+        if not subscribers:
+            return 0
+
+        recipients = _active_org_recipient_emails(
+            fix_run.organization_id,
+            subscribers,
+            workspace_id=fix_run.workspace_id,
+        )
+        if not recipients:
+            return 0
+
         epoch_label = f"Epoch {number}" if number else "Epoch"
         subject = f"{epoch_label} finished · {status_label} ({env_name})"
         reached = email_helper(

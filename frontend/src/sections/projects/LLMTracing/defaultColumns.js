@@ -36,19 +36,85 @@ export const TRACE_BUILT_IN_COLUMNS = [
 export const SPAN_BUILT_IN_COLUMNS = [
   makeColumn("span_name", "Span Name"),
   makeColumn("status", "Status"),
+  makeColumn("start_time", "Timestamp"),
   makeColumn("input", "Input"),
   makeColumn("output", "Output"),
   makeColumn("latency_ms", "Duration"),
   makeColumn("total_tokens", "Tokens"),
   makeColumn("cost", "Total Cost"),
   makeColumn("model", "Model"),
-  makeColumn("start_time", "Timestamp"),
   makeColumn("span_id", "Span Id", false),
   makeColumn("trace_id", "Trace Id", false),
   makeColumn("prompt_tokens", "Prompt Tokens", false),
   makeColumn("completion_tokens", "Completion Tokens", false),
   makeColumn("provider", "Provider", false),
 ];
+
+// Put Timestamp early in the pristine API config as well as the fallback.
+// The grid still renders the current/saved column order after hydration.
+export const orderDefaultSpanColumns = (columns) => {
+  if (!Array.isArray(columns)) return columns;
+  const timestamp = columns.findIndex((column) => column.id === "start_time");
+  if (timestamp < 0) return columns;
+  const target = columns.findIndex(
+    (column) => column.id !== "span_name" && column.id !== "status",
+  );
+  if (timestamp === target) return columns;
+  const ordered = [...columns];
+  const [column] = ordered.splice(timestamp, 1);
+  ordered.splice(target, 0, column);
+  return ordered;
+};
+
+const PHONE_NAME_WIDTH = 160;
+const DESKTOP_NAME_MIN_WIDTH = 280;
+const DESKTOP_NAME_MAX_WIDTH = 360;
+
+export const clampDesktopObserveNameWidth = (width) =>
+  Math.max(DESKTOP_NAME_MIN_WIDTH, Math.min(width, DESKTOP_NAME_MAX_WIDTH));
+
+// Keep the name beside its eval chips and Timestamp while the grid scrolls.
+export const pinObserveNameColumn = (column, nameField, isPhone) => {
+  if (column.field !== nameField) return column;
+  const minWidth = isPhone ? PHONE_NAME_WIDTH : DESKTOP_NAME_MIN_WIDTH;
+  return {
+    ...column,
+    pinned: "left",
+    lockPinned: true,
+    flex: 0,
+    minWidth,
+    initialWidth: minWidth,
+    maxWidth: isPhone ? PHONE_NAME_WIDTH : DESKTOP_NAME_MAX_WIDTH,
+    resizable: !isPhone,
+    // Fitting the centre to the grid must not replace the default or saved pin width.
+    suppressSizeToFit: true,
+    ...(Number.isFinite(column.width)
+      ? {
+          width: isPhone
+            ? PHONE_NAME_WIDTH
+            : clampDesktopObserveNameWidth(column.width),
+        }
+      : {}),
+  };
+};
+
+// The 160px name pin and the 16px page gutters leave 198px for the scrolling
+// columns at 390px and 168px at 360px. The phone Timestamp stacks its date
+// over its time and zone, so a fixed 160px column shows it whole at both.
+export const PHONE_TIMESTAMP_WIDTH = 160;
+
+export const fitObserveTimestampColumn = (column, isPhone) => {
+  if (!isPhone || column.field !== "start_time") return column;
+  return {
+    ...column,
+    flex: 0,
+    minWidth: PHONE_TIMESTAMP_WIDTH,
+    initialWidth: PHONE_TIMESTAMP_WIDTH,
+    maxWidth: PHONE_TIMESTAMP_WIDTH,
+    resizable: false,
+    ...(Number.isFinite(column.width) ? { width: PHONE_TIMESTAMP_WIDTH } : {}),
+  };
+};
 
 const cloneColumns = (columns) => columns.map((column) => ({ ...column }));
 

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
-	"github.com/futureagi/agentcc-gateway/internal/netguard"
 )
 
 const defaultCrowdstrikeRefreshMinInterval = 30 * time.Second
@@ -20,9 +19,10 @@ type crowdstrikeAdapter struct {
 	clientSecret      string
 	baseURL           string
 	severityThreshold int
-
-	// transport carries the token request; nil means the default transport.
-	transport http.RoundTripper
+	// client is the external guardrail's client, so the OAuth token call
+	// goes through the same guard as the guard-chat call: an
+	// org-set base_url cannot reach a loopback or metadata token endpoint.
+	client *http.Client
 
 	// refreshMinInterval bounds how often a refused token may trigger a cache
 	// invalidation and re-mint. Zero falls back to defaultCrowdstrikeRefreshMinInterval.
@@ -66,12 +66,13 @@ type crowdstrikeTokenResponse struct {
 	ExpiresIn   int    `json:"expires_in"`
 }
 
-func newCrowdstrikeAdapter(cfg map[string]interface{}) *crowdstrikeAdapter {
+func newCrowdstrikeAdapter(cfg map[string]interface{}, client *http.Client) *crowdstrikeAdapter {
 	return &crowdstrikeAdapter{
 		clientID:           getStringConfig(cfg, "client_id", ""),
 		clientSecret:       getStringConfig(cfg, "client_secret", ""),
 		baseURL:            getStringConfig(cfg, "base_url", "https://api.crowdstrike.com"),
 		severityThreshold:  getIntConfig(cfg, "severity_threshold", 3),
+		client:             client,
 		refreshMinInterval: defaultCrowdstrikeRefreshMinInterval,
 	}
 }
@@ -132,9 +133,7 @@ func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	// The client secret reaches only the token URL: a redirect is refused.
-	client := &http.Client{Timeout: 10 * time.Second, Transport: a.transport, CheckRedirect: netguard.RefuseRedirect}
-	resp, err := client.Do(req)
+	resp, err := a.client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -149,7 +148,7 @@ func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 
 	var tokenResp crowdstrikeTokenResponse
 	if err := json.NewDecoder(resp.Body).Decode(&tokenResp); err != nil {
-		return "", fmt.Errorf("failed to decode token response: %v", err)
+		return "", fmt.Errorf("failed to decode token response: %w", err)
 	}
 	if tokenResp.AccessToken == "" {
 		return "", fmt.Errorf("crowdstrike oauth failed: no access_token in token response")
@@ -163,6 +162,8 @@ func (a *crowdstrikeAdapter) getToken(ctx context.Context) (string, error) {
 func (a *crowdstrikeAdapter) buildRequest(ctx context.Context, text string) (*http.Request, error) {
 	token, err := a.getToken(ctx)
 	if err != nil {
+		// %w keeps a dial, DNS or proxy error findable, so the caller's
+		// guardrails.CallError reports the failure without its address.
 		return nil, fmt.Errorf("crowdstrike auth failed: %w", err)
 	}
 

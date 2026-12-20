@@ -34,6 +34,11 @@ class TooManyKeys(ReadDeadlineExceeded):
     and reported unavailable like a read that ran out of budget."""
 
 
+class SwitchedOff(Exception):
+    """The lane is off for the project's organization, so nothing was read and
+    it reads not connected."""
+
+
 def source_states(claimed: dict[str, str], only=None, unavailable=()) -> list[dict]:
     """One row per lane: a claimed lane carries its origin, a lane whose read
     ran out of budget is unavailable, the rest are not connected."""

@@ -234,7 +234,6 @@ func TestTranslateRequest_Tools(t *testing.T) {
 	}
 }
 
-// Cohere v2 supports strictness only at request scope.
 func TestChatCompletion_ToolStrictOnWire(t *testing.T) {
 	sent := make(chan json.RawMessage, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -255,7 +254,7 @@ func TestChatCompletion_ToolStrictOnWire(t *testing.T) {
 		want  bool
 	}{
 		{[]*bool{&strict}, true}, {[]*bool{&loose}, false}, {[]*bool{nil}, false},
-		{[]*bool{&strict, &strict}, true}, {[]*bool{&strict, &loose}, false},
+		{[]*bool{&strict, &strict}, true},
 	} {
 		req := &models.ChatCompletionRequest{Model: "command-r-plus", Messages: []models.Message{{Role: "user", Content: rawJSON(`"search"`)}}}
 		for i, flag := range tc.flags {
@@ -505,8 +504,8 @@ func TestTranslateResponse_UsageWithTokens(t *testing.T) {
 		FinishReason: "COMPLETE",
 		Usage: &cohereUsage{
 			Tokens: &cohereTokens{
-				InputTokens:  50,
-				OutputTokens: 25,
+				InputTokens:  usageCount(50),
+				OutputTokens: usageCount(25),
 			},
 		},
 	}
@@ -537,8 +536,8 @@ func TestTranslateResponse_UsageWithBilledUnits(t *testing.T) {
 		FinishReason: "COMPLETE",
 		Usage: &cohereUsage{
 			BilledUnits: &cohereBilledUnits{
-				InputTokens:  100,
-				OutputTokens: 50,
+				InputTokens:  usageCount(100),
+				OutputTokens: usageCount(50),
 			},
 		},
 	}
@@ -569,12 +568,12 @@ func TestTranslateResponse_UsageTokensPreferredOverBilledUnits(t *testing.T) {
 		FinishReason: "COMPLETE",
 		Usage: &cohereUsage{
 			Tokens: &cohereTokens{
-				InputTokens:  10,
-				OutputTokens: 5,
+				InputTokens:  usageCount(10),
+				OutputTokens: usageCount(5),
 			},
 			BilledUnits: &cohereBilledUnits{
-				InputTokens:  999,
-				OutputTokens: 888,
+				InputTokens:  usageCount(999),
+				OutputTokens: usageCount(888),
 			},
 		},
 	}

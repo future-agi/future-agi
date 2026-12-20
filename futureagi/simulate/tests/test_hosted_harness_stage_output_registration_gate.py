@@ -27,6 +27,7 @@ from simulate.services.hosted_harness_gateway import (
     store_authoring_archive,
 )
 from simulate.tests.hosted_job_payloads import hosted_job_payload
+from simulate.tests.sandbox_reads import reading_exec
 from tfc.middleware.workspace_context import clear_workspace_context
 
 LOGIN_PATH = "/accounts/token/"
@@ -77,9 +78,7 @@ def _sandbox_with_files(files: dict[str, bytes]) -> Any:
 
     return SimpleNamespace(
         fs=SimpleNamespace(download_file=_download),
-        process=SimpleNamespace(
-            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
-        ),
+        process=SimpleNamespace(exec=reading_exec(files)),
     )
 
 

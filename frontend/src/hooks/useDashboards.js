@@ -373,7 +373,7 @@ export function useDashboardList() {
   return useQuery({
     queryKey: DASHBOARD_KEYS.list(),
     queryFn: () => axios.get(endpoints.dashboard.list),
-    select: (res) => res.data?.result || [],
+    select: (res) => (Array.isArray(res?.data?.result) ? res.data.result : []),
   });
 }
 
@@ -644,18 +644,19 @@ export function usePropertyCatalog({
       fallbackScopeKey &&
       legacyFallbackScopeKey === fallbackScopeKey,
   );
+  const catalogKey = DASHBOARD_KEYS.propertyCatalog(
+    category,
+    boundedSearch,
+    source,
+    canonicalProjectIds,
+    agentDefinitionId,
+    perEvalConfig,
+    role,
+    pageSize,
+    cacheScopeKey,
+  );
   const query = useInfiniteQuery({
-    queryKey: DASHBOARD_KEYS.propertyCatalog(
-      category,
-      boundedSearch,
-      source,
-      canonicalProjectIds,
-      agentDefinitionId,
-      perEvalConfig,
-      role,
-      pageSize,
-      cacheScopeKey,
-    ),
+    queryKey: catalogKey,
     queryFn: ({ pageParam, signal }) =>
       readQuery(endpoints.dashboard.metrics, {
         signal,
@@ -786,6 +787,8 @@ export function usePropertyCatalog({
 
   return {
     ...query,
+    // The walk's own cache key, so a caller refused the read can drop it.
+    catalogKey,
     continuationKey:
       !cursorChainStopped && query.hasNextPage
         ? checkedPages.at(-1)?.next_cursor || null

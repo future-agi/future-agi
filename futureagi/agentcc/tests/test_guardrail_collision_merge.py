@@ -120,7 +120,6 @@ def test_alias_table_prompt_injection_collision_unites_categories_and_picks_high
         ("pii-detection", "entities", ["email"], {"entities": []}),
         ("secret-detection", "types", ["aws_access_key"], {"types": []}),
         ("prompt-injection", "categories", ["jailbreak"], {}),
-        ("content-moderation", "categories", ["violence"], {"categories": []}),
         (
             "presidio-custom",
             "entities",
@@ -143,6 +142,99 @@ def test_empty_or_absent_all_means_all_wins_on_detect_lists(
     assert unmerged == []
     assert merged is not None
     assert field not in merged
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "first_cfg,second_cfg",
+    [
+        ({"categories": ["toxicity"]}, {"categories": ["hate_speech"]}),
+        ({"categories": ["toxicity"]}, {"categories": []}),
+        ({"categories": ["toxicity"]}, {}),
+        ({"categories": ["toxicity"]}, {"categories": ["toxicity", "hate_speech"]}),
+    ],
+)
+def test_content_moderation_differing_categories_are_not_merged(first_cfg, second_cfg):
+    # The gateway averages over enabled categories, so a union or "empty means
+    # all" lowers the score for text matching the narrower entry's category.
+    merged, unmerged = _merge_configs("content-moderation", [first_cfg, second_cfg])
+    assert merged is None
+    assert unmerged == ["categories"]
+
+
+@pytest.mark.unit
+def test_content_moderation_same_categories_still_merge():
+    merged, unmerged = _merge_configs(
+        "content-moderation",
+        [
+            {"categories": ["toxicity", "hate_speech"], "category_threshold": 5},
+            {"categories": ["hate_speech", "toxicity"]},
+        ],
+    )
+    assert unmerged == []
+    assert merged == {
+        "categories": ["toxicity", "hate_speech"],
+        "category_threshold": 3,
+    }
+
+    merged, unmerged = _merge_configs("content-moderation", [{"categories": []}, {}])
+    assert unmerged == []
+    assert merged == {}
+
+
+@pytest.mark.unit
+def test_push_keeps_blocking_content_moderation_entry_whole():
+    # A stored rules list naming content-moderation twice must keep the block
+    # entry's narrow categories so its text still scores above the cutoff.
+    block_entry = {
+        "enabled": True,
+        "action": "block",
+        "confidence_threshold": 0.5,
+        "config": {"categories": ["toxicity"]},
+    }
+    for other_cfg in ({"categories": ["hate_speech"]}, {"categories": []}):
+        other = {
+            "enabled": True,
+            "action": "warn",
+            "confidence_threshold": 0.5,
+            "config": other_cfg,
+        }
+        for entries in ([block_entry, other], [other, block_entry]):
+            merged, unmerged = _merge_entries(
+                "content-moderation", entries, "block", 0.8
+            )
+            assert unmerged == ["categories"]
+            assert merged["action"] == "block"
+            assert merged["confidence_threshold"] == 0.5
+            assert merged["config"] == {"categories": ["toxicity"]}
+
+
+@pytest.mark.unit
+def test_push_rules_list_content_moderation_keeps_block_categories():
+    for warn_cfg in ({"categories": ["hate_speech"]}, {"categories": []}):
+        rules = [
+            {
+                "name": "content-moderation",
+                "enabled": True,
+                "action": "block",
+                "threshold": 0.5,
+                "config": {"categories": ["toxicity"]},
+            },
+            {
+                "name": "content-moderation",
+                "enabled": True,
+                "action": "warn",
+                "threshold": 0.5,
+                "config": warn_cfg,
+            },
+        ]
+        for ordered in (rules, list(reversed(rules))):
+            entry = _transform_guardrails({"rules": ordered})["checks"][
+                "content-moderation"
+            ]
+            assert entry["action"] == "block"
+            assert entry["confidence_threshold"] == 0.5
+            assert entry["config"]["categories"] == ["toxicity"]
 
 
 @pytest.mark.unit
@@ -492,7 +584,7 @@ def test_undefined_or_identity_field_diff_falls_back_to_strongest_and_reports_fi
         "content-moderation",
         [
             {"categories": ["violence"], "weights": {"violence": 2.0}},
-            {"categories": ["hate"], "weights": {"violence": 1.0}},
+            {"categories": ["violence"], "weights": {"violence": 1.0}},
         ],
     )
     assert merged is None

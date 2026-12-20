@@ -92,11 +92,16 @@ FinishedActions.propTypes = {
   onReview: PropTypes.func.isRequired,
 };
 
-// The run page's tab strip (RunDetail), so a fix's tabs read the same.
+// The run page's tab strip (RunDetail), so a fix's tabs read the same. It stays
+// pinned while a long tab scrolls, so the open tab is always in view.
 const TABS_SX = {
   borderBottom: "1px solid",
   borderColor: "divider",
   mb: 1.5,
+  position: "sticky",
+  top: 0,
+  zIndex: 2,
+  bgcolor: "background.paper",
 };
 
 const TABS = [
@@ -156,10 +161,10 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
             <Typography sx={line}>
               Read why each candidate was rejected.
             </Typography>
-            <Button size="small" onClick={() => onTab?.("trials")}>
+            <Button variant="outlined" size="small" onClick={() => onTab?.("trials")}>
               See the candidates
             </Button>
-            <Button size="small" onClick={() => setDeciding(true)}>
+            <Button variant="outlined" size="small" onClick={() => setDeciding(true)}>
               How it was decided
             </Button>
           </Stack>
@@ -171,7 +176,7 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
               the agent.
             </Typography>
             <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
-              <Button size="small" disabled={!canRun} onClick={onLaunch}>
+              <Button variant="outlined" size="small" disabled={!canRun} onClick={onLaunch}>
                 Run a new epoch
               </Button>
             </ViewerLock>
@@ -256,7 +261,7 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
   let button = null;
   if (fix.issue) {
     button = (
-      <Button
+      <Button variant="outlined"
         {...again}
         component={RouterLink}
         href={paths.dashboard.errorFeed.detail(fix.issue.cluster_id)}
@@ -266,7 +271,7 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
     );
   } else if (fix.source_run_id && fix.state !== "no_improvement") {
     button = (
-      <Button {...again} onClick={onLaunch}>
+      <Button variant="outlined" {...again} onClick={onLaunch}>
         Run Epoch again
       </Button>
     );
@@ -359,7 +364,8 @@ export default function FixFinishedView({
     fix.state === "no_improvement" && !isOutsideAttempt(fix) && !verify;
   const ending = !ready && headline(fix);
   const hasDiagnosis = Boolean(
-    fix.diagnosis && ((fix.diagnosis.causes?.length ?? 0) > 0 || fix.state !== "failed"),
+    fix.diagnosis &&
+      ((fix.diagnosis.causes?.length ?? 0) > 0 || fix.state !== "failed"),
   );
   const infraEnded =
     fix.state === "failed" &&
@@ -399,7 +405,9 @@ export default function FixFinishedView({
           primary={endingPrimary(fix, launch, openVerify, canRun)}
           fixLog={infraEnded ? resolvedLog : null}
           onOpenLogs={onOpenLogs ?? (() => onTab?.("logs"))}
-          diagnosis={hasDiagnosis ? <FinishedDiagnosis fix={fix} embedded /> : null}
+          diagnosis={
+            hasDiagnosis ? <FinishedDiagnosis fix={fix} embedded /> : null
+          }
         >
           {noSafe ? (
             <>
@@ -442,7 +450,7 @@ export default function FixFinishedView({
             <CandidatesTable key={fix.id} fix={fix} />
             {/* Every candidate's target pass rate, until the design's
                 All measurements view replaces it. */}
-            <Box sx={{ mt: 3 }}>
+            <Box sx={{ mt: 2 }}>
               <TrialChart candidates={trials} finished />
             </Box>
           </>

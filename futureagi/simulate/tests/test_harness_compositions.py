@@ -706,7 +706,10 @@ class TestReleases:
         with releases._owned_by(None):
             shared = _environment(None, letter="3")
 
-        listed = {one["digest"] for one in releases.list_releases(organization)}
+        listed = {
+            one["digest"]
+            for one in releases.list_releases(organization, releases.ANY_WORKSPACE)
+        }
 
         # A system release of the same name is another release.
         assert listed == {later.digest, shared.digest}
@@ -715,7 +718,7 @@ class TestReleases:
             releases._visible(HarnessEnvironmentRelease, organization, earlier.digest)
             == earlier
         )
-        assert releases.visible_suite(organization, suite.id) == suite
+        assert releases.visible_suite(organization, suite.id, workspace) == suite
         assert _run(composition, "a").payload["metadata"]["run_manifest"]
 
 
@@ -750,15 +753,15 @@ class TestEnvironmentList:
 
         assert identifier in self._ids(auth_client)
 
-    def test_only_an_adaptation_in_review_is_listed(
+    def test_review_and_pending_automatic_adaptations_are_listed(
         self, auth_client, organization, workspace
     ):
         review = self._job(organization, workspace, adaptation={"mode": "review"})
-        for hidden in ({"mode": "run"}, {}):
-            self._job(organization, workspace, adaptation=hidden)
+        automatic = self._job(organization, workspace, adaptation={"mode": "run"})
+        self._job(organization, workspace, adaptation={})
         self._job(organization, workspace, "completed", adaptation={"mode": "review"})
 
-        assert self._ids(auth_client) == {review}
+        assert self._ids(auth_client) == {review, automatic}
 
 
 # --- settling an adaptation ---------------------------------------------------------------------
@@ -920,6 +923,22 @@ class TestSettled:
 
 @pytest.mark.django_db
 class TestRunMode:
+    def test_worker_launches_once_without_browser_polling_or_approval(
+        self, organization, composed, output, dispatched, runs
+    ):
+        # Only worker completion runs here: no HTTP requests, browser polling,
+        # or second approval is needed after the original Run choice.
+        job = _adaptation(organization, mode="run")
+        finished = releases.complete_adaptation(job, output)
+        child = runs.get()
+        assert dispatched == [str(child.id)]
+        assert finished.payload["metadata"]["adaptation_result"]["run"][
+            "job_id"
+        ] == str(child.id)
+        releases.complete_adaptation(job, output)
+        assert runs.count() == 1
+        assert dispatched == [str(child.id)]
+
     def test_a_run_created_but_not_started_is_started(
         self, organization, composed, output, dispatched, runs, monkeypatch
     ):
@@ -1228,6 +1247,37 @@ class TestSuiteEdits:
         assert updated["suite"]["digest"] == suite["digest"]
         assert updated["binding_proof"] == proof
         assert [one["scenario_key"] for one in personas] == ["kept"]
+
+    @pytest.mark.parametrize("scoped", [True, False], ids=["workspace", "org-wide"])
+    def test_an_edited_suite_stays_in_its_environments_workspace(
+        self, edit, organization, user, scoped
+    ):
+        from accounts.models.workspace import Workspace
+
+        environment = HarnessEnvironmentRelease.no_workspace_objects.get(
+            organization=organization, digest=_sha("e")
+        )
+        workspace = None
+        if scoped:
+            workspace = Workspace.objects.create(
+                name="Workspace A",
+                organization=organization,
+                is_default=False,
+                is_active=True,
+                created_by=user,
+            )
+        HarnessEnvironmentRelease.no_workspace_objects.filter(id=environment.id).update(
+            workspace=workspace
+        )
+
+        (updated, _, _), _ = edit()
+
+        stored = HarnessSuiteRelease.no_workspace_objects.get(
+            organization=organization, digest=updated["suite"]["digest"]
+        )
+        # The edited suite is the environment's: a composition chat in workspace A
+        # never seals a suite another workspace can build on by id.
+        assert stored.workspace_id == (workspace.id if workspace else None)
 
     @pytest.mark.parametrize(
         "sealed",

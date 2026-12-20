@@ -261,7 +261,9 @@ def test_indexed_first_run_error_path_does_not_raise_index_error(
 
     assert "error" not in result
     version.refresh_from_db()
-    assert version.output == ["provider boom"]
+    assert version.output == [
+        "The prompt run failed due to an unexpected error. Please try again."
+    ]
     assert version.is_draft is False
 
 

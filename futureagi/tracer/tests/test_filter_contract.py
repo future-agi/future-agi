@@ -82,7 +82,11 @@ class TestFilterContract:
         (package / "contracts").mkdir()
         (package / "__init__.py").touch()
         (package / "utils" / "__init__.py").touch()
-        for name in ("filter_operators.py", "attribute_suggestion_contract.py"):
+        for name in (
+            "filter_operators.py",
+            "attribute_suggestion_contract.py",
+            "skill_files_read.py",
+        ):
             shutil.copyfile(tracer_root / "utils" / name, package / "utils" / name)
         shutil.copyfile(
             tracer_root / "contracts" / "filter_contract.json",

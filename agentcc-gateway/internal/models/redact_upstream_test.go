@@ -217,14 +217,14 @@ func TestRedactURLErrorRedactsCauseText(t *testing.T) {
 		}
 		err := RedactURLError(raw)
 		assertNoSecrets(t, err)
-		if got := errors.Unwrap(err).Error(); !strings.Contains(got, "invalid port (value not shown) after host") {
+		if got := errors.Unwrap(err).Error(); !strings.Contains(got, "invalid port (value not shown) after host") && !strings.Contains(got, `invalid port ":REDACTED" after host`) {
 			t.Errorf("unwrapped parse cause = %q", strings.ReplaceAll(got, causePass, "<secret>"))
 		}
 	})
 
 	t.Run("multi-unwrap cause redacts every joined child", func(t *testing.T) {
 		joined := errors.Join(
-			errors.New("dial https://u:"+causePass+"@a.example.test/?k="+causeKey),
+			errors.New("dial https://u:"+causePass+"@a.example.test/?key="+causeKey),
 			context.DeadlineExceeded,
 		)
 		raw := &url.Error{

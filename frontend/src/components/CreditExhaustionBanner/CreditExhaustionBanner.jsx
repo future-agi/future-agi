@@ -35,7 +35,7 @@ export const CreditExhaustionBanner = ({
       : error.errorCode === "PAYMENT_REQUIRED"
         ? "Payment required"
         : error.dimension === "ai_credits"
-          ? "AI Credits exhausted"
+          ? "Credits exhausted"
           : "Usage limit reached";
 
   return (

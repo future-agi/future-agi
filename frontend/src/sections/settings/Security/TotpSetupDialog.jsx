@@ -4,7 +4,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -16,6 +15,7 @@ import {
 } from "@mui/material";
 import { LoadingScreen } from "src/components/loading-screen";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
@@ -127,7 +127,7 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open && !recoveryDialogOpen}
         onClose={handleDialogClose}
         maxWidth={false}
@@ -277,13 +277,14 @@ const TotpSetupDialog = ({ open, onClose, onStatusChange }) => {
             </Typography>
           </LoadingButton>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
 
       {/* Recovery Codes Dialog */}
       <RecoveryCodesDialog
         open={recoveryDialogOpen}
         onClose={handleRecoveryDialogClose}
         codes={recoveryCodes || []}
+        reason="totp"
       />
     </>
   );

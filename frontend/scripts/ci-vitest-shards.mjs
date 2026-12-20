@@ -287,6 +287,28 @@ export function check(legs) {
   return lines;
 }
 
+const ATTEMPT_DIR = /^vitest-inventory-(\d+)-a(\d+)$/;
+
+// When failed shards are re-run in a later workflow attempt, download-artifact
+// fetches both the earlier failed attempt's inventory and the new attempt's
+// inventory. Keep only the highest run_attempt per shard while leaving
+// non-attempt-qualified or same-attempt duplicates intact so check() fails closed.
+export function selectLatestAttempts(dirs) {
+  const best = new Map();
+  const parsed = dirs.map((dir) => {
+    const m = ATTEMPT_DIR.exec(path.basename(dir));
+    if (!m) return { dir, shard: null, attempt: null };
+    const shard = Number(m[1]);
+    const attempt = Number(m[2]);
+    const prev = best.get(shard);
+    if (prev === undefined || attempt > prev) best.set(shard, attempt);
+    return { dir, shard, attempt };
+  });
+  return parsed
+    .filter(({ shard, attempt }) => shard === null || attempt === best.get(shard))
+    .map(({ dir }) => dir);
+}
+
 // The recorded time of every file the shards ran, keyed and sorted by path.
 export function durations(legs) {
   const times = {};
@@ -500,6 +522,31 @@ function selfTest() {
     () => check([{ ...one, discovery: ["/elsewhere/a.test.js"] }, two]),
     /outside the root/,
   );
+
+  // Re-run attempt selection: higher numeric attempt wins per shard while
+  // earlier passing shards are preserved and same-attempt duplicates remain.
+  assert.deepEqual(
+    selectLatestAttempts([
+      "/tmp/vitest/vitest-inventory-1-a1",
+      "/tmp/vitest/vitest-inventory-2-a1",
+      "/tmp/vitest/vitest-inventory-2-a2",
+      "/tmp/vitest/vitest-inventory-2-a10",
+    ]),
+    [
+      "/tmp/vitest/vitest-inventory-1-a1",
+      "/tmp/vitest/vitest-inventory-2-a10",
+    ],
+  );
+  assert.deepEqual(
+    selectLatestAttempts([
+      "/tmp/vitest/vitest-inventory-1-a1",
+      "/tmp/other/vitest-inventory-1-a1",
+    ]),
+    [
+      "/tmp/vitest/vitest-inventory-1-a1",
+      "/tmp/other/vitest-inventory-1-a1",
+    ],
+  );
 }
 
 if (
@@ -507,7 +554,7 @@ if (
 ) {
   const [, , command, ...args] = process.argv;
   const legsOf = (dirs) =>
-    dirs.map((dir) => ({
+    selectLatestAttempts(dirs).map((dir) => ({
       discovery: read(path.join(dir, "discovery.json")),
       inventory: read(path.join(dir, "inventory.json")),
     }));

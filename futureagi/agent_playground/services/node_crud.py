@@ -5,6 +5,7 @@ Business logic for granular Node / Port / NodeConnection CRUD operations.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
@@ -33,14 +34,22 @@ from agent_playground.utils.graph import get_exposed_ports_for_versions
 from agent_playground.utils.graph_validation import would_create_graph_reference_cycle
 from agent_playground.utils.reference_locks import (
     lock_reference_graphs,
+    node_reference_unusable,
     reference_versions,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from tfc.routers import primary_required
 from tfc.utils.error_codes import get_error_message
 
 logger = structlog.get_logger(__name__)
 
 _VARIABLE_RE = re.compile(r"\{\{\s*(.+?)\s*\}\}")
+_DRAFT_INPUT_FIELDS = (
+    "prompt_config_snapshot",
+    "variable_names",
+    "metadata",
+    "updated_at",
+)
 
 
 def _default_prompt_data() -> dict[str, Any]:
@@ -169,6 +178,38 @@ def _auto_create_edges_for_node(
                         )
 
 
+def _create_ports_from_template(node: Node, skip_validation: bool = True) -> None:
+    """
+    Auto-create ports from the node's template input/output definitions.
+
+    For strict/extensible modes: create ports from definition entries.
+    For dynamic mode: no-op (ports come from prompt data or FE).
+    """
+    template = node.node_template
+    if not template:
+        return
+
+    if template.input_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
+        for defn in template.input_definition:
+            Port(
+                node=node,
+                key=defn["key"],
+                display_name=defn.get("display_name", defn["key"]),
+                direction=PortDirection.INPUT,
+                data_schema=defn.get("data_schema", {}),
+            ).save(skip_validation=skip_validation)
+
+    if template.output_mode in (PortMode.STRICT, PortMode.EXTENSIBLE):
+        for defn in template.output_definition:
+            Port(
+                node=node,
+                key=defn["key"],
+                display_name=defn.get("display_name", defn["key"]),
+                direction=PortDirection.OUTPUT,
+                data_schema=defn.get("data_schema", {}),
+            ).save(skip_validation=skip_validation)
+
+
 class _RelockNeeded(Exception):
     def __init__(self, ref_graph_version_id: UUID | None) -> None:
         self.ref_graph_version_id = ref_graph_version_id
@@ -223,6 +264,72 @@ def lock_owner_for_granular_write(
     return locked_version.graph, locked_version
 
 
+def create_node_with_ports(
+    version: GraphVersion,
+    data: dict[str, Any],
+    user: Any,
+    organization: Any,
+    workspace: Any,
+    skip_validation: bool = True,
+) -> Node:
+    """
+    Create a node with its ports and entities (if applicable).
+
+    This is the shared core for both single-node creation (API) and
+    bulk snapshot replace (update_version_content). It does NOT create
+    NodeConnections or Edges, and takes no locks: callers handle those.
+
+    Port creation is delegated to a registered NodePortHandler looked up
+    by template name or node type. If no handler is found, the DefaultHandler
+    is used (FE ports passthrough or template-based auto-creation).
+
+    Returns:
+        The created Node instance.
+    """
+    node_type = data["type"]
+    node_id = data["id"]
+    name = data["name"]
+    position = data.get("position", {})
+
+    node_template = None
+    ref_graph_version = None
+
+    if node_type == NodeType.ATOMIC:
+        node_template_id = data.get("node_template_id")
+        if node_template_id:
+            node_template = _resolve_node_template(node_template_id)
+    elif node_type == NodeType.SUBGRAPH:
+        ref_gv_id = data.get("ref_graph_version_id")
+        if ref_gv_id:
+            ref_graph_version = _resolve_ref_graph_version(
+                ref_gv_id, version, organization, workspace
+            )
+
+    # Create Node
+    node = Node(
+        id=node_id,
+        graph_version=version,
+        node_template=node_template,
+        ref_graph_version=ref_graph_version,
+        type=node_type,
+        name=name,
+        config=data.get("config", {}),
+        position=position,
+    )
+    node.save(skip_validation=skip_validation)
+
+    # Dispatch to handler for port + side-entity creation
+    from agent_playground.services.handlers import get_handler
+
+    handler = get_handler(
+        template_name=node_template.name if node_template else None,
+        node_type=node_type,
+    )
+    handler.handle(node, data, user, organization, workspace, skip_validation)
+
+    return node
+
+
 def create_node(
     version: GraphVersion,
     data: dict[str, Any],
@@ -233,23 +340,18 @@ def create_node(
     require_draft_version: bool = False,
 ) -> tuple[Node, NodeConnection | None]:
     """
-    Create a node within a draft graph version.
+    Create a node within a draft graph version, including ports, connections,
+    and edges.
+
+    This is the API-facing function for single-node creation. It takes the
+    owner locks, delegates to create_node_with_ports() for node + port
+    creation, then handles NodeConnection and Edge creation.
 
     Returns (node, node_connection_or_None).
     """
-    node_type = data["type"]
-    node_id = data["id"]
-    name = data["name"]
-    position = data.get("position", {})
-    source_node_id = data.get("source_node_id")
-    prompt_data = data.get("prompt_template")
-    ports_data = data.get("ports", [])
-
-    node_template = None
-    ref_graph_version = None
     requested_ref_gv_id = (
         data.get("ref_graph_version_id") or None
-        if node_type == NodeType.SUBGRAPH
+        if data["type"] == NodeType.SUBGRAPH
         else None
     )
 
@@ -262,71 +364,11 @@ def create_node(
             require_draft_version=require_draft_version,
         )
 
-        if node_type == NodeType.ATOMIC:
-            node_template = _resolve_node_template(data["node_template_id"])
-        elif node_type == NodeType.SUBGRAPH and requested_ref_gv_id:
-            ref_graph_version = _resolve_ref_graph_version(
-                requested_ref_gv_id, version, organization, workspace
-            )
-
-        # Create Node
-        node = Node(
-            id=node_id,
-            graph_version=version,
-            node_template=node_template,
-            ref_graph_version=ref_graph_version,
-            type=node_type,
-            name=name,
-            config={},
-            position=position,
-        )
-        node.save(skip_validation=True)
-
-        # Handle LLM prompt nodes (DYNAMIC input_mode)
-        if node_template and node_template.input_mode == PortMode.DYNAMIC:
-            # LLM-type node — always create PT/PTV/PTN
-            effective_prompt = prompt_data or _default_prompt_data()
-            pt, pv = _resolve_or_create_pt_ptv(
-                effective_prompt, name, user, organization, workspace
-            )
-            PromptTemplateNode.no_workspace_objects.create(
-                node=node,
-                prompt_template=pt,
-                prompt_version=pv,
-            )
-            # Auto-create input ports from messages variables (only if prompt provided)
-            if prompt_data:
-                _create_input_ports_from_prompt(node, prompt_data)
-            # Use FE-supplied output ports if provided, otherwise auto-create default
-            if ports_data:
-                _create_ports_from_fe_array(node, ports_data, organization, workspace)
-            else:
-                _create_default_output_port_from_prompt(node, effective_prompt)
-
-        # Handle subgraph nodes — auto-create input ports from exposed ports or mappings
-        elif node_type == NodeType.SUBGRAPH and ref_graph_version:
-            input_mappings = data.get("input_mappings", [])
-
-            # Check if explicit input_mappings provided
-            if input_mappings:
-                _create_subgraph_input_ports_from_mappings(node, input_mappings)
-            else:
-                # Backwards compatible: auto-create from exposed ports
-                _create_subgraph_input_ports(node, ref_graph_version)
-
-            # Use FE-supplied ports if provided, otherwise auto-create output ports
-            if ports_data:
-                _validate_subgraph_fe_ports(ports_data, ref_graph_version)
-                _create_ports_from_fe_array(node, ports_data, organization, workspace)
-            else:
-                _create_subgraph_output_ports(node, ref_graph_version)
-
-        # Handle explicit FE ports (non-LLM atomic nodes or when FE sends ports)
-        elif ports_data:
-            _create_ports_from_fe_array(node, ports_data, organization, workspace)
+        node = create_node_with_ports(version, data, user, organization, workspace)
 
         # Create NodeConnection if source_node_id provided
         nc = None
+        source_node_id = data.get("source_node_id")
         if source_node_id:
             source_node = Node.no_workspace_objects.using("default").get(
                 id=source_node_id, graph_version=version
@@ -340,13 +382,15 @@ def create_node(
 
         # Auto-create edges based on input ports and existing NodeConnections
         input_mappings = (
-            data.get("input_mappings") if node_type == NodeType.SUBGRAPH else None
+            data.get("input_mappings") if node.type == NodeType.SUBGRAPH else None
         )
         _auto_create_edges_for_node(node, input_mappings)
 
         return node, nc
 
 
+@transaction.atomic
+@primary_required
 def update_node(
     node: Node,
     data: dict[str, Any],
@@ -358,6 +402,12 @@ def update_node(
 ) -> Node:
     """
     Partially update a node (name, position, prompt_template).
+
+    While the node links to a graph its graph may not use, its link may not
+    be changed or removed: its ports carry that graph's names, and they
+    would be shown once the node no longer links there. The refusal answers
+    like a missing version. A request repeating the current link goes on as
+    before, and the node may still be deleted.
     """
     changing_ref = "ref_graph_version_id" in data
     if changing_ref:
@@ -380,6 +430,7 @@ def update_node(
                 )
                 locked_node = (
                     Node.no_workspace_objects.using("default")
+                    .select_for_update(of=("self",))
                     .select_related("graph_version__graph")
                     .get(pk=node.pk, graph_version_id=locked_version.pk)
                 )
@@ -393,22 +444,46 @@ def update_node(
                     raise _RelockNeeded(locked_node.ref_graph_version_id)
                 node = locked_node
 
-                prompt_template_for_name_sync = None
-                if "name" in data:
-                    ptn = (
-                        PromptTemplateNode.no_workspace_objects.filter(node=node)
-                        .select_related("prompt_template")
-                        .first()
-                    )
-                    if ptn:
-                        prompt_template_for_name_sync = _resolve_prompt_template(
-                            ptn.prompt_template_id, organization, workspace
-                        )
+                if changing_ref:
+                    link_changes = requested_ref_gv_id != node.ref_graph_version_id
+                    if link_changes and node_reference_unusable(node):
+                        raise GraphVersion.DoesNotExist
 
+                ptn = None
+                writes_prompt = (
+                    "name" in data or data.get("prompt_template") is not None
+                )
+                if (
+                    writes_prompt
+                    or "ports" in data
+                    or (node.type == NodeType.SUBGRAPH and "input_mappings" in data)
+                ):
+                    node = Node.no_workspace_objects.select_for_update(no_key=True).get(
+                        pk=node.pk
+                    )
+                    ptn = PromptTemplateNode.no_workspace_objects.filter(
+                        node=node
+                    ).first()
+                    if writes_prompt:
+                        template_ids = {ptn.prompt_template_id} if ptn else set()
+                        prompt = data.get("prompt_template") or {}
+                        if prompt.get("prompt_template_id"):
+                            template_ids.add(prompt["prompt_template_id"])
+                        lock_prompt_templates(template_ids, organization, workspace)
+
+                prompt_template_for_name_sync = None
+                if "name" in data and ptn is not None:
+                    prompt_template_for_name_sync = _resolve_prompt_template(
+                        ptn.prompt_template_id, organization, workspace
+                    )
+
+                update_fields: list[str] = []
                 if "name" in data:
                     node.name = data["name"]
+                    update_fields.append("name")
                 if "position" in data:
                     node.position = data["position"]
+                    update_fields.append("position")
 
                 # Handle ref_graph_version_id update (subgraph nodes)
                 if changing_ref:
@@ -421,8 +496,13 @@ def update_node(
                         )
                     else:
                         node.ref_graph_version = None
+                    update_fields.append("ref_graph_version")
 
-                node.save(skip_validation=True)
+                if update_fields:
+                    node.save(
+                        skip_validation=True,
+                        update_fields=[*update_fields, "updated_at"],
+                    )
 
                 # Handle input_mappings update (subgraph nodes only)
                 if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
@@ -435,12 +515,14 @@ def update_node(
                 # Sync name to linked PromptTemplate (if any)
                 if prompt_template_for_name_sync is not None:
                     prompt_template_for_name_sync.name = data["name"]
-                    prompt_template_for_name_sync.save()
+                    prompt_template_for_name_sync.save(
+                        update_fields=["name", "updated_at"]
+                    )
 
                 prompt_data = data.get("prompt_template")
                 if prompt_data is not None:
                     _handle_ptv_lifecycle_on_update(
-                        node, prompt_data, user, organization, workspace
+                        node, ptn, prompt_data, user, organization, workspace
                     )
 
                 node.refresh_from_db(using="default")
@@ -453,24 +535,42 @@ def update_node(
     )
 
 
+@transaction.atomic
 def cascade_soft_delete_node(node: Node) -> None:
     """
     Soft-delete a node and all related objects.
 
+    Acquires the owning GraphVersion row lock before the Node row lock so
+    concurrent updates and reciprocal node deletes follow a single lock order.
+
     Order: edges on ports → node connections → ports → prompt_template_node → node.
     """
+    GraphVersion.no_workspace_objects.using("default").select_for_update(
+        of=("self",)
+    ).filter(pk=node.graph_version_id).first()
+    locked_node = (
+        Node.no_workspace_objects.using("default")
+        .select_for_update(of=("self",))
+        .filter(pk=node.pk)
+        .first()
+    )
+    if locked_node is None:
+        return
+    node = locked_node
+
     now = timezone.now()
     port_ids = list(
         Port.no_workspace_objects.filter(node=node).values_list("id", flat=True)
     )
 
     # 1. Edges on this node's ports
-    Edge.no_workspace_objects.filter(source_port_id__in=port_ids).update(
-        deleted=True, deleted_at=now
-    )
-    Edge.no_workspace_objects.filter(target_port_id__in=port_ids).update(
-        deleted=True, deleted_at=now
-    )
+    if port_ids:
+        Edge.no_workspace_objects.filter(source_port_id__in=port_ids).update(
+            deleted=True, deleted_at=now
+        )
+        Edge.no_workspace_objects.filter(target_port_id__in=port_ids).update(
+            deleted=True, deleted_at=now
+        )
 
     # 2. NodeConnections where this node is source or target
     NodeConnection.no_workspace_objects.filter(source_node=node).update(
@@ -491,7 +591,10 @@ def cascade_soft_delete_node(node: Node) -> None:
     # 5. Node itself
     node.deleted = True
     node.deleted_at = now
-    node.save(skip_validation=True)
+    node.save(
+        skip_validation=True,
+        update_fields=["deleted", "deleted_at", "updated_at"],
+    )
 
 
 def cascade_soft_delete_node_connection(nc: NodeConnection) -> None:
@@ -529,7 +632,10 @@ def cascade_soft_delete_node_connection(nc: NodeConnection) -> None:
 
 
 def _resolve_node_template(node_template_id: UUID) -> NodeTemplate:
-    return NodeTemplate.no_workspace_objects.get(id=node_template_id)
+    try:
+        return NodeTemplate.no_workspace_objects.get(id=node_template_id)
+    except NodeTemplate.DoesNotExist as exc:
+        raise ValidationError("Node template not found.") from exc
 
 
 def _resolve_ref_graph_version(
@@ -543,7 +649,10 @@ def _resolve_ref_graph_version(
     accessible = reference_versions(organization_id, workspace_id)
     if not accessible.filter(pk=owner_version.pk, graph__is_template=False).exists():
         raise GraphVersion.DoesNotExist
-    ref_version = accessible.select_related("graph").get(pk=ref_graph_version_id)
+    try:
+        ref_version = accessible.select_related("graph").get(pk=ref_graph_version_id)
+    except GraphVersion.DoesNotExist as exc:
+        raise ValidationError("Referenced graph version not found.") from exc
     ref_graph = ref_version.graph
 
     if ref_version.status not in (
@@ -591,6 +700,24 @@ def _scoped_prompt_template_queryset(organization: Any, workspace: Any):
     return qs
 
 
+def lock_prompt_templates(
+    template_ids: Iterable[UUID | str], organization: Any, workspace: Any
+) -> None:
+    """Lock all existing parents of a write, in PK order, inside its transaction."""
+    ids = {PromptTemplate._meta.pk.to_python(pk) for pk in template_ids}
+    if not ids:
+        return
+    rows = (
+        _scoped_prompt_template_queryset(organization, workspace)
+        .filter(pk__in=ids)
+        .only("pk")
+        .order_by("pk")
+        .select_for_update(of=("self",), no_key=True)
+    )
+    if {row.pk for row in rows} != ids:
+        raise ValidationError("Prompt template not found in the active workspace.")
+
+
 def _resolve_prompt_template(
     prompt_template_id: Any, organization: Any, workspace: Any
 ) -> PromptTemplate:
@@ -608,11 +735,10 @@ def _resolve_prompt_version_for_template(
     prompt_version_id: Any, prompt_template: PromptTemplate
 ) -> PromptVersion:
     try:
-        return PromptVersion.no_workspace_objects.select_related(
-            "original_template"
-        ).get(
-            id=prompt_version_id,
-            original_template=prompt_template,
+        # The caller holds the template lock. Read the draft flag under the
+        # version lock so a commit cannot slip between this lookup and save.
+        return PromptVersion.no_workspace_objects.select_for_update().get(
+            id=prompt_version_id, original_template=prompt_template
         )
     except PromptVersion.DoesNotExist as exc:
         raise ValidationError(
@@ -620,6 +746,16 @@ def _resolve_prompt_version_for_template(
         ) from exc
 
 
+def _sync_template_variables_before_version_write(
+    pt: PromptTemplate, variable_names: dict[str, Any]
+) -> None:
+    # This UPDATE takes the template row lock for the surrounding transaction.
+    # Do it before writing a version, in the same lock order as set-default.
+    pt.variable_names = list(variable_names)
+    pt.save(update_fields=["variable_names", "updated_at"])
+
+
+@transaction.atomic
 def _resolve_or_create_pt_ptv(
     prompt_data: dict[str, Any],
     node_name: str,
@@ -677,11 +813,11 @@ def _resolve_or_create_pt_ptv(
         return pt, pv
 
     pt = _resolve_prompt_template(pt_id, organization, workspace)
+    _sync_template_variables_before_version_write(pt, var_names_dict)
+    resolved = _resolve_prompt_version_for_template(pv_id, pt) if pv_id else None
 
-    if not pv_id:
+    if resolved is None:
         # Create new draft PTV under existing PT
-        pt.variable_names = list(var_names_dict.keys())
-        pt.save()
         if user is not None:
             pt.collaborators.add(user)
         version_str = _get_next_template_version(pt)
@@ -695,21 +831,16 @@ def _resolve_or_create_pt_ptv(
         )
         return pt, pv
 
-    pv = _resolve_prompt_version_for_template(pv_id, pt)
-
+    pv = resolved
     if pv.is_draft:
         # Update draft PTV in-place
         pv.prompt_config_snapshot = snapshot
         pv.variable_names = var_names_dict
         pv.metadata = pv_metadata
-        pv.save()
-        pt.variable_names = list(var_names_dict.keys())
-        pt.save()
+        pv.save(update_fields=_DRAFT_INPUT_FIELDS)
         return pt, pv
 
     # PV is committed — create new draft PTV
-    pt.variable_names = list(var_names_dict.keys())
-    pt.save()
     version_str = _get_next_template_version(pt)
     pv = PromptVersion.no_workspace_objects.create(
         original_template=pt,
@@ -722,8 +853,10 @@ def _resolve_or_create_pt_ptv(
     return pt, pv
 
 
+@transaction.atomic
 def _handle_ptv_lifecycle_on_update(
     node: Node,
+    ptn: PromptTemplateNode | None,
     prompt_data: dict[str, Any],
     user: Any,
     organization: Any,
@@ -749,12 +882,6 @@ def _handle_ptv_lifecycle_on_update(
     pv_metadata = prompt_data.get("metadata") or {}
     commit_message = prompt_data.get("commit_message") or ""
 
-    ptn = (
-        PromptTemplateNode.no_workspace_objects.filter(node=node)
-        .select_related("prompt_template", "prompt_version")
-        .first()
-    )
-
     pt_id = prompt_data.get("prompt_template_id")
     pv_id = prompt_data.get("prompt_version_id")
 
@@ -775,6 +902,7 @@ def _handle_ptv_lifecycle_on_update(
             if pt_id
             else current_pt
         )
+        _sync_template_variables_before_version_write(pt, var_names_dict)
         if pv_id:
             pv = _resolve_prompt_version_for_template(pv_id, pt)
         elif pt.id == current_pt.id:
@@ -788,7 +916,7 @@ def _handle_ptv_lifecycle_on_update(
                 pv.prompt_config_snapshot = snapshot
                 pv.variable_names = var_names_dict
                 pv.metadata = pv_metadata
-                pv.save()
+                pv.save(update_fields=_DRAFT_INPUT_FIELDS)
             else:
                 # Create new draft PTV
                 version_str = _get_next_template_version(pt)
@@ -808,7 +936,9 @@ def _handle_ptv_lifecycle_on_update(
                 pv.metadata = pv_metadata
                 pv.commit_message = commit_message
                 pv.is_draft = False
-                pv.save()
+                pv.save(
+                    update_fields=(*_DRAFT_INPUT_FIELDS, "commit_message", "is_draft")
+                )
             else:
                 # Create new committed PTV
                 version_str = _get_next_template_version(pt)
@@ -821,10 +951,6 @@ def _handle_ptv_lifecycle_on_update(
                     commit_message=commit_message,
                     is_draft=False,
                 )
-
-        # Sync variable_names to parent PromptTemplate
-        pt.variable_names = list(var_names_dict.keys())
-        pt.save()
 
         # Update PTN link if PT/PV changed
         if ptn.prompt_template_id != pt.id or ptn.prompt_version_id != pv.id:
@@ -905,37 +1031,9 @@ def _reconcile_prompt_ports(node: Node, prompt_data: dict[str, Any]) -> None:
             output_port.save(skip_validation=True)
 
 
-def _create_ports_from_prompt(node: Node, prompt_data: dict[str, Any]) -> None:
-    """Create ports for an LLM prompt node from its messages."""
-    messages = prompt_data.get("messages", [])
-    _tf = prompt_data.get("template_format") or prompt_data.get(
-        "configuration", {}
-    ).get("template_format")
-    variables = _extract_variables(messages, template_format=_tf)
-
-    # Input ports for each variable
-    for var in variables:
-        Port(
-            node=node,
-            key="custom",  # Always use "custom" for dynamic prompt variables
-            display_name=var,
-            direction=PortDirection.INPUT,
-            data_schema={"type": "string"},
-        ).save(skip_validation=True)
-
-    # Output port
-    response_format = prompt_data.get("response_format", "text")
-    response_schema = prompt_data.get("response_schema")
-    Port(
-        node=node,
-        key=_get_port_key_for_template(node, PortDirection.OUTPUT, "response"),
-        display_name="response",
-        direction=PortDirection.OUTPUT,
-        data_schema=_output_data_schema(response_format, response_schema),
-    ).save(skip_validation=True)
-
-
-def _create_input_ports_from_prompt(node: Node, prompt_data: dict[str, Any]) -> None:
+def _create_input_ports_from_prompt(
+    node: Node, prompt_data: dict[str, Any], skip_validation: bool = True
+) -> None:
     """Create input ports for an LLM prompt node from variables in messages."""
     messages = prompt_data.get("messages", [])
     _tf = prompt_data.get("template_format") or prompt_data.get(
@@ -949,12 +1047,14 @@ def _create_input_ports_from_prompt(node: Node, prompt_data: dict[str, Any]) -> 
             key="custom",  # Always use "custom" for dynamic prompt variables
             display_name=var,
             direction=PortDirection.INPUT,
-            data_schema={"type": "string"},
-        ).save(skip_validation=True)
+            data_schema={
+                "type": "string"
+            },  # TODO: check this we should support nested data types
+        ).save(skip_validation=skip_validation)
 
 
 def _create_default_output_port_from_prompt(
-    node: Node, prompt_data: dict[str, Any]
+    node: Node, prompt_data: dict[str, Any], skip_validation: bool = True
 ) -> None:
     """Fallback: create the default 'response' output port for an LLM node."""
     response_format = prompt_data.get("response_format", "text")
@@ -965,7 +1065,7 @@ def _create_default_output_port_from_prompt(
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema=_output_data_schema(response_format, response_schema),
-    ).save(skip_validation=True)
+    ).save(skip_validation=skip_validation)
 
 
 def _resolve_ref_port(
@@ -1004,24 +1104,31 @@ def _create_ports_from_fe_array(
     ports_data: list[dict],
     organization: Any = None,
     workspace: Any = None,
+    skip_validation: bool = True,
 ) -> None:
-    """Create ports using FE-provided IDs. A ``ref_port_id`` resolves only in
-    a version the caller's organization and workspace may reference."""
+    """Create ports from FE data, preserving port metadata. A ``ref_port_id``
+    resolves only in a version the caller's organization and workspace may
+    reference."""
     versions = reference_versions(
         getattr(organization, "id", None), getattr(workspace, "id", None)
     )
     for pd in ports_data:
-        Port(
-            id=pd["id"],
-            node=node,
-            key=pd["key"],
-            display_name=pd["display_name"],
-            direction=pd["direction"],
-            data_schema=pd.get("data_schema", {}),
-            ref_port=_resolve_ref_port(
+        port_kwargs: dict[str, Any] = {
+            "node": node,
+            "key": pd["key"],
+            "display_name": pd["display_name"],
+            "direction": pd["direction"],
+            "data_schema": pd.get("data_schema", {}),
+            "required": pd.get("required", True),
+            "default_value": pd.get("default_value"),
+            "metadata": pd.get("metadata", {}),
+            "ref_port": _resolve_ref_port(
                 node, pd.get("ref_port_id"), pd["direction"], versions
             ),
-        ).save(skip_validation=True)
+        }
+        if pd.get("id"):
+            port_kwargs["id"] = pd["id"]
+        Port(**port_kwargs).save(skip_validation=skip_validation)
 
 
 def _create_subgraph_ports(node: Node, ref_graph_version: GraphVersion) -> None:
@@ -1060,9 +1167,14 @@ def _dedupe_name(name: str, seen: set[str]) -> str:
     return result
 
 
-def _create_subgraph_input_ports(node: Node, ref_graph_version: GraphVersion) -> None:
+def _create_subgraph_input_ports(
+    node: Node, ref_graph_version: GraphVersion, skip_validation: bool = True
+) -> None:
     """Auto-create input ports for a subgraph node from exposed input ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
+    # Ports the linked version mirrors from a graph it may not use are skipped.
+    exposed_map = get_exposed_ports_for_versions(
+        [ref_graph_version.id], usable_only=True
+    )
     exposed_ports = exposed_map.get(ref_graph_version.id, [])
 
     seen_names: set[str] = set()
@@ -1077,12 +1189,17 @@ def _create_subgraph_input_ports(node: Node, ref_graph_version: GraphVersion) ->
             direction=PortDirection.INPUT,
             data_schema=ep.get("data_schema", {}),
             ref_port_id=ep.get("id"),
-        ).save(skip_validation=True)
+        ).save(skip_validation=skip_validation)
 
 
-def _create_subgraph_output_ports(node: Node, ref_graph_version: GraphVersion) -> None:
+def _create_subgraph_output_ports(
+    node: Node, ref_graph_version: GraphVersion, skip_validation: bool = True
+) -> None:
     """Fallback: auto-create output ports for a subgraph node from exposed output ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
+    # Ports the linked version mirrors from a graph it may not use are skipped.
+    exposed_map = get_exposed_ports_for_versions(
+        [ref_graph_version.id], usable_only=True
+    )
     exposed_ports = exposed_map.get(ref_graph_version.id, [])
 
     seen_names: set[str] = set()
@@ -1097,14 +1214,18 @@ def _create_subgraph_output_ports(node: Node, ref_graph_version: GraphVersion) -
             direction=PortDirection.OUTPUT,
             data_schema=ep.get("data_schema", {}),
             ref_port_id=ep.get("id"),
-        ).save(skip_validation=True)
+        ).save(skip_validation=skip_validation)
 
 
 def _validate_subgraph_fe_ports(
     ports_data: list[dict], ref_graph_version: GraphVersion
 ) -> None:
     """Validate that FE-sent ports have valid ref_port_ids matching exposed ports."""
-    exposed_map = get_exposed_ports_for_versions([ref_graph_version.id])
+    # A port the linked version mirrors from a graph it may not use does not
+    # count as exposed.
+    exposed_map = get_exposed_ports_for_versions(
+        [ref_graph_version.id], usable_only=True
+    )
     exposed_ports = exposed_map.get(ref_graph_version.id, [])
     exposed_port_ids = {ep["id"] for ep in exposed_ports}
 
@@ -1115,14 +1236,32 @@ def _validate_subgraph_fe_ports(
 
 
 def _create_subgraph_input_ports_from_mappings(
-    node: Node, input_mappings: list[dict[str, str | None]]
+    node: Node,
+    input_mappings: list[dict[str, str | None]],
+    ref_graph_version: GraphVersion | None = None,
+    skip_validation: bool = True,
 ) -> None:
     """Create input ports for subgraph node from input_mappings list.
 
     Args:
         node: The subgraph node to create ports for.
         input_mappings: List of mappings with 'key' (port name) and 'value' (source ref or null).
+        ref_graph_version: Optional referenced graph version to resolve ref_port_ids.
+        skip_validation: If True, skip model-level validation.
     """
+    # Build exposed input port lookup if ref_graph_version is available
+    exposed_by_name: dict[str, Any] = {}
+    if ref_graph_version:
+        exposed_map = get_exposed_ports_for_versions(
+            [ref_graph_version.id], usable_only=True
+        )
+        exposed_ports = exposed_map.get(ref_graph_version.id, [])
+        exposed_by_name = {
+            ep["display_name"]: ep["id"]
+            for ep in exposed_ports
+            if ep["direction"] == PortDirection.INPUT
+        }
+
     for mapping in input_mappings:
         display_name = mapping["key"]
         Port(
@@ -1131,7 +1270,8 @@ def _create_subgraph_input_ports_from_mappings(
             display_name=display_name,
             direction=PortDirection.INPUT,
             data_schema={"type": "string"},
-        ).save(skip_validation=True)
+            ref_port_id=exposed_by_name.get(display_name) if display_name else None,
+        ).save(skip_validation=skip_validation)
 
 
 def _create_edges_from_input_mappings(
@@ -1303,7 +1443,9 @@ def _update_subgraph_input_mappings(
     existing_input_ports.update(deleted=True, deleted_at=now)
 
     # Create new ports and edges from mappings
-    _create_subgraph_input_ports_from_mappings(node, input_mappings)
+    _create_subgraph_input_ports_from_mappings(
+        node, input_mappings, ref_graph_version=node.ref_graph_version
+    )
     _create_edges_from_input_mappings(node, input_mappings)
 
 

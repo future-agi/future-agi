@@ -37,15 +37,20 @@ RETELL_MAX_ATTEMPTS = 3
 RETELL_HYDRATION_WORKERS = 4
 RETELL_RETRY_AFTER_CAP_SECONDS = 30
 
+VAPI_MAX_ATTEMPTS = 3
+VAPI_RETRY_AFTER_CAP_SECONDS = 30
+
 # Module-level so it stays patchable.
 _sleep = time.sleep
 
 
-def _retell_retry_after_seconds(response: requests.Response) -> float | None:
+def _retry_after_seconds(
+    response: requests.Response, *, cap_seconds: float
+) -> float | None:
     """Parse a 429's ``Retry-After`` header (seconds only), capped at
-    RETELL_RETRY_AFTER_CAP_SECONDS. Returns None when absent, malformed, negative,
-    or non-finite (``nan`` or ``inf``; an HTTP-date string is also non-numeric and
-    treated as absent — date parsing is intentionally not implemented)."""
+    ``cap_seconds``. Returns None when absent, malformed, negative, or
+    non-finite (``nan`` or ``inf``; an HTTP-date string is also non-numeric
+    and treated as absent — date parsing is intentionally not implemented)."""
     raw = response.headers.get("Retry-After")
     if raw is None:
         return None
@@ -55,7 +60,19 @@ def _retell_retry_after_seconds(response: requests.Response) -> float | None:
         return None
     if not math.isfinite(seconds) or seconds < 0:
         return None
-    return min(seconds, RETELL_RETRY_AFTER_CAP_SECONDS)
+    return min(seconds, cap_seconds)
+
+
+def _retell_retry_after_seconds(response: requests.Response) -> float | None:
+    """Parse a 429's ``Retry-After`` header (seconds only), capped at
+    RETELL_RETRY_AFTER_CAP_SECONDS."""
+    return _retry_after_seconds(response, cap_seconds=RETELL_RETRY_AFTER_CAP_SECONDS)
+
+
+def _vapi_retry_after_seconds(response: requests.Response) -> float | None:
+    """Parse a Vapi 429's ``Retry-After`` header (seconds only), capped at
+    VAPI_RETRY_AFTER_CAP_SECONDS."""
+    return _retry_after_seconds(response, cap_seconds=VAPI_RETRY_AFTER_CAP_SECONDS)
 
 
 def _retell_page_digest(items: list[Any]) -> str | None:
@@ -303,6 +320,58 @@ def _retell_ineligible(version):
     )
 
 
+def _api_key_matches_provider(agent: Any, provider: ObservabilityProvider) -> bool:
+    """Whether ``agent`` and its active binding/credentials belong to ``provider``."""
+    from simulate.models import AgentVersion
+    from simulate.services.voice_binding import MARKER, STORAGE, logical
+
+    raw_expected: object = getattr(provider, "provider", None)
+    if not isinstance(raw_expected, str):
+        return True
+    expected = logical(raw_expected)
+    if not expected:
+        return False
+    raw_agent_provider: object = getattr(agent, "provider", None)
+    if not isinstance(agent, AgentDefinition):
+        if isinstance(raw_agent_provider, str):
+            return logical(raw_agent_provider) == expected
+        return True
+    if logical(raw_agent_provider) != expected:
+        return False
+    if agent._state.adding:
+        return True
+    versions = AgentVersion.no_workspace_objects.filter(agent_definition_id=agent.pk)
+    version = (
+        versions.filter(status="active").order_by("-version_number").first()
+        or versions.order_by("-version_number").first()
+    )
+    if version is not None:
+        snapshot: object = version.configuration_snapshot
+        if isinstance(snapshot, dict):
+            snap_provider = logical(snapshot.get("provider"))
+            if snap_provider and snap_provider != expected:
+                return False
+            binding: object = snapshot.get(MARKER)
+            if isinstance(binding, dict):
+                bound_provider = logical(binding.get("provider"))
+                if bound_provider and bound_provider != expected:
+                    return False
+    row_filter = Q(agent_definition_id=agent.pk)
+    if version is not None:
+        row_filter |= Q(agent_version_id=version.pk)
+    expected_storage = STORAGE.get(expected)
+    rows = ProviderCredentials._base_manager.filter(row_filter, deleted=False)
+    for row in rows:
+        if not (row.api_key or row.api_secret):
+            continue
+        if (
+            row.provider_type in {"retell", "livekit"}
+            and row.provider_type != expected_storage
+        ):
+            return False
+    return True
+
+
 class ObservabilityService:
     """
     A global service class to fetch data from different observability providers.
@@ -490,6 +559,36 @@ class ObservabilityService:
             raise NotImplementedError(f"Provider {provider.provider} not implemented.")
 
     @staticmethod
+    def _vapi_get(
+        url: str,
+        *,
+        headers: dict[str, str],
+        params: dict[str, Any],
+        timeout: int = 120,
+    ) -> requests.Response:
+        """GET a Vapi call-log page, honouring ``Retry-After`` on 429 responses."""
+        attempt = 0
+        while True:
+            attempt += 1
+            response = requests.get(
+                url,
+                headers=headers,
+                params=params,
+                timeout=timeout,
+            )
+            if response.status_code == 429 and attempt < VAPI_MAX_ATTEMPTS:
+                retry_after = _vapi_retry_after_seconds(response)
+                delay = (
+                    retry_after
+                    if retry_after is not None
+                    else (1 if attempt == 1 else 2)
+                )
+                _sleep(delay)
+                continue
+            response.raise_for_status()
+            return response
+
+    @staticmethod
     def _fetch_vapi_logs(
         provider: ObservabilityProvider,
         configuration: VapiConfiguration,
@@ -517,13 +616,12 @@ class ObservabilityService:
             if end_time:
                 params["updatedAtLe"] = end_time.isoformat()
 
-            response = requests.get(
+            response = ObservabilityService._vapi_get(
                 ObservabilityRoutes.VAPI_CALL_URL.value,
                 headers=headers,
                 params=params,
                 timeout=120,
             )
-            response.raise_for_status()
             batch = response.json()
             all_logs.extend(batch)
 
@@ -1243,7 +1341,7 @@ class ObservabilityService:
         agent, provider: ObservabilityProvider, provider_name: str
     ) -> str | None:
         """
-        Validates that the agent and API key exist.
+        Validates that the agent and API key exist and match the provider.
 
         Args:
             agent: The agent definition object
@@ -1251,15 +1349,31 @@ class ObservabilityService:
             provider_name: Human-readable provider name for error messages
 
         Returns:
-            The API key if valid, None if missing (logs a warning)
+            The API key if valid, None if missing or mismatched (logs a warning)
         """
-        api_key = getattr(agent, "api_key", None) if agent else None
-        if not api_key:
+        if not agent or getattr(agent, "deleted", False) is True:
+            provider.__dict__["_last_key_validation_error"] = "missing_api_key"
             logger.warning(
                 "missing_api_key_for_provider",
                 provider_name=provider_name,
             )
             return None
+        api_key: object = getattr(agent, "api_key", None)
+        if not isinstance(api_key, str) or not api_key.strip():
+            provider.__dict__["_last_key_validation_error"] = "missing_api_key"
+            logger.warning(
+                "missing_api_key_for_provider",
+                provider_name=provider_name,
+            )
+            return None
+        if not _api_key_matches_provider(agent, provider):
+            provider.__dict__["_last_key_validation_error"] = "provider_mismatch"
+            logger.warning(
+                "provider_mismatch_for_api_key",
+                provider_name=provider_name,
+            )
+            return None
+        provider.__dict__["_last_key_validation_error"] = None
         return api_key
 
     @staticmethod

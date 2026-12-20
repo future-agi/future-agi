@@ -2,6 +2,8 @@
 
 import importlib.util
 import socket
+import sys
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -37,20 +39,28 @@ from tfc.utils.storage import (
 _VAPI_DOWNLOAD_SYNC = (
     "tracer.utils.vapi_recording.VapiRecordingService.download_artifact_sync"
 )
-_MODEL_SERVING_UTILS_PATH = (
-    Path(__file__).resolve().parents[3] / "model_serving" / "app" / "utils" / "utils.py"
-)
+_MODEL_SERVING_ROOT = Path(__file__).resolve().parents[3] / "model_serving"
+_MODEL_SERVING_UTILS_PATH = _MODEL_SERVING_ROOT / "app" / "utils" / "utils.py"
 
 
 def _load_model_serving_utils():
-    spec = importlib.util.spec_from_file_location(
-        "model_serving_audio_utils_under_test",
-        _MODEL_SERVING_UTILS_PATH,
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    root_str = str(_MODEL_SERVING_ROOT)
+    added = root_str not in sys.path
+    if added:
+        sys.path.insert(0, root_str)
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "model_serving_audio_utils_under_test",
+            _MODEL_SERVING_UTILS_PATH,
+        )
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        if added:
+            with suppress(ValueError):
+                sys.path.remove(root_str)
 
 
 def _assert_no_secrets_in_logs(logs: list[dict], secrets: tuple[str, ...]) -> None:
@@ -136,14 +146,20 @@ def test_model_serving_audio_downloader_blocks_metadata_hosts(url, named_metadat
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (host.strip("[]"), 0))]
 
     with (
-        patch.object(ms_utils.socket, "getaddrinfo", side_effect=_forbid_dns),
-        patch.object(ms_utils.urllib3, "HTTPConnectionPool") as http_pool,
-        patch.object(ms_utils.urllib3, "HTTPSConnectionPool") as https_pool,
+        patch.object(
+            ms_utils.outbound_guard.socket, "getaddrinfo", side_effect=_forbid_dns
+        ),
+        patch.object(
+            ms_utils.outbound_guard.urllib3, "HTTPConnectionPool"
+        ) as http_pool,
+        patch.object(
+            ms_utils.outbound_guard.urllib3, "HTTPSConnectionPool"
+        ) as https_pool,
         patch("requests.Session.request") as req_send,
         patch.object(ms_utils.time, "sleep") as mock_sleep,
         capture_logs() as logs,
     ):
-        with pytest.raises(ValueError, match="private/internal address"):
+        with pytest.raises(ms_utils.AudioFetchBlockedError):
             ms_utils.download_audio_from_url(url, max_retries=3)
 
     http_pool.assert_not_called()
@@ -165,15 +181,22 @@ def test_model_serving_audio_downloader_blocks_redirect_to_metadata_host():
     def _resolve(host, *args, **kwargs):
         if host == "cdn.example.test":
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
-        raise AssertionError(f"Unexpected DNS lookup for {host!r}")
+        if "metadata" in host:
+            raise AssertionError(f"Unexpected DNS lookup for {host!r}")
+        raise socket.gaierror(f"synthetic unknown host: {host}")
 
     with (
-        patch.object(ms_utils.socket, "getaddrinfo", side_effect=_resolve),
-        patch.object(ms_utils, "_open_pinned_pool") as open_pool,
+        patch.object(
+            ms_utils.outbound_guard.socket, "getaddrinfo", side_effect=_resolve
+        ),
+        patch.object(
+            ms_utils.outbound_guard, "_storage_endpoint_addresses", return_value=set()
+        ),
+        patch.object(ms_utils.outbound_guard, "_open_pinned_pool") as open_pool,
         patch.object(ms_utils.time, "sleep") as mock_sleep,
     ):
         open_pool.return_value.request.return_value = redirect_resp
-        with pytest.raises(ValueError, match="private/internal address"):
+        with pytest.raises(ms_utils.AudioFetchBlockedError):
             ms_utils.download_audio_from_url(
                 "https://cdn.example.test/start.mp3",
                 max_retries=3,
@@ -203,15 +226,17 @@ def test_model_serving_audio_downloader_redacts_malformed_and_retry_logs():
         "HTTPSConnectionPool(host='cdn.example.test', port=443): "
         "Max retries exceeded with url: /secret-rec/clip.mp3?X-Amz-Signature=ms_sig_2"
     )
+
+    def _resolve_cdn(host, *args, **kwargs):
+        if host == "cdn.example.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        raise socket.gaierror(f"synthetic unknown host: {host}")
+
     with (
         patch.object(
-            ms_utils.socket,
-            "getaddrinfo",
-            return_value=[
-                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
-            ],
+            ms_utils.outbound_guard.socket, "getaddrinfo", side_effect=_resolve_cdn
         ),
-        patch.object(ms_utils, "_open_pinned_pool") as open_pool,
+        patch.object(ms_utils.outbound_guard, "_open_pinned_pool") as open_pool,
         patch.object(ms_utils.time, "sleep"),
         capture_logs() as retry_logs,
     ):
@@ -351,13 +376,13 @@ def test_core_eval_file_processor_and_audio_utils_redact_failure_logs():
     with capture_logs() as logs:
         with patch.object(
             core_file_processor,
-            "urlopen",
+            "safe_fetch",
             side_effect=OSError(f"fetch error for {pdf_url}"),
         ):
             assert core_file_processor._extract_pdf_text(pdf_url) is None
         with patch.object(
             core_file_processor,
-            "urlopen",
+            "safe_fetch",
             side_effect=OSError(f"fetch error for {txt_url}"),
         ):
             assert core_file_processor._fetch_text_content(txt_url) is None
@@ -427,16 +452,18 @@ def test_ee_eval_media_failure_handlers_redact_urls():
 
         with patch.object(
             ee_file_processor,
-            "urlopen",
+            "safe_fetch",
             side_effect=OSError(f"fetch error for {pdf_url}"),
-        ):
+        ) as guarded_fetch:
             assert ee_file_processor._extract_pdf_text(pdf_url) is None
+        assert guarded_fetch.call_args.args == (pdf_url,)
         with patch.object(
             ee_file_processor,
-            "urlopen",
+            "safe_fetch",
             side_effect=OSError(f"fetch error for {txt_url}"),
-        ):
+        ) as guarded_fetch:
             assert ee_file_processor._fetch_text_content(txt_url) is None
+        assert guarded_fetch.call_args.args == (txt_url,)
 
     url_events = [
         ev

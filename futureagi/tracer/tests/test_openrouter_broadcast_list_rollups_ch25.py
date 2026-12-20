@@ -411,6 +411,9 @@ def test_traceai_roots_with_content_render_as_before(stored):
         "provider": root["provider"],
         "input": root["input"],
         "output": root["output"],
+        # A priced rollup reports its price availability apart from the amount.
+        "cost_status": "known",
+        "price_known": True,
     }
 
 
@@ -721,9 +724,12 @@ def test_usage_sort_is_global_stable_and_exact_across_pages(stored, column, dire
             page_size=10,
         )
         sort = [{"column_id": column, "direction": direction}]
-        rows = stored.ch.execute(*builder.build_usage_sorted_query(sort))
+        rows = stored.ch.execute(
+            *builder.build_usage_sorted_query(sort, include_total=True)
+        )
         pages.extend(rows)
         assert len(rows) == (10 if number == 0 else 3)
+        assert all(int(row["_total_rows"]) == 13 for row in rows)
         assert stored.ch.execute(
             *builder.build_usage_sorted_query(sort, count_only=True)
         ) == [{"total": 13}]

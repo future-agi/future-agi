@@ -32,7 +32,7 @@ def test_compute_cost_does_not_charge_for_zero_generated_images(monkeypatch):
     def fake_get_model_info(model):
         return {"mode": "image_generation"}
 
-    def fake_calculate_total_cost(model, usage):
+    def fake_calculate_total_cost(model, usage, at=None):
         captured.update(usage)
         return {"total_cost": 0}
 
@@ -61,7 +61,7 @@ def _price_from_catalogue_at(monkeypatch, price):
     """Stub the catalogue so a re-price is visible and nothing is looked up."""
     calls = []
 
-    def fake_calculate_total_cost(model, usage):
+    def fake_calculate_total_cost(model, usage, at=None):
         calls.append((model, dict(usage)))
         return {"total_cost": price}
 
@@ -131,6 +131,38 @@ def test_compute_cost_reprices_an_unusable_provider_reported_cost(monkeypatch):
         }
 
         assert _compute_cost(entry) == 0.42, cost
+
+
+def test_compute_cost_zeroes_gateway_cache_hits(monkeypatch):
+    calls = _price_from_catalogue_at(monkeypatch, 0.42)
+    for entry in (
+        {
+            "cache_hit": True,
+            "cost": 0,
+            "metadata": {},
+            "model": "openai/gpt-4o-mini",
+            "prompt_tokens": 1000,
+            "completion_tokens": 500,
+        },
+        {
+            "cache_hit": True,
+            "cost": 0.000054,
+            "metadata": {"cost_source": "catalogue"},
+            "model": "openai/gpt-4o-mini",
+            "prompt_tokens": 1000,
+            "completion_tokens": 500,
+        },
+        {
+            "cache_hit": False,
+            "cost": 0.000054,
+            "metadata": {"cost_source": "cache_hit"},
+            "model": "openai/gpt-4o-mini",
+            "prompt_tokens": 1000,
+            "completion_tokens": 500,
+        },
+    ):
+        assert _compute_cost(entry) == 0, entry
+    assert calls == []
 
 
 def test_compute_cost_ignores_default_fallback_for_unpriced_speech():
@@ -211,6 +243,7 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
                 "status_code": 200,
                 "auth_key_id": "test-key-unpriced-speech",
                 "metadata": {
+                    "org_id": str(organization.id),
                     "cost_source": "unpriced",
                     "input_characters": "1000",
                 },
@@ -226,6 +259,7 @@ def test_ingest_unpriced_speech_matches_unpriced_chat(organization):
                 "status_code": 200,
                 "auth_key_id": "test-key-unpriced-speech",
                 "metadata": {
+                    "org_id": str(organization.id),
                     "cost_source": "unpriced",
                 },
             },

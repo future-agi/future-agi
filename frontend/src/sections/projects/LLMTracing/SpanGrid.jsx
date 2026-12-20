@@ -1,6 +1,6 @@
 /* eslint-disable react/prop-types */
 import { Box, Chip, Stack, Tooltip, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import "src/styles/clean-data-table.css";
 import PropTypes from "prop-types";
@@ -40,10 +40,15 @@ import { NameCell } from "./Renderers";
 import IPOPCell from "./Renderers/IPOPCell";
 import { getLlmCellText } from "./formatters";
 import { isCellValueEmpty } from "src/components/table/utils";
+import {
+  CONTENT_UNAVAILABLE_VALUE,
+  isSideUnavailable,
+} from "src/components/traceDetailDrawer/contentUnavailable";
 import { APP_CONSTANTS } from "src/utils/constants";
 import { useShallowToggleAnnotationsStore } from "../../agents/store";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import ErrorState from "src/components/error-state";
 import NoRowsOverlay from "src/sections/project-detail/CompareDrawer/NoRowsOverlay";
 import {
   failServerSideGridRead,
@@ -92,11 +97,13 @@ import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
 import CursorGridPagination from "./CursorGridPagination";
 import useCursorGridPagination from "./useCursorGridPagination";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
+import { endObserveListTimers } from "./observeActionTimers";
 import useSourceConfirmationHold from "./sourceConfirmationHold";
 import {
   dispatchObservePageChanged,
   OBSERVE_LIST_REFRESH_EVENT,
 } from "../observeEvents";
+import { createListAutoRefreshBackoff } from "./listAutoRefreshBackoff";
 
 const loadSpanObservePage = (params, signal) =>
   readQuery(endpoints.project.getSpansForObserveProject(), {
@@ -178,7 +185,7 @@ SkillLoadNameCell.propTypes = { data: PropTypes.object };
 
 // `skillTraces` comes from the grid's flag hook, so a flag change rebuilds the
 // column defs and their cell renderers with it.
-const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
+export const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
   const colId = col?.id;
   const isInputOutput = colId === "input" || colId === "output";
   const isCustomColumn = col?.groupBy === "Custom Columns";
@@ -243,6 +250,16 @@ const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
       const column = params?.colDef?.context?.sourceColumn;
       const colId = column?.id;
 
+      // A side listed in content_unavailable holds only a preview. Route it to
+      // IPOPCell even when that preview is empty, so the cell shows the
+      // marker instead of the preview or "-".
+      if (
+        (colId === "input" || colId === "output") &&
+        isSideUnavailable(params.data, colId)
+      ) {
+        return { component: IPOPCell };
+      }
+
       // The tags column stays interactive even when empty so a first tag can
       // be added via its "+ Tag" affordance. Other columns render nothing when
       // empty (valueFormatter shows "-").
@@ -290,6 +307,12 @@ const getSpanListColumnDefs = (col, { skillTraces = false } = {}) => {
       ? {
           tooltipComponent: IPOPTooltipComponent,
           tooltipValueGetter: (params) => {
+            // Never hand a content_unavailable side's preview to the tooltip.
+            // The non-empty value also keeps the tooltip opening when that
+            // preview is empty.
+            if (isSideUnavailable(params.data, colId)) {
+              return CONTENT_UNAVAILABLE_VALUE;
+            }
             const value = params.value;
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is
@@ -427,6 +450,9 @@ const SpanGrid = React.forwardRef(
 
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
+    // Consecutive 503s from the list read slow the automatic refresh down;
+    // a manual reload or a successful read restores the normal cadence.
+    const autoRefreshBackoff = useRef(createListAutoRefreshBackoff());
     // Read through refs only: confirming the source must not rebuild the
     // datasource, which would send the list request again.
     const { waitForSourceConfirmation, releaseHeldRequests, hasHeldRequests } =
@@ -455,6 +481,8 @@ const SpanGrid = React.forwardRef(
     );
     const continueCursorSearch = useCallback(() => {
       if (!continuationNotice) return;
+      // A deliberate retry, like a manual reload, starts the cadence over.
+      autoRefreshBackoff.current.reset();
       if (retryServerSideCursorLoad(gridRef?.current?.api)) {
         setContinuationNotice(null);
       }
@@ -484,6 +512,12 @@ const SpanGrid = React.forwardRef(
       () => JSON.stringify({ selectionQueryKey, pageSize }),
       [pageSize, selectionQueryKey],
     );
+    // A different query (filters, project, tab enabled state, compare side or
+    // page size) starts with no backoff: an earlier run of 503s belonged to
+    // the query it replaced.
+    useEffect(() => {
+      autoRefreshBackoff.current.reset();
+    }, [filterRequestKey]);
     const { handoffToFirstPageRequest, transitionLoading } =
       useImmediateGridQueryTransition({
         enabled,
@@ -516,20 +550,26 @@ const SpanGrid = React.forwardRef(
     // Keep the last exact same-query rows during a manual refresh. A query-key
     // change replaces the datasource and shows a neutral loading state.
     useEffect(() => {
-      const manualRefresh = () => refreshGrid(false);
-      const autoRefresh = () => {
-        if (!enabled) return;
+      // A manual reload is never delayed by the backoff, and clears it.
+      const manualRefresh = () => {
+        autoRefreshBackoff.current.reset();
+        refreshGrid(false);
+      };
+      const autoRefresh = (event) => {
+        if (!enabled || event?.detail?.passive) return;
         if (page > 1) {
           dispatchObservePageChanged(page);
           return;
         }
         // A held read has already left the in-flight map; it is still active.
         if (inFlightPageLoads.current.size > 0 || hasHeldRequests()) return;
+        // The list keeps answering 503: let this tick pass.
+        if (autoRefreshBackoff.current.shouldSkipAutoRefresh()) return;
         refreshGrid(false);
       };
       // A manual "Reload rows" reloads on any page; the timer defers.
       const listRefresh = (event) =>
-        event?.detail?.manual ? manualRefresh() : autoRefresh();
+        event?.detail?.manual ? manualRefresh() : autoRefresh(event);
       window.addEventListener("observe-refresh", manualRefresh);
       window.addEventListener(OBSERVE_LIST_REFRESH_EVENT, listRefresh);
       return () => {
@@ -881,6 +921,7 @@ const SpanGrid = React.forwardRef(
               });
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
+              autoRefreshBackoff.current.recordSuccess();
               setContinuationNotice(null);
             } catch (error) {
               if (isExpectedRequestCancellation(error)) {
@@ -916,6 +957,9 @@ const SpanGrid = React.forwardRef(
                 params.api?.refreshServerSide?.({ purge: true });
                 return;
               }
+              // Only a 503 counts toward the auto-refresh backoff; any other
+              // failure leaves the backoff as it is.
+              autoRefreshBackoff.current.recordFailure(error);
               readStateRef.current = "error";
               setReadState("error");
               failServerSideGridRead({ ...params, fail: finishRequest });
@@ -950,6 +994,7 @@ const SpanGrid = React.forwardRef(
                 // request before AG Grid starts its replacement. A replacement
                 // getRows call increments the id and re-enters loading.
                 setGridLoading(false);
+                endObserveListTimers(pageLoadSucceeded ? "ok" : "error");
               }
               if (
                 !continuationPending &&
@@ -1030,9 +1075,6 @@ const SpanGrid = React.forwardRef(
         }
         // A regular click must not inherit a previous eval-cell focus.
         removeEvalFocus();
-        if (event?.column?.colId === "status") {
-          return;
-        }
         if (RENDERER_CONFIG.tagColumns.includes(event?.column?.getColId())) {
           return;
         }
@@ -1121,7 +1163,7 @@ const SpanGrid = React.forwardRef(
           flexDirection: "column",
         }}
       >
-        {readMessage && (
+        {readMessage && readState !== "error" && (
           <Box
             role="status"
             sx={{
@@ -1141,6 +1183,23 @@ const SpanGrid = React.forwardRef(
           pending={Boolean(continuationNotice)}
           onContinue={continueCursorSearch}
         />
+        {readState === "error" && (
+          <ErrorState
+            role="alert"
+            title="Couldn't load spans"
+            detail={readMessage}
+            onRetry={() => refreshGrid(true)}
+            sx={{ flex: 1 }}
+          />
+        )}
+        <Box
+          sx={{
+            display: readState === "error" ? "none" : "flex",
+            flex: 1,
+            minHeight: 0,
+            flexDirection: "column",
+          }}
+        >
         <AgGridReact
           key={`span-grid-${pageSize}`}
           style={{ flex: 1, minHeight: 0 }}
@@ -1207,6 +1266,7 @@ const SpanGrid = React.forwardRef(
           blockLoadDebounceMillis={300}
           getRowId={(d) => getSpanPhysicalRowId(d?.data)}
         />
+        </Box>
         <CursorGridPagination
           disabled={
             !enabled ||

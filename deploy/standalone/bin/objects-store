@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Wrapper for [program:objects] in deploy/standalone/supervisord.conf. Its
+# arguments are the VersityGW command line, whose last argument is the posix
+# root (/data/objects); it execs that command line unchanged.
+#
+# A root that holds data written by the bundled object store of earlier
+# releases (MinIO, marked by <root>/.minio.sys) must be migrated first
+# (deploy/standalone/migrate-object-store): VersityGW serves a directory tree
+# as it is, and that tree is MinIO's own format. bin/start finds the marker as
+# root, leaves such a root's ownership and modes as they are, and sets
+# FI_OBJECTS_LEGACY_MINIO=true, since this runs as `objects` and may not be
+# able to look inside a root MinIO wrote as root. For such a root this logs
+# one line, waits an hour and exits non-zero, so supervisord starts it again
+# every hour instead of retrying until the program is FATAL, which stops the
+# container (see [eventlistener:fatal]). Object storage on :9005 stays
+# unavailable meanwhile, and with it the image's HEALTHCHECK, which probes
+# :9005. The only access to the root is one existence check: nothing under it
+# is opened, created or changed, here or by bin/start.
+set -euo pipefail
+
+if [ "$#" -lt 2 ]; then
+  echo "objects-store: usage: objects-store versitygw [ARGS...] ROOT" >&2
+  exit 2
+fi
+root="${!#}"
+
+if [ -e "${root}/.minio.sys" ] || [ -L "${root}/.minio.sys" ] \
+  || [ "${FI_OBJECTS_LEGACY_MINIO:-}" = true ]; then
+  echo "object storage: ${root} holds data written by the previous bundled object store (MinIO). Uploads stay unavailable, and the container's health check (it probes :9005) fails, until it is migrated: run deploy/standalone/migrate-object-store (INSTALLATION.md › Upgrading); ./bin/update does not run it. Nothing under ${root} was changed." >&2
+  sleeper=""
+  trap 'if [ -n "${sleeper}" ]; then kill "${sleeper}" 2>/dev/null || true; fi; exit 143' TERM INT
+  sleep 3600 &
+  sleeper=$!
+  wait "${sleeper}" || true
+  exit 1
+fi
+
+exec "$@"

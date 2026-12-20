@@ -1107,8 +1107,8 @@ class TestRecordingSpeakerTracks:
 
         with (
             patch(
-                "simulate.models.test_execution.CallExecution.objects.aget",
-                new=AsyncMock(return_value=call),
+                "simulate.models.test_execution.CallExecution.objects.select_related",
+                return_value=MagicMock(aget=AsyncMock(return_value=call)),
             ),
             patch(
                 "simulate.repositories.call_execution.CallExecutionRepository.merge_provider_call_data",

@@ -10,6 +10,8 @@ import { camelCase } from "lodash";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
+import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
+import { invalidateRlTraining } from "src/api/rl-training/keys";
 import {
   benchmarkReleaseFromApi,
   upstreamUpdateFromApi,
@@ -311,10 +313,16 @@ export const answerNudge = async (envId, nudgeId, answer) =>
 export const stopNudge = async (envId, nudgeId) =>
   (await axios.post(stopNudgePath(envId, nudgeId), {})).data;
 
-export const getDrafts = async (envId) =>
+// A read that never answers would hold every later poll behind it, so it times out.
+export const getDrafts = async (envId, { signal } = {}) =>
   isDesignEnvId(envId)
     ? designDraftsOf(envId)
-    : (await axios.get(draftsPath(envId))).data;
+    : (
+        await axios.get(draftsPath(envId), {
+          signal,
+          timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+        })
+      ).data;
 
 // Each draft carries the default it started from and the revision the user
 // saw; a newer edit or default refuses the save (409).
@@ -962,15 +970,55 @@ const useLockAction = (envId, action) => {
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (args) => action(envId, args),
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
+      await queryClient.cancelQueries({
+        queryKey: environmentVersionsKey(envId),
+        exact: true,
+      });
       if (data) queryClient.setQueryData(environmentVersionsKey(envId), data);
-      queryClient.invalidateQueries({ queryKey: lockPreviewKey(envId) });
+      queryClient.invalidateQueries({
+        queryKey: lockPreviewKey(envId),
+        exact: true,
+      });
+      invalidateRlTraining(queryClient, envId);
     },
     onError: (error) => {
-      if ([404, 409, 422].includes(errorStatus(error))) {
+      const status = errorStatus(error);
+      if (!status || status >= 500) {
+        // Lost response (network error or 5xx): refetch to reconcile server state.
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+          exact: true,
+        });
+        queryClient.invalidateQueries({
+          queryKey: lockPreviewKey(envId),
+          exact: true,
+        });
+        invalidateRlTraining(queryClient, envId);
+        return;
+      }
+      const code = error?.error || error?.response?.data?.error;
+      if (status === 409 && code === "version_conflict") {
+        // Default pair moved underneath the user: refresh Overview followers too.
         queryClient.invalidateQueries({
           queryKey: environmentVersionsKey(envId),
         });
+        queryClient.invalidateQueries({
+          queryKey: ["harness-environment", envId],
+        });
+        invalidateRlTraining(queryClient, envId);
+        return;
+      }
+      if ([404, 409, 422].includes(status)) {
+        queryClient.invalidateQueries({
+          queryKey: environmentVersionsKey(envId),
+          exact: true,
+        });
+        queryClient.invalidateQueries({
+          queryKey: lockPreviewKey(envId),
+          exact: true,
+        });
+        invalidateRlTraining(queryClient, envId);
       }
     },
   });
@@ -1243,12 +1291,19 @@ export const toDrafts = (data = {}) => {
   };
 };
 
-// Not polled: the edits that change it (a chat turn, a Scenarios-tab edit, a
-// save or discard) ask for it again.
+// How many more scenarios the unsaved changes hold than the saved count, which
+// is what runs use; 0 when none wait or either count is unknown.
+export const unsavedScenarioCount = (drafts, saved) => {
+  const draft = drafts?.suite?.scenarioCount;
+  return draft != null && saved != null ? Math.max(0, draft - saved) : 0;
+};
+
+// Polled only while a validation runs: the edits that change it (a chat turn, a
+// Scenarios-tab edit, a save or discard) ask for it again.
 export function useDrafts(envId, { enabled = true } = {}) {
   return useQuery({
     queryKey: draftsKey(envId),
-    queryFn: () => getDrafts(envId),
+    queryFn: ({ signal }) => getDrafts(envId, { signal }),
     select: toDrafts,
     enabled: Boolean(envId) && enabled,
     retry: retryUnlessNotFound,
@@ -1299,6 +1354,13 @@ export function useDecideChanges(envId) {
       queryClient.setQueryData(draftReviewKey(envId), review);
       // A decision outdates any validation of the earlier set.
       if (!isDesignEnvId(envId))
+        queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
+    },
+    onError: (error) => {
+      if (isDesignEnvId(envId)) return;
+      // The write may have landed even though the reply didn't; show what the server holds.
+      queryClient.invalidateQueries({ queryKey: draftReviewKey(envId) });
+      if (["draft_changed", "draft_busy"].includes(error?.error))
         queryClient.invalidateQueries({ queryKey: draftsKey(envId) });
     },
   });

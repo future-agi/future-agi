@@ -189,7 +189,7 @@ func (c *CustomPricing) Cost(
 // not repeat the name.
 func (c *CustomPricing) logLookupFailure(ctx context.Context, orgID, workspaceID, model string, err error) {
 	if !modelNameHidden(ctx) {
-		c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID, "model", model, "err", err)
+		c.log.Warn("custom pricing lookup failed", "org", orgID, "workspace", workspaceID, "err", err)
 		return
 	}
 	text := err.Error()

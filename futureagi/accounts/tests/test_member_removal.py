@@ -124,6 +124,62 @@ class TestMemberRemoval:
             user=member_user, organization=organization, is_active=True
         ).exists()
 
+    @pytest.mark.parametrize("linked", [True, False], ids=["linked", "legacy"])
+    def test_removal_reaches_sibling_workspace_only_in_target_org(
+        self, auth_client, member_user, organization, user, workspace, linked
+    ):
+        membership = OrganizationMembership.objects.get(
+            user=member_user, organization=organization
+        )
+        sibling = Workspace.objects.create(
+            organization=organization, name="Sibling", created_by=user
+        )
+        seats = WorkspaceMembership.no_workspace_objects
+        sibling_seat = seats.create(
+            workspace=sibling,
+            user=member_user,
+            organization_membership=membership if linked else None,
+        )
+        other_org = Organization.objects.create(name="Other organization")
+        other_membership = OrganizationMembership.objects.create(
+            user=member_user, organization=other_org
+        )
+        other_workspace = Workspace.objects.create(
+            organization=other_org, name="Other workspace", created_by=member_user
+        )
+        other_seat = seats.create(
+            workspace=other_workspace,
+            user=member_user,
+            organization_membership=other_membership,
+        )
+
+        # The owner makes the request from the default workspace, not the sibling.
+        _remove_member(auth_client, member_user)
+
+        assert not seats.get(pk=sibling_seat.pk).is_active
+        assert seats.get(pk=other_seat.pk).is_active
+        assert seats.get(workspace=workspace, user=user).is_active
+
+    @pytest.mark.parametrize(
+        "url", ["/accounts/workspace/list/", "/accounts/workspaces/"]
+    )
+    def test_workspace_list_refuses_inactive_org_membership(
+        self, api_client, member_user, organization, url
+    ):
+        api_client.force_authenticate(user=member_user)
+        assert api_client.get(url).status_code == status.HTTP_200_OK
+
+        # An earlier removal may have left a workspace seat active.
+        membership = OrganizationMembership.objects.get(
+            user=member_user, organization=organization
+        )
+        membership.is_active = False
+        membership.save(update_fields=["is_active"])
+
+        response = api_client.get(url)
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+
     def test_remove_member_updates_only_seats_in_target_org(
         self,
         auth_client,
@@ -451,6 +507,43 @@ class TestOrganizationCreate:
             format="json",
         )
         self._assert_unknown_field(response, "organizationName")
+
+    def test_create_org_starts_post_registration_with_current_arguments(
+        self, api_client, member_user, auth_client
+    ):
+        """The view hands the user id and the new organization id to
+        process_post_registration. It catches every error there and only logs
+        it, so the activity start is the proof the call matched the signature;
+        the arguments must also bind to the activity itself."""
+        from tfc.temporal.background_tasks.activities import (
+            run_post_registration_activity,
+        )
+
+        client = self._get_orgless_client(api_client, member_user, auth_client)
+
+        with patch("tfc.temporal.drop_in.start_activity") as start:
+            response = client.post(
+                "/accounts/organizations/create/",
+                {"organization_name": "Onboarding Org"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_201_CREATED
+        org_id = response.json().get("result", response.json())["organization_id"]
+        started = [
+            c
+            for c in start.call_args_list
+            if c.args[:1] == ("run_post_registration_activity",)
+        ]
+        assert len(started) == 1
+        args = started[0].kwargs["args"]
+        kwargs = started[0].kwargs["kwargs"]
+        assert args == (str(member_user.id), None)
+        assert kwargs == {"organization_id": org_id}
+
+        with patch("accounts.utils._run_post_registration") as run:
+            run_post_registration_activity._original_func(*args, **kwargs)
+        run.assert_called_once_with(str(member_user.id), organization_id=org_id)
 
 
 # ---------------------------------------------------------------------------

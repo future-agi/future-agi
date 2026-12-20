@@ -4,7 +4,6 @@ import {
   Alert,
   Box,
   Button,
-  Drawer,
   IconButton,
   MenuItem,
   Stack,
@@ -12,6 +11,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useQueryClient } from "@tanstack/react-query";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import ScopeFilterBar from "src/sections/projects/ScopeFilterBar";
@@ -131,12 +131,11 @@ export default function EditDrawer({
 
   const busy = saving.state.status === "busy";
   return (
-    <Drawer
+    <SideDrawer
       {...INSIGHTS_REPLAY_BLOCK_PROPS}
-      anchor="right"
       open={open}
       onClose={onClose}
-      PaperProps={{ sx: { width: 600, maxWidth: "100vw" } }}
+      size="md"
     >
       <Stack sx={{ height: "100%" }}>
         <Stack
@@ -377,7 +376,7 @@ export default function EditDrawer({
           </Button>
         </Stack>
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

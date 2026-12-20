@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-logpush-mcp"
+version: "1.0.0"
+name: "Cloudflare Logpush MCP"
+description: "Remote MCP server for inspecting Cloudflare Logpush job health, filter jobs, and delivery stats."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "telemetry-pipeline"
+  - "mcp"
+tags:
+  - "cloudflare"
+  - "logpush"
+  - "telemetry"
+  - "mcp"
+docsUrl: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

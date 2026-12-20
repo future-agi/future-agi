@@ -71,6 +71,8 @@ def test_empty_root_takes_usage_content_and_model_from_the_trace():
         "provider": "OpenAI",
         "input": '[{"role":"user","content":"Summarise Hamlet."}]',
         "output": '{"role":"assistant","content":"Revenge."}',
+        "cost_status": "known",
+        "price_known": True,
     }
 
 
@@ -120,6 +122,8 @@ def test_unknown_coverage_replaces_zero_or_partial_root_cost(root_cost):
     )
     assert row["cost"] is None
     assert row["total_tokens"] == 61
+    # The missing price is reported apart from the amount.
+    assert (row["cost_status"], row["price_known"]) == ("unknown", False)
 
 
 @pytest.mark.parametrize("cost", [0.0, 0.50])
@@ -129,6 +133,16 @@ def test_known_rollup_never_becomes_unknown(cost):
         row, _rollup(trace_rollup_cost=cost, trace_rollup_cost_unknown=0)
     )
     assert row["cost"] == cost
+    # A known zero (explicit or estimated) is free usage, not a missing price.
+    assert (row["cost_status"], row["price_known"]) == ("known", True)
+
+
+def test_absent_rollup_cost_reports_no_price_status():
+    row = _root_row(cost=0.25)
+    apply_trace_rollup(row, _rollup(trace_rollup_cost=None))
+    assert row["cost"] == 0.25
+    assert "cost_status" not in row
+    assert "price_known" not in row
 
 
 def test_privacy_mode_generation_leaves_content_empty():

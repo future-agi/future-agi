@@ -3,6 +3,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+
 from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.services.hosted_sandbox import (
@@ -48,20 +50,28 @@ def test_chat_idle_window_keeps_deadline_when_provider_cannot_renew(monkeypatch)
     client = _Client(supports_lease_renewal=False)
     gateway, manager = _gateway(client, monkeypatch)
 
-    gateway._renew_chat_idle_window(_lease())
+    assert gateway._renew_chat_idle_window(_lease()) is True
 
     manager.filter.assert_not_called()
     assert client.renewed == []
 
 
+@pytest.mark.django_db
 def test_chat_idle_window_still_extends_when_provider_renews(monkeypatch):
+    from simulate.models import HostedHarnessConversationLease
+
     client = _Client(supports_lease_renewal=True)
     gateway, manager = _gateway(client, monkeypatch)
+    manager.filter.return_value.exclude.return_value.update.return_value = 1
 
-    gateway._renew_chat_idle_window(_lease())
+    assert gateway._renew_chat_idle_window(_lease()) is True
 
     assert len(client.renewed) == 1
-    manager.filter.assert_called_once_with(id="lease-1")
-    update = manager.filter.return_value.update
+    manager.filter.assert_called_once_with(id="lease-1", provider_ref="sbx-1")
+    gone = HostedHarnessConversationLease.State
+    manager.filter.return_value.exclude.assert_called_once_with(
+        state__in=(gone.EXPIRED, gone.RELEASED)
+    )
+    update = manager.filter.return_value.exclude.return_value.update
     update.assert_called_once()
     assert "expires_at" in update.call_args.kwargs

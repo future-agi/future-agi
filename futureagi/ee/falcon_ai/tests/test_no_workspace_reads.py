@@ -32,6 +32,7 @@ from ee.falcon_ai.views import (
 )
 from ee.falcon_ai.views_memory import MemoryDeleteView, MemoryListView
 from ee.falcon_ai.views_skills import SkillDetailView, SkillListView
+from ee.falcon_ai.workspace_scope import scoped_workspace
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -271,7 +272,7 @@ class TestMemoriesWithoutWorkspace:
 
         assert listed.status_code == status.HTTP_200_OK
         assert listed.data["results"] == []
-        assert deleted.status_code == status.HTTP_404_NOT_FOUND
+        assert deleted.status_code == status.HTTP_403_FORBIDDEN
         assert _memory_exists(memory_a)
 
     def test_admin_without_workspace_reads_memories_of_every_workspace(
@@ -476,7 +477,7 @@ class TestWritesWithoutWorkspace:
 
         responses = _writes(scope.member, scope.org, None, memory_a, skills.org_level)
 
-        assert responses["memory delete"].status_code == status.HTTP_404_NOT_FOUND
+        assert responses["memory delete"].status_code == status.HTTP_403_FORBIDDEN
         for write in ("memory create", "skill create", "skill change", "skill delete"):
             assert responses[write].status_code == status.HTTP_403_FORBIDDEN, write
         _assert_nothing_written(memory_a, skills.org_level)
@@ -489,6 +490,31 @@ def foreign_workspace(scope):
         name=f"Synthetic other organization {uuid.uuid4().hex[:8]}"
     )
     return _workspace(other, scope.admin, "foreign")
+
+
+class TestScopedWorkspace:
+    def test_workspace_of_the_organization_is_returned(self, scope):
+        context = SimpleNamespace(organization=scope.org, workspace=scope.a)
+
+        assert scoped_workspace(context) == scope.a
+
+    def test_workspace_of_another_organization_is_refused(
+        self, scope, foreign_workspace
+    ):
+        context = SimpleNamespace(organization=scope.org, workspace=foreign_workspace)
+
+        assert scoped_workspace(context) is None
+
+    def test_missing_organization_or_workspace_is_refused(self, scope):
+        assert (
+            scoped_workspace(SimpleNamespace(organization=None, workspace=scope.a))
+            is None
+        )
+        assert (
+            scoped_workspace(SimpleNamespace(organization=scope.org, workspace=None))
+            is None
+        )
+        assert scoped_workspace(SimpleNamespace()) is None
 
 
 class TestWorkspaceOfAnotherOrganization:

@@ -16,7 +16,26 @@
 //   has a stale index.html, it requests old chunk URLs that no longer exist on the server.
 //   Network-first ensures we always try the server first, falling back to cache only offline.
 
-const CACHE_NAME = "futureagi-v2";
+// v3: earlier versions stored URLs with query strings (sign-in callbacks can carry
+// tokens there). Changing the name makes "activate" delete those caches.
+const CACHE_NAME = "futureagi-v3";
+
+// Whether a response may be written to CacheStorage. The cache is only an offline
+// fallback for the app shell and static assets, so anything that can carry a secret
+// or a per-user payload stays out of it:
+//   - URLs with a query string (e.g. SSO callbacks with `sso_token`, review links)
+//   - Omega console and API responses under /omega/
+//   - responses the server marks `no-store` or `private`
+function isCacheable(url, response) {
+  if (!response || !response.ok) return false;
+  if (url.search !== "") return false;
+  if (url.pathname === "/omega" || url.pathname.startsWith("/omega/")) {
+    return false;
+  }
+  const cacheControl = (response.headers.get("Cache-Control") || "").toLowerCase();
+  if (/(^|[\s,])(no-store|private)([\s,=]|$)/.test(cacheControl)) return false;
+  return true;
+}
 
 // Marketplace hand-off parameters carry single-use codes. A request whose
 // address holds one is left to the browser and never stored in the cache.
@@ -68,19 +87,19 @@ self.addEventListener("fetch", (event) => {
 async function handleFetch(request, url) {
   // Immutable assets (fonts, images) — cache-first
   if (url.pathname.match(/\.(woff2?|ttf|eot|png|jpg|jpeg|gif|svg|ico)$/)) {
-    return cacheFirst(request);
+    return cacheFirst(request, url);
   }
 
   // Everything else (HTML, JS, CSS) — network-first
   // This prevents stale chunk errors after deploys
-  return networkFirst(request);
+  return networkFirst(request, url);
 }
 
-async function networkFirst(request) {
+async function networkFirst(request, url) {
   try {
     const response = await fetch(request);
     // Cache successful responses for offline fallback
-    if (response.ok) {
+    if (isCacheable(url, response)) {
       const cache = await caches.open(CACHE_NAME);
       cache.put(request, response.clone());
     }
@@ -92,13 +111,13 @@ async function networkFirst(request) {
   }
 }
 
-async function cacheFirst(request) {
+async function cacheFirst(request, url) {
   const cached = await caches.match(request);
   if (cached) return cached;
 
   try {
     const response = await fetch(request);
-    if (response.ok) {
+    if (isCacheable(url, response)) {
       const cache = await caches.open(CACHE_NAME);
       cache.put(request, response.clone());
     }

@@ -89,6 +89,7 @@ const MOVED = {
     "agentic-eval",
     "slim-smoke",
     "code-executor-base-pin",
+    "attachment-schema-isolated",
     "collection",
     "terminal-parity",
     "backend-tests",
@@ -471,12 +472,12 @@ test("a skipped or failed queue-pool never skips a job", () => {
       assert.match(condition, SURVIVES_SKIPPED, `e2e-ci/${id}: ${condition}`);
       assert.doesNotMatch(condition, /queue-forks/, `e2e-ci/${id}`);
     }
-    // Only the four image-building jobs wait for it.
+    // Only the four image-building jobs and skills-journeys wait for it.
     assert.deepEqual(
       Object.keys(jobs)
         .filter((id) => needsOf(jobs[id]).includes(FORK_SIGNAL_JOB))
         .sort(),
-      Object.keys(CACHE_LOGIN_JOBS).sort(),
+      [...Object.keys(CACHE_LOGIN_JOBS), "skills-journeys"].sort(),
     );
   }
   // The queue wrapper's backend call sits below route (skipped unless the GCE
@@ -532,6 +533,12 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
       "${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith-overflow' }}",
     "backend-ci/timings":
       "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+    "backend-ci/contract-drift":
+      "${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result != 'skipped' }}",
+    "backend-ci/released-migrations-dev":
+      "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
+    // The release gate's forced full run only (release-images.yml backend_tests), never a merge group.
+    "backend-ci/certification": "${{ !cancelled() && inputs.scope == 'full' }}",
     // Log mode for coverage-based selection: pull requests only, never a merge group.
     "backend-ci/impact-log":
       "${{ !cancelled() && github.event_name == 'pull_request' && vars.BACKEND_IMPACT_MODE == 'log' && github.workflow == 'Backend CI' && github.base_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository && needs.changes.outputs.backend == 'true' && (needs.test.result == 'success' || needs.test.result == 'failure') }}",
@@ -560,6 +567,7 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
     "backend-ci/test",
     "backend-ci/saml-multiworker",
     "backend-ci/agentic-eval",
+    "backend-ci/attachment-schema-isolated",
   ]);
   // Only the report job's harness install changes its Yarn cache off pool.
   const yarnJobs = new Set(["e2e-ci/report"]);
@@ -670,11 +678,11 @@ test("all eligible backend, E2E and Python types queue jobs use the selected poo
         continue;
       }
       if (key === "skills-e2e-journeys/worker") {
-        // A GitHub-hosted runner by default; only the repository variable
-        // SKILLS_JOURNEY_RUNNER set to 'blacksmith' picks the paid runner.
+        // A GitHub-hosted runner by default; only SKILLS_JOURNEY_RUNNER set to
+        // 'blacksmith' together with allow_blacksmith == true picks the paid runner.
         assert.equal(
           actual,
-          "${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}",
+          "${{ (vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && inputs.allow_blacksmith) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}",
           key,
         );
         continue;

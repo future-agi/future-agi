@@ -5,6 +5,14 @@
 {{- /* Empty VITE_HOST_API: the UI calls http://localhost:8000 (a port-forward). */ -}}
 {{- if $apiUrl }}{{ $_ := set $env "VITE_HOST_API" $apiUrl }}{{ end -}}
 {{- with $f.helpLink }}{{ $_ := set $env "VITE_HELP_LINK" . }}{{ end -}}
+{{- if include "futureagi.omega.enabled" . -}}
+{{- $_ := set $env "VITE_OMEGA_CONSOLE" "1" -}}
+{{- if .Values.omega.gateway.console.enabled -}}
+{{- with (include "futureagi.omega.consoleOrigin" .) -}}
+{{- $_ := set $env "VITE_OMEGA_CONSOLE_URL" (printf "%s/omega/console/?embed=1" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- $env = mergeOverwrite $env (include "futureagi.env.platform" (dict "root" . "kind" "frontend") | fromYaml) ($f.extraEnv | default dict) -}}
 {{- if $f.tls.enabled -}}
 {{- $_ := set $env "FRONTEND_HTTP_ENABLED" (toString $f.tls.httpEnabled) -}}

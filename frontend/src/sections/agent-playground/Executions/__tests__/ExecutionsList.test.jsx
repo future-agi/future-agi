@@ -80,3 +80,20 @@ describe("ExecutionsList selection", () => {
     expect(onExecutionChange).not.toHaveBeenCalled();
   });
 });
+
+describe("ExecutionsList status labels", () => {
+  it("renders Skipped in the history list instead of raw lowercase status", () => {
+    const { getByText, queryByText } = renderExecutionsList({
+      executions: [
+        {
+          id: "execution-skipped",
+          status: "skipped",
+          startedAt: "2026-09-03T10:00:00.000Z",
+        },
+      ],
+    });
+
+    expect(getByText("Skipped")).toBeInTheDocument();
+    expect(queryByText("skipped")).not.toBeInTheDocument();
+  });
+});

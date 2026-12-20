@@ -31,7 +31,9 @@ func newAssistantsACLUpstream(t *testing.T, assistantModels map[string]string) (
 		raw, _ := io.ReadAll(r.Body)
 		rec.mu.Lock()
 		rec.requests = append(rec.requests, r.Method+" "+r.URL.Path)
-		rec.bodies = append(rec.bodies, string(raw))
+		if r.Method == http.MethodPost {
+			rec.bodies = append(rec.bodies, string(raw))
+		}
 		rec.mu.Unlock()
 
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/assistants/") {
@@ -89,6 +91,29 @@ func newAssistantsACLGateway(t *testing.T, upstreamURL string, keys []config.Aut
 	ts := httptest.NewServer(srv.httpServer.Handler)
 	t.Cleanup(ts.Close)
 	return ts.URL
+}
+
+func assistantsCall(t *testing.T, gateway, method, path, key, body string, headers map[string]string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, gateway+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading the response: %v", err)
+	}
+	return resp.StatusCode, string(out)
 }
 
 func TestCreateAssistant_RefusesDisallowedKeyModel(t *testing.T) {

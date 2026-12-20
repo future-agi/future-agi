@@ -15,7 +15,11 @@ vi.mock("src/config-global", () => ({
 }));
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: mocks.get },
+  default: {
+    get: mocks.get,
+    defaults: { headers: { common: {} } },
+    interceptors: { response: { use: vi.fn(() => 1), eject: vi.fn() } },
+  },
   endpoints: { auth: { me: "/accounts/user-info/" } },
 }));
 
@@ -77,9 +81,13 @@ class FakeWebSocket {
   }
 }
 
+const ticketMeta = new Map();
 const sockets = () => FakeWebSocket.instances;
 const lastSocket = () => sockets()[sockets().length - 1];
-const testIdOf = (socket) => new URL(socket.url).searchParams.get("test_id");
+const ticketOf = (socket) =>
+  ticketMeta.get(new URL(socket.url).searchParams.get("ticket"));
+const tokenOf = (socket) => ticketOf(socket)?.token ?? null;
+const testIdOf = (socket) => ticketOf(socket)?.query?.test_id ?? null;
 
 const signIn = (contextToken) => {
   mocks.auth = { user: { id: "u1", accessToken: contextToken } };
@@ -118,6 +126,7 @@ const renderSocket = (testId, onUpdate = vi.fn()) =>
   });
 
 const advance = (ms) => act(async () => vi.advanceTimersByTimeAsync(ms));
+const flushSocket = () => advance(0);
 
 // The next socket opens exactly `delay` ms from now, not a moment sooner.
 const expectReconnectAfter = async (delay) => {
@@ -125,6 +134,7 @@ const expectReconnectAfter = async (delay) => {
   await advance(delay - 1);
   expect(sockets()).toHaveLength(count);
   await advance(1);
+  await flushSocket();
   expect(sockets()).toHaveLength(count + 1);
 };
 
@@ -138,6 +148,20 @@ describe("useSimulationSocket", () => {
     originalWebSocket = globalThis.WebSocket;
     globalThis.WebSocket = FakeWebSocket;
     FakeWebSocket.instances = [];
+    ticketMeta.clear();
+    let ticketSeq = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url, options) => {
+        ticketSeq += 1;
+        const ticket = `t${String(ticketSeq).padStart(42, "0")}`;
+        const auth = options?.headers?.Authorization || "";
+        const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+        const body = JSON.parse(options?.body || "{}");
+        ticketMeta.set(ticket, { token, query: body.query || {} });
+        return { ok: true, status: 200, json: async () => ({ ticket }) };
+      }),
+    );
     localStorage.clear();
     sessionStorage.clear();
     localStorage.setItem("rememberMe", "true");
@@ -150,109 +174,90 @@ describe("useSimulationSocket", () => {
 
   afterEach(() => {
     globalThis.WebSocket = originalWebSocket;
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     localStorage.clear();
     sessionStorage.clear();
   });
 
-  it("offers the token in the subprotocol, never in the URL, and passes the test id", () => {
+  it("keeps the token out of the URL and passes the test id through the ticket", async () => {
     localStorage.removeItem("accessToken");
     signIn("context-token==");
 
     renderSocket("test-1");
+    await flushSocket();
 
     expect(sockets()).toHaveLength(1);
     const url = new URL(lastSocket().url);
     expect(url.origin).toBe("wss://api.example.test");
     expect(url.pathname).toBe("/ws/simulation-updates/");
-    expect(url.searchParams.get("test_id")).toBe("test-1");
+    expect(url.searchParams.get("ticket")).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(url.searchParams.has("token")).toBe(false);
     expect(lastSocket().url).not.toContain("context-token");
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.context-token%3D%3D",
-      "uid.u1",
-    ]);
+    expect(lastSocket().protocols).toBeUndefined();
+    expect(tokenOf(lastSocket())).toBe("context-token==");
+    expect(testIdOf(lastSocket())).toBe("test-1");
   });
 
-  it("opens no socket while the signed-in tab has no account id, then opens with it", async () => {
-    sessionStorage.removeItem(SS_KEY_USER_ID);
+  it("opens no socket when the ticket endpoint refuses the credential", async () => {
+    signIn("refused-sim-token");
+    vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 401 });
     renderSocket("test-1");
+    await flushSocket();
 
     await advance(5000);
     expect(sockets()).toHaveLength(0);
-
-    sessionStorage.setItem(SS_KEY_USER_ID, "u1");
-    await advance(1000);
-    expect(sockets()).toHaveLength(1);
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.token-1",
-      "uid.u1",
-    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("opens nothing without a test id or without a token", () => {
+  it("opens nothing without a test id or without a token", async () => {
     renderSocket(null);
 
     localStorage.removeItem("accessToken");
     mocks.auth = { user: null };
     renderSocket("test-1");
+    await flushSocket();
 
     expect(sockets()).toHaveLength(0);
   });
 
-  it("offers the tab's context token and account even when the stored token differs", async () => {
+  it("uses the tab's context token even when the stored token differs", async () => {
     // Another tab signed in to another account and stored its token; this
     // tab shows account u1.
     sessionStorage.setItem(SS_KEY_USER_ID, "u1");
     localStorage.setItem("accessToken", "token-of-another-account");
     signIn("context-token");
     renderSocket("test-1");
+    await flushSocket();
 
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.context-token",
-      "uid.u1",
-    ]);
+    expect(tokenOf(lastSocket())).toBe("context-token");
 
     // A drop that is not a rejection reconnects with the same token.
     lastSocket().closeWith(1006);
     await advance(1000);
+    await flushSocket();
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.context-token",
-      "uid.u1",
-    ]);
+    expect(tokenOf(lastSocket())).toBe("context-token");
   });
 
   it("after the server rejects the context token, reconnects with the token the REST client stored", async () => {
     sessionStorage.setItem(SS_KEY_USER_ID, "u1");
     signIn("context-token");
     renderSocket("test-1");
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.context-token",
-      "uid.u1",
-    ]);
+    await flushSocket();
+    expect(tokenOf(lastSocket())).toBe("context-token");
 
     // The REST client already stored a refreshed token, so no request runs.
     await act(async () => lastSocket().acceptThenReject());
     await expectReconnectAfter(1000);
 
     expect(mocks.get).not.toHaveBeenCalled();
-    // The account entry lets the server refuse the stored token if it
-    // belongs to another account than this tab shows.
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.token-1",
-      "uid.u1",
-    ]);
+    expect(tokenOf(lastSocket())).toBe("token-1");
   });
 
   it("backs off exponentially up to a 30 s cap", async () => {
     renderSocket("test-1");
+    await flushSocket();
 
     // A refused handshake never opens and reaches the page as 1006.
     for (const delay of [1000, 2000, 4000, 8000, 16000, 30000, 30000]) {
@@ -264,6 +269,7 @@ describe("useSimulationSocket", () => {
 
   it("keeps the back-off when a socket opens and closes without a message", async () => {
     renderSocket("test-1");
+    await flushSocket();
 
     for (const delay of [1000, 2000, 4000]) {
       lastSocket().open();
@@ -274,6 +280,7 @@ describe("useSimulationSocket", () => {
 
   it("resets the back-off once the server sends a message", async () => {
     renderSocket("test-1");
+    await flushSocket();
     for (const delay of [1000, 2000]) {
       lastSocket().open();
       lastSocket().closeWith(1011);
@@ -289,6 +296,7 @@ describe("useSimulationSocket", () => {
 
   it("resets the back-off after a socket stayed open for 10 s", async () => {
     renderSocket("test-1");
+    await flushSocket();
     for (const delay of [1000, 2000]) {
       lastSocket().open();
       lastSocket().closeWith(1011);
@@ -311,26 +319,20 @@ describe("useSimulationSocket", () => {
   it("refreshes the token after a rejection, then reconnects with the new one", async () => {
     refreshStoresNewTokens();
     renderSocket("test-1");
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.token-1",
-      "uid.u1",
-    ]);
+    await flushSocket();
+    expect(tokenOf(lastSocket())).toBe("token-1");
 
     await act(async () => lastSocket().acceptThenReject());
     expect(mocks.get).toHaveBeenCalledWith("/accounts/user-info/");
 
     await expectReconnectAfter(1000);
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.token-2",
-      "uid.u1",
-    ]);
+    expect(tokenOf(lastSocket())).toBe("token-2");
   });
 
   it("backs off between rejections and stops at the maximum with a warning", async () => {
     refreshStoresNewTokens();
     renderSocket("test-1");
+    await flushSocket();
 
     await act(async () => lastSocket().acceptThenReject());
     await expectReconnectAfter(1000);
@@ -349,6 +351,7 @@ describe("useSimulationSocket", () => {
   it("resets the rejection count once the server sends a message", async () => {
     refreshStoresNewTokens();
     renderSocket("test-1");
+    await flushSocket();
     await act(async () => lastSocket().acceptThenReject());
     await expectReconnectAfter(1000);
     await act(async () => lastSocket().acceptThenReject());
@@ -367,6 +370,7 @@ describe("useSimulationSocket", () => {
   it("stops after a rejection with nothing to refresh, until a new sign-in restores the budget", async () => {
     localStorage.removeItem("refreshToken");
     const view = renderSocket("test-1");
+    await flushSocket();
 
     await act(async () => lastSocket().acceptThenReject());
     await advance(120000);
@@ -379,32 +383,27 @@ describe("useSimulationSocket", () => {
     localStorage.setItem("refreshToken", "refresh-2");
     refreshStoresNewTokens();
     view.rerender({ testId: "test-1", onUpdate: vi.fn() });
+    await flushSocket();
     expect(sockets()).toHaveLength(2);
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.token-new",
-      "uid.u1",
-    ]);
+    expect(tokenOf(lastSocket())).toBe("token-new");
 
     // A rejection of the new token is refreshed and retried.
     await act(async () => lastSocket().acceptThenReject());
     await expectReconnectAfter(1000);
-    expect(lastSocket().protocols).toEqual([
-      "fi.auth.v1",
-      "bearer.token-2",
-      "uid.u1",
-    ]);
+    expect(tokenOf(lastSocket())).toBe("token-2");
   });
 
   it("ignores a refresh for the old socket after a test switch", async () => {
     const refresh = pendingRefresh();
     const view = renderSocket("test-1");
+    await flushSocket();
     await act(async () => lastSocket().acceptThenReject());
     expect(mocks.get).toHaveBeenCalledTimes(1);
 
     // The page switches tests while the refresh is in flight; the server then
     // refuses the new socket for good.
     view.rerender({ testId: "test-2", onUpdate: vi.fn() });
+    await flushSocket();
     expect(sockets()).toHaveLength(2);
     expect(testIdOf(lastSocket())).toBe("test-2");
     await act(async () => {
@@ -428,11 +427,13 @@ describe("useSimulationSocket", () => {
 
     const refresh = pendingRefresh();
     const view = renderSocket("test-1");
+    await flushSocket();
     await act(async () => lastSocket().acceptThenReject());
     expect(mocks.get).toHaveBeenCalledTimes(1);
 
     // The page switches tests; the new socket drops and waits to reconnect.
     view.rerender({ testId: "test-2", onUpdate: vi.fn() });
+    await flushSocket();
     expect(sockets()).toHaveLength(2);
     lastSocket().closeWith(1006);
     expect(vi.getTimerCount()).toBe(1);
@@ -459,9 +460,11 @@ describe("useSimulationSocket", () => {
   it("reconnects the new test on its back-off when the old socket's request fails after a test switch", async () => {
     const refresh = pendingRefresh();
     const view = renderSocket("test-1");
+    await flushSocket();
     await act(async () => lastSocket().acceptThenReject());
 
     view.rerender({ testId: "test-2", onUpdate: vi.fn() });
+    await flushSocket();
     lastSocket().closeWith(1006);
     await act(async () => {
       refresh.fail();
@@ -479,6 +482,7 @@ describe("useSimulationSocket", () => {
 
   it("keeps one socket across re-renders and ignores a late close from a replaced socket", async () => {
     const view = renderSocket("test-1");
+    await flushSocket();
     const first = lastSocket();
     view.rerender({ testId: "test-1", onUpdate: vi.fn() });
     first.open();
@@ -488,6 +492,7 @@ describe("useSimulationSocket", () => {
 
     // After a test switch, a late close of the replaced socket changes nothing.
     view.rerender({ testId: "test-2", onUpdate: vi.fn() });
+    await flushSocket();
     expect(sockets()).toHaveLength(2);
     expect(first.readyState).toBe(FakeWebSocket.CLOSED);
     first.closeWith(1006);
@@ -498,12 +503,14 @@ describe("useSimulationSocket", () => {
 
   it("closes the socket and cancels a pending reconnect on unmount", async () => {
     const first = renderSocket("test-1");
+    await flushSocket();
     const socket = lastSocket();
     socket.open();
     first.unmount();
     expect(socket.readyState).toBe(FakeWebSocket.CLOSED);
 
     const second = renderSocket("test-1");
+    await flushSocket();
     lastSocket().closeWith(1006);
     second.unmount();
     await advance(60000);
@@ -514,6 +521,7 @@ describe("useSimulationSocket", () => {
   it("does not reconnect when unmounted while a refresh is in flight", async () => {
     const refresh = pendingRefresh();
     const view = renderSocket("test-1");
+    await flushSocket();
     await act(async () => lastSocket().acceptThenReject());
     expect(mocks.get).toHaveBeenCalledTimes(1);
 
@@ -530,6 +538,7 @@ describe("useSimulationSocket", () => {
     "does not reconnect after the server refuses the socket with %i",
     async (code) => {
       renderSocket("test-1");
+      await flushSocket();
       lastSocket().open();
       lastSocket().closeWith(code);
       await advance(120000);
@@ -539,9 +548,10 @@ describe("useSimulationSocket", () => {
     },
   );
 
-  it("calls the latest onUpdate for simulation_update messages only", () => {
+  it("calls the latest onUpdate for simulation_update messages only", async () => {
     const onUpdate = vi.fn();
     const view = renderSocket("test-1", onUpdate);
+    await flushSocket();
     const socket = lastSocket();
     socket.open();
 

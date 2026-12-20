@@ -1,4 +1,4 @@
-import { themeQuartz, iconSetMaterial } from "ag-grid-enterprise";
+import { themeQuartz, iconSetMaterial } from "ag-grid-community";
 import { dsPalette } from "./ds-tokens";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "./sizes";
 
@@ -32,7 +32,8 @@ function core(mode) {
       headerFontWeight: 500,
       selectedRowBackgroundColor: p.action.selected,
       rowHoverColor: p.action.hover,
-      checkboxUncheckedBorderColor: p.border.strong,
+      // Same unchecked outline as the MUI checkbox: 3:1 on every surface.
+      checkboxUncheckedBorderColor: p.action.active,
       checkboxBorderWidth: 1,
       checkboxCheckedBackgroundColor: p.control.checked,
       checkboxCheckedBorderColor: p.control.checked,

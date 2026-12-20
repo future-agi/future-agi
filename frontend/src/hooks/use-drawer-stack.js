@@ -65,3 +65,5 @@ export const COVERED_DRAWER_SX = {
 
 export const coveredDrawerSx = (covered) =>
   covered ? COVERED_DRAWER_SX : undefined;
+
+export const useAnyDrawerOpen = useHasOpenDrawer;

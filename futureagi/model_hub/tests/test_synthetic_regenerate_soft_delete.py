@@ -44,6 +44,7 @@ def _allow_entitlements(monkeypatch):
 def test_regenerate_soft_deletes_prior_columns_rows_and_cells(
     auth_client, organization, workspace, user, monkeypatch
 ):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     _allow_entitlements(monkeypatch)
     dataset = Dataset.objects.create(
         name="Regen Soft Delete Dataset",

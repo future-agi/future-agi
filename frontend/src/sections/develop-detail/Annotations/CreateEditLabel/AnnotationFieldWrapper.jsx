@@ -202,6 +202,12 @@ const AnnotationFieldWrapper = ({
                     action.action?.();
                     setActionsButtonsOpen(null);
                   }}
+                  sx={{
+                    display: "flex",
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 0.5,
+                  }}
                 >
                   <Box
                     component="span"

@@ -12,6 +12,7 @@ import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 
 import BuilderConsole from "../console/BuilderConsole";
 import { CONSOLE_COPY } from "../build.constants";
+import { SOURCES_COPY } from "../../workspace/sources/sources.constants";
 import { injectComposerScaffold } from "../console/composerScaffoldBus";
 import { focusBuilderChat } from "../console/builderChatFocusBus";
 import { getBuilderMode, setBuilderMode } from "../console/builderModeBus";
@@ -42,7 +43,44 @@ const builderTurn = {
 
 const userTurn = { id: "u1", role: "user", text: "make it harder" };
 
+const KB_LIMITS = {
+  formats: ["pdf", "txt"],
+  max_file_bytes: 10 * 1024 * 1024,
+  max_files: 5,
+  max_total_bytes: 25 * 1024 * 1024,
+};
+
 describe("BuilderConsole", () => {
+  it("offers the Knowledge base from the paperclip when the source menu allows it", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        canAttach
+        sourceMenu={{ envId: "env-1", limits: KB_LIMITS, knowledgeBase: true }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: CONSOLE_COPY.attach }));
+    expect(
+      screen.getByRole("menuitem", { name: SOURCES_COPY.menu.kb }),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves the Knowledge base out of the paperclip menu when it isn't on", () => {
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        canAttach
+        sourceMenu={{ envId: "env-1", limits: KB_LIMITS, knowledgeBase: false }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: CONSOLE_COPY.attach }));
+    expect(
+      screen.queryByRole("menuitem", { name: SOURCES_COPY.menu.kb }),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the idle header and empty state when there are no turns", () => {
     render(<BuilderConsole turns={[]} running={false} />);
     expect(screen.getByText(CONSOLE_COPY.idle)).toBeInTheDocument();
@@ -548,7 +586,7 @@ describe("BuilderConsole", () => {
     }
   });
 
-  it("renders a builder turn: title, prose, tool, file and expandable json", () => {
+  it("renders a builder turn: title, prose, collapsed activity group, and expandable json", () => {
     render(<BuilderConsole turns={[builderTurn]} running={false} />);
 
     const title = screen.getByText("Understanding the agent");
@@ -558,6 +596,16 @@ describe("BuilderConsole", () => {
     expect(screen.getByText("Let me read the repository")).toBeInTheDocument();
     expect(screen.getByText("a plain note")).toBeInTheDocument();
 
+    // Consecutive build activity steps collapse by default between messages.
+    const groupToggle = screen.getByTestId("step-group-toggle");
+    expect(groupToggle).toHaveTextContent("Ran 3 steps");
+    expect(groupToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("list_files")).toBeNull();
+    expect(screen.queryByText("contract.json")).toBeNull();
+
+    // Expanding reveals every step in order, including expandable json.
+    fireEvent.click(groupToggle);
+    expect(groupToggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("list_files")).toBeInTheDocument();
     expect(screen.getByText("42 files scanned")).toBeInTheDocument();
 
@@ -708,6 +756,41 @@ describe("BuilderConsole", () => {
     expect(screen.queryByTestId("builder-send-blocked-note")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend).toHaveBeenCalledWith("keep this draft", []);
+  });
+
+  it("keeps the composer disabled for a chat that is permanently unavailable", () => {
+    const onSend = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={onSend}
+        frozen
+        unavailable
+        frozenReason="No saved workspace"
+      />,
+    );
+    const field = screen.getByPlaceholderText("No saved workspace");
+    expect(field).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("starts from the draft it is given and reports every change", () => {
+    const onDraftChange = vi.fn();
+    render(
+      <BuilderConsole
+        turns={[]}
+        running={false}
+        onSend={vi.fn()}
+        initialDraft="carried over"
+        onDraftChange={onDraftChange}
+      />,
+    );
+    const field = screen.getByPlaceholderText(CONSOLE_COPY.placeholder);
+    expect(field).toHaveValue("carried over");
+    fireEvent.change(field, { target: { value: "carried over, plus more" } });
+    expect(onDraftChange).toHaveBeenLastCalledWith("carried over, plus more");
   });
 
   it("shows the default building message when sending during a running build", () => {

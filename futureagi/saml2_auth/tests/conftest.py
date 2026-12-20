@@ -33,6 +33,16 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.settings.settings import get_assertion_url, get_entity_id
 
 
+@pytest.fixture(autouse=True)
+def _allow_saml_sso_in_protocol_tests(monkeypatch):
+    """Allow SAML SSO through the Enterprise gate for SAML protocol tests.
+
+    Dedicated OSS/EE gating tests override ``_saml_sso_entitled`` or test the
+    real capability service directly.
+    """
+    monkeypatch.setattr("saml2_auth.views._saml_sso_entitled", lambda: True)
+
+
 @dataclass(frozen=True)
 class SamlTenants:
     org_a: Organization
@@ -238,7 +248,10 @@ def bound_attempt(client: APIClient, *, email: str) -> BoundAttempt:
     assert len(request_values) == 1, "initiation must emit one AuthnRequest"
     request_xml = zlib.decompress(base64.b64decode(request_values[0]), -zlib.MAX_WBITS)
     request_id = ElementTree.fromstring(request_xml).attrib["ID"]
-    binder_names = [name for name in response.cookies if name.startswith("fai_saml_b_")]
+    from saml2_auth.oauth_state import saml_binder_cookie_prefix
+
+    binder_prefix = saml_binder_cookie_prefix()
+    binder_names = [name for name in response.cookies if name.startswith(binder_prefix)]
     assert len(binder_names) == 1, (
         "new SAML initiation must set one browser binder cookie"
     )

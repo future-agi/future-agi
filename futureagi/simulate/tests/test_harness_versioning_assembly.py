@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import uuid
 from datetime import timedelta
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
@@ -28,7 +29,10 @@ from simulate.models import (
 from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.harness_capacity import SandboxCapacity
 from simulate.services.harness_versioning import archives, assembly
-from simulate.services.harness_versioning.backfill import backfill_environment
+from simulate.services.harness_versioning.backfill import (
+    backfill_environment,
+    effective_runtime,
+)
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -1070,6 +1074,818 @@ class TestCast:
             assert assembly.prepare_launch(_run(environment, key="r2")).hit
 
         opened.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "cached", [True, False], ids=["a cached bundle", "the default pair's archive"]
+    )
+    def test_every_certify_is_given_the_manifest_that_records_the_provider_lifecycle(
+        self, user, workspace, storage, settings, cached
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        provider_manifest = {
+            **MANIFEST,
+            "digest": BUNDLE_DIGEST,
+            "metadata": {"provider_lifecycle": {"type": "vapi", "scope": "world"}},
+        }
+        environment = _environment(
+            user,
+            workspace,
+            f"asm-provider-lifecycle-{cached}",
+            storage,
+            body=_sealed_authoring(
+                **{
+                    "actors.json": CAST,
+                    "environment-bundle/manifest.json": json.dumps(provider_manifest),
+                }
+            ),
+        )
+        rows = HarnessAssembledBundle._base_manager.filter(job=environment)
+        if not cached:
+            _uncache(environment)
+
+        def assembled_for(key, agent_version=None):
+            run = _run(environment, key=key)
+            if agent_version is not None:
+                run.agent_version = agent_version
+                run.save(update_fields=["agent_version"])
+            assert assembly.prepare_launch(run).outcome == "miss"
+            # That certify fails: the launch after it certifies again.
+            rows.update(state="failed", error={"code": "x"})
+            return _files(
+                storage.objects[run.payload["metadata"]["authoring_object_key"]]
+            )
+
+        for key in ("r1", "r2"):
+            assembled = assembled_for(key)
+            assert json.loads(assembled["environment-bundle/manifest.json"]) == (
+                provider_manifest
+            )
+            assert "runtime-validation.json" not in assembled
+            assert "environment-bundle/actors.json" not in assembled
+        pinned = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+        facts = effective_runtime(environment, pinned)
+
+        def version_reaching(source):
+            version = _agent_version(pinned.agent_definition, description="prompt v2")
+            HarnessAgentVersionRuntime.no_workspace_objects.create(
+                agent_version=version,
+                agent_definition=pinned.agent_definition,
+                organization=pinned.organization,
+                workspace=pinned.workspace,
+                hash="sha256:" + uuid.uuid4().hex * 2,
+                source_kind=facts.source_kind,
+                source=source,
+                agent_payload=facts.agent_payload,
+                preflight_status="passed",
+                trigger="creation",
+            )
+            return version
+
+        # A later version of the same agent (its prompt edited, or made by a Sync) certifies with the records too.
+        assert "environment-bundle/manifest.json" in assembled_for(
+            "r3", version_reaching(facts.source)
+        )
+        assert "environment-bundle/manifest.json" in assembled_for(
+            "r5", version_reaching({**facts.source, "profile_digest": "sha256:synced"})
+        )
+        # Another assistant is a different agent: its run is given none of this one's records.
+        assert "environment-bundle/manifest.json" not in assembled_for(
+            "r4", version_reaching({**facts.source, "assistant_id": "another"})
+        )
+
+
+class TestLostProviderRecords:
+    """A cached bundle sealed without the provider target records its environment keeps is certified again."""
+
+    RECORDS = {"provider_lifecycle": {"type": "vapi", "scope": "world"}}
+    PATH = "environment-bundle/manifest.json"
+
+    def _environment(self, user, workspace, storage, settings, key, kept, cached):
+        """An environment whose kept manifest records ``kept`` and whose cached bundle was sealed with ``cached``."""
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        manifest = {**MANIFEST, "digest": BUNDLE_DIGEST}
+        environment = _environment(
+            user,
+            workspace,
+            key,
+            storage,
+            body=_sealed_authoring(
+                **{self.PATH: json.dumps({**manifest, "metadata": kept})}
+            ),
+        )
+        self._seal(environment, storage, cached)
+        return environment
+
+    def _seal(self, environment, storage, metadata):
+        key = _row(environment).object_key
+        files = _files(storage.objects[key])
+        files[self.PATH] = json.dumps(
+            {**json.loads(files[self.PATH]), "metadata": metadata}
+        ).encode()
+        storage.objects[key] = archives.pack_archive(files)
+
+    def _tried_long_ago(self, environment, hours=24):
+        row = _row(environment)
+        raw = row.certificate.get("provider_heal_tried")
+        base = dict(raw) if isinstance(raw, dict) else {"attempts": 0}
+        row.certificate = {
+            **row.certificate,
+            "provider_heal_tried": {
+                **base,
+                "at": (timezone.now() - timedelta(hours=hours)).isoformat(),
+            },
+        }
+        row.save(update_fields=["certificate"])
+
+    def _provider_run(self, environment, key, connector="vapi"):
+        run = _run(environment, key=key)
+        run.payload = {
+            **run.payload,
+            "agent": {**run.payload["agent"], "connector": connector},
+        }
+        run.save(update_fields=["payload"])
+        return run
+
+    def test_a_cached_bundle_that_lost_its_provider_records_is_certified_again_with_them(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-lost", self.RECORDS, {}
+        )
+
+        first = self._provider_run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        assembled = _files(
+            storage.objects[first.payload["metadata"]["authoring_object_key"]]
+        )
+        assert json.loads(assembled[self.PATH])["metadata"] == self.RECORDS
+
+        # Its new seal lacks them as well (an older harness): it is replayed, not certified on every launch.
+        attempt = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        HostedHarnessGateway._sync_authoring_progress(attempt, _fill_sandbox())
+        assert _row(environment).state == "ready"
+        assert assembly.prepare_launch(self._provider_run(environment, key="r2")).hit
+
+        # Later it is tried once more, so a harness that can restore them by then does.
+        self._tried_long_ago(environment)
+        third = self._provider_run(environment, key="r3")
+        assert assembly.prepare_launch(third).outcome == "miss"
+
+        # After the cap (2 attempts) on this harness, it stops recertifying on it and says so on the run.
+        attempt3 = register_attempt(
+            third.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        third.refresh_from_db()
+        HostedHarnessGateway._sync_authoring_progress(attempt3, _fill_sandbox())
+        self._tried_long_ago(environment)
+        fourth = self._provider_run(environment, key="r4")
+        assert assembly.prepare_launch(fourth).hit
+        assert (
+            fourth.payload["metadata"]["assembly"]["notice"]
+            == assembly.WITHOUT_PROVIDER_RECORDS
+        )
+
+    def test_a_bundle_certified_again_with_its_records_is_not_certified_for_them_again(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-back", self.RECORDS, {}
+        )
+        first = self._provider_run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        attempt = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        HostedHarnessGateway._sync_authoring_progress(attempt, _fill_sandbox())
+        # The new seal holds them.
+        self._seal(environment, storage, self.RECORDS)
+        self._tried_long_ago(environment)
+
+        assert assembly.prepare_launch(self._provider_run(environment, key="r2")).hit
+        assert _row(environment).certificate["provider_checked"] is True
+
+    def test_a_bundle_that_lacks_only_its_connect_only_record_is_replayed(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user,
+            workspace,
+            storage,
+            settings,
+            "asm-records-connect",
+            {"provider_connect_only": {"connector": "http"}},
+            {},
+        )
+
+        assert assembly.prepare_launch(self._provider_run(environment, key="r1")).hit
+
+    def _provider_launch(self, environment, key, connector="vapi"):
+        """The launch of a run of a provider-hosted agent."""
+        run = self._provider_run(environment, key=key, connector=connector)
+        return assembly.prepare_launch(run), run
+
+    def _another_bundle_with_the_records(self, environment, storage, **fields):
+        """A second cached bundle of the environment, sealed with the records its latest one lacks."""
+        latest = _row(environment)
+        files = _files(storage.objects[latest.object_key])
+        files[self.PATH] = json.dumps(
+            {**json.loads(files[self.PATH]), "metadata": self.RECORDS}
+        ).encode()
+        other = _row(environment)
+        other.pk = other.id = uuid.uuid4()
+        other._state.adding = True
+        other.assembly_key = "sha256:" + "e" * 64
+        other.object_key = f"{latest.object_key}.other"
+        for name, value in fields.items():
+            setattr(other, name, value)
+        other.save()
+        storage.objects[other.object_key] = archives.pack_archive(files)
+
+    def test_another_assistant_s_bundle_never_gives_its_records_to_this_agent(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-other", {}, {}
+        )
+        pinned = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+        self._another_bundle_with_the_records(
+            environment,
+            storage,
+            agent_version=_agent_version(
+                pinned.agent_definition, description="another assistant"
+            ),
+        )
+
+        plan, run = self._provider_launch(environment, "r1")
+
+        # Neither its heal nor a certify of it is given them.
+        assert plan.hit
+        assert assembly._provider_manifest(run) is None
+
+    def test_records_only_an_earlier_version_s_bundle_still_holds_are_restored(
+        self, user, workspace, storage, settings
+    ):
+        # The environment's own copies and its latest bundle were all sealed without them.
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-earlier", {}, {}
+        )
+        self._another_bundle_with_the_records(environment, storage)
+
+        plan, run = self._provider_launch(environment, "r1")
+
+        assert plan.outcome == "miss"
+        assembled = _files(
+            storage.objects[run.payload["metadata"]["authoring_object_key"]]
+        )
+        assert json.loads(assembled[self.PATH])["metadata"] == self.RECORDS
+
+    def test_a_provider_agent_s_bundle_with_no_record_kept_anywhere_is_not_marked_whole(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-nowhere", {}, {}
+        )
+
+        plan, _ = self._provider_launch(environment, "r1")
+
+        # Replayed, there being nothing to certify it with, and looked at again later.
+        assert plan.hit
+        assert "provider_checked" not in _row(environment).certificate
+
+    def test_a_launch_racing_the_one_that_certifies_it_again_waits_for_the_new_seal(
+        self, user, workspace, storage, settings, monkeypatch
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-race", self.RECORDS, {}
+        )
+        winner = self._provider_run(environment, key="r1")
+        loser = self._provider_run(environment, key="r2")
+        recertify = assembly._recertify
+
+        def lose(bundle, cast, job, **marks):
+            # The other launch's update lands first, and it claims the certify.
+            assert recertify(bundle, cast, winner, **marks)
+            assembly._claim_certify(bundle.id, winner)
+            return False
+
+        monkeypatch.setattr(assembly, "_recertify", lose)
+
+        with pytest.raises(assembly.CertifyWaitRequired):
+            assembly.prepare_launch(loser)
+
+    def test_non_provider_run_never_reads_provider_manifest_or_marks_bundle(
+        self, user, workspace, storage, settings, monkeypatch
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = _environment(user, workspace, "asm-records-none", storage)
+        read = []
+        kept_manifest = assembly._provider_manifest
+        monkeypatch.setattr(
+            assembly,
+            "_provider_manifest",
+            lambda job: read.append(job.id) or kept_manifest(job),
+        )
+
+        assert assembly.prepare_launch(_run(environment, key="r1")).hit
+        assert assembly.prepare_launch(_run(environment, key="r2")).hit
+        assert read == []
+        assert "provider_checked" not in _row(environment).certificate
+        assert "provider_heal_tried" not in _row(environment).certificate
+
+    def test_a_whole_provider_bundle_is_checked_once_and_reads_archive_once(
+        self, user, workspace, storage, settings, monkeypatch
+    ):
+        environment = self._environment(
+            user,
+            workspace,
+            storage,
+            settings,
+            "asm-records-whole",
+            self.RECORDS,
+            self.RECORDS,
+        )
+        read_manifest = []
+        kept_manifest = assembly._provider_manifest
+        monkeypatch.setattr(
+            assembly,
+            "_provider_manifest",
+            lambda job: read_manifest.append(job.id) or kept_manifest(job),
+        )
+        read_cached = []
+        orig_cached = assembly._cached_files
+        monkeypatch.setattr(
+            assembly,
+            "_cached_files",
+            lambda bundle: read_cached.append(bundle.id) or orig_cached(bundle),
+        )
+
+        assert self._provider_launch(environment, "r1")[0].hit
+        assert self._provider_launch(environment, "r2")[0].hit
+        assert len(read_manifest) == 1
+        assert len(read_cached) == 1
+        assert _row(environment).certificate["provider_checked"] is True
+
+    def test_a_cache_hit_that_marks_provider_notes_leaves_evidence_revision_unchanged(
+        self, user, workspace, storage, settings
+    ):
+        from simulate.services import harness_readiness
+
+        env_checked = self._environment(
+            user,
+            workspace,
+            storage,
+            settings,
+            "asm-rev-checked",
+            self.RECORDS,
+            self.RECORDS,
+        )
+        pairing_checked = harness_readiness.resolve_pairing(env_checked)
+        rev_before_checked = harness_readiness.evidence_revision(
+            pairing_checked, _row(env_checked)
+        )
+        assert self._provider_launch(env_checked, "r1")[0].hit
+        assert _row(env_checked).certificate["provider_checked"] is True
+        assert (
+            harness_readiness.evidence_revision(pairing_checked, _row(env_checked))
+            == rev_before_checked
+        )
+
+        env_tried = self._environment(
+            user, workspace, storage, settings, "asm-rev-tried", {}, {}
+        )
+        pairing_tried = harness_readiness.resolve_pairing(env_tried)
+        rev_before_tried = harness_readiness.evidence_revision(
+            pairing_tried, _row(env_tried)
+        )
+        assert self._provider_launch(env_tried, "r1")[0].hit
+        assert "provider_heal_tried" in _row(env_tried).certificate
+        assert (
+            harness_readiness.evidence_revision(pairing_tried, _row(env_tried))
+            == rev_before_tried
+        )
+
+    def test_cast_recertify_preserves_provider_heal_tried(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-cast-keeps-heal", {}, {}
+        )
+        self._tried_long_ago(environment)
+        bundle = _row(environment)
+        stamp = bundle.certificate["provider_heal_tried"]
+        run = self._provider_run(environment, key="r1")
+
+        assert assembly._recertify(bundle, "cast-digest", run, heals=False)
+        assert _row(environment).certificate["provider_heal_tried"] == stamp
+
+    def test_earlier_bundle_walk_orders_by_created_at_and_skips_deleted(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-walk-order", {}, {}
+        )
+        older_records = {"provider_lifecycle": {"type": "vapi", "id": "older"}}
+        newer_records = {"provider_lifecycle": {"type": "vapi", "id": "newer"}}
+        deleted_records = {"provider_lifecycle": {"type": "vapi", "id": "deleted"}}
+
+        now = timezone.now()
+        self._another_bundle_with_the_records(environment, storage)
+        rows = list(
+            HarnessAssembledBundle._base_manager.filter(job=environment).exclude(
+                id=environment.assembled_bundle_id
+            )
+        )
+        older_row = rows[0]
+        # Give older_row a newer updated_at than newer_row, but an older created_at.
+        self._seal_row(older_row, storage, older_records)
+        HarnessAssembledBundle._base_manager.filter(id=older_row.id).update(
+            created_at=now - timedelta(hours=3),
+            updated_at=now,
+        )
+
+        # Create newer non-deleted bundle with older updated_at.
+        self._another_bundle_with_the_records(
+            environment,
+            storage,
+            assembly_key="sha256:" + "f" * 64,
+            object_key=f"{_row(environment).object_key}.newer",
+        )
+        newer_row = HarnessAssembledBundle._base_manager.get(
+            job=environment, assembly_key="sha256:" + "f" * 64
+        )
+        self._seal_row(newer_row, storage, newer_records)
+        HarnessAssembledBundle._base_manager.filter(id=newer_row.id).update(
+            created_at=now - timedelta(hours=1),
+            updated_at=now - timedelta(hours=2),
+        )
+
+        # Create newest bundle that is soft-deleted: must be skipped.
+        self._another_bundle_with_the_records(
+            environment,
+            storage,
+            assembly_key="sha256:" + "d" * 64,
+            object_key=f"{_row(environment).object_key}.deleted",
+        )
+        deleted_row = HarnessAssembledBundle._base_manager.get(
+            job=environment, assembly_key="sha256:" + "d" * 64
+        )
+        self._seal_row(deleted_row, storage, deleted_records)
+        HarnessAssembledBundle._base_manager.filter(id=deleted_row.id).update(
+            created_at=now,
+            updated_at=now,
+            deleted=True,
+        )
+
+        run = self._provider_run(environment, key="r1")
+        manifest = json.loads(assembly._provider_manifest(run))
+        assert manifest["metadata"] == newer_records
+
+    def _seal_row(self, row, storage, metadata):
+        files = _files(storage.objects[row.object_key])
+        files[self.PATH] = json.dumps(
+            {**json.loads(files[self.PATH]), "metadata": metadata}
+        ).encode()
+        storage.objects[row.object_key] = archives.pack_archive(files)
+
+    @pytest.mark.parametrize("connector", ["retell", "retell_chat"])
+    def test_retell_and_retell_chat_lost_provider_import_records_are_restored(
+        self, user, workspace, storage, settings, connector
+    ):
+        kept = {"provider_import": {"type": connector, "agent_id": "ag_123"}}
+        environment = self._environment(
+            user, workspace, storage, settings, f"asm-{connector}", kept, {}
+        )
+
+        plan, run = self._provider_launch(environment, "r1", connector=connector)
+
+        assert plan.outcome == "miss"
+        assembled = _files(
+            storage.objects[run.payload["metadata"]["authoring_object_key"]]
+        )
+        assert json.loads(assembled[self.PATH])["metadata"] == kept
+
+    def test_provider_bundle_with_nothing_kept_never_counts_toward_cap_or_shows_notice(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-no-kept-cap", {}, {}
+        )
+
+        for idx in range(1, 5):
+            plan, run = self._provider_launch(environment, f"r{idx}")
+            assert plan.hit
+            assert run.payload["metadata"]["assembly"].get("notice") is None
+            assert _row(environment).certificate["provider_heal_tried"]["attempts"] == 0
+            self._tried_long_ago(environment, hours=8)
+
+    def test_exhausted_row_whose_archive_rebuilds_does_not_show_without_records_notice(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-rebuild-clears", self.RECORDS, {}
+        )
+        row = _row(environment)
+        row.certificate = {
+            **(row.certificate or {}),
+            "provider_heal_tried": {
+                "at": (timezone.now() - timedelta(hours=8)).isoformat(),
+                "attempts": 2,
+            },
+        }
+        row.save(update_fields=["certificate"])
+        # Drop the cached archive so the hit turns into a rebuild.
+        storage.objects.pop(row.object_key, None)
+
+        run = _off_defaults(self._provider_run(environment, "r1"))
+        plan = assembly.prepare_launch(run)
+
+        assert plan is not None
+        assert plan.hit is False
+        assert run.payload["metadata"]["assembly"].get("notice") is None
+
+    def test_harness_version_upgrade_rearms_exhausted_provider_heal(
+        self, user, workspace, storage, settings
+    ):
+        from django.core.cache import cache
+
+        cache.delete(f"harness-current-version:{workspace.organization_id}")
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-harness-upgrade", self.RECORDS, {}
+        )
+        row = _row(environment)
+        row.certificate = {
+            **(row.certificate or {}),
+            "runtime": {"harness_version": "harness-v1"},
+            "provider_heal_tried": {
+                "at": (timezone.now() - timedelta(hours=8)).isoformat(),
+                "attempts": 2,
+                "harness": "harness-v1",
+            },
+        }
+        row.save(update_fields=["certificate"])
+
+        # Same harness: capped and surfaces notice.
+        capped_plan, capped_run = self._provider_launch(environment, "r1")
+        assert capped_plan.hit
+        assert (
+            capped_run.payload["metadata"]["assembly"]["notice"]
+            == assembly.WITHOUT_PROVIDER_RECORDS
+        )
+
+        # Harness upgrades to harness-v2: immediately re-arms without waiting 6h.
+        HarnessAssembledBundle._base_manager.filter(id=row.id).update(
+            certificate={
+                **row.certificate,
+                "runtime": {"harness_version": "harness-v2"},
+            },
+            updated_at=timezone.now(),
+        )
+        cache.delete(f"harness-current-version:{workspace.organization_id}")
+
+        rearmed_plan, rearmed_run = self._provider_launch(environment, "r2")
+        assert rearmed_plan.outcome == "miss"
+        assert rearmed_run.payload["metadata"]["assembly"].get("notice") is None
+        stamp = _row(environment).certificate["provider_heal_tried"]
+        assert stamp["attempts"] == 1
+        assert stamp["harness"] == "harness-v2"
+
+    def test_launch_note_on_older_harness_bundle_does_not_flip_current_harness_or_rearm_cap(
+        self, user, workspace, storage, settings
+    ):
+        from django.core.cache import cache
+
+        from simulate.services import harness_readiness
+
+        now = timezone.now()
+        env_old = self._environment(
+            user,
+            workspace,
+            storage,
+            settings,
+            "asm-note-old",
+            self.RECORDS,
+            self.RECORDS,
+        )
+        old_row = _row(env_old)
+        HarnessAssembledBundle._base_manager.filter(id=old_row.id).update(
+            certificate={"runtime": {"harness_version": "harness-v1"}},
+            updated_at=now - timedelta(hours=2),
+        )
+
+        env_new = self._environment(
+            user, workspace, storage, settings, "asm-note-new", self.RECORDS, {}
+        )
+        new_row = _row(env_new)
+        HarnessAssembledBundle._base_manager.filter(id=new_row.id).update(
+            certificate={
+                "runtime": {"harness_version": "harness-v2"},
+                "provider_heal_tried": {
+                    "at": (now - timedelta(hours=8)).isoformat(),
+                    "attempts": 2,
+                    "harness": "harness-v2",
+                },
+            },
+            updated_at=now - timedelta(hours=1),
+        )
+        cache.delete(f"harness-current-version:{workspace.organization_id}")
+
+        pairing_old = harness_readiness.resolve_pairing(env_old)
+        rev_before = harness_readiness.evidence_revision(pairing_old, _row(env_old))
+
+        # A hit on the older bundle writes provider_checked without bumping updated_at.
+        assert self._provider_launch(env_old, "r-old")[0].hit
+        assert _row(env_old).certificate["provider_checked"] is True
+        assert (
+            harness_readiness.evidence_revision(pairing_old, _row(env_old))
+            == rev_before
+        )
+
+        cache.delete(f"harness-current-version:{workspace.organization_id}")
+        assert (
+            assembly.current_harness_version(workspace.organization_id) == "harness-v2"
+        )
+
+        capped_plan, capped_run = self._provider_launch(env_new, "r-new")
+        assert capped_plan.hit
+        assert (
+            capped_run.payload["metadata"]["assembly"]["notice"]
+            == assembly.WITHOUT_PROVIDER_RECORDS
+        )
+
+    def test_launch_notes_preserve_updated_at_history_order_seals_and_frameworks(
+        self, user, workspace, storage, settings
+    ):
+        from django.core.cache import cache
+
+        from simulate.services import harness_readiness
+        from simulate.services.harness_readiness import release, rules
+
+        now = timezone.now()
+        environment = self._environment(
+            user,
+            workspace,
+            storage,
+            settings,
+            "asm-note-readers",
+            self.RECORDS,
+            self.RECORDS,
+        )
+        newer = _row(environment)
+        # Seed a second READY bundle on the same environment/agent/env_version with an older updated_at.
+        self._another_bundle_with_the_records(
+            environment,
+            storage,
+            assembly_key="sha256:" + "a" * 64,
+            object_key=f"{newer.object_key}.older",
+        )
+        older = HarnessAssembledBundle._base_manager.get(
+            job=environment, assembly_key="sha256:" + "a" * 64
+        )
+        HarnessAssembledBundle._base_manager.filter(id=older.id).update(
+            certificate={"runtime": {"frameworks": {"agent": "old_fw"}}},
+            updated_at=now - timedelta(hours=2),
+        )
+        HarnessAssembledBundle._base_manager.filter(id=newer.id).update(
+            certificate={"runtime": {"frameworks": {"agent": "new_fw"}}},
+            updated_at=now - timedelta(hours=1),
+        )
+        older.refresh_from_db()
+        newer.refresh_from_db()
+
+        # Give environment_version actor_digests and both bundles distinct sealed contracts,
+        # plus actors.json + runtime-validation.json on `older` so all three launch notes land.
+        env_version = environment.environment_version
+        env_version.documents = {
+            **(env_version.documents or {}),
+            "actor_digests": {"a": "digest-a"},
+        }
+        env_version.save(update_fields=["documents"])
+        newer_files = _files(storage.objects[newer.object_key])
+        newer_files[archives.SEALED_CONTRACT] = json.dumps({"agent": "newer"}).encode()
+        storage.objects[newer.object_key] = archives.pack_archive(newer_files)
+        older_files = _files(storage.objects[older.object_key])
+        older_files[archives.SEALED_CONTRACT] = json.dumps({"agent": "older"}).encode()
+        older_files[assembly.BUNDLE_ROOT + "actors.json"] = (
+            b'{"actors": [{"name": "a"}]}'
+        )
+        storage.objects[older.object_key] = archives.pack_archive(older_files)
+        cache.delete(assembly._SEAL_CACHE + newer.object_key)
+        cache.delete(assembly._SEAL_CACHE + older.object_key)
+
+        pairing = harness_readiness.resolve_pairing(environment)
+        history_before = release.certified_pairings(environment, cursor=None)["items"]
+        seal_before = assembly.latest_seal(env_version)
+        frameworks_before = rules._picked_agent_frameworks(pairing)
+        assert seal_before is not None
+        assert seal_before.contract == {"agent": "newer"}
+        assert [item["bundle_id"] for item in history_before] == [
+            str(newer.id),
+            str(older.id),
+        ]
+        assert frameworks_before == {"agent": "new_fw"}
+
+        # Write all three launch-note families onto `older`.
+        provider_run = self._provider_run(environment, key="r-notes")
+        assembly._check_provider_records(older, provider_run)
+        assembly._predates_cast(older, env_version)
+        assembly._hit_source_digest(older, older_files)
+
+        older.refresh_from_db()
+        assert older.certificate.get("provider_checked") is True
+        assert older.certificate.get("sealed_cast")
+        assert older.certificate.get("source_digest") == SOURCE_DIGEST
+        assert older.updated_at == now - timedelta(hours=2)
+        assert (
+            release.certified_pairings(environment, cursor=None)["items"]
+            == history_before
+        )
+        cache.delete(assembly._SEAL_CACHE + newer.object_key)
+        cache.delete(assembly._SEAL_CACHE + older.object_key)
+        assert assembly.latest_seal(env_version) == seal_before
+        assert rules._picked_agent_frameworks(pairing) == frameworks_before
+
+    def test_heal_succeeding_on_last_attempt_marks_whole_and_never_shows_false_notice(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-heal-last-ok", self.RECORDS, {}
+        )
+
+        # Attempt 1 fails to restore the records (older harness).
+        first = self._provider_run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        attempt1 = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        HostedHarnessGateway._sync_authoring_progress(attempt1, _fill_sandbox())
+        assert "provider_heal_tried" in _row(environment).certificate
+        assert "provider_checked" not in _row(environment).certificate
+
+        # Attempt 2 (last attempt) restores the records in the newly sealed manifest.
+        self._tried_long_ago(environment, hours=8)
+        second = self._provider_run(environment, key="r2")
+        assert assembly.prepare_launch(second).outcome == "miss"
+        attempt2 = register_attempt(
+            second.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        second.refresh_from_db()
+        restored_manifest = json.dumps(
+            {**MANIFEST, "digest": BUNDLE_DIGEST, "metadata": self.RECORDS}
+        ).encode()
+        HostedHarnessGateway._sync_authoring_progress(
+            attempt2, _fill_sandbox(extra={"bundle/manifest.json": restored_manifest})
+        )
+
+        cert = _row(environment).certificate
+        assert cert.get("provider_checked") is True
+        assert "provider_heal_tried" not in cert
+
+        # Later hits replay the healed bundle with no false notice.
+        third_plan, third_run = self._provider_launch(environment, "r3")
+        assert third_plan.hit
+        assert third_run.payload["metadata"]["assembly"].get("notice") is None
+
+    def test_partial_heal_restore_keeps_attempts_and_does_not_mark_checked(
+        self, user, workspace, storage, settings
+    ):
+        kept = {
+            "provider_import": {"type": "vapi", "assistant_id": "asst_1"},
+            **self.RECORDS,
+        }
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-heal-partial", kept, {}
+        )
+
+        first = self._provider_run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        attempt1 = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        # Only one of the two kept target records is restored in the new seal.
+        partial_manifest = json.dumps(
+            {
+                **MANIFEST,
+                "digest": BUNDLE_DIGEST,
+                "metadata": {"provider_import": kept["provider_import"]},
+            }
+        ).encode()
+        HostedHarnessGateway._sync_authoring_progress(
+            attempt1, _fill_sandbox(extra={"bundle/manifest.json": partial_manifest})
+        )
+
+        cert = _row(environment).certificate
+        assert "provider_checked" not in cert
+        assert cert["provider_heal_tried"]["attempts"] == 1
 
 
 class TestTodaysPath:
@@ -2691,6 +3507,56 @@ class TestSingleFlightCertification:
         assert _row(environment).state == HarnessAssembledBundle.State.PENDING
         plan4 = assembly.prepare_launch(r4)
         assert plan4 is not None and plan4.outcome == "miss"
+
+    def test_leader_egress_blocked_certify_marks_bundle_and_fails_siblings_with_hosts(
+        self, user, workspace, storage, gateway, settings, monkeypatch
+    ):
+        environment, (r1, r2, _r3) = self._uncertified_runs(
+            user, workspace, storage, settings, "asm-sf-egress-blocked"
+        )
+        attempt1 = _launch(gateway, r1)
+        with pytest.raises(assembly.CertifyWaitRequired):
+            _launch(gateway, r2)
+
+        monkeypatch.setattr(
+            gateway,
+            "inspect",
+            lambda _: {
+                "exit_code": 78,
+                "logs": "",
+                "process_logs": "",
+                "refusal_file": {
+                    "domain": "agent",
+                    "stage": "validating_environment",
+                    "code": "egress_blocked",
+                    "message": "Outbound call to api.stripe.com was blocked",
+                    "retryable": False,
+                    "details": {"blocked_hosts": ["api.stripe.com"]},
+                },
+            },
+        )
+        monkeypatch.setattr(
+            gateway,
+            "_delete_and_record",
+            lambda attempt, *, retry_pending=False: attempt.job,
+        )
+        gateway.reconcile_completed(attempt1)
+        row = _row(environment)
+        assert row.state == HarnessAssembledBundle.State.FAILED
+        assert row.error["code"] == "egress_blocked"
+        assert row.error["blocked_hosts"] == ["api.stripe.com"]
+
+        gateway.client = _Daytona()
+        attempt2 = _launch(gateway, r2)
+        assert gateway.client.params is None
+        assert attempt2.terminal_failure["code"] == "egress_blocked"
+        assert attempt2.terminal_failure["domain"] == "agent"
+        assert attempt2.terminal_failure["stage"] == "validating_environment"
+        assert attempt2.terminal_failure["details"]["blocked_hosts"] == [
+            "api.stripe.com"
+        ]
+        assert r2.state == HostedHarnessJob.State.FAILED
+        assert r2.failure["code"] == "egress_blocked"
 
     @pytest.mark.parametrize(
         "recovery_mode",

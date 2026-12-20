@@ -54,7 +54,17 @@ class ListUsersTool(BaseTool):
         from ai_tools.tools.users._membership import (
             org_member_user_ids,
             org_role_expression,
+            require_org_roster_access,
+            require_workspace_roster_access,
         )
+
+        refused = (
+            require_workspace_roster_access(context, params.workspace_id)
+            if params.workspace_id is not None
+            else require_org_roster_access(context)
+        )
+        if refused is not None:
+            return refused
 
         org = context.organization
         org_member_ids = org_member_user_ids(org)

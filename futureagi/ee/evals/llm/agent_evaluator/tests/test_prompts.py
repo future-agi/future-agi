@@ -9,7 +9,6 @@ from ee.evals.llm.agent_evaluator.context.prompts import (
     output_format_instruction,
 )
 
-
 # ── COMPACTION_PROMPT shape ──────────────────────────────────────────────
 
 

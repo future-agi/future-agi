@@ -7,8 +7,10 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
+from simulate.services.hosted_harness import HostedHarnessError
 from tfc.routers import uses_db
 from tfc.temporal.simulate import start_create_graph_scenario_workflow_sync
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
@@ -238,7 +240,9 @@ class ReplaySessionView(ViewSet):
             generate_graph: bool (default: true)
 
         Returns:
-            Updated replay session with agent_definition and scenario linked.
+            Updated replay session with agent_definition and scenario linked,
+            or 409 managed_by_environment when an environment manages the
+            linked agent.
         """
         serializer = self.get_serializer(data=request.data)
 
@@ -334,6 +338,14 @@ class ReplaySessionView(ViewSet):
 
         except ValidationError as e:
             return self._gm.bad_request(format_validation_error(e))
+
+        except HostedHarnessError as exc:
+            return Response(
+                build_error_envelope(
+                    exc.message, status_code=exc.status_code, code=exc.code
+                ),
+                status=exc.status_code,
+            )
 
         except Exception as e:
             logger.exception("Error generating scenario", error=str(e))

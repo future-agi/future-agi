@@ -18,6 +18,9 @@ func TestMirrorCaptureRecordsRequestProvenance(t *testing.T) {
 	var witness, mirrored lockedFallbackWitness
 	mirror := lockedFallbackUpstream(t, "mirror", &mirrored)
 	srv, gateway := orgOnlyLockGateway(t, &witness, nil, func(cfg *config.Config) {
+		pA := cfg.Providers["a"]
+		pA.Models = append(pA.Models, "backup-model")
+		cfg.Providers["a"] = pA
 		cfg.Auth.Keys = append(cfg.Auth.Keys, config.AuthKeyConfig{
 			Name:     "synthetic-shadow-provenance",
 			Key:      shadowProvenanceKey,

@@ -1,0 +1,619 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://min.io/docs/minio/linux/developers/minio-drivers.html",
+    "sha256": "91ce63e1b4108f1e4c77bf7beae3483f4e85a0f3851373c8a7b86a4720807482"
+  },
+  "tools": [
+    {
+      "name": "list_minio_buckets",
+      "title": "List MinIO Enterprise minio buckets",
+      "description": "Retrieve a paginated list of minio buckets from MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum minio buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_minio_bucket",
+      "title": "Get MinIO Enterprise minio bucket",
+      "description": "Fetch full details for one MinIO Enterprise minio bucket by bucket_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "MinIO Enterprise minio bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_minio_bucket",
+      "title": "Create MinIO Enterprise minio bucket",
+      "description": "Create a new minio bucket record in MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "MinIO bucket name"
+          },
+          "versioning": {
+            "type": "boolean",
+            "description": "Enable object versioning"
+          },
+          "locking": {
+            "type": "boolean",
+            "description": "Enable Object Lock"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_minio_bucket",
+      "title": "Delete MinIO Enterprise minio bucket",
+      "description": "Permanently delete a minio bucket from MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "MinIO Enterprise minio bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_minio_policies",
+      "title": "List MinIO Enterprise minio policies",
+      "description": "Retrieve a paginated list of minio policies from MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum minio policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_minio_policy",
+      "title": "Get MinIO Enterprise minio policy",
+      "description": "Fetch full details for one MinIO Enterprise minio policy by policy_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/policies/{policy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_name": {
+            "type": "string",
+            "description": "MinIO Enterprise minio policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "policy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_minio_policy",
+      "title": "Create MinIO Enterprise minio policy",
+      "description": "Create a new minio policy record in MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "IAM policy name"
+          },
+          "policy": {
+            "type": "string",
+            "description": "JSON policy document"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "name",
+          "policy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_minio_policy",
+      "title": "Delete MinIO Enterprise minio policy",
+      "description": "Permanently delete a minio policy from MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/policies/{policy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_name": {
+            "type": "string",
+            "description": "MinIO Enterprise minio policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "policy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_minio_svc_accounts",
+      "title": "List MinIO Enterprise minio svc accounts",
+      "description": "Retrieve a paginated list of minio svc accounts from MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/service-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum minio svc accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_minio_svc_account",
+      "title": "Get MinIO Enterprise minio svc account",
+      "description": "Fetch full details for one MinIO Enterprise minio svc account by access_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/service-accounts/{access_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_key": {
+            "type": "string",
+            "description": "MinIO Enterprise minio svc account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "access_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_minio_svc_account",
+      "title": "Create MinIO Enterprise minio svc account",
+      "description": "Create a new minio svc account record in MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/service-accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Service account label"
+          },
+          "policy": {
+            "type": "string",
+            "description": "Inline JSON policy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_minio_svc_account",
+      "title": "Delete MinIO Enterprise minio svc account",
+      "description": "Permanently delete a minio svc account from MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/service-accounts/{access_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_key": {
+            "type": "string",
+            "description": "MinIO Enterprise minio svc account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "access_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_minio_ilm_tiers",
+      "title": "List MinIO Enterprise minio ilm tiers",
+      "description": "Retrieve a paginated list of minio ilm tiers from MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum minio ilm tiers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_minio_ilm_tier",
+      "title": "Get MinIO Enterprise minio ilm tier",
+      "description": "Fetch full details for one MinIO Enterprise minio ilm tier by tier_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tiers/{tier_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tier_name": {
+            "type": "string",
+            "description": "MinIO Enterprise minio ilm tier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "tier_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_minio_ilm_tier",
+      "title": "Create MinIO Enterprise minio ilm tier",
+      "description": "Create a new minio ilm tier record in MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Remote tier alias"
+          },
+          "type": {
+            "type": "string",
+            "description": "s3, gcs, or azure"
+          },
+          "endpoint": {
+            "type": "string",
+            "description": "Tier endpoint URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "name",
+          "type",
+          "endpoint"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_minio_ilm_tier",
+      "title": "Delete MinIO Enterprise minio ilm tier",
+      "description": "Permanently delete a minio ilm tier from MinIO Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tiers/{tier_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tier_name": {
+            "type": "string",
+            "description": "MinIO Enterprise minio ilm tier identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io",
+        "required": [
+          "tier_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "heal_minio_cluster",
+      "title": "Trigger MinIO erasure heal",
+      "description": "Scan and repair damaged erasure-coded objects across MinIO drives.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/admin/heal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "Optional target bucket"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "description": "Inspect without rewriting"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_minio_cluster_info",
+      "title": "Fetch MinIO cluster topology",
+      "description": "Retrieve server pool status, drive health, and erasure set capacity.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/admin/info"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://console.min.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

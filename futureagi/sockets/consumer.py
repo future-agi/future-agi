@@ -10,7 +10,12 @@ from channels.generic.websocket import AsyncJsonWebsocketConsumer
 from django.db import DatabaseError
 
 from sockets.exceptions import WebsocketSendAfterClose, live_update_send
-from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.member_sockets import MemberSocketMixin
+from sockets.membership import (
+    TOKEN_REVOKED_CLOSE_CODE,
+    MembershipSocketGuard,
+    user_socket_group,
+)
 from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
@@ -32,7 +37,7 @@ SUBSCRIPTION_FRAME_TYPES = frozenset({"subscribe", "unsubscribe"})
 MAX_PENDING_SUBSCRIPTION_FRAMES = 16
 
 
-class DataConsumer(AsyncJsonWebsocketConsumer):
+class DataConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.current_subscription = None
@@ -42,6 +47,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         self.organization_id = None
         self.workspace_id: str | None = None
         self.user_group_name = None
+        self.room_group_name = None
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
         self._pending_subscription_frames: list[dict] = []
@@ -106,6 +112,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             self.user_group_name = user_socket_group(self.user.id)
             await self.channel_layer.group_add(self.user_group_name, self.channel_name)
             await self.channel_layer.group_add(self.room_group_name, self.channel_name)
+            await self.join_member_group(self.organization_id)
             self._membership.mark_validated(resolved_at)
             await self.accept()
 
@@ -143,7 +150,11 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         return await self._membership.ensure_member()
 
     def _socket_closed(self) -> bool:
-        return self._guard.revoked or self._guard.closed or self._membership.closed
+        return (
+            getattr(self._guard, "revoked", False) is True
+            or getattr(self._guard, "closed", False) is True
+            or getattr(self._membership, "closed", False) is True
+        )
 
     def _keep_subscription_frame(self, text_data) -> None:
         """Keep a subscription frame that arrived while a check was pending.
@@ -381,7 +392,17 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 )
                 return
             if access is None:
-                template_id = None
+                # An unknown bare UUID is not a target this caller may join;
+                # refuse it before any group change so the current stream stays.
+                await self.send_json(
+                    {
+                        "type": "subscription_denied",
+                        "uuid": str(template_id),
+                        "reason": "unknown_target",
+                        "message": "Subscription unavailable",
+                    }
+                )
+                return
 
         previous = self.current_subscription
         channel_name = self._uuid_group_name(uuid)
@@ -460,6 +481,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
     async def disconnect(self, close_code):
         self._membership.stop()
         self._guard.stop()
+        await self.leave_member_group()
         if self.user_group_name:
             await self.channel_layer.group_discard(
                 self.user_group_name, self.channel_name
@@ -489,6 +511,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         """
         Send data to the WebSocket, checking if we're subscribed to the channel
         """
+        if self._socket_closed():
+            return
         data = event.get("data", {})
 
         if not await self._guard.ensure_live(inbound=False):
@@ -516,6 +540,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if "workspace_id" in target:
             if not await self._can_receive_workspace_event(target["workspace_id"]):
                 return
+        if self._socket_closed():
+            return
         token = live_update_send.set(True)
         try:
             await self.send_json(data)
@@ -534,6 +560,14 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         the user's access tokens, which sockets bound to other organizations
         may hold.
         """
+
+        revoked_token_ids = event.get("revoked_token_ids")
+        if revoked_token_ids is not None:
+            token_id = self.scope.get("auth_token_id")
+            if token_id is not None and str(token_id) in revoked_token_ids:
+                self._guard.closed = True
+                await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
+            return
 
         organization_id = event.get("organization_id")
         this_organization = organization_id in (None, self.organization_id)

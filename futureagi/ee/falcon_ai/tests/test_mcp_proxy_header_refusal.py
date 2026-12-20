@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from structlog.testing import capture_logs
@@ -21,7 +21,6 @@ def _connector(header_name: str, *, auth_type: str = "api_key"):
         auth_header_value="encrypted-value",
         last_error="",
         is_verified=True,
-        save_if_target_unchanged=MagicMock(return_value=True),
     )
 
 
@@ -85,30 +84,45 @@ def test_discover_tools_sync_refuses_without_outbound_call():
     proxy = MCPConnectorProxy()
     connector = _connector("Metadata-Flavor")
 
-    with patch.object(proxy, "_post_with_fallback") as post_mock:
+    with (
+        patch.object(proxy, "_post_with_fallback") as post_mock,
+        patch("ee.falcon_ai.mcp_proxy.save_connector", return_value=True) as save_mock,
+    ):
         result = proxy.discover_tools_sync(connector)
 
     post_mock.assert_not_called()
     assert result["success"] is False
     assert "re-save" in result["error"].lower()
-    assert connector.is_verified is False
-    assert "re-save" in connector.last_error.lower()
-    connector.save_if_target_unchanged.assert_called_once()
+    save_mock.assert_called_once()
+    saved_connector, changes = save_mock.call_args.args
+    assert saved_connector is connector
+    assert changes["is_verified"] is False
+    assert "re-save" in changes["last_error"].lower()
+    assert save_mock.call_args.kwargs == {"discard_stale": True}
 
 
+# The refusal is saved through database_sync_to_async, whose thread checks
+# the connection before the (patched) save runs.
+@pytest.mark.django_db
 def test_discover_tools_async_refuses_without_outbound_call():
     proxy = MCPConnectorProxy()
     connector = _connector("Proxy-Authorization")
 
-    with patch.object(proxy, "_async_post_with_fallback", new=AsyncMock()) as post_mock:
+    with (
+        patch.object(proxy, "_async_post_with_fallback", new=AsyncMock()) as post_mock,
+        patch("ee.falcon_ai.mcp_proxy.save_connector", return_value=True) as save_mock,
+    ):
         result = asyncio.run(proxy.discover_tools(connector))
 
     post_mock.assert_not_called()
     assert result["success"] is False
     assert "re-save" in result["error"].lower()
-    assert connector.is_verified is False
-    assert "re-save" in connector.last_error.lower()
-    connector.save_if_target_unchanged.assert_called_once()
+    save_mock.assert_called_once()
+    saved_connector, changes = save_mock.call_args.args
+    assert saved_connector is connector
+    assert changes["is_verified"] is False
+    assert "re-save" in changes["last_error"].lower()
+    assert save_mock.call_args.kwargs == {"discard_stale": True}
 
 
 def test_test_connection_sync_refuses_without_outbound_call():

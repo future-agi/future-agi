@@ -208,19 +208,17 @@ def test_graph_socket_null_workspace_project_without_default_workspace():
         served.append(self.project_id)
         await self.send_json({"type": "metrics", "project": self.project_id})
 
-    member_token = _access_token(member_a)
-    owner_token = _access_token(owner)
-
     async def run():
         member_ws = WebsocketCommunicator(
-            APPLICATION,
-            f"/ws/graphs/?token={quote(member_token, safe='')}"
-            f"&organization_id={org.pk}",
+            GraphDataConsumer.as_asgi(),
+            f"/ws/graphs/?organization_id={org.pk}",
         )
+        member_ws.scope["user"] = member_a
         owner_ws = WebsocketCommunicator(
-            APPLICATION,
-            f"/ws/graphs/?token={quote(owner_token, safe='')}&organization_id={org.pk}",
+            GraphDataConsumer.as_asgi(),
+            f"/ws/graphs/?organization_id={org.pk}",
         )
+        owner_ws.scope["user"] = owner
         try:
             assert (await member_ws.connect(timeout=10))[0] is True
             await member_ws.send_json_to(
@@ -273,22 +271,19 @@ def test_graph_socket_explicit_workspace_id_gated_at_connect_and_frame():
     async def fake_metrics(self):
         await self.send_json({"type": "metrics", "project": self.project_id})
 
-    token_a = _access_token(member_a)
-    token_b = _access_token(member_b)
-
     async def run():
         # Member of workspace A asking to connect with workspace B is closed 4403.
         denied_ws = WebsocketCommunicator(
-            APPLICATION,
-            f"/ws/graphs/?token={quote(token_a, safe='')}"
-            f"&organization_id={org.pk}&workspace_id={ws_b.pk}",
+            GraphDataConsumer.as_asgi(),
+            f"/ws/graphs/?organization_id={org.pk}&workspace_id={ws_b.pk}",
         )
+        denied_ws.scope["user"] = member_a
         # Member of workspace B connects cleanly with workspace B and reads project B.
         allowed_ws = WebsocketCommunicator(
-            APPLICATION,
-            f"/ws/graphs/?token={quote(token_b, safe='')}"
-            f"&organization_id={org.pk}&workspace_id={ws_b.pk}",
+            GraphDataConsumer.as_asgi(),
+            f"/ws/graphs/?organization_id={org.pk}&workspace_id={ws_b.pk}",
         )
+        allowed_ws.scope["user"] = member_b
         try:
             connected, _ = await denied_ws.connect(timeout=10)
             assert connected is True

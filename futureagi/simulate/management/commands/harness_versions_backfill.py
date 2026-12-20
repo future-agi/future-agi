@@ -24,7 +24,10 @@ wait until the archive is fixed.
 ``--releases`` indexes environments started from a prebuilt one instead: it lands the
 release-backed versions of each one's current releases, which a lock needs. Migration
 0139 runs a frozen copy of it once; run this after a deploy for a copy an older pod
-made meanwhile.
+made meanwhile. Every suite version landed without its sealed scenario documents, as
+0139 landed each, takes them from its release's archive (``filled``); one whose archive
+can't be read is left as it is, its environment noted ``sealed scenarios unreadable``,
+and the next run reads it again.
 It writes only what is missing, one environment per transaction, and exits with status 1
 if any could not be indexed, or if a ``--job`` id is no live, completed copy
 (``not_found``, ``not_environment``, ``not_composition`` or ``not_completed``). It has
@@ -83,6 +86,12 @@ class Command(BaseCommand):
             "versions.",
         )
         parser.add_argument(
+            "--number-unnumbered",
+            action="store_true",
+            help="With --releases, number legacy unnumbered scenario rows in suite "
+            "order before landing release-backed versions.",
+        )
+        parser.add_argument(
             "--json", action="store_true", help="Print the result as JSON."
         )
         parser.add_argument(
@@ -98,6 +107,8 @@ class Command(BaseCommand):
                 raise CommandError(f"--job takes environment job ids: {exc}") from exc
         if options["releases"] and options["check"]:
             raise CommandError("--releases has no --check")
+        if options["number_unnumbered"] and not options["releases"]:
+            raise CommandError("--number-unnumbered requires --releases")
         output = self._open_output(options.get("output"))
         try:
             if options["releases"]:
@@ -155,7 +166,11 @@ class Command(BaseCommand):
             )
 
     def _releases(self, job_ids, options, output) -> None:
-        results = list(backfill_release_versions(job_ids))
+        results = list(
+            backfill_release_versions(
+                job_ids, number_unnumbered=bool(options.get("number_unnumbered"))
+            )
+        )
         outcomes = Counter(result.outcome for result in results)
         self._emit(
             {
@@ -171,6 +186,11 @@ class Command(BaseCommand):
         for result in failed:
             self.stderr.write(f"{result.job_id}: {result.note or result.outcome}")
         if not options.get("json"):
+            for result in results:
+                if result.note and result.outcome not in RELEASE_FAILED_OUTCOMES:
+                    self.stdout.write(
+                        f"{result.job_id[:8]}  {result.outcome}: {result.note}"
+                    )
             self.stdout.write(
                 self.style.SUCCESS(
                     "Harness release versions: "

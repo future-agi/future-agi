@@ -72,6 +72,13 @@ def test_agent_speaking_order_preserves_null_false_true_without_default():
     _assert_column(ddl, "inbound", "UInt8 DEFAULT 0")
 
 
+def test_call_surface_measurement_status_keeps_the_postgres_nullable_varchar():
+    # CallExecution.surface_measurement_status is a nullable CharField; PeerDB
+    # lands nullable varchar as Nullable(String), and cdc_004 adds the same type.
+    ddl = _ddl("CDC_SIMULATE_CALL_EXECUTION")
+    _assert_column(ddl, "surface_measurement_status", "Nullable(String)")
+
+
 def test_eval_span_trace_session_targets_keep_nullable_foreign_keys():
     ddl = _ddl("CDC_EVAL_LOGGER")
     _assert_column(ddl, "trace_id", "Nullable(UUID)")

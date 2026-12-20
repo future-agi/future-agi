@@ -30,7 +30,7 @@ func TestCrowdstrikeNoRefreshForStaleRefusedToken(t *testing.T) {
 		"client_id":     "cid",
 		"client_secret": "csec",
 		"base_url":      "https://example.invalid",
-	})
+	}, nil) // no request is sent
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	a.nowFn = func() time.Time { return now }
 	a.cachedToken = "token-current"
@@ -70,7 +70,7 @@ func TestCrowdstrikeRefreshRateLimitHoldsUnderRepeatedRefusals(t *testing.T) {
 	defer srv.Close()
 
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
-	g := New("cs-guard", map[string]interface{}{
+	g := newGuard("cs-guard", map[string]interface{}{
 		"provider":      "crowdstrike",
 		"client_id":     "cid",
 		"client_secret": "csec",
@@ -132,7 +132,7 @@ func TestCrowdstrikeFailedRemint429StaysMisconfiguredAndRefusesUnderBlock(t *tes
 	}))
 	defer srv.Close()
 
-	g := New("cs-guard", map[string]interface{}{
+	g := newGuard("cs-guard", map[string]interface{}{
 		"provider":      "crowdstrike",
 		"client_id":     "cid",
 		"client_secret": "csec",
@@ -149,7 +149,7 @@ func TestCrowdstrikeFailedRemint429StaysMisconfiguredAndRefusesUnderBlock(t *tes
 
 	// Verify Engine under ActionBlock + FailOpen=true still refuses (does not fail open).
 	tokenMints.Store(0)
-	g2 := New("cs-guard", map[string]interface{}{
+	g2 := newGuard("cs-guard", map[string]interface{}{
 		"provider":      "crowdstrike",
 		"client_id":     "cid",
 		"client_secret": "csec",
@@ -173,8 +173,8 @@ func TestCrowdstrikeFailedRemint429StaysMisconfiguredAndRefusesUnderBlock(t *tes
 	)
 	var rp policy.RequestPolicy
 	evalRes := eng.RunPre(context.Background(), testCrowdstrikeInput("hello"), nil, rp)
-	if !evalRes.Misconfigured {
-		t.Fatalf("expected PipelineResult.Misconfigured=true on 429 re-mint failure")
+	if !evalRes.Unavailable || !errors.Is(evalRes.UnavailableErr, guardrails.ErrMisconfigured) {
+		t.Fatalf("expected a misconfigured Unavailable block on 429 re-mint failure, got Unavailable=%v err=%v", evalRes.Unavailable, evalRes.UnavailableErr)
 	}
 	if !evalRes.Blocked {
 		t.Fatalf("expected PipelineResult.Blocked=true even with FailOpen=true")

@@ -360,10 +360,19 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
         run: |
           base=$(bash scripts/update-safety-base.sh)
           git rev-parse --verify "${base}^{commit}"
           echo "UPDATE_SAFETY_BASE=$base" >> "$GITHUB_ENV"
+      - name: Released migrations stay in the tree
+        # The daily alarm: every migration file name at the newest release tag
+        # must still be in this branch (futureagi/.ci/released_migrations.py).
+        # Scheduled runs only; a pull request and a push get the check in
+        # Backend CI. A branch without the file fails here: a missing guard is
+        # not a pass.
+        if: github.event_name == 'schedule'
+        run: python3 -I futureagi/.ci/released_migrations.py --event schedule
       - name: Daemon-free safety fixtures
         run: python -m unittest discover -s deploy/tests -p test_update_safety_gate.py -v
       - name: Compose layout, complete backup coverage, unattended env and ClickHouse risk
@@ -380,27 +389,30 @@ jobs:
   unit:
     needs: changes
     if: ${{ !cancelled() && !((github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) || (github.event.action == 'labeled' && github.event.label.name != 'update-rehearsal')) && (needs.changes.result != 'success' || needs.changes.outputs.ordinary != 'false') && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    name: unit (Python ${{ matrix.python }}, ${{ matrix.chunk }}/3)
+    name: unit (Python ${{ matrix.python }}, ${{ matrix.chunk }}/4)
     # Python 3.9 (the oldest bin/update supports) has setup-python builds for
     # Ubuntu 22.04 and 24.04 only; ubuntu-latest is moving to 26.04.
     runs-on: ubuntu-24.04
     # The expanded serial crash/restore contracts took about 19 to 24 minutes
     # in one job. Ten minutes cancelled both 22bb323a1 jobs before unittest
-    # could print final results or run the later harness suites. Each chunk
-    # now carries about a third (about 8 minutes on 3.9, Nov 2026).
+    # could print final results or run the later harness suites. The modules
+    # take about 43 minutes in all (Dec 2026); four chunks carry about 11
+    # minutes each. Three chunks with stale recorded times ran 7, 25 and 11
+    # minutes, and the 25-minute leg hit this limit once update tests were added.
     timeout-minutes: 30
     env:
-      # deploy/tests/update_unit_chunks.py splits the modules by measured time;
-      # the longest module alone took about 7.5 minutes, so more chunks would
-      # not shorten the slowest one by much.
-      CHUNKS: "3"
+      # deploy/tests/update_unit_chunks.py splits the modules by the times in
+      # update_unit_durations.json; the longest module alone takes about 10
+      # minutes, so more chunks would not shorten the slowest one by much.
+      # Refresh the times when a leg runs well off its share (see that script).
+      CHUNKS: "4"
       CHUNK: ${{ matrix.chunk }}
     strategy:
       fail-fast: false
       matrix:
         # bin/update refuses anything older than 3.9.
         python: ["3.9", "3.12"]
-        chunk: [1, 2, 3]
+        chunk: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -448,10 +460,10 @@ jobs:
           PYTHONPATH=deploy/tests python -m unittest -v "${modules[@]}"
       - name: Daemon-free real harness, TLS publisher and native CI plans
         # Once per interpreter, on the last chunk.
-        if: matrix.chunk == 3
+        if: matrix.chunk == 4
         run: |
           python -m unittest discover -s deploy/tests/update_e2e -p 'test_admission_diagnostics.py' -v
-          python -m unittest discover -s deploy/tests/update_e2e -p 'test_real_automatic_harness.py' -v
+          python -I -m unittest discover -s deploy/tests/update_e2e -p 'test_real_automatic_harness.py' -v
           python -m unittest discover -s deploy/tests/update_e2e -p 'test_automatic_publisher.py' -v
           python -m unittest discover -s deploy/tests/update_e2e -p 'test_acceptance_ci.py' -v
           python -m unittest discover -s deploy/tests/update_e2e -p 'test_acceptance_guards.py' -v
@@ -699,10 +711,14 @@ jobs:
           { sudo journalctl -u cron.service --no-pager -o short-iso; sudo journalctl -t CRON --no-pager -o short-iso; } \
             2>/dev/null | sort -u | python3 -I -c '
           import json, sys
-          rows = [line.split()[0] for line in sys.stdin
-                  if "(runner) CMD" in line and "bin/update" in line and " run " in line]
-          print(json.dumps({"schema_version": 1, "deliveries": len(rows),
-                            "first": rows[0] if rows else None, "last": rows[-1] if rows else None}))
+          matched = dropped = 0
+          for line in sys.stdin:
+              if "(runner) CMD" in line and "bin/update" in line and " run " in line:
+                  matched += 1
+              else:
+                  dropped += 1
+          print(json.dumps({"schema_version": 1, "events": {"cron_delivery": matched},
+                            "dropped_lines": dropped}))
           ' > "$out/cron-deliveries.json" || true
       - name: Retain bounded public CI result only
         if: always()
@@ -713,7 +729,7 @@ jobs:
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/cron-deliveries.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
-            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/test-output.log
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/test-result.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/command-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/pr-image-transport.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/pr-built-images.json
@@ -732,11 +748,11 @@ jobs:
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/admission-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/teardown-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
-            ${{ runner.temp }}/pr-mirror-probe.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
-            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
-            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-*.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-releases.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-forward.json
+            ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/collector-identity-restore.json
             ~/fagi-upd-e2e-real-upgrade-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7
@@ -989,10 +1005,14 @@ jobs:
           { sudo journalctl -u cron.service --no-pager -o short-iso; sudo journalctl -t CRON --no-pager -o short-iso; } \
             2>/dev/null | sort -u | python3 -I -c '
           import json, sys
-          rows = [line.split()[0] for line in sys.stdin
-                  if "(runner) CMD" in line and "bin/update" in line and " run " in line]
-          print(json.dumps({"schema_version": 1, "deliveries": len(rows),
-                            "first": rows[0] if rows else None, "last": rows[-1] if rows else None}))
+          matched = dropped = 0
+          for line in sys.stdin:
+              if "(runner) CMD" in line and "bin/update" in line and " run " in line:
+                  matched += 1
+              else:
+                  dropped += 1
+          print(json.dumps({"schema_version": 1, "events": {"cron_delivery": matched},
+                            "dropped_lines": dropped}))
           ' > "$out/cron-deliveries.json" || true
       - name: Retain bounded public CI result only
         if: always()
@@ -1003,7 +1023,7 @@ jobs:
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/cron-deliveries.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/failure.json
-            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/test-output.log
+            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/test-result.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/command-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/platform-images.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/cron-environment.json
@@ -1020,7 +1040,7 @@ jobs:
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/command-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-diagnostics.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/acceptance-result.json
-            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-v*.json
+            ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-*/installed-releases.json
             ~/fagi-upd-e2e-real-abc-${{ github.run_id }}-${{ github.run_attempt }}/acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json
           if-no-files-found: warn
           retention-days: 7
@@ -1129,7 +1149,7 @@ jobs:
           name: native-backup-result
           path: |
             ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/summary.json
-            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test-output.log
-            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/fagi-upd-e2e-ci-acceptance-*.json
+            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test_home_bound_storage_helpers_and_crash_matrices.json
+            ~/fagi-upd-e2e-real-backup-${{ github.run_id }}-${{ github.run_attempt }}/test_small_postgres_and_clickhouse_same_volume_round_trip.json
           if-no-files-found: warn
           retention-days: 7

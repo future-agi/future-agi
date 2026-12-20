@@ -1,0 +1,686 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.omni.co",
+    "sha256": "33bc38e93953aa07338a8d8ca6f51cef3b9f73b8afca87621e098a40864d3e7e"
+  },
+  "tools": [
+    {
+      "name": "list_omni_documents",
+      "title": "List Omni omni documents",
+      "description": "Retrieve a paginated list of omni documents from Omni.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/unstable/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum omni documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_omni_document",
+      "title": "Get Omni omni document",
+      "description": "Fetch full details for one Omni omni document by omni_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/unstable/documents/{omni_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "omni_document_id": {
+            "type": "string",
+            "description": "Omni omni document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "omni_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_omni_document",
+      "title": "Create Omni omni document",
+      "description": "Create a new omni document record in Omni.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/unstable/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Semantic model ID"
+          },
+          "folder_path": {
+            "type": "string",
+            "description": "Folder path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "name",
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_omni_document",
+      "title": "Update Omni omni document",
+      "description": "Update fields on an existing Omni omni document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/unstable/documents/{omni_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "omni_document_id": {
+            "type": "string",
+            "description": "Omni omni document identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "model_id": {
+            "type": "string",
+            "description": "Semantic model ID"
+          },
+          "folder_path": {
+            "type": "string",
+            "description": "Folder path"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "omni_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_omni_document",
+      "title": "Delete Omni omni document",
+      "description": "Permanently delete a omni document from Omni.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/unstable/documents/{omni_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "omni_document_id": {
+            "type": "string",
+            "description": "Omni omni document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "omni_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_omni_models",
+      "title": "List Omni omni models",
+      "description": "Retrieve a paginated list of omni models from Omni.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/unstable/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum omni models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_omni_model",
+      "title": "Get Omni omni model",
+      "description": "Fetch full details for one Omni omni model by omni_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/unstable/models/{omni_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "omni_model_id": {
+            "type": "string",
+            "description": "Omni omni model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "omni_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_omni_model",
+      "title": "Create Omni omni model",
+      "description": "Create a new omni model record in Omni.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/unstable/models"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Model name"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "Warehouse connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "name",
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_omni_model",
+      "title": "Update Omni omni model",
+      "description": "Update fields on an existing Omni omni model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/unstable/models/{omni_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "omni_model_id": {
+            "type": "string",
+            "description": "Omni omni model identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Model name"
+          },
+          "connection_id": {
+            "type": "string",
+            "description": "Warehouse connection ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "omni_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_omni_topics",
+      "title": "List Omni omni topics",
+      "description": "Retrieve a paginated list of omni topics from Omni.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/unstable/models/{model_id}/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum omni topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_omni_topic",
+      "title": "Get Omni omni topic",
+      "description": "Fetch full details for one Omni omni topic by omni_topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/unstable/models/{model_id}/topics/{omni_topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "omni_topic_id": {
+            "type": "string",
+            "description": "Omni omni topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "model_id",
+          "omni_topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_omni_topic",
+      "title": "Create Omni omni topic",
+      "description": "Create a new omni topic record in Omni.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/unstable/models/{model_id}/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Topic name"
+          },
+          "base_view": {
+            "type": "string",
+            "description": "Primary view name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "model_id",
+          "name",
+          "base_view"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_omni_topic",
+      "title": "Update Omni omni topic",
+      "description": "Update fields on an existing Omni omni topic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/unstable/models/{model_id}/topics/{omni_topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "omni_topic_id": {
+            "type": "string",
+            "description": "Omni omni topic identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Topic name"
+          },
+          "base_view": {
+            "type": "string",
+            "description": "Primary view name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "model_id",
+          "omni_topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_omni_embeds",
+      "title": "List Omni omni embeds",
+      "description": "Retrieve a paginated list of omni embeds from Omni.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/unstable/embeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum omni embeds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_omni_embed",
+      "title": "Get Omni omni embed",
+      "description": "Fetch full details for one Omni omni embed by omni_embed_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/unstable/embeds/{omni_embed_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "omni_embed_id": {
+            "type": "string",
+            "description": "Omni omni embed identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "omni_embed_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_omni_embed",
+      "title": "Create Omni omni embed",
+      "description": "Create a new omni embed record in Omni.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/unstable/embeds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "Document ID"
+          },
+          "external_id": {
+            "type": "string",
+            "description": "End-user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "document_id",
+          "external_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_omni_query",
+      "title": "Run Omni semantic query",
+      "description": "Execute a governed topic query and retrieve Arrow or JSON results.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/unstable/query/run"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "topic": {
+            "type": "string",
+            "description": "Topic name"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Fields to query",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "model_id",
+          "topic",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "refresh_omni_schema",
+      "title": "Refresh Omni warehouse schema",
+      "description": "Sync new warehouse tables and columns into an Omni model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/unstable/models/{model_id}/schema/refresh"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.omniapp.co",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

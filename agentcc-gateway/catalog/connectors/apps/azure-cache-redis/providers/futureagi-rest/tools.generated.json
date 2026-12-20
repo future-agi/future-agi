@@ -1,0 +1,926 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/rest/api/redis/",
+    "sha256": "8d4e853d1f04b0efed35a3f8e1b824a6ef8eea99a730c4531e13018383a5fbbb"
+  },
+  "tools": [
+    {
+      "name": "list_azredis_caches",
+      "title": "List Azure Cache for Redis azredis caches",
+      "description": "Retrieve a paginated list of azredis caches from Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azredis caches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azredis_cache",
+      "title": "Get Azure Cache for Redis azredis cache",
+      "description": "Fetch full details for one Azure Cache for Redis azredis cache by cache_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis cache identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azredis_cache",
+      "title": "Create Azure Cache for Redis azredis cache",
+      "description": "Create a new azredis cache record in Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "sku": {
+            "type": "object",
+            "description": "Basic, Standard, or Premium"
+          },
+          "enableNonSslPort": {
+            "type": "boolean",
+            "description": "Allow port 6379"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "location",
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_azredis_cache",
+      "title": "Update Azure Cache for Redis azredis cache",
+      "description": "Update fields on an existing Azure Cache for Redis azredis cache.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis cache identifier"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "sku": {
+            "type": "object",
+            "description": "Basic, Standard, or Premium"
+          },
+          "enableNonSslPort": {
+            "type": "boolean",
+            "description": "Allow port 6379"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azredis_cache",
+      "title": "Delete Azure Cache for Redis azredis cache",
+      "description": "Permanently delete a azredis cache from Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis cache identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azredis_firewalls",
+      "title": "List Azure Cache for Redis azredis firewalls",
+      "description": "Retrieve a paginated list of azredis firewalls from Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/firewallRules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azredis firewalls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azredis_firewall",
+      "title": "Get Azure Cache for Redis azredis firewall",
+      "description": "Fetch full details for one Azure Cache for Redis azredis firewall by rule_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/firewallRules/{rule_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis firewall identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "rule_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azredis_firewall",
+      "title": "Create Azure Cache for Redis azredis firewall",
+      "description": "Create a new azredis firewall record in Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/firewallRules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "startIP": {
+            "type": "string",
+            "description": "Start IPv4 address"
+          },
+          "endIP": {
+            "type": "string",
+            "description": "End IPv4 address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "startIP",
+          "endIP"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azredis_firewall",
+      "title": "Delete Azure Cache for Redis azredis firewall",
+      "description": "Permanently delete a azredis firewall from Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/firewallRules/{rule_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis firewall identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "rule_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azredis_linked_svrs",
+      "title": "List Azure Cache for Redis azredis linked svrs",
+      "description": "Retrieve a paginated list of azredis linked svrs from Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/linkedServers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azredis linked svrs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azredis_linked_svr",
+      "title": "Get Azure Cache for Redis azredis linked svr",
+      "description": "Fetch full details for one Azure Cache for Redis azredis linked svr by linked_server_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/linkedServers/{linked_server_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "linked_server_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis linked svr identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "linked_server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azredis_linked_svr",
+      "title": "Create Azure Cache for Redis azredis linked svr",
+      "description": "Create a new azredis linked svr record in Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/linkedServers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "linkedRedisCacheId": {
+            "type": "string",
+            "description": "Geo-replica ARM ID"
+          },
+          "serverRole": {
+            "type": "string",
+            "description": "Primary or Secondary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "linkedRedisCacheId",
+          "serverRole"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azredis_linked_svr",
+      "title": "Delete Azure Cache for Redis azredis linked svr",
+      "description": "Permanently delete a azredis linked svr from Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/linkedServers/{linked_server_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "linked_server_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis linked svr identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "linked_server_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_azredis_access_policies",
+      "title": "List Azure Cache for Redis azredis access policies",
+      "description": "Retrieve a paginated list of azredis access policies from Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/accessPolicies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum azredis access policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_azredis_access_policy",
+      "title": "Get Azure Cache for Redis azredis access policy",
+      "description": "Fetch full details for one Azure Cache for Redis azredis access policy by policy_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/accessPolicies/{policy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis access policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "policy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_azredis_access_policy",
+      "title": "Create Azure Cache for Redis azredis access policy",
+      "description": "Create a new azredis access policy record in Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/accessPolicies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "permissions": {
+            "type": "string",
+            "description": "Redis ACL permission string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "permissions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_azredis_access_policy",
+      "title": "Delete Azure Cache for Redis azredis access policy",
+      "description": "Permanently delete a azredis access policy from Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/accessPolicies/{policy_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "policy_name": {
+            "type": "string",
+            "description": "Azure Cache for Redis azredis access policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "policy_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "force_azredis_reboot",
+      "title": "Force reboot Azure Redis node",
+      "description": "Reboot primary, secondary, or all nodes of an Azure Cache for Redis.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/forceReboot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          },
+          "rebootType": {
+            "type": "string",
+            "description": "PrimaryNode, SecondaryNode, or AllNodes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name",
+          "rebootType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flush_azredis_data",
+      "title": "Flush Azure Redis cache keys",
+      "description": "Evict all cached entries in an Azure Cache for Redis instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.Cache/redis/{cache_name}/flush"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cache_name": {
+            "type": "string",
+            "description": "Cache name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cache_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

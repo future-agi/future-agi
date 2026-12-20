@@ -182,7 +182,7 @@ function TraceBody({ pinned, onClose, revalidate, onViewerReady, onState }) {
 
   useEffect(() => {
     if (query.isPending) return;
-    if (gone || mismatched) onState({ nav: validation || temporary });
+    if (changed) onState({ nav: validation || temporary });
     else if (query.isError) onState({ isError: true, error: query.error });
     else onState({ nav: query.data ? pinned : temporary });
   }, [
@@ -190,8 +190,7 @@ function TraceBody({ pinned, onClose, revalidate, onViewerReady, onState }) {
     query.isError,
     query.error,
     query.data,
-    gone,
-    mismatched,
+    changed,
     validation,
     pinned,
     onState,
@@ -204,7 +203,7 @@ function TraceBody({ pinned, onClose, revalidate, onViewerReady, onState }) {
     onViewerReady();
   }, [viewerVisible, onViewerReady]);
 
-  if (gone || mismatched) {
+  if (changed) {
     return (
       <SourceNavigationRow
         nav={validation}

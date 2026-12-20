@@ -1227,6 +1227,9 @@ class TestHeldTerminalStepThroughTheConsumer:
                 task._rca_stop_event.is_set(),
                 task._rca_access_ended.is_set(),
             )
+            running[
+                "workspace_check_passed"
+            ] = await consumer._workspace_still_allowed()
 
         def last_turn():
             # Runs in the worker thread, as the agent's concluding step. It
@@ -1314,6 +1317,7 @@ class TestHeldTerminalStepThroughTheConsumer:
 
         # Recorded on the socket; the run had not been asked to end.
         assert run["recorded"] == (True, False, False, False)
+        assert run["workspace_check_passed"] is True
         # _deferred_step_allowed read the run's access once, declined the step
         # and set ``stop_event``.
         assert steps == [(False, True, 1)]
@@ -1886,3 +1890,276 @@ class TestClusterAnalysisTurnThroughTheConsumer:
             assert turn.delivered[-1] == "done"
             [db] = worker_db
             assert db.connection is None, "the worker's connection stayed open"
+
+    @pytest.mark.django_db(transaction=True)
+    def test_refusal_before_end_of_run_flush_holds_pending_frames(self):
+        """Access revoked after the persist write and post-write check, right
+        before pending frames are flushed, keeps held frames off the socket and
+        out of the replay buffer."""
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+        from ee.falcon_ai.tests.test_run_access import _end_access
+
+        cluster = self._worker._cluster()
+        workspace = cluster.project.workspace
+        consumer = _member_socket(cluster)
+        real_persist = _fb.persist_run_result
+        persists: list[bool] = []
+
+        def persist_then_revoke(*args, **kwargs):
+            stored = real_persist(*args, **kwargs)
+            persists.append(stored)
+            _end_access(
+                "workspace_access_removed",
+                consumer.user,
+                consumer.organization,
+                workspace,
+            )
+            return stored
+
+        def last_turn(kwargs):
+            on_event = kwargs["on_event"]
+            if on_event(
+                "tool_call",
+                {"tool": "submit_synthesis", "args": {"synthesis": NEW_DIAGNOSIS}},
+            ):
+                on_event("synthesis", {"synthesis": NEW_DIAGNOSIS, "confidence": "H"})
+                on_event(
+                    "tool_result",
+                    {"tool": "submit_synthesis", "result": {"accepted": True}},
+                )
+            return _authored_result()
+
+        with patch.object(_fb, "persist_run_result", persist_then_revoke):
+            turn = self._drive(cluster, consumer, last_turn)
+
+        assert persists == [True]
+        assert turn.delivered == [], "held frames reached the socket after refusal"
+        assert turn.buffered == [], (
+            "held frames reached the replay buffer after refusal"
+        )
+
+    @pytest.mark.django_db(transaction=True)
+    def test_deferred_step_declined_when_stream_already_ended(self):
+        """When the consumer coroutine has already stopped reading events
+        (``stream_ended`` is set) without setting ``stop_event`` beforehand, a
+        deferred terminal step is declined and sets both ``stop_event`` and
+        ``access_ended``."""
+        import asyncio
+        from types import SimpleNamespace as _NS
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+
+        cluster = self._worker._cluster()
+        consumer = _member_socket(cluster)
+        frames: list[dict] = []
+        steps: list[tuple[bool | None, bool, bool]] = []
+        running: dict = {}
+
+        def last_turn():
+            loop, task = running["loop"], running["task"]
+
+            async def cancel_stream_only():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+
+            asyncio.run_coroutine_threadsafe(cancel_stream_only(), loop).result(
+                timeout=10
+            )
+            allowed = result.kwargs["on_event"](
+                "tool_call",
+                {"tool": "submit_synthesis", "args": {"synthesis": NEW_DIAGNOSIS}},
+            )
+            steps.append(
+                (
+                    allowed,
+                    result.kwargs["stop_event"].is_set(),
+                    task._rca_access_ended.is_set(),
+                )
+            )
+
+        result = _authored_result()
+
+        async def send_callback(frame):
+            frames.append(frame)
+
+        async def main():
+            running["loop"] = asyncio.get_running_loop()
+            task = consumer._start_agent_run(
+                _fb.run_cluster_rca(
+                    tool_context=_NS(organization=object(), workspace=object()),
+                    context_info={
+                        "entity_type": "error_cluster",
+                        "entity_id": cluster.cluster_id,
+                    },
+                    user_message="/cluster-rca",
+                    send_callback=send_callback,
+                    workspace_check=consumer._workspace_still_allowed,
+                )
+            )
+            running["task"] = task
+            for _ in range(1000):
+                if task.done():
+                    break
+                await asyncio.sleep(0.01)
+
+        with (
+            patch.object(
+                _fb,
+                "_resolve_cluster",
+                lambda *a, **kw: (str(cluster.id), str(cluster.project_id), 12),
+            ),
+            patch.object(_fb, "_bill_cost_from_thread", lambda *a, **kw: None),
+            patch(
+                "ee.agenthub.cluster_rca.agent.ClusterAnalysisAgent",
+                self._worker._fake_agent_class(result, last_turn),
+            ),
+        ):
+            asyncio.run(main())
+
+        assert steps == [(False, True, True)]
+        assert frames == []
+
+    @pytest.mark.django_db(transaction=True)
+    def test_real_agent_dispatch_declines_held_step_after_db_revocation(self):
+        """Drive the real ``ClusterAnalysisAgent`` dispatch loop and revoke
+        workspace access in PostgreSQL between ``_workspace_allows`` and the
+        held ``submit_synthesis`` step. The step is never executed, no held
+        frames are sent, and the cluster row stays unchanged."""
+        import asyncio
+        import json
+        from types import SimpleNamespace as _NS
+
+        from ee.agenthub.cluster_rca import falcon_bridge as _fb
+        from ee.agenthub.cluster_rca.agent import ClusterAnalysisAgent
+        from ee.falcon_ai.tests.test_run_access import _end_access
+
+        cluster = self._worker._cluster()
+        before = (cluster.rca_at, cluster.rca_trace)
+        workspace = cluster.project.workspace
+        consumer = _member_socket(cluster)
+        frames: list[dict] = []
+        posted: list[str] = []
+        executed_tools: list[str] = []
+        revoked = False
+
+        tool_call = _NS(
+            id="tc-submit-1",
+            function=_NS(
+                name="submit_synthesis",
+                arguments=json.dumps(
+                    {
+                        "synthesis": NEW_DIAGNOSIS,
+                        "fix": "Apply pool limit fix.",
+                        "confidence": "high",
+                    }
+                ),
+            ),
+        )
+        message = _NS(
+            content=None,
+            tool_calls=[tool_call],
+            model_dump=lambda: {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "tc-submit-1",
+                        "type": "function",
+                        "function": {
+                            "name": "submit_synthesis",
+                            "arguments": tool_call.function.arguments,
+                        },
+                    }
+                ],
+            },
+        )
+        llm_reply = _NS(
+            response=_NS(choices=[_NS(message=message, finish_reason="tool_calls")]),
+            cost_usd=0.0,
+        )
+
+        real_workspace_allows = ClusterAnalysisAgent._workspace_allows
+        real_execute_tool = ClusterAnalysisAgent._execute_tool
+
+        def allow_then_revoke_in_db(agent_self):
+            nonlocal revoked
+            allowed = real_workspace_allows(agent_self)
+            if allowed and not revoked:
+                revoked = True
+                _end_access(
+                    "workspace_access_removed",
+                    consumer.user,
+                    consumer.organization,
+                    workspace,
+                )
+            return allowed
+
+        def record_execute_tool(agent_self, name, args):
+            executed_tools.append(name)
+            return real_execute_tool(agent_self, name, args)
+
+        async def send_callback(frame):
+            frames.append(frame)
+
+        async def main():
+            task = consumer._start_agent_run(
+                _fb.run_cluster_rca(
+                    tool_context=_NS(
+                        user=consumer.user,
+                        organization=consumer.organization,
+                        workspace=workspace,
+                    ),
+                    context_info={
+                        "entity_type": "error_cluster",
+                        "entity_id": cluster.cluster_id,
+                        "project_id": str(cluster.project_id),
+                    },
+                    user_message="/cluster-rca",
+                    send_callback=send_callback,
+                    workspace_check=consumer._workspace_still_allowed,
+                )
+            )
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+
+        with (
+            patch(
+                "ee.agenthub.cluster_rca.agent.call_llm_raw",
+                return_value=llm_reply,
+            ),
+            patch(
+                "ee.agenthub.cluster_rca.agent.get_gateway_client",
+                return_value=object(),
+            ),
+            patch(
+                "ee.agenthub.cluster_rca.agent.build_project_schema_context",
+                return_value="",
+            ),
+            patch.object(
+                ClusterAnalysisAgent, "_workspace_allows", allow_then_revoke_in_db
+            ),
+            patch.object(ClusterAnalysisAgent, "_execute_tool", record_execute_tool),
+            patch.object(_fb, "_bill_cost_from_thread", lambda *a, **kw: None),
+            patch(
+                "tracer.utils.feed.post_rca_comment_to_linked_issue",
+                lambda cluster_pk: posted.append(cluster_pk) or True,
+            ),
+        ):
+            asyncio.run(main())
+
+        cluster.refresh_from_db()
+        assert revoked is True
+        assert executed_tools == [], "submit_synthesis ran after DB revocation"
+        assert [
+            f["type"]
+            for f in frames
+            if f["type"] in ("rca_step_start", "rca_synthesis", "rca_step_result")
+        ] == []
+        assert cluster.rca_synthesis == EARLIER_DIAGNOSIS
+        assert (cluster.rca_at, cluster.rca_trace) == before
+        assert posted == []

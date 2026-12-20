@@ -1,65 +1,158 @@
 /* eslint-disable react/prop-types */
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useCallback } from "react";
 import PropTypes from "prop-types";
-import {
-  Box,
-  Grid,
-  Typography,
-  Skeleton,
-  Stack,
-  ToggleButton,
-  ToggleButtonGroup,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-} from "@mui/material";
-import Section from "src/components/section";
-import MetricStrip from "src/components/metric-strip";
+import { Box, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import Chart from "react-apexcharts";
-import { seriesColor } from "src/theme/data-colors";
 import { useAnalyticsErrors } from "./hooks/useAnalyticsErrors";
 import { REQUEST_DIMENSION_OPTIONS } from "../constants/requestTags";
-import { computeGranularity } from "../utils/analyticsHelpers";
+import { GatewayGrid } from "../components/frame";
+import StackedRowCards from "../components/StackedRowCards";
+import useCardLayout from "../components/useCardLayout";
+import EventTime from "../components/EventTime";
+import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
+import { buildLogsDrilldown } from "./logsDrilldown";
+import Link from "@mui/material/Link";
+import GroupByToggle from "./GroupByToggle";
+import { EMPTY } from "../utils/formatters";
+import {
+  UTC_DAYS_NOTE,
+  bucketTime,
+  localTimeAxis,
+  localTimeTooltip,
+} from "../utils/timeZone";
+import { monoSeriesColors } from "src/theme/data-colors";
+import { TOP_SERIES, colorsForNames } from "./seriesColors";
+import { barValueOptions } from "./barLabels";
+import { categoryLabel } from "../logs/enforcement";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 const GROUP_BY_OPTIONS = [
-  { value: "status_code", label: "Status Code" },
+  { value: "status_code", label: "Status code" },
+  // Who stopped the request: your budget, your gateway's rate limit, the
+  // provider, or a denied tool call (the logs' error_category).
+  { value: "error_category", label: "Category" },
   ...REQUEST_DIMENSION_OPTIONS,
 ];
 
-const TOP_N = 10;
+// Errors stored without a category (before it was recorded, or any other
+// error) are their own bucket, never read as one of the four.
+const NO_CATEGORY = "No category";
+
+// The API's name for a bucket of errors stored without a category
+// (agentcc analytics UNKNOWN_GROUP).
+const API_UNKNOWN_GROUP = "unknown";
+
+// A bucket's name on screen: a category in words, an unrecorded one as
+// "No category" and any other value as recorded; other groupings as before.
+function groupLabel(groupBy, name) {
+  if (groupBy === "error_category") {
+    if (name == null || name === "" || name === API_UNKNOWN_GROUP)
+      return NO_CATEGORY;
+    return categoryLabel(name) || String(name);
+  }
+  return name || "Unknown";
+}
+
+const TOP_N = TOP_SERIES;
+
+const formatRate = (value) =>
+  value == null ? "0%" : `${Number(value).toFixed(1)}%`;
+
+function Clipped({ value }) {
+  return (
+    <Box
+      component="span"
+      title={value || undefined}
+      sx={{
+        display: "block",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        whiteSpace: "nowrap",
+      }}
+    >
+      {value || EMPTY}
+    </Box>
+  );
+}
+
+// A group's name wraps and is never cut: "Budget limit" stays whole.
+function GroupName({ value }) {
+  return (
+    <Box
+      component="span"
+      title={value || undefined}
+      sx={{ display: "block", whiteSpace: "normal", overflowWrap: "anywhere" }}
+    >
+      {value || EMPTY}
+    </Box>
+  );
+}
+
+// Each minimum holds its header: the label, 32 px of padding, the 24 px menu
+// button and, sortable, the 24 px sort arrow (analytics/__tests__).
+const groupColumn = (groupBy) => ({
+  field: "name",
+  headerName: "Group",
+  minWidth: 124,
+  flex: 0.8,
+  wrapText: true,
+  autoHeight: true,
+  cellRenderer: ({ value }) => <GroupName value={groupLabel(groupBy, value)} />,
+});
+
+const TOP_ERROR_COLUMNS = [
+  {
+    field: "error_count",
+    headerName: "Errors",
+    minWidth: 122,
+    flex: 0.5,
+    sort: "desc",
+    valueFormatter: ({ value }) => Number(value ?? 0).toLocaleString(),
+  },
+  {
+    field: "percentage_of_errors",
+    headerName: "Share",
+    minWidth: 120,
+    flex: 0.5,
+    valueFormatter: ({ value }) => formatRate(value),
+  },
+  {
+    field: "error_rate",
+    headerName: "Error rate",
+    minWidth: 144,
+    flex: 0.5,
+    valueFormatter: ({ value }) => formatRate(value),
+  },
+  {
+    field: "last_seen",
+    headerName: "Last seen",
+    minWidth: 170,
+    flex: 0.8,
+    cellRenderer: ({ value }) => <EventTime value={value} />,
+  },
+  {
+    field: "sample_error_message",
+    headerName: "Sample message",
+    minWidth: 240,
+    flex: 2,
+    sortable: false,
+    cellRenderer: ({ value }) => <Clipped value={value} />,
+  },
+];
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-function getChartColors(theme) {
-  return [
-    theme.palette.error.main,
-    theme.palette.warning.main,
-    theme.palette.primary.main,
-    theme.palette.secondary.main,
-    theme.palette.info.main,
-    seriesColor(theme, 0),
-    seriesColor(theme, 5),
-    seriesColor(theme, 2),
-    seriesColor(theme, 4),
-    seriesColor(theme, 6),
-  ];
-}
-
 // ---------------------------------------------------------------------------
 // Chart option builders
 // ---------------------------------------------------------------------------
 
-function buildErrorTrendOptions(theme) {
+function buildErrorTrendOptions(theme, time) {
   return {
     chart: {
       type: "area",
@@ -79,12 +172,11 @@ function buildErrorTrendOptions(theme) {
         stops: [0, 100],
       },
     },
-    xaxis: {
-      type: "datetime",
-      labels: {
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
-      },
-    },
+    xaxis: localTimeAxis({
+      color: theme.palette.text.secondary,
+      fontSize: "12px",
+      utc: time.utc,
+    }),
     yaxis: {
       labels: {
         style: { colors: theme.palette.text.secondary, fontSize: "12px" },
@@ -101,7 +193,7 @@ function buildErrorTrendOptions(theme) {
     },
     tooltip: {
       theme: theme.palette.mode,
-      x: { format: "MMM dd, HH:mm" },
+      x: localTimeTooltip(time),
       y: { formatter: (val) => `${Number(val)?.toFixed(2) ?? 0}%` },
     },
     grid: {
@@ -119,27 +211,30 @@ function buildErrorTrendOptions(theme) {
 }
 
 function buildBreakdownBarOptions(theme, categories) {
+  // Each count past its bar's end (barLabels.js).
+  const values = barValueOptions(
+    theme,
+    (val) => val?.toLocaleString("en-US") ?? "0",
+  );
+  // One gateway series hue per group (seriesColors.js), highest first.
   return {
     chart: {
       type: "bar",
+      stacked: values.stacked,
       toolbar: { show: false },
       fontFamily: theme.typography.fontFamily,
     },
-    colors: getChartColors(theme),
+    colors: colorsForNames(theme, categories, monoSeriesColors(theme)),
     plotOptions: {
       bar: {
         horizontal: true,
         borderRadius: 4,
         barHeight: "55%",
         distributed: true,
+        dataLabels: { total: values.total },
       },
     },
-    dataLabels: {
-      enabled: true,
-      formatter: (val) => val?.toLocaleString() ?? "0",
-      style: { fontSize: "12px", fontWeight: 600 },
-      offsetX: 5,
-    },
+    dataLabels: values.dataLabels,
     xaxis: {
       categories,
       labels: {
@@ -153,7 +248,9 @@ function buildBreakdownBarOptions(theme, categories) {
     yaxis: {
       labels: {
         style: { colors: theme.palette.text.primary, fontSize: "12px" },
-        maxWidth: 160,
+        // Wide enough for the longest category name, "Rate limited by your
+        // gateway", so no axis label ends in an ellipsis.
+        maxWidth: 220,
       },
     },
     tooltip: {
@@ -165,6 +262,7 @@ function buildBreakdownBarOptions(theme, categories) {
       strokeDashArray: 3,
       xaxis: { lines: { show: true } },
       yaxis: { lines: { show: false } },
+      padding: values.gridPadding,
     },
     legend: { show: false },
     responsive: [
@@ -197,23 +295,29 @@ function buildErrorTrendSeries(errorTimeseries) {
 // Main component
 // ---------------------------------------------------------------------------
 
-const ErrorAnalytics = ({ start, end, gatewayId }) => {
+const ErrorAnalytics = ({
+  start,
+  end,
+  granularity,
+  gatewayId,
+  groupBy: controlledGroupBy,
+  onGroupByChange,
+}) => {
   const theme = useTheme();
-  const [groupBy, setGroupBy] = useState("status_code");
+  const stacked = useCardLayout();
+  const [localGroupBy, setLocalGroupBy] = useState("status_code");
+  const groupBy = controlledGroupBy ?? localGroupBy;
+  const setGroupBy = onGroupByChange || setLocalGroupBy;
 
-  const granularity = useMemo(
-    () => computeGranularity(start, end),
-    [start, end],
-  );
-
-  const { data, isLoading } = useAnalyticsErrors({
-    start,
-    end,
-    granularity,
-    groupBy,
-    topN: TOP_N,
-    gatewayId,
-  });
+  const { data, isLoading, error, refetch, isFetching, isPlaceholderData } =
+    useAnalyticsErrors({
+      start,
+      end,
+      granularity,
+      groupBy,
+      topN: TOP_N,
+      gatewayId,
+    });
 
   const breakdown = useMemo(() => data?.breakdown || [], [data?.breakdown]);
   const errorTimeseries = useMemo(
@@ -226,22 +330,76 @@ const ErrorAnalytics = ({ start, end, gatewayId }) => {
     () => buildErrorTrendSeries(errorTimeseries),
     [errorTimeseries],
   );
-  const trendOptions = useMemo(() => buildErrorTrendOptions(theme), [theme]);
+  // Day buckets read in the zone the API cut them in.
+  const { day, utc } = bucketTime(granularity, data);
+  const trendOptions = useMemo(
+    () => buildErrorTrendOptions(theme, { day, utc }),
+    [theme, day, utc],
+  );
 
   // Breakdown bar series
   const barCategories = useMemo(
-    () => breakdown.map((item) => item.name || "Unknown"),
-    [breakdown],
+    () => breakdown.map((item) => groupLabel(groupBy, item.name)),
+    [breakdown, groupBy],
   );
   const barSeries = useMemo(
     () => [
-      { name: "Errors", data: breakdown.map((item) => item.error_count ?? 0) },
+      {
+        name: "Errors",
+        data: breakdown.map((item) => item.error_count ?? 0),
+      },
     ],
     [breakdown],
   );
   const barOptions = useMemo(
     () => buildBreakdownBarOptions(theme, barCategories),
     [theme, barCategories],
+  );
+
+  const requestsLink = useCallback(
+    (row) => {
+      const link = buildLogsDrilldown({
+        start,
+        end,
+        gatewayId,
+        dimensions: { [groupBy]: row?.name },
+        isError: true,
+      });
+      if (!link.href) return null;
+      const label = link.scoped ? "View requests" : "View range";
+      return (
+        <Link
+          href={link.href}
+          aria-label={`${label} for ${groupLabel(groupBy, row?.name)}`}
+          title={
+            link.scoped
+              ? "Open matching errors in Logs"
+              : "This group cannot be filtered exactly. Open all errors in this time range."
+          }
+          underline="hover"
+        >
+          {label}
+        </Link>
+      );
+    },
+    [start, end, gatewayId, groupBy],
+  );
+
+  const columns = useMemo(
+    () => [
+      groupColumn(groupBy),
+      ...TOP_ERROR_COLUMNS,
+      {
+        colId: "requests",
+        headerName: "",
+        minWidth: 180,
+        width: 180,
+        sortable: false,
+        suppressHeaderMenuButton: true,
+        cellRenderer: ({ data: row }) => requestsLink(row),
+      },
+    ],
+    [requestsLink, groupBy],
   );
 
   const handleGroupByChange = (_event, newValue) => {
@@ -251,218 +409,129 @@ const ErrorAnalytics = ({ start, end, gatewayId }) => {
   };
 
   return (
-    <Box>
-      <MetricStrip
-        sx={{ mb: 2 }}
-        items={[
-          {
-            label: "Total errors",
-            value: data?.total_errors?.toLocaleString() ?? "--",
-          },
-          {
-            label: "Error rate",
-            value:
-              data?.overall_error_rate != null
-                ? `${Number(data.overall_error_rate).toFixed(2)}%`
-                : "--",
-          },
-        ]}
-      />
-
-      <Stack direction="row" spacing={3} alignItems="center" mb={2}>
-        {/* Group-by toggle */}
-        <Box sx={{ ml: "auto !important" }}>
-          <Stack direction="row" alignItems="center" spacing={2}>
-            <Typography variant="body2" color="text.secondary" fontWeight={500}>
-              Group by:
-            </Typography>
-            <ToggleButtonGroup
-              value={groupBy}
-              exclusive
-              onChange={handleGroupByChange}
-              size="small"
-            >
-              {GROUP_BY_OPTIONS.map((opt) => (
-                <ToggleButton key={opt.value} value={opt.value}>
-                  {opt.label}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-          </Stack>
+    <AnalyticsQueryState
+      title="Errors"
+      error={error}
+      hasData={data != null && !isPlaceholderData}
+      isFetching={isFetching}
+      onRetry={() => refetch()}
+    >
+      {(isFetching || isPlaceholderData) && (
+        <Typography role="status" typography="s2" color="text.secondary">
+          Updating Errors…
+        </Typography>
+      )}
+      <Box
+        sx={{
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          gap: 2,
+        }}
+      >
+        {data != null && !isPlaceholderData && (
+          <Typography
+            typography="s1"
+            sx={{ fontVariantNumeric: "tabular-nums" }}
+          >
+            {`${(data?.total_errors ?? 0).toLocaleString()} errors`}
+            <Box component="span" sx={{ color: "text.secondary" }}>
+              {` in ${(data?.total_requests ?? 0).toLocaleString()} requests (${formatRate(data?.overall_error_rate)})`}
+            </Box>
+          </Typography>
+        )}
+        <Box sx={{ ml: { sm: "auto" } }}>
+          <GroupByToggle
+            value={groupBy}
+            options={GROUP_BY_OPTIONS}
+            onChange={(next) => handleGroupByChange(null, next)}
+          />
         </Box>
-      </Stack>
+      </Box>
 
-      <Grid container spacing={3}>
-        {/* Error rate trend */}
-        <Grid item xs={12} md={7}>
-          <Section variant="panel" sx={{ p: 3 }}>
-            <Typography variant="subtitle1" fontWeight={600} mb={2}>
-              Error Rate Over Time
-            </Typography>
-            {isLoading ? (
-              <Skeleton
-                variant="rectangular"
-                height={320}
-                sx={{ borderRadius: 1 }}
-              />
-            ) : trendSeries.length > 0 && trendSeries[0].data.length > 0 ? (
-              <Chart
-                type="area"
-                height={320}
-                options={trendOptions}
-                series={trendSeries}
-              />
-            ) : (
-              <Box
-                display="flex"
-                alignItems="center"
-                justifyContent="center"
-                height={320}
-              >
-                <Typography variant="body2" color="text.secondary">
-                  No error data available for this time range.
-                </Typography>
-              </Box>
-            )}
-          </Section>
-        </Grid>
+      <Box
+        sx={{
+          display: "grid",
+          gap: 1.5,
+          gridTemplateColumns: { xs: "1fr", md: "7fr 5fr" },
+        }}
+      >
+        <ChartPanel
+          title="Error rate over time"
+          caption={utc ? UTC_DAYS_NOTE : undefined}
+          loading={isLoading || isPlaceholderData}
+          empty={!(trendSeries.length > 0 && trendSeries[0].data.length > 0)}
+          emptyText="No errors in this range."
+        >
+          <Chart
+            type="area"
+            height={280}
+            options={trendOptions}
+            series={trendSeries}
+          />
+        </ChartPanel>
+        <ChartPanel
+          title="Errors by group"
+          loading={isLoading || isPlaceholderData}
+          empty={breakdown.length === 0}
+          emptyText="No errors in this range."
+        >
+          <Chart
+            type="bar"
+            height={Math.max(280, breakdown.length * 34)}
+            options={barOptions}
+            series={barSeries}
+          />
+        </ChartPanel>
+      </Box>
 
-        {/* Error breakdown bar */}
-        <Grid item xs={12} md={5}>
-          <Section variant="panel" sx={{ p: 3 }}>
-            <Typography variant="subtitle1" fontWeight={600} mb={2}>
-              Error Breakdown
-            </Typography>
-            {isLoading ? (
-              <Skeleton
-                variant="rectangular"
-                height={320}
-                sx={{ borderRadius: 1 }}
-              />
-            ) : breakdown.length > 0 ? (
-              <Chart
-                type="bar"
-                height={Math.max(320, breakdown.length * 38)}
-                options={barOptions}
-                series={barSeries}
-              />
-            ) : (
-              <Box
-                display="flex"
-                alignItems="center"
-                justifyContent="center"
-                height={320}
-              >
-                <Typography variant="body2" color="text.secondary">
-                  No error breakdown available.
-                </Typography>
-              </Box>
-            )}
-          </Section>
-        </Grid>
-
-        {/* Top errors table */}
-        <Grid item xs={12}>
-          <Section variant="panel" sx={{ p: 3 }}>
-            <Typography variant="subtitle1" fontWeight={600} mb={2}>
-              Top Errors
-            </Typography>
-            {isLoading ? (
-              <Stack spacing={1}>
-                {[...Array(5)].map((_, i) => (
-                  <Skeleton
-                    key={i}
-                    variant="rectangular"
-                    height={40}
-                    sx={{ borderRadius: 1 }}
-                  />
-                ))}
-              </Stack>
-            ) : breakdown.length > 0 ? (
-              <TableContainer>
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell sx={{ fontWeight: 600 }}>Name</TableCell>
-                      <TableCell
-                        align="right"
-                        sx={{
-                          fontVariantNumeric: "tabular-nums",
-                          fontWeight: 600,
-                        }}
-                      >
-                        Error Count
-                      </TableCell>
-                      <TableCell
-                        align="right"
-                        sx={{
-                          fontVariantNumeric: "tabular-nums",
-                          fontWeight: 600,
-                        }}
-                      >
-                        Error Rate
-                      </TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {breakdown.map((row, index) => (
-                      <TableRow key={index} hover>
-                        <TableCell>
-                          <Typography variant="body2" color="text.primary">
-                            {row.name || "Unknown"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell
-                          sx={{ fontVariantNumeric: "tabular-nums" }}
-                          align="right"
-                        >
-                          {row.error_count?.toLocaleString() ?? 0}
-                        </TableCell>
-                        <TableCell
-                          sx={{ fontVariantNumeric: "tabular-nums" }}
-                          align="right"
-                        >
-                          <Typography
-                            variant="body2"
-                            color={
-                              (row.error_rate ?? 0) > 10
-                                ? "error.main"
-                                : (row.error_rate ?? 0) > 5
-                                  ? "warning.main"
-                                  : "text.primary"
-                            }
-                            fontWeight={500}
-                          >
-                            {row.error_rate != null
-                              ? `${Number(row.error_rate).toFixed(2)}%`
-                              : "0%"}
-                          </Typography>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            ) : (
-              <Box
-                display="flex"
-                alignItems="center"
-                justifyContent="center"
-                py={4}
-              >
-                <Typography variant="body2" color="text.secondary">
-                  No errors recorded for this time range.
-                </Typography>
-              </Box>
-            )}
-          </Section>
-        </Grid>
-      </Grid>
-    </Box>
+      <ChartPanel
+        title="Top errors"
+        loading={isLoading || isPlaceholderData}
+        height={200}
+      >
+        {stacked && breakdown.length > 0 ? (
+          <StackedRowCards
+            aria-label="Top errors"
+            rows={breakdown}
+            getId={(row) => String(row.name)}
+            renderTitle={(row) => groupLabel(groupBy, row.name)}
+            renderMeta={(row) => [
+              `Errors ${Number(row.error_count ?? 0).toLocaleString()} · Share ${formatRate(row.percentage_of_errors)}`,
+              `Error rate ${formatRate(row.error_rate)}`,
+              <span key="seen">
+                Last seen <EventTime value={row.last_seen} />
+              </span>,
+              row.sample_error_message,
+              requestsLink(row),
+            ]}
+          />
+        ) : (
+          <GatewayGrid
+            rowData={breakdown}
+            columnDefs={columns}
+            stateKey="gateway-analytics-errors"
+            getRowId={(params) => String(params.data.name)}
+            domLayout="autoHeight"
+            height="auto"
+            rowHeight={36}
+            headerHeight={36}
+            emptyState={{
+              icon: "inbox",
+              title: "No errors in this range",
+              description: "Requests that failed or were blocked show up here.",
+            }}
+          />
+        )}
+      </ChartPanel>
+    </AnalyticsQueryState>
   );
 };
 
 ErrorAnalytics.propTypes = {
+  groupBy: PropTypes.string,
+  onGroupByChange: PropTypes.func,
+  granularity: PropTypes.oneOf(["minute", "hour", "day"]),
   start: PropTypes.string,
   end: PropTypes.string,
   gatewayId: PropTypes.string,

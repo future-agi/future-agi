@@ -21,15 +21,18 @@ from django.core.files.uploadhandler import TemporaryFileUploadHandler
 from django.http import Http404
 from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import get_object_or_404
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ParseError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from accounts.authentication import APIKeyAuthentication
 from simulate.authentication import InternalServiceAuthentication
 from simulate.models import CallExecution, RunTest, SimulatorAgent, TestExecution
+from simulate.models.simulator_agent import run_test_simulator_agent_scope
 from simulate.serializers.alk_simulate_ingestion import (
     ALKSimulateBatchCreateRequestSerializer,
     ALKSimulateBatchCreateResponseSerializer,
@@ -49,6 +52,7 @@ from simulate.services.alk_simulate_ingestion import (
     SDK_RESULT_SINK,
     ALKSimulateCallNotFoundError,
     ALKSimulateExecutionNotFoundError,
+    ALKSimulateIdempotencyConflictError,
     ALKSimulateIngestionError,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
@@ -61,13 +65,24 @@ from simulate.services.alk_simulate_ingestion import (
     sealed_retry_outcome,
     store_alk_recording,
 )
+from simulate.services.harness_provider import call_usage_response
 from simulate.views.alk_recording_upload_asgi import recording_upload_limit_bytes
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+class _StartRefused(Exception):
+    """Carries the usage refusal out of ``create_alk_sim_test_execution``."""
+
+    def __init__(self, response: Response) -> None:
+        super().__init__("usage_limit")
+        self.response = response
+
 
 _MAX_RECORDING_FIELD_BYTES = 64 * 1024
 _FIELD_LIMIT_MESSAGE = "Recording form fields exceed the size limit."
@@ -224,9 +239,10 @@ class ALKSimulateIngestionViewSet(ViewSet):
 
     def _run_test_or_404(self, run_test_id, request):
         try:
+            # Only runs in the caller's active workspace are reachable.
             run_test = RunTest.objects.select_related(
                 "agent_definition", "agent_version", "simulator_agent"
-            ).get(id=run_test_id, deleted=False)
+            ).get(run_test_workspace_filter(request), id=run_test_id, deleted=False)
         except RunTest.DoesNotExist as exc:
             raise Http404 from exc
         organization = self._resolve_organization(request)
@@ -243,6 +259,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
             200: ALKSimulateProvisionResponseSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -256,6 +273,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
             return self.gm.not_found("Organization not found")
 
         payload = request.validated_data
+        idempotency_key = request.headers.get("Idempotency-Key")
         try:
             run_test, scenarios, agent_definition = provision_alk_sim_run_test(
                 organization,
@@ -268,6 +286,12 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 description=payload.get("description", ""),
                 modality=payload.get("modality", "text"),
                 enable_tool_evaluation=payload.get("enable_tool_evaluation", False),
+                idempotency_key=idempotency_key,
+            )
+        except ALKSimulateIdempotencyConflictError as e:
+            return Response(
+                build_error_envelope(str(e), status_code=status.HTTP_409_CONFLICT),
+                status=status.HTTP_409_CONFLICT,
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
@@ -295,7 +319,9 @@ class ALKSimulateIngestionViewSet(ViewSet):
         responses={
             200: ALKSimulateStartTestExecutionResponseSerializer,
             400: ApiTextErrorResponseSerializer,
+            402: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -307,17 +333,31 @@ class ALKSimulateIngestionViewSet(ViewSet):
             return self.gm.not_found("Run test not found")
 
         payload = request.validated_data
+        idempotency_key = request.headers.get("Idempotency-Key")
         simulator_agent = None
         simulator_agent_id = payload.get("simulator_agent_id")
         if simulator_agent_id:
+            # Only an agent in the run test's organization and workspace
+            # scope; any other id answers as a missing agent.
             try:
                 simulator_agent = SimulatorAgent.objects.get(
-                    id=simulator_agent_id, deleted=False
+                    run_test_simulator_agent_scope(run_test),
+                    id=simulator_agent_id,
+                    deleted=False,
                 )
             except SimulatorAgent.DoesNotExist:
                 return self.gm.bad_request(
                     f"Simulator agent {simulator_agent_id} not found"
                 )
+
+        def admit() -> None:
+            # Calls started here are metered at ingest, so refuse a new start up
+            # front once the org's allowance is used up; a replay is not refused.
+            refusal = call_usage_response(
+                run_test, job_id=payload.get("harness_job_id")
+            )
+            if refusal is not None:
+                raise _StartRefused(refusal)
 
         try:
             test_execution = create_alk_sim_test_execution(
@@ -328,6 +368,15 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 harness_job_id=payload.get("harness_job_id"),
                 # The caller's own runner records this execution's results.
                 result_sink=SDK_RESULT_SINK,
+                idempotency_key=idempotency_key,
+                admit=admit,
+            )
+        except _StartRefused as refused:
+            return refused.response
+        except ALKSimulateIdempotencyConflictError as e:
+            return Response(
+                build_error_envelope(str(e), status_code=status.HTTP_409_CONFLICT),
+                status=status.HTTP_409_CONFLICT,
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))

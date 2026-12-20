@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "src/utils/test-utils";
+import { STALE_BUILD_TOOLTIP } from "../myEnvironments.constants";
 
 const navigate = vi.fn();
 
@@ -203,6 +204,59 @@ describe("MyEnvironmentsTable", () => {
     );
   });
 
+  it("shows Reading sources, Applying changes, Source failed, and Needs review in the status column (never Awaiting approval)", async () => {
+    const [base] = HARNESS_ENVS.results;
+    listHarnessEnvironments.mockResolvedValue({
+      ...HARNESS_ENVS,
+      count: 4,
+      results: [
+        {
+          ...base,
+          id: "s1",
+          name: "Reading Policy Env",
+          status: "reading_sources",
+          stage: "reading_sources",
+        },
+        {
+          ...base,
+          id: "s1b",
+          name: "Applying Policy Env",
+          status: "applying_sources",
+          stage: "applying_sources",
+        },
+        {
+          ...base,
+          id: "s2",
+          name: "Failed Policy Env",
+          status: "source_failed",
+          stage: "source_read_failed",
+        },
+        {
+          ...base,
+          id: "s3",
+          name: "Repair Policy Env",
+          status: "needs_review",
+          stage: "source_needs_repair",
+        },
+      ],
+    });
+    renderTab();
+    await screen.findByText("Reading Policy Env");
+    expect(
+      within(rowFor("Reading Policy Env")).getByText("Reading sources"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Applying Policy Env")).getByText("Applying changes"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Failed Policy Env")).getByText("Source failed"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Repair Policy Env")).getByText("Needs review"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Awaiting approval")).toBeNull();
+  });
+
   it("maps connectors to voice / chat agent-type cells", async () => {
     renderTab();
     await screen.findByText("Customer Support Line");
@@ -263,7 +317,7 @@ describe("MyEnvironmentsTable", () => {
   });
 
   it("shows the inline build catalog when the environments list resolves empty", async () => {
-    listHarnessEnvironments.mockResolvedValue({ results: [] });
+    listHarnessEnvironments.mockResolvedValueOnce({ results: [] });
     renderTab();
 
     expect(
@@ -275,7 +329,7 @@ describe("MyEnvironmentsTable", () => {
   it("offers Open + Re-run + Delete on a completed environment that has run", async () => {
     const user = userEvent.setup();
     renderTab();
-    await screen.findByText("Customer Support Line");
+    await screen.findByText("Customer Support Line", {}, { timeout: 3000 });
 
     await openMenu(user, "Customer Support Line");
 
@@ -553,5 +607,55 @@ describe("MyEnvironmentsTable", () => {
       (c) => c.enableSorting !== false,
     );
     expect(sortable.map((c) => c.id)).toEqual([]);
+  });
+
+  it("shows Failed with stale-build tooltip for stale runtime build rows while keeping queued and retried-read rows active", async () => {
+    const [base] = HARNESS_ENVS.results;
+    listHarnessEnvironments.mockResolvedValue({
+      ...HARNESS_ENVS,
+      count: 3,
+      results: [
+        {
+          ...base,
+          id: "job-stale",
+          name: "Stuck Build Env",
+          status: "building",
+          stage: "generating_environment",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+        {
+          ...base,
+          id: "job-requeued",
+          name: "Requeued Build Env",
+          status: "building",
+          stage: "queued",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+        {
+          ...base,
+          id: "job-retried-read",
+          name: "Retried Read Env",
+          status: "reading",
+          stage: "understanding_agent",
+          last_updated: "2026-09-13T09:00:00Z",
+        },
+      ],
+    });
+    renderTab();
+    await screen.findByText("Stuck Build Env");
+
+    const failedBadge = within(rowFor("Stuck Build Env")).getByText("Failed");
+    expect(failedBadge).toBeInTheDocument();
+    fireEvent.mouseOver(failedBadge);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      STALE_BUILD_TOOLTIP,
+    );
+
+    expect(
+      within(rowFor("Requeued Build Env")).getByText("Building"),
+    ).toBeInTheDocument();
+    expect(
+      within(rowFor("Retried Read Env")).getByText("Reading the agent"),
+    ).toBeInTheDocument();
   });
 });

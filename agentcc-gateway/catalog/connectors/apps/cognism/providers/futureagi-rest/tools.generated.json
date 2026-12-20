@@ -1,0 +1,646 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.cognism.com/",
+    "sha256": "721fc3c541f01f9ea3149c606262545d8d05f913176eab837989d8daa670d470"
+  },
+  "tools": [
+    {
+      "name": "list_diamond_contacts",
+      "title": "List Cognism diamond contacts",
+      "description": "Retrieve a paginated list of diamond contacts from Cognism.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/search/contact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum diamond contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_diamond_contact",
+      "title": "Get Cognism diamond contact",
+      "description": "Fetch full details for one Cognism diamond contact by redeem_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/search/contact/{redeem_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redeem_id": {
+            "type": "string",
+            "description": "Cognism diamond contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "redeem_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_diamond_contact",
+      "title": "Create Cognism diamond contact",
+      "description": "Create a new diamond contact record in Cognism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/search/contact"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "linkedin_url": {
+            "type": "string",
+            "description": "LinkedIn URL"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_diamond_contact",
+      "title": "Update Cognism diamond contact",
+      "description": "Update fields on an existing Cognism diamond contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/search/contact/{redeem_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redeem_id": {
+            "type": "string",
+            "description": "Cognism diamond contact identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "linkedin_url": {
+            "type": "string",
+            "description": "LinkedIn URL"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "redeem_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_company_profiles",
+      "title": "List Cognism company profiles",
+      "description": "Retrieve a paginated list of company profiles from Cognism.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/search/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum company profiles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_company_profile",
+      "title": "Get Cognism company profile",
+      "description": "Fetch full details for one Cognism company profile by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/search/account/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cognism company profile identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_company_profile",
+      "title": "Create Cognism company profile",
+      "description": "Create a new company profile record in Cognism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/search/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Company website domain"
+          },
+          "country": {
+            "type": "string",
+            "description": "HQ country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_company_profile",
+      "title": "Update Cognism company profile",
+      "description": "Update fields on an existing Cognism company profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/search/account/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Cognism company profile identifier"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Company website domain"
+          },
+          "country": {
+            "type": "string",
+            "description": "HQ country"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_intent_topics",
+      "title": "List Cognism intent topics",
+      "description": "Retrieve a paginated list of intent topics from Cognism.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/intent/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum intent topics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_intent_topic",
+      "title": "Get Cognism intent topic",
+      "description": "Fetch full details for one Cognism intent topic by topic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/intent/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Cognism intent topic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_intent_topic",
+      "title": "Create Cognism intent topic",
+      "description": "Create a new intent topic record in Cognism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/intent/topics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Buyer intent topic"
+          },
+          "threshold": {
+            "type": "integer",
+            "description": "Minimum intent score"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_intent_topic",
+      "title": "Delete Cognism intent topic",
+      "description": "Permanently delete a intent topic from Cognism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/intent/topics/{topic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "topic_id": {
+            "type": "string",
+            "description": "Cognism intent topic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "topic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enrichment_jobs",
+      "title": "List Cognism enrichment jobs",
+      "description": "Retrieve a paginated list of enrichment jobs from Cognism.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/enrich/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enrichment jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enrichment_job",
+      "title": "Get Cognism enrichment job",
+      "description": "Fetch full details for one Cognism enrichment job by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/enrich/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Cognism enrichment job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enrichment_job",
+      "title": "Create Cognism enrichment job",
+      "description": "Create a new enrichment job record in Cognism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/enrich/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_type": {
+            "type": "string",
+            "description": "contact or account"
+          },
+          "records": {
+            "type": "array",
+            "description": "Input match records",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "record_type",
+          "records"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_enrichment_job",
+      "title": "Delete Cognism enrichment job",
+      "description": "Permanently delete a enrichment job from Cognism.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/enrich/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Cognism enrichment job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "redeem_cognism_contact",
+      "title": "Redeem Cognism verified mobile",
+      "description": "Redeem verified mobile phone and work email for a Cognism contact ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/search/contact/redeem"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "redeem_ids": {
+            "type": "array",
+            "description": "Contact redeem IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "redeem_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_cognism_tps",
+      "title": "Check TPS/DNC compliance",
+      "description": "Screen phone numbers against UK TPS, US DNC, and European opt-out registries.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/compliance/dnc-check"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone_numbers": {
+            "type": "array",
+            "description": "Phone numbers to screen",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.cognism.com",
+        "required": [
+          "phone_numbers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

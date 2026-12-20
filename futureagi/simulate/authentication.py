@@ -7,7 +7,6 @@ import secrets
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import UUID
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
@@ -40,12 +39,9 @@ class InternalServiceAuthentication(BaseAuthentication):
         if len(parts) != 2 or parts[0].lower() != b"bearer":
             return None
 
-        configured_secret = getattr(settings, "INTERNAL_API_SECRET", "")
-        if not configured_secret:
-            return None
+        from tfc.utils.internal_secret import matches_internal_api_secret
 
-        # Compared as bytes: compare_digest refuses non-ASCII str input.
-        if not secrets.compare_digest(parts[1], configured_secret.encode("utf-8")):
+        if not matches_internal_api_secret(parts[1]):
             return None
         # Authentication has already consumed the bearer credential. Do not
         # retain the fleet-wide secret on request.auth for downstream code or

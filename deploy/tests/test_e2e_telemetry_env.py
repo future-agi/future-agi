@@ -39,6 +39,11 @@ EXPORTED = {
 }
 
 
+# helm template cannot read a generated FI_API_SECRET_PEPPER back, so the
+# chart refuses to render without one ("API key pepper" in the chart README).
+RENDER_ONLY_PEPPER = ["--set-string", "secrets.apiSecretPepper=render-only-test-pepper-never-applied-00"]
+
+
 def host_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     # Do not inherit credentials or another project's settings from the host.
     env = {key: value for key, value in os.environ.items() if key in ("PATH", "HOME")}
@@ -230,7 +235,7 @@ class E2ETelemetryEnvironmentTests(unittest.TestCase):
             ('gitops', ['-f', '-']),
         ):
             with self.subTest(harness=harness):
-                result = subprocess.run(['helm', 'template', 'unit', str(CHART), *values], check=True,
+                result = subprocess.run(['helm', 'template', 'unit', str(CHART), *RENDER_ONLY_PEPPER, *values], check=True,
                                         input=yaml.safe_dump(fixture.values) if harness == 'gitops' else None,
                                         capture_output=True, text=True)
                 seen = set()
@@ -319,6 +324,7 @@ class E2ETelemetryEnvironmentTests(unittest.TestCase):
             "clickhouse-native-bootstrap",
             "clickhouse-cdc-bootstrap",
             "metrics-schema-bootstrap",
+            "post-rollout-reconcile",
         ):
             with self.subTest(service=name):
                 self.assertEqual(

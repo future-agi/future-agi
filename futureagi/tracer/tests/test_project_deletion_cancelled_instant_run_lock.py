@@ -38,7 +38,7 @@ def test_cancelled_run_is_locked_before_its_task_is_marked_deleted(
         project_deletion, "_pause_eval_task_workflows", lambda ids: None
     )
     monkeypatch.setattr(
-        project_deletion, "publish_project_invalidation", lambda ids: None
+        project_deletion, "publish_project_invalidation", lambda ids, **_kw: None
     )
     task, cancelled = _instant_run(
         observe_project, status=EvalTaskStatus.COMPLETED, cancelled=True

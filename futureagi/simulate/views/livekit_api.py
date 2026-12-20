@@ -239,12 +239,13 @@ class InternalAPIView(AsyncAPIView):
         if not getattr(settings, self.legacy_secret_setting):
             raise _forbidden("Invalid token")
 
+        from tfc.utils.internal_secret import matches_internal_api_secret
+
         secret = settings.INTERNAL_API_SECRET
         if not secret:
             raise _forbidden("INTERNAL_API_SECRET not configured")
 
-        # Compare as UTF-8 bytes: compare_digest refuses non-ASCII str input.
-        if not secrets.compare_digest(token.encode("utf-8"), secret.encode("utf-8")):
+        if not matches_internal_api_secret(token):
             raise _forbidden("Invalid token")
         logger.info("livekit_api_legacy_secret_accepted", route=type(self).__name__)
 
@@ -1502,15 +1503,28 @@ class LiveKitWebhookView(AsyncAPIView):
         TokenVerifier, WebhookReceiver = _lk_api.TokenVerifier, _lk_api.WebhookReceiver
 
         try:
-            verifier = TokenVerifier(
-                api_key=settings.LIVEKIT_API_KEY,
-                api_secret=settings.LIVEKIT_API_SECRET,
-            )
-            receiver = WebhookReceiver(verifier)
-            event = receiver.receive(
-                body=request.body.decode("utf-8"),
-                auth_token=token,
-            )
+            body_text = request.body.decode("utf-8")
+            key_pairs = _livekit_webhook_key_pairs()
+            if not key_pairs:
+                raise ValueError("No LiveKit webhook credentials configured")
+            event = None
+            last_exc: Exception | None = None
+            for api_key, api_secret in key_pairs:
+                try:
+                    verifier = TokenVerifier(
+                        api_key=api_key,
+                        api_secret=api_secret,
+                    )
+                    receiver = WebhookReceiver(verifier)
+                    event = receiver.receive(
+                        body=body_text,
+                        auth_token=token,
+                    )
+                    break
+                except Exception as exc:  # noqa: BLE001 - try next configured key pair
+                    last_exc = exc
+            if event is None:
+                raise last_exc or ValueError("Webhook verification failed")
         except Exception as exc:  # noqa: BLE001 - any failure is a 401, class logged
             logger.warning(
                 "livekit_webhook_verification_failed",
@@ -1546,6 +1560,20 @@ class LiveKitWebhookView(AsyncAPIView):
         return Response({"ok": True})
 
 
+def _livekit_webhook_key_pairs() -> list[tuple[str, str]]:
+    """Return configured (api_key, api_secret) pairs for LiveKit webhook verification."""
+    pairs: list[tuple[str, str]] = []
+    for key_attr, secret_attr in (
+        ("LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"),
+        ("LIVEKIT_NEXT_API_KEY", "LIVEKIT_NEXT_API_SECRET"),
+    ):
+        api_key = getattr(settings, key_attr, "") or ""
+        api_secret = getattr(settings, secret_attr, "") or ""
+        if api_key and api_secret and (api_key, api_secret) not in pairs:
+            pairs.append((api_key, api_secret))
+    return pairs
+
+
 def _extract_call_id(room_name: str) -> str | None:
     """Extract call_id UUID from room name ``call_{uuid}``."""
     match = _ROOM_NAME_RE.match(room_name)
@@ -1576,6 +1604,17 @@ async def _handle_room_started(event) -> None:
         )
 
 
+def _room_finished_already_recorded(livekit_data: object, event_room_sid: str) -> bool:
+    if not isinstance(livekit_data, dict):
+        return False
+    if not livekit_data.get("room_finished_recorded"):
+        return False
+    recorded_sid = str(livekit_data.get("room_finished_sid") or "").strip()
+    if recorded_sid and event_room_sid and recorded_sid != event_room_sid:
+        return False
+    return True
+
+
 async def _handle_room_finished(event) -> None:
     """Update lifecycle fields and signal Temporal that the call ended.
 
@@ -1604,6 +1643,25 @@ async def _handle_room_finished(event) -> None:
     lk_data = provider_data.get(ProviderChoices.LIVEKIT, {})
     workflow_id = lk_data.get("workflow_id", "")
 
+    stored_room_sid = str(lk_data.get("room_sid") or "").strip()
+    event_room_sid = str(getattr(event.room, "sid", "") or "").strip()
+    if stored_room_sid and event_room_sid and event_room_sid != stored_room_sid:
+        logger.info(
+            "livekit_webhook_room_finished_sid_mismatch",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+            stored_room_sid=stored_room_sid,
+        )
+        return
+
+    if _room_finished_already_recorded(lk_data, event_room_sid):
+        logger.info(
+            "livekit_webhook_room_finished_duplicate",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+        )
+        return
+
     # Use agent worker's ended_reason if already written, otherwise default
     ended_reason = config.get("ended_reason", "") or "call_completed"
 
@@ -1630,17 +1688,31 @@ async def _handle_room_finished(event) -> None:
         else:
             duration_seconds = 0
 
-    # Update lifecycle
-    update_kwargs = {
+    # Update lifecycle once per room completion so provider retries do not
+    # overwrite the first completion timestamps or re-signal Temporal.
+    room_finished_marker: dict[str, Any] = {"room_finished_recorded": True}
+    if event_room_sid:
+        room_finished_marker["room_finished_sid"] = event_room_sid
+    update_kwargs: dict[str, Any] = {
         "completed_at": now,
         "ended_at": now,
         "duration_seconds": duration_seconds,
         "ended_reason": ended_reason,
+        "provider_call_data": {ProviderChoices.LIVEKIT: room_finished_marker},
+        "skip_if_room_finished": True,
+        "room_finished_sid": event_room_sid,
     }
     if started_at:
         update_kwargs["started_at"] = started_at
 
-    await CallExecutionRepository.update_lifecycle(call_id, **update_kwargs)
+    updated = await CallExecutionRepository.update_lifecycle(call_id, **update_kwargs)
+    if not updated:
+        logger.info(
+            "livekit_webhook_room_finished_duplicate",
+            call_id=call_id,
+            event_room_sid=event_room_sid,
+        )
+        return
 
     logger.info(
         "livekit_webhook_room_finished_ok",
@@ -1650,7 +1722,9 @@ async def _handle_room_finished(event) -> None:
     )
 
     # Signal Temporal workflow
-    await _signal_temporal(call_id, workflow_id, duration_seconds, ended_reason)
+    await _signal_temporal(
+        call_id, workflow_id, duration_seconds, ended_reason, room_sid=event_room_sid
+    )
 
 
 async def _handle_egress_ended(event) -> None:
@@ -1688,6 +1762,8 @@ async def _signal_temporal(
     workflow_id: str,
     duration_seconds: int,
     ended_reason: str,
+    *,
+    room_sid: str = "",
 ) -> None:
     """Send call_ended signal to the Temporal workflow."""
     from simulate.models.test_execution import CallExecution
@@ -1707,14 +1783,14 @@ async def _signal_temporal(
 
         client = await get_client()
         handle = client.get_workflow_handle(workflow_id=workflow_id)
-        await handle.signal(
-            "call_ended",
-            args=[
-                CallExecution.CallStatus.COMPLETED,
-                duration_seconds,
-                ended_reason,
-            ],
-        )
+        signal_args: list = [
+            CallExecution.CallStatus.COMPLETED,
+            duration_seconds,
+            ended_reason,
+        ]
+        if room_sid:
+            signal_args.append(room_sid)
+        await handle.signal("call_ended", args=signal_args)
         logger.info(
             "livekit_webhook_temporal_signal_sent",
             call_id=call_id,
