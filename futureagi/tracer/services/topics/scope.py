@@ -260,7 +260,7 @@ def _session_ids_sql(builder) -> tuple[str, dict] | None:
         # statement reads.
         builder.build()
         sql, params = builder.build_count_query()
-    except (AttributeError, TypeError):
+    except Exception:  # noqa: BLE001 - the list's id statement reads it then
         return None
     head = _SESSION_COUNT_HEAD.match(sql or "")
     if head is None:
@@ -309,9 +309,7 @@ def _keeps_every_session(rows_service, project_id: str, window, matched: int) ->
     of the window's sessions, with no filter, is no more. A check that
     can't be read answers False (the ids are then read as any others)."""
     try:
-        pinned, _, _ = rows_service._frozen_filters(
-            [_window_item(*window)], "sessions"
-        )
+        pinned, _, _ = rows_service._frozen_filters([_window_item(*window)], "sessions")
         builder, _ = rows_service._builder(str(project_id), "sessions", pinned)
         lean = _session_ids_sql(builder)
         if lean is None:

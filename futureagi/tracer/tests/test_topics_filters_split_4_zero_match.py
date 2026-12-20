@@ -285,7 +285,14 @@ def observe_finds_nothing(monkeypatch):
         read.append(filters)
         return []
 
+    def lean(sql, params):
+        # The Sessions ids read with the grid's count statement, where the
+        # filters allow it (scope._session_ids_sql).
+        read.append(sql)
+        return []
+
     monkeypatch.setattr(rows_service, "pick_rows", pick)
+    monkeypatch.setattr(rows_service, "_ch", lean)
     return read
 
 
