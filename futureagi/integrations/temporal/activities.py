@@ -1282,9 +1282,7 @@ def _export_datadog(connection, credentials, service, sync_from, sync_to):
         total_logs_sent += len(dd_logs)
         offset += BATCH_SIZE
         # Also moves updated_at, which keeps the poller's stale-claim check off.
-        _acknowledge_datadog_logs(
-            connection, batch[-1], carried_logs + total_logs_sent
-        )
+        _acknowledge_datadog_logs(connection, batch[-1], carried_logs + total_logs_sent)
 
         logger.debug(
             "datadog_batch_sent",

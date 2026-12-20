@@ -182,17 +182,13 @@ def _run(connection, now, *, fail_log_call=None, fail_series=False):
 def test_later_log_batch_failure_does_not_resend_accepted_batch(datadog_connection):
     connection = datadog_connection
     now = datetime.now(UTC)
-    _bulk_logs(
-        connection, 501, now - timedelta(minutes=1), now - timedelta(minutes=2)
-    )
+    _bulk_logs(connection, 501, now - timedelta(minutes=1), now - timedelta(minutes=2))
 
     delivered, requests = _run(connection, now, fail_log_call=2)
     assert delivered == [f"dd-{i:04d}" for i in range(1, 501)]
     assert requests is None
     assert connection.status == ConnectionStatus.ERROR
-    acknowledged = connection.sync_cursor["request_logs"][
-        "datadog_logs_acknowledged"
-    ]
+    acknowledged = connection.sync_cursor["request_logs"]["datadog_logs_acknowledged"]
     assert acknowledged["count"] == 500
     assert acknowledged["id"].endswith("01f4")
     # The ingestion watermark itself waits for a whole successful run.
