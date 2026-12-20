@@ -1,4 +1,4 @@
-"""Typed response contracts for project/user graph endpoints."""
+"""Request and response contracts for project/user graph endpoints."""
 
 import json
 from pathlib import Path
@@ -105,3 +105,17 @@ def test_checked_in_swagger_has_project_graph_response_contracts():
             f"#/definitions/{definition}"
         )
         assert operation["x-runtime-response-validation"] is True
+
+
+def test_checked_in_swagger_documents_users_aggregate_metric_omission():
+    swagger = _swagger()
+    operation = swagger["paths"]["/tracer/project/get_users_aggregate_graph_data/"][
+        "post"
+    ]
+    body = next(param for param in operation["parameters"] if param["in"] == "body")
+    definition = body["schema"]["$ref"].rsplit("/", 1)[-1]
+    config = swagger["definitions"][definition]["properties"]["req_data_config"]
+
+    assert "default" not in config
+    assert "active_users" in config["description"]
+    assert config["required"] == ["id", "type"]
