@@ -1180,7 +1180,12 @@ function ScopedTopic({
   // A topic just added, while its last 30 days sort into it: the page is
   // its progress, with Back and Remove topic. A sort that has not counted
   // its units yet (just tracked from Ask) shows it too, never "Live".
-  const sortingNow = isSorting(topic);
+  // A topic being split keeps its place and its numbers (its own sessions
+  // and its parts') until the parts finish sorting, as the Topics list
+  // shows it: its normal page, with a note, not the added-topic progress.
+  const splitInto = topic.origin_ref?.split_into ?? [];
+  const splitting = isSorting(topic) && splitInto.length > 0;
+  const sortingNow = isSorting(topic) && !splitting;
   // An added topic that finished sorting with nothing to seed it holds no
   // session: it can be removed from the page and its ⋯ menu.
   const unsorted = isUnsorted(topic);
@@ -1733,6 +1738,11 @@ function ScopedTopic({
       {error && (
         <Alert severity="error" onClose={() => setError(null)}>
           {error}
+        </Alert>
+      )}
+      {splitting && (
+        <Alert severity="info" data-testid="topic-splitting">
+          {`Splitting into ${splitInto.length} topics. “${topic.name}” keeps its ${units} and numbers until they finish sorting.`}
         </Alert>
       )}
       {sortingNow ? (

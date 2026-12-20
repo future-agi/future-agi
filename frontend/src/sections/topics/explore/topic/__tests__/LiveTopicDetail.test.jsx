@@ -1067,6 +1067,30 @@ describe("live topic facts", () => {
     );
   });
 
+  it("keeps a topic being split on its normal page, with a note", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        topic: {
+          sessions: 122,
+          chips: ["sorting"],
+          sorting: { done: 0, total: 1726, pct: 0 },
+          origin_ref: { split_into: ["p1a", "p1b", "p1c"] },
+        },
+      }),
+    });
+    mount();
+    expect(screen.getByTestId("topic-splitting")).toHaveTextContent(
+      "Splitting into 3 topics. “Refund status” keeps its sessions and numbers until they finish sorting.",
+    );
+    // Not the added-topic progress: its numbers stay.
+    expect(
+      screen.queryByRole("region", { name: "Sorting this topic" }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("region", { name: "Topic metrics" }),
+    ).toBeInTheDocument();
+  });
+
   it("shows a topic just tracked from Ask as sorting, not live", () => {
     h.detail.mockReturnValue({
       data: detail({

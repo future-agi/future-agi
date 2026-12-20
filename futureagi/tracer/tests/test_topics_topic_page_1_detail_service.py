@@ -794,6 +794,9 @@ def test_the_page_marks_a_silent_failure_as_the_topics_list_does(
     assert result["topic"]["chips"][0] == "silent_failure"
     assert "costs_most" not in result["topic"]["chips"]
     assert result["story"] == "silent"
+    # The error count agrees with the silent rule: none logged, though the
+    # readings saw all 40 fall short (it read 40 beside the silent chip).
+    assert result["errors"] == 0
     if with_analytics:
         # The page's call: the row's group against the page's project rate.
         assert any(
@@ -1525,6 +1528,40 @@ def test_a_topic_just_tracked_reads_as_sorting_with_where_it_came_from(
     assert topic["sessions"] == 0
     assert topic["sorting"] == {"done": 0, "total": 0, "pct": 0.0}
     assert topic["chips"][:2] == ["sorting", "from_ask"]
+
+
+def test_a_topic_being_split_keeps_its_own_and_its_parts_units(
+    observe_project, config
+):
+    # Its units sort into the parts at once; until they finish, the page
+    # reads them all, as the Topics list keeps its count.
+    parts = [
+        make_topic(observe_project, name) for name in ("Unexpected bill", "Co-pay")
+    ]
+    progress = {
+        "done": 0,
+        "total": 100,
+        "started_at": timezone.now().isoformat(),
+        "finished_at": None,
+    }
+    source = make_topic(
+        observe_project,
+        "Billing question",
+        sort_progress=progress,
+        origin_ref={"split_into": [str(part.id) for part in parts]},
+    )
+    add_facts(observe_project, source, 10)
+    add_facts(observe_project, parts[0], 20)
+    add_facts(observe_project, parts[1], 15, outcome="unresolved")
+
+    topic = read(observe_project, source)["topic"]
+
+    assert topic["sessions"] == 45
+    assert topic["outcomes"]["unresolved"] == 15
+    assert topic["sorting"] == {"done": 0, "total": 100, "pct": 0.0}
+    assert topic["origin_ref"]["split_into"] == [str(part.id) for part in parts]
+    # A part reads only its own.
+    assert read(observe_project, parts[0])["topic"]["sessions"] == 20
 
 
 def test_a_finished_sort_reads_as_settled(observe_project, config):

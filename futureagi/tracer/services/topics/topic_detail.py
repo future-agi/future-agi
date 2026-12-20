@@ -678,12 +678,22 @@ class _Context:
             return None
         return start, end
 
+    @_read_once
+    def member_ids(self) -> list[str]:
+        """The topics whose units the page reads: the topic, and while a
+        split of it sorts, its parts too. Its units sort into the parts at
+        once, so the page keeps its numbers (its own and its parts'), as the
+        Topics list keeps its count (``analytics._keep_split_counts``)."""
+        if _splitting(self.topic):
+            return [self.tid, *_split_parts(self.topic)]
+        return [self.tid]
+
     def _assignments(self, window):
         return self.store.assignments(
             self.project,
             self.lens,
             window=window,
-            topic_ids=[self.tid],
+            topic_ids=self.member_ids,
             unit_ids=self.unit_ids,
             include_other=False,
         )
@@ -931,6 +941,19 @@ def _sorting(topic):
     return {"done": done, "total": total, "pct": pct}
 
 
+def _split_parts(topic) -> list[str]:
+    """The parts a split of the topic made, while it is being split."""
+    ref = getattr(topic, "origin_ref", None)
+    parts = ref.get("split_into") if isinstance(ref, dict) else None
+    return [str(part) for part in parts or []]
+
+
+def _splitting(topic) -> bool:
+    """A topic split into parts that are still sorting: it stays on the
+    list, sorting, until they finish (``resort._finish_splits``)."""
+    return bool(_split_parts(topic)) and _sorting(topic) is not None
+
+
 # The chip that names where a person's topic came from (``analytics``).
 ORIGIN_CHIPS = {"insights": "from_reports", "review": "from_review", "ask": "from_ask"}
 
@@ -1061,7 +1084,14 @@ def _analytics_row(ctx):
 
 
 def _topic_row(ctx) -> dict:
-    row = _safe("topic_row", None, _analytics_row, ctx) or _fallback_row(ctx)
+    # A topic being split reads its own and its parts' units (``member_ids``):
+    # its row is built from those, as the list's one-topic read would see
+    # only its own, which have already sorted into the parts.
+    row = (
+        _fallback_row(ctx)
+        if len(ctx.member_ids) > 1
+        else _safe("topic_row", None, _analytics_row, ctx) or _fallback_row(ctx)
+    )
     root_cause = getattr(ctx.topic, "root_cause", None) or None
     row.update(
         description=ctx.topic.description or "",
@@ -1961,13 +1991,15 @@ def _page_chips(row: dict) -> list:
     return chips
 
 
-def _errors(ctx) -> int | None:
+def _errors(ctx, silent: bool = False) -> int | None:
     """How many of the topic's units logged an error (a failed step or an
     error count), from the page's one pass: Close the loop's "N with
-    errors" line. None with no units."""
+    errors" line. On a silent failure only the units that logged one, the
+    count the silent rule reads (at most 2% of them), so the number agrees
+    with its "No errors" chip. None with no units."""
     if not ctx.n_now:
         return None
-    return int(ctx.summary_now["erroring"])
+    return int(ctx.summary_now["errored" if silent else "erroring"])
 
 
 def _route(ctx, row: dict) -> dict | None:
@@ -2094,7 +2126,7 @@ def _card_batch(ctx, props: list[dict]):
         measure_id=ctx.measure_id,
         window=ctx.window,
         unit_ids=ctx.unit_ids,
-        topic_ids=[ctx.tid],
+        topic_ids=ctx.member_ids,
     )
 
 
@@ -2114,7 +2146,7 @@ def _measure_card(ctx, prop: dict, filters=(), batch=None) -> dict | None:
             measure_id=ctx.measure_id,
             window=ctx.window,
             unit_ids=ctx.unit_ids,
-            topic_ids=[ctx.tid],
+            topic_ids=ctx.member_ids,
             source="live",
             run_id=None,
             filters=list(filters or []),
@@ -2832,7 +2864,6 @@ def _detail_body(ctx) -> dict:
     parts.update(
         signals=_safe("signals", {}, _signals, ctx),
         goal=_safe("goal", {}, _goal, ctx),
-        errors=_safe("errors", None, _errors, ctx),
     )
     row = parts["row"]
     signals = parts["signals"]
@@ -2856,7 +2887,7 @@ def _detail_body(ctx) -> dict:
         goal_why=goal.get("goal_why"),
         count_goal=goal.get("count_goal"),
         measure_average=goal.get("measure_average"),
-        errors=parts["errors"],
+        errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
         route=late["route"],
         metrics=late["metrics"],
         series=late["series"],
@@ -2900,7 +2931,7 @@ def _detail_head(ctx) -> dict:
     row["silent_failure"] = late["silent_failure"]
     row["chips"] = _page_chips(row)
     result.update(
-        errors=_safe("errors", None, _errors, ctx),
+        errors=_safe("errors", None, _errors, ctx, late["silent_failure"]),
         route=late["route"],
         metrics=late["metrics"],
         signals=signals,
