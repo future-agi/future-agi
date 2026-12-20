@@ -4263,6 +4263,14 @@ class AddExperimentEvalView(APIView):
                     return self._gm.forbidden_response(
                         "Workspace write permission is required."
                     )
+            elif run and experiment.snapshot_dataset_id:
+                # Running the evaluation restarts the experiment's workflow,
+                # which would stop the run that is going: refuse before any
+                # write, as Run evaluations does.
+                from model_hub.services.experiment_submit import run_is_going
+
+                if run_is_going(experiment):
+                    return self._gm.bad_request(EXPERIMENT_STILL_RUNNING)
             # Save as template if requested
             if UserEvalMetric.objects.filter(
                 name=validated_data.get("name"),
@@ -6042,6 +6050,16 @@ class ExperimentsTableV2View(APIView):
                     )
                     _put_staged_native = True
                 else:
+                    # An evaluation-only edit restarts the experiment's
+                    # workflow, which would stop the run that is going.
+                    # Refuse it, as Run evaluations does; the transaction
+                    # rolls the edit back. Prompt, agent and column edits
+                    # still restart the run.
+                    eval_only = not (
+                        rerun_prompt_ids or rerun_agent_ids or column_changed
+                    )
+                    if eval_only and run_is_going(experiment):
+                        raise ValueError(EXPERIMENT_STILL_RUNNING)
                     try:
                         from tfc.temporal.experiments import (
                             start_experiment_v2_workflow,

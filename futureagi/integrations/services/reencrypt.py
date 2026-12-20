@@ -24,6 +24,7 @@ Covers every store sharing this key set across installed apps:
   - ``agentcc.AgentccMCPVendorCleanup.encrypted_session``
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
+  - ``agentcc.AgentccManagedUpstreamKey.encrypted_key``
   - ``agentcc.AgentccMCPOAuthSigningKey.encrypted_private``
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
   - ``simulate.HarnessCredentialFile.encrypted_content``
@@ -31,6 +32,7 @@ Covers every store sharing this key set across installed apps:
   - ``simulate.HostedHarnessSecret.encrypted_value``
   - ``simulate.HarnessAgentVersionRuntime.credential_blob``
   - ``simulate.RlSession.sandbox_token``
+  - ``simulate.HarnessAuthoringKey.encrypted_key``
   - ``model_hub.ApiKey.key`` and ``model_hub.SecretModel.key``
   - ``falcon_ai.MCPConnector.auth_header_value``, ``oauth_client_secret``,
     ``oauth_access_token``, and ``oauth_refresh_token`` (when ``ee.falcon_ai``
@@ -77,6 +79,7 @@ from agentcc.models.account_pool import (
 from agentcc.models.api_key import AgentccAPIKey
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
@@ -99,6 +102,7 @@ from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
 from model_hub.models.version_evaluations import VersionEvaluation
 from simulate.models.agent_definition import AgentDefinition, ProviderCredentials
 from simulate.models.fields import EncryptedTokenField
+from simulate.models.harness_authoring_meter import HarnessAuthoringKey
 from simulate.models.harness_environment_credentials import (
     HarnessCredentialFile,
     HarnessEnvironmentCredentials,
@@ -127,6 +131,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (AgentccAccountPoolRecord, ("encrypted_credentials",)),
     (AgentccSIEMDestination, ("encrypted_secret",)),
     (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
+    (AgentccManagedUpstreamKey, ("encrypted_key",)),
     (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
     (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
     (AgentccMCPConnectState, ("encrypted_verifier",)),
@@ -139,6 +144,7 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (HostedHarnessSecret, ("encrypted_value",)),
     (HarnessAgentVersionRuntime, ("credential_blob",)),
     (RlSession, ("sandbox_token",)),
+    (HarnessAuthoringKey, ("encrypted_key",)),
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
     (ProjectOtlpForwarding, ("headers_encrypted",)),

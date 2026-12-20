@@ -19,6 +19,8 @@ from accounts.services.aws_marketplace import (
     AWSMarketplaceService,
 )
 from accounts.utils import (
+    SIGNUP_DOMAIN_BLOCKED_MESSAGE,
+    is_blocked_email_domain,
     is_disposable_email_domain,
     process_post_registration,
 )
@@ -254,6 +256,8 @@ def _reject_disposable_email(email):
     domain = normalize_email_domain(email.rsplit("@", 1)[-1])
     if is_disposable_email_domain(domain):
         raise AWSMarketplaceUserError(DISPOSABLE_EMAIL_NOT_ACCEPTED)
+    if is_blocked_email_domain(domain):
+        raise AWSMarketplaceUserError(SIGNUP_DOMAIN_BLOCKED_MESSAGE)
 
 
 def check_if_user_exists(email):

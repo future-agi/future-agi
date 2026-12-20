@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import uuid
 from collections import Counter
 from decimal import Decimal
@@ -465,6 +466,7 @@ _EMPTY_DIAGNOSIS = {
     "summary": None,
     "goals": [],
     "one_offs": [],
+    "eval_disagreements": [],
     "scoring_warning": None,
 }
 
@@ -910,6 +912,29 @@ def _tool_calls(call: CallExecution) -> list | None:
     return _within_tool_call_limits(calls) if recorded else None
 
 
+# The worker's evidence validator accepts only the four original keys on each
+# evaluation until its release that reads ``category``. Sending the key earlier
+# would refuse every evidence page, so it stays off until that worker is live.
+EVAL_CATEGORY_ENV = "SIMULATION_EVIDENCE_EVAL_CATEGORY"
+
+
+def _send_evaluation_category() -> bool:
+    return os.getenv(EVAL_CATEGORY_ENV, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _evaluation_category(call: CallExecution, evaluation_id: str) -> str:
+    """Keep authored sub-goal checks distinct from standalone eval outputs."""
+    outputs = call.eval_outputs if isinstance(call.eval_outputs, dict) else {}
+    item = outputs.get(evaluation_id)
+    if (
+        isinstance(item, dict)
+        and item.get("source") == "harness"
+        and item.get("kind") in {"judge", "checkpoint"}
+    ):
+        return "sub_goal"
+    return "evaluation"
+
+
 def simulation_evidence_page(
     *, attempt_id: uuid.UUID, lease_token: str, cursor: int
 ) -> dict:
@@ -974,6 +999,7 @@ def simulation_evidence_page(
     if cursor > total:
         raise SimulationInvestigationConflict("Evidence cursor is outside the result")
     rows = list(calls_qs[cursor : cursor + 20])
+    send_category = _send_evaluation_category()
     authored = authored_scenarios_for_calls(
         execution.run_test_id, rows, test_execution_id=execution.id
     )
@@ -1023,13 +1049,19 @@ def simulation_evidence_page(
                 "situation": _situation(scenario, classic),
                 "persona": _persona(scenario, classic),
                 # The run's own verdicts: Omega explains how a goal broke, the
-                # evals decide whether it did.
+                # evals decide whether it did. Each is tagged as an authored
+                # sub-goal check or a separate eval once the worker reads it.
                 "evaluations": [
                     {
                         "name": row["name"],
                         "value": None if row["value"] is None else str(row["value"]),
                         "passed": row["passed"],
                         "reason": row["reason"],
+                        **(
+                            {"category": _evaluation_category(call, row["id"])}
+                            if send_category
+                            else {}
+                        ),
                     }
                     for row in eval_rows(call, live_eval_configs)
                 ],

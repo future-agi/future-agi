@@ -2382,6 +2382,8 @@ export interface GraphListApi {
   /** @minLength 1 */
   readonly description?: string;
   readonly is_template?: boolean;
+  /** Maximum number of this agent's nodes that may run at the same time. */
+  readonly max_concurrent_nodes?: number;
   readonly created_at?: string;
   readonly updated_at?: string;
   created_by?: UserBriefApi;
@@ -2398,6 +2400,11 @@ export interface GraphCreateApi {
    */
   name: string;
   description?: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export interface TraceToGraphRequestApi {
@@ -2424,6 +2431,12 @@ export interface ExecuteRequestApi {
   row_ids?: string[];
   /** @minLength 1 */
   task_queue?: string;
+  /**
+   * Optional override for how many nodes may run at the same time. If omitted, the agent's stored value is used (default 10).
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export type GraphExecutionListApiStatus =
@@ -2517,6 +2530,8 @@ export interface GraphDetailApi {
   /** @minLength 1 */
   readonly description?: string;
   readonly is_template?: boolean;
+  /** Maximum number of this agent's nodes that may run at the same time. */
+  readonly max_concurrent_nodes?: number;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly active_version?: string;
@@ -2529,6 +2544,11 @@ export interface GraphUpdateApi {
    */
   name?: string;
   description?: string;
+  /**
+   * @minimum 1
+   * @maximum 2147483647
+   */
+  max_concurrent_nodes?: number;
 }
 
 export interface CreateNodeConnectionApi {
@@ -3398,6 +3418,14 @@ export interface AgentccAPIKeyApi {
   readonly updated_at?: string;
 }
 
+export type APIKeyBulkItemApiKeyType =
+  (typeof APIKeyBulkItemApiKeyType)[keyof typeof APIKeyBulkItemApiKeyType];
+
+export const APIKeyBulkItemApiKeyType = {
+  byok: "byok",
+  internal: "internal",
+} as const;
+
 export type APIKeyBulkItemApiMetadataEnforcement =
   (typeof APIKeyBulkItemApiMetadataEnforcement)[keyof typeof APIKeyBulkItemApiMetadataEnforcement];
 
@@ -3410,6 +3438,7 @@ export const APIKeyBulkItemApiMetadataEnforcement = {
 export type APIKeyBulkItemApiMetadata = { [key: string]: string };
 
 export interface APIKeyBulkItemApi {
+  key_type?: APIKeyBulkItemApiKeyType;
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */
@@ -4393,6 +4422,40 @@ export interface AgentccCustomPropertySchemaApi {
   readonly updated_at?: string;
 }
 
+/**
+ * Absent when the gateway has no price for the model.
+ */
+export interface AgentccDecisionModelPricingApi {
+  input_per_mtok: number;
+  output_per_mtok: number;
+}
+
+export interface AgentccDecisionModelApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  object: string;
+  /**
+   * Provider key/name used by the gateway, not a database UUID.
+   * @minLength 1
+   */
+  provider: string;
+  /** @minLength 1 */
+  format: string;
+  pricing?: AgentccDecisionModelPricingApi;
+}
+
+export interface AgentccDecisionModelListApi {
+  /** @minLength 1 */
+  object: string;
+  data: AgentccDecisionModelApi[];
+}
+
+export interface AgentccDecisionModelListResponseApi {
+  status: boolean;
+  result: AgentccDecisionModelListApi;
+}
+
 export type AgentccEmailAlertApiRecipients = { [key: string]: unknown };
 
 export type AgentccEmailAlertApiEvents = { [key: string]: unknown };
@@ -4971,6 +5034,39 @@ export interface GatewayMCPResourceReadResultApi {
 export interface GatewayMCPResourceReadResponseApi {
   status: boolean;
   result: GatewayMCPResourceReadResultApi;
+}
+
+export type GatewayMCPServedToolIdentityApiPlatform =
+  (typeof GatewayMCPServedToolIdentityApiPlatform)[keyof typeof GatewayMCPServedToolIdentityApiPlatform];
+
+export const GatewayMCPServedToolIdentityApiPlatform = {
+  composio: "composio",
+  pipedream: "pipedream",
+  other: "other",
+} as const;
+
+export interface GatewayMCPServedToolIdentityApi {
+  platform: GatewayMCPServedToolIdentityApiPlatform;
+  toolkit_slug: string;
+  toolkit_name: string;
+  source?: string;
+}
+
+export interface GatewayMCPServedToolApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  upstream_name: string;
+  revision?: string;
+  quarantined: boolean;
+  identity: GatewayMCPServedToolIdentityApi;
+}
+
+export interface GatewayMCPServedToolsResponseApi {
+  status: boolean;
+  result: GatewayMCPServedToolApi[];
 }
 
 export type GatewayMCPStatusResultApiDeploymentProfile =
@@ -8429,6 +8525,31 @@ export interface AgentccRequestLogMetadataValuesApi {
 export interface AgentccRequestLogMetadataValuesResponseApi {
   status: boolean;
   result: AgentccRequestLogMetadataValuesApi;
+}
+
+export interface AgentccRequestVolumePointApi {
+  bucket: string;
+  request_count: number;
+  /** Errors in the bucket. A request the gateway refused is in refused_count, not here. */
+  error_count: number;
+  /** Requests the gateway refused (error_category denied, budget or rate_limit): their own bucket, never an error. */
+  refused_count: number;
+}
+
+export interface AgentccRequestVolumeApi {
+  /** @minLength 1 */
+  granularity: string;
+  /**
+   * The zone day buckets start in: the tz asked for, or UTC.
+   * @minLength 1
+   */
+  time_zone: string;
+  series: AgentccRequestVolumePointApi[];
+}
+
+export interface AgentccRequestVolumeResponseApi {
+  status: boolean;
+  result: AgentccRequestVolumeApi;
 }
 
 export type AgentccRequestLogDetailApiMetadata = { [key: string]: unknown };
@@ -34931,9 +35052,23 @@ export const SkillsContextEvidenceRefApiVisibility = {
   workspace: "workspace",
 } as const;
 
+export type SkillsContextTextConfigurationApiJudge = {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  model_id: string;
+  temperature: number;
+  /**
+   * @minimum 1
+   * @maximum 8192
+   */
+  max_output_tokens: number;
+} | null;
+
 export interface SkillsContextTextConfigurationApi {
   model: SkillsHubV11ModelConfigApi;
-  judge: SkillsHubV11ModelConfigApi;
+  judge: SkillsContextTextConfigurationApiJudge;
   /**
    * @minLength 1
    * @maxLength 100
@@ -36430,6 +36565,7 @@ export interface SkillsContextReleasePacketApi {
   candidate_digest: string;
   transition: SkillsContextPointerTransitionApi;
   target: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence: SkillsContextEvidenceRefApi[];
   external_pipeline: SkillsContextExternalPipelineReferenceApi | null;
 }
@@ -36492,6 +36628,7 @@ export interface SkillsContextInspectionInputApi {
   kind: SkillsContextInspectionInputApiKind;
   candidate_version_id: string;
   target?: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence?: SkillsContextEvidenceSelectionApi[];
   external_pipeline?: SkillsContextExternalPipelineReferenceApi | null;
   /**
@@ -36755,6 +36892,7 @@ export interface SkillsContextPreviewApi {
   kind: SkillsContextPreviewApiKind;
   candidate_version_id: string;
   target?: SkillsContextTargetConfigurationApi | null;
+  /** @maxItems 20 */
   evidence?: SkillsContextEvidenceSelectionApi[];
   external_pipeline?: SkillsContextExternalPipelineReferenceApi | null;
   /**
@@ -64106,6 +64244,7 @@ export interface TestExecutionDebugAnalysisResponseApi {
   summary: DebugAnalysisSummaryApi;
   goals: DebugAnalysisGoalApi[];
   one_offs: DebugAnalysisWayApi[];
+  eval_disagreements: DebugAnalysisWayApi[];
   scoring_warning: DebugAnalysisScoringWarningApi;
 }
 
@@ -75238,12 +75377,21 @@ export interface SimulationEvidenceGoalsApi {
   expected_outcome: string | null;
 }
 
+export type SimulationEvidenceEvaluationApiCategory =
+  (typeof SimulationEvidenceEvaluationApiCategory)[keyof typeof SimulationEvidenceEvaluationApiCategory];
+
+export const SimulationEvidenceEvaluationApiCategory = {
+  sub_goal: "sub_goal",
+  evaluation: "evaluation",
+} as const;
+
 export interface SimulationEvidenceEvaluationApi {
   /** @minLength 1 */
   name: string;
   value: string | null;
   passed: boolean | null;
   reason: string | null;
+  category?: SimulationEvidenceEvaluationApiCategory;
 }
 
 export type SimulationEvidenceToolApiArguments = JsonValueApi;
@@ -85592,14 +85740,53 @@ export interface TraceListTopicQueryApi {
 }
 
 /**
+ * Any valid JSON value.
+ */
+export type TraceListTableRowApiTags = JsonValueApi;
+
+/**
+ * Any valid JSON value.
+ */
+export type TraceListTableRowApiInput = JsonValueApi;
+
+/**
+ * Any valid JSON value.
+ */
+export type TraceListTableRowApiOutput = JsonValueApi;
+
+/**
+ * Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id).
+ */
+export interface TraceListTableRowApi {
+  trace_id?: string | null;
+  project_id?: string | null;
+  trace_name?: string | null;
+  start_time?: string | null;
+  created_at?: string | null;
+  latency?: number | null;
+  status?: string | null;
+  node_type?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  user_id?: string | null;
+  cost?: number | null;
+  total_tokens?: number | null;
+  prompt_tokens?: number | null;
+  completion_tokens?: number | null;
+  /** Any valid JSON value. */
+  tags?: TraceListTableRowApiTags | null;
+  /** Any valid JSON value. */
+  input?: TraceListTableRowApiInput | null;
+  /** Any valid JSON value. */
+  output?: TraceListTableRowApiOutput | null;
+  [key: string]: JsonValueApi | undefined;
+}
+
+/**
  * Capture coverage for returned rows only, keyed by project ID then trace ID. Omitted entries retain legacy presentation; never implies complete capture.
  */
 export type TraceObserveListResultApiTraceCaptureCoverage = {
   [key: string]: { [key: string]: CaptureCoverageApi };
-};
-
-export type TraceObserveListResultApiTableItem = {
-  [key: string]: JsonValueApi;
 };
 
 export interface TraceObserveListResultApi {
@@ -85607,7 +85794,7 @@ export interface TraceObserveListResultApi {
   trace_capture_coverage?: TraceObserveListResultApiTraceCaptureCoverage;
   metadata: TraceObserveListMetadataApi;
   /** Observe eval bool and choice cells are counts of completed attempts; a detail eval_rollup separately selects the latest completed row per span. Rows also include an `issues` list of linked Error Feed issue summaries (cluster_id, title, severity, status, origin_span_id, symptom_span_id). */
-  table: TraceObserveListResultApiTableItem[];
+  table: TraceListTableRowApi[];
   config: TraceObserveColumnConfigApi[];
 }
 
@@ -85676,10 +85863,6 @@ export interface TraceObserveListTopicQueryApi {
   topic?: string;
 }
 
-export type TraceVoiceCallListResponseApiResultsItem = {
-  [key: string]: JsonValueApi;
-};
-
 export type TraceVoiceCallListResponseApiQueryStatus =
   (typeof TraceVoiceCallListResponseApiQueryStatus)[keyof typeof TraceVoiceCallListResponseApiQueryStatus];
 
@@ -85695,6 +85878,25 @@ export const TraceVoiceCallListResponseApiQueryAppliedFilterVersion = {
   "canonical-json-sha256-v1": "canonical-json-sha256-v1",
 } as const;
 
+export interface TraceVoiceCallRowApi {
+  id?: string | null;
+  trace_id?: string | null;
+  project_id?: string | null;
+  call_id?: string | null;
+  phone_number?: string | null;
+  customer_name?: string | null;
+  status?: string | null;
+  call_type?: string | null;
+  ended_reason?: string | null;
+  call_summary?: string | null;
+  started_at?: string | null;
+  created_at?: string | null;
+  ended_at?: string | null;
+  duration_seconds?: number | null;
+  cost_cents?: number | null;
+  [key: string]: JsonValueApi | undefined;
+}
+
 export interface TraceVoiceCallListResponseApi {
   /** @minimum 0 */
   count: number;
@@ -85707,7 +85909,7 @@ export interface TraceVoiceCallListResponseApi {
   next: number | null;
   /** @minimum 1 */
   previous: number | null;
-  results: TraceVoiceCallListResponseApiResultsItem[];
+  results: TraceVoiceCallRowApi[];
   config: TraceObserveColumnConfigApi[];
   has_more: boolean;
   /** @minLength 1 */
@@ -92800,6 +93002,21 @@ export type AgentccGatewaysMcpAnalyticsListParams = {
   gateway_id?: string;
 };
 
+export type AgentccGatewaysMcpServedToolsParams = {
+  /**
+   * @maxLength 256
+   */
+  vs?: string;
+  /**
+   * @maxLength 256
+   */
+  key_id?: string;
+  /**
+   * @maxLength 256
+   */
+  server_id?: string;
+};
+
 export type AgentccGuardrailConfigsPiiEntitiesParams = {
   /**
    * A page number within the paginated result set.
@@ -93322,6 +93539,38 @@ export type AgentccRequestLogsSessionDetail200 = {
   previous?: string;
   results: AgentccRequestLogApi[];
 };
+
+export type AgentccRequestLogsVolumeParams = {
+  /**
+   * Window start; 24 hours before end by default.
+   */
+  start?: string;
+  /**
+   * Window end; now by default.
+   */
+  end?: string;
+  /**
+   * Bucket size; hour by default.
+   */
+  granularity?: AgentccRequestLogsVolumeGranularity;
+  /**
+   * IANA zone day buckets start in (the viewer's); UTC by default.
+   * @minLength 1
+   * @maxLength 64
+   */
+  tz?: string;
+};
+
+export type AgentccRequestLogsVolumeGranularity =
+  (typeof AgentccRequestLogsVolumeGranularity)[keyof typeof AgentccRequestLogsVolumeGranularity];
+
+export const AgentccRequestLogsVolumeGranularity = {
+  minute: "minute",
+  hour: "hour",
+  day: "day",
+  week: "week",
+  month: "month",
+} as const;
 
 export type AgentccRoutingPoliciesListParams = {
   /**
@@ -94186,6 +94435,8 @@ export type DatasetResultColumnValuesAgg =
 export const DatasetResultColumnValuesAgg = {
   mean: "mean",
   median: "median",
+  lowest: "lowest",
+  highest: "highest",
   na_rate: "na_rate",
   mode: "mode",
   max: "max",
@@ -94377,6 +94628,8 @@ export type DatasetResultsReadAgg =
 export const DatasetResultsReadAgg = {
   mean: "mean",
   median: "median",
+  lowest: "lowest",
+  highest: "highest",
   na_rate: "na_rate",
   mode: "mode",
   max: "max",
@@ -98775,6 +99028,7 @@ export type SimulateApiCallExecutionsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100132,6 +100386,7 @@ export type SimulateApiTestExecutionsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100255,6 +100510,7 @@ export type SimulateScenariosListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100272,6 +100528,7 @@ export type SimulateScenariosGetColumnsListParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };
@@ -100296,6 +100553,7 @@ export type SimulateTestExecutionsReadParams = {
   page?: number;
   /**
    * @minimum 1
+   * @maximum 5000
    */
   limit?: number;
 };

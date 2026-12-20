@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile, executor_token, pepper
+from . import envfile, executor_token, mcp_state_keys, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -1655,6 +1655,39 @@ class Updater:
         self.say(f"Generated {executor_token.NAME} in its own env commit before the rollout")
         return True
 
+    def _mcp_state_keys_refusal(self) -> None:
+        """Validate manual fills only; unattended paths retain their existing policy."""
+        if self.automation_guard is not None:
+            return
+        try:
+            mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _set_mcp_state_keys(self) -> bool:
+        """One manual env commit after the backup, including production; never rotate lists."""
+        if self.automation_guard is not None:
+            return False
+        try:
+            current = mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+            if current:
+                return False
+            value = mcp_state_keys.new_key()
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {mcp_state_keys.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {mcp_state_keys.NAME} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the rollout")
+        return True
+
     def _pepper_refusal(self, *, stage: bool = False) -> None:
         """Refuse what the API secret pepper step must not do here (Blocked; GuardRefused when unattended).
 
@@ -1776,6 +1809,8 @@ class Updater:
                     self._backup_preflight(backup_command, allow_no_backup)
             self._pepper_refusal(stage=stage)
             self._executor_token_refusal(stage=stage)
+            if not dry_run:
+                self._mcp_state_keys_refusal()
         except Blocked as exc:
             return exc
         return None
@@ -2492,6 +2527,7 @@ class Updater:
                 else:
                     backup = self._backup(backup_command, allow_no_backup, context)
             self._guard('after_backup')
+            wrote_secrets = self._set_mcp_state_keys()
             if not stage and self.automation_guard is None:
                 self._set_pepper()
                 self._set_executor_token()
@@ -2525,6 +2561,13 @@ class Updater:
             }
             # An empty mapping is the host adapter's "nothing to bind" (an ordinary apply): it writes no metadata,
             # while the staged-resume check above still ran for any non-None binding.
+            if release_binding and wrote_secrets and not resumed:
+                from .install import VERSION_VARIABLES
+                from .orchestrator import fingerprints
+                fresh = self.installation.fresh()
+                fresh.overlay_env({key: 'stage-binding-pin' for key in VERSION_VARIABLES})
+                config_fp, profile_fp, _ = fingerprints(fresh)
+                release_binding = dict(release_binding, config_fingerprint=config_fp, profile_fingerprint=profile_fp)
             if release_binding:
                 saved_binding = (self.state.read_private('stage', resumed['run_id'])
                                  if resumed and resumed.get('run_id') else None)
