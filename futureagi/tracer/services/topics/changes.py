@@ -147,6 +147,12 @@ def _period_words(window, compared: dict | None = None) -> tuple[str, str]:
     stretch as long as this one, read off the 30 days before."""
     days = (window[1] - window[0]).total_seconds() / 86400
     longer = analytics.count_scale(compared) != 1
+    # A window shorter than a week on the 7 days before is set against the
+    # same span a week earlier (``analytics._previous``), named as its label
+    # names it: "the same day last week".
+    label = str((compared or {}).get("label") or "")
+    if not longer and label.startswith("Same "):
+        return "this period", f"the {label[:1].lower()}{label[1:]}"
     if 6.5 <= days <= 7.5:
         return "this week", (
             "a week in the 30 days before" if longer else "the week before"

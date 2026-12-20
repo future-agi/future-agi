@@ -15,10 +15,14 @@ read, so every other number comes from the page's own reading.
 
 from __future__ import annotations
 
+from datetime import timedelta
+from types import SimpleNamespace
+
 import pytest
+from django.utils import timezone
 
 from tracer.models.topics import TopicConfig, TopicConfigStatus
-from tracer.services.topics import changes, topic_detail
+from tracer.services.topics import analytics, changes, topic_detail
 from tracer.tests.test_topics_topic_page_1_detail_service import (
     REAL_OPTIONAL,
     add_facts,
@@ -69,6 +73,27 @@ def test_with_no_compare_the_reason_names_the_period_the_goal_reads(
     result = read(observe_project, refunds, compare="none")
 
     assert result["goal_why"] == "the 80% of the 7 days before"
+
+
+@pytest.mark.parametrize(
+    ("days", "words"),
+    [
+        (1, "of the same day last week"),
+        (3, "of the same 3 days last week"),
+        (7, "of the week before"),
+    ],
+)
+def test_a_short_window_names_the_same_span_last_week(days, words):
+    # A day on the 7 days before is set against the same day a week earlier
+    # ("Same day last week"), so the reason names that, not "the period
+    # before", on the topic page and on the overview's cards alike.
+    end = timezone.now()
+    window = (end - timedelta(days=days), end)
+    compared = analytics.compare_window(None, window, "prev7")
+    ctx = SimpleNamespace(compare="prev7", window=window, cw=compared)
+
+    assert changes.goal_before_words(window, compared) == words
+    assert topic_detail._goal_before(ctx, changes) == words
 
 
 def test_a_goal_up_to_the_average_says_so(observe_project, config):
