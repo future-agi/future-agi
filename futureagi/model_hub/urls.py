@@ -2171,7 +2171,11 @@ urlpatterns += [
     ),
 ]
 
-# Dataset collaboration: translate and review corrections
+# Dataset collaboration: assignments, translate and review corrections
+from model_hub.views.dataset_collab_assignments import (  # noqa: E402
+    DatasetAssignmentDetailView,
+    DatasetAssignmentsView,
+)
 from model_hub.views.dataset_collab_corrections import (  # noqa: E402
     DatasetCorrectionsView,
     DatasetCorrectionView,
@@ -2181,6 +2185,16 @@ from model_hub.views.dataset_collab_translate import (  # noqa: E402
 )
 
 urlpatterns += [
+    path(
+        "datasets/<uuid:dataset_id>/assignments/",
+        DatasetAssignmentsView.as_view(),
+        name="dataset-assignments",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/assignments/<uuid:assignment_id>/",
+        DatasetAssignmentDetailView.as_view(),
+        name="dataset-assignment-detail",
+    ),
     path(
         "datasets/<uuid:dataset_id>/translate/",
         DatasetCollabTranslateView.as_view(),

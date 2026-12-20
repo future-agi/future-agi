@@ -157,7 +157,7 @@ func TestHealthTotalsAreWorkspaceScoped(t *testing.T) {
 	wsB := Caller{WorkspaceID: "ws-b", UserID: "u-b", IsAdmin: true}
 
 	if _, err := mgr.CreateAccount(wsA, CreateAccountRequest{
-		Provider:         "azure",
+		Provider:         "openai",
 		Label:            "A1",
 		Scope:            ScopeWorkspacePool,
 		AuthType:         AuthTypeOAuth2,
