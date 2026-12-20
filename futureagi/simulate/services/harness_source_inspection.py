@@ -618,6 +618,21 @@ def _prune_nested_candidates(
     return kept
 
 
+_NODE_NON_SOURCE_DIRS: frozenset[str] = frozenset({"static", "public", "assets"})
+
+
+def _is_root_node_source(scoped_path: str, basename_lower: str) -> bool:
+    """Whether a depth<=1 script file in scope looks like agent Node/TS source."""
+    if not basename_lower.endswith(_SCRIPT_SUFFIXES):
+        return False
+    if scoped_path.count("/") > 1 or _is_test_or_doc_path(scoped_path):
+        return False
+    if basename_lower.startswith(".") or ".config." in basename_lower:
+        return False
+    parent_parts = scoped_path.split("/")[:-1]
+    return not any(part.lower() in _NODE_NON_SOURCE_DIRS for part in parent_parts)
+
+
 def _is_test_or_doc_path(rel_path: str) -> bool:
     parts = rel_path.lower().split("/")
     if any(part in _ENTRYPOINT_SKIP_DIRS for part in parts[:-1]):
@@ -1087,12 +1102,11 @@ def inspect_source(
             detected_languages.add("node")
             if at_scope_root and basename_lower in _NODE_MANIFESTS:
                 root_supported_manifests.add("node")
-            if (at_scope_root and basename_lower == "tsconfig.json") or (
-                basename_lower.endswith(_SCRIPT_SUFFIXES)
-                and scoped_path.count("/") <= 1
-                and not _is_test_or_doc_path(rel_path)
-            ):
+            if _is_root_node_source(scoped_path, basename_lower):
                 has_root_node_source = True
+        elif at_scope_root and basename_lower == "tsconfig.json":
+            detected_languages.add("node")
+            has_root_node_source = True
         else:
             unsupported = _UNSUPPORTED_MANIFESTS.get(basename_lower)
             is_unsupported_manifest = unsupported is not None
@@ -1272,12 +1286,18 @@ def inspect_source(
     if package_json_entrypoints and len(existing_pkg_entries) < len(
         package_json_entrypoints
     ):
+        fallback_deadline = max(
+            started + DEFAULT_TIME_BUDGET_SECONDS,
+            time.monotonic() + 2.0,
+        )
         archive_index = _archive_paths(
             archive,
             max_members=10_000,
-            deadline=started + DEFAULT_TIME_BUDGET_SECONDS,
+            deadline=fallback_deadline,
         )
-        if archive_index is not None:
+        if archive_index is None:
+            truncated = True
+        else:
             raw_files, _raw_folders = archive_index
             existing_pkg_entries.update(
                 ep
@@ -1533,7 +1553,11 @@ def inspect_source(
         for ep in existing_pkg_entries
         if not any(
             part.lower() in _SUBFOLDER_CANDIDATE_SKIP_DIRS
-            for part in ep.split("/")[:-1]
+            for part in (
+                ep[len(folder) + 1 :]
+                if folder and ep.startswith(f"{folder}/")
+                else ep
+            ).split("/")[:-1]
         )
     }
     all_candidates = sorted(

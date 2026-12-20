@@ -1007,3 +1007,59 @@ def test_dockerfile_herestring_and_bitshift_do_not_hide_later_from():
     assert lang.status == "block"
     assert lang.reason_code == "language_unsupported"
     assert lang.fields["language"] == "Go"
+
+
+def test_examples_subfolder_node_agent_with_gemfile_passes():
+    archive = _tarball(
+        {
+            "examples/my-agent/Gemfile": 'source "https://rubygems.org"\n',
+            "examples/my-agent/package.json": (
+                '{"name": "agent", "main": "dist/index.js"}'
+            ),
+            "examples/my-agent/src/index.ts": "export const run = () => 'ok';\n",
+        }
+    )
+
+    result = inspect_source(archive, subfolder="examples/my-agent")
+
+    assert result.has_blocker is False
+    lang = _finding(result, "source.language")
+    assert lang.status == "pass"
+    assert "node" in lang.fields["languages"]
+
+
+def test_config_and_static_js_beside_rust_do_not_count_as_root_node_source():
+    archive = _tarball(
+        {
+            "Cargo.toml": '[package]\nname = "svc"\n',
+            "package.json": '{"name": "tooling"}',
+            "vite.config.js": "export default {};\n",
+            ".eslintrc.js": "module.exports = {};\n",
+            "static/app.js": "console.log('ui');\n",
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is True
+    lang = _finding(result, "source.language")
+    assert lang.status == "block"
+    assert lang.reason_code == "language_unsupported"
+    assert lang.fields["language"] == "Rust"
+
+
+def test_root_tsconfig_json_counts_as_node_source_beside_rust():
+    archive = _tarball(
+        {
+            "Cargo.toml": '[package]\nname = "helper"\n',
+            "package.json": '{"name": "agent", "main": "dist/index.js"}',
+            "tsconfig.json": '{"compilerOptions": {"outDir": "dist"}}',
+        }
+    )
+
+    result = inspect_source(archive)
+
+    assert result.has_blocker is False
+    lang = _finding(result, "source.language")
+    assert lang.status == "pass"
+    assert "node" in lang.fields["languages"]
