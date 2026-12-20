@@ -204,6 +204,7 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     InvalidTagsError,
     SavedTagsError,
+    clamp_redacted_tag_items,
     normalize_tag_items,
     span_project_in_scope,
     write_saved_tags,
@@ -980,8 +981,10 @@ def _project_workspace_scope_q(request, project_prefix="project__"):
 def _collector_span_project(request, span_id: str) -> Project | None:
     """The caller's project that holds ``span_id`` in ClickHouse, for a span with
     no Postgres row; ``None`` when no project the caller can write holds it."""
-    projects = getattr(Project, "no_workspace_objects", Project.objects).filter(
-        _project_workspace_scope_q(request, project_prefix=""), deleted=False
+    projects = (
+        getattr(Project, "no_workspace_objects", Project.objects)
+        .using("default")
+        .filter(_project_workspace_scope_q(request, project_prefix=""), deleted=False)
     )
     project_id = span_project_in_scope(span_id, projects.values_list("id", flat=True))
     return projects.filter(id=project_id).first() if project_id else None
@@ -3006,7 +3009,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request("Observation span not found")
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_span_rows([row])
-            tags = row["tags"]
+            tags = clamp_redacted_tag_items(row["tags"])
             if span is not None:
                 span.tags = tags
                 span.save(update_fields=["tags"])

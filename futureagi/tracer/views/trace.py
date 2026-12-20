@@ -191,6 +191,7 @@ from tracer.services.clickhouse.v2.saved_tags_writer import (
     MAX_TAGS,
     InvalidTagsError,
     SavedTagsError,
+    clamp_redacted_tag_items,
     normalize_tag_items,
     trace_project_in_scope,
     write_saved_tags,
@@ -1455,7 +1456,7 @@ def _collector_trace_project(request, trace_id: Any) -> Project | None:
         parsed = UUID(str(trace_id))
     except ValueError:
         return None
-    projects = _project_queryset_for_request(request)
+    projects = _project_queryset_for_request(request).using("default")
     project_id = trace_project_in_scope(
         str(parsed), projects.values_list("id", flat=True)
     )
@@ -3319,7 +3320,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             entity_id = str(trace.id) if trace is not None else str(UUID(str(trace_id)))
             row: dict[str, Any] = {"project": project, "tags": tags}
             scrub_pii_in_trace_rows([row])
-            tags = row["tags"]
+            tags = clamp_redacted_tag_items(row["tags"])
             if trace is not None:
                 trace.tags = tags
                 trace.save(update_fields=["tags", "updated_at"])
