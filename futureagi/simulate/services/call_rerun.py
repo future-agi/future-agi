@@ -17,6 +17,7 @@ from simulate.constants.hosted_harness import (
     TRIAL_STATE_KEY,
 )
 from simulate.models import CallExecution, TestExecution
+from simulate.models.chat_message import ChatMessageModel
 from simulate.models.call_log_entry import CallLogEntry
 from simulate.models.chat_simulator import SDKPromptChatSend
 from simulate.models.test_execution import CallExecutionSnapshot, CallTranscript
@@ -37,6 +38,7 @@ from simulate.services.harness_workers import (
     WORKERS_KEY,
     attempt_end,
     timed_messages,
+    timed_messages_by_call,
 )
 from simulate.services.hosted_harness_ingestion import WORLD_ACTIONS_KEY
 from simulate.temporal.constants import (
@@ -850,20 +852,24 @@ def _transcript_snapshots_by_call(
     *,
     batch_size: int = CLEAR_CALLS_BATCH_SIZE,
 ) -> dict[Any, list[dict]]:
-    """Fetch transcript snapshots for many calls in bounded batch queries."""
-    by_call: dict[Any, list[dict]] = {}
-    need_db_ids: list[Any] = []
-    for call_execution in call_executions:
-        chat = timed_messages(call_execution)
-        if chat:
-            by_call[call_execution.id] = chat
-        else:
-            by_call[call_execution.id] = []
-            need_db_ids.append(call_execution.id)
-    for start in range(0, len(need_db_ids), batch_size):
-        chunk_ids = need_db_ids[start : start + batch_size]
+    """`transcript_snapshot` for many calls in bounded batch queries: per chunk, one query for the chat calls' timed
+    messages and one for the stored transcripts of the calls that have none."""
+    call_ids = list(dict.fromkeys(call.id for call in call_executions))
+    by_call: dict[Any, list[dict]] = {call_id: [] for call_id in call_ids}
+    for start in range(0, len(call_ids), batch_size):
+        chunk_ids = call_ids[start : start + batch_size]
+        chat_by_call = timed_messages_by_call(chunk_ids)
+        need_db_ids: list[Any] = []
+        for call_id in chunk_ids:
+            chat = chat_by_call.get(call_id)
+            if chat:
+                by_call[call_id] = chat
+            else:
+                need_db_ids.append(call_id)
+        if not need_db_ids:
+            continue
         for row in with_speakers(
-            CallTranscript.objects.filter(call_execution_id__in=chunk_ids)
+            CallTranscript.objects.filter(call_execution_id__in=need_db_ids)
         ).values(
             "call_execution_id",
             "speaker_role",
@@ -892,13 +898,17 @@ def clear_calls_for_rerun(
     and ``closed_attempt_metadata`` semantics of ``clear_call_for_rerun`` while
     avoiding O(N) per-call locks, savepoints, inserts, deletes, and updates.
     """
-    calls = list(call_executions)
-    if not calls:
-        return []
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
+    # A call listed twice is still snapshotted and reset once.
+    unique: dict[Any, CallExecution] = {}
+    for call in call_executions:
+        unique.setdefault(call.id, call)
+    calls = list(unique.values())
+    if not calls:
+        return []
 
-    call_ids = sorted(dict.fromkeys(call.id for call in calls))
+    call_ids = sorted(unique)
     from tracer.services.simulation_investigation import retire_call_investigations
 
     with transaction.atomic():
@@ -945,6 +955,9 @@ def clear_calls_for_rerun(
         for start in range(0, len(call_ids), batch_size):
             chunk_ids = call_ids[start : start + batch_size]
             CallTranscript.objects.filter(call_execution_id__in=chunk_ids).delete()
+            # The earlier attempt's chat turns, kept in the snapshot: left on the call, the next attempt's turns
+            # would be read together with them.
+            ChatMessageModel.objects.filter(call_execution_id__in=chunk_ids).delete()
             SDKPromptChatSend.objects.filter(call_execution_id__in=chunk_ids).delete()
             retire_call_investigations(chunk_ids)
             hide_earlier_call_logs(chunk_ids)

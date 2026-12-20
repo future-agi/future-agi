@@ -85,13 +85,16 @@ def _run_batched_clear(
     *,
     batch_size=500,
     transcript_rows=None,
+    chat_rows=None,
     keep_metadata_keys=("row_id", "execution_key"),
 ):
     counts = {
         "select_for_update": 0,
+        "chat_fetch": 0,
         "transcript_fetch": 0,
         "bulk_create": 0,
         "transcript_delete": 0,
+        "chat_delete": 0,
         "sdk_send_delete": 0,
         "retire_investigations": 0,
         "hide_logs": 0,
@@ -100,12 +103,15 @@ def _run_batched_clear(
     recorded = {
         "lock_chunks": [],
         "delete_chunks": [],
+        "chat_delete_chunks": [],
+        "transcript_fetch_ids": [],
         "bulk_create_batch_sizes": [],
         "bulk_update_batch_sizes": [],
         "bulk_update_fields": [],
         "created_snapshots": [],
     }
     transcript_rows = list(transcript_rows or [])
+    chat_rows = dict(chat_rows or {})
     locked_map = {c.id: dict(c.call_metadata) for c in calls}
 
     class _LockQS:
@@ -140,6 +146,7 @@ def _run_batched_clear(
 
         def values(self, *args):
             counts["transcript_fetch"] += 1
+            recorded["transcript_fetch_ids"].append(set(self._ids))
             return [
                 dict(row)
                 for row in transcript_rows
@@ -156,6 +163,26 @@ def _run_batched_clear(
             @staticmethod
             def filter(*, call_execution_id__in):
                 return _TranscriptQS(call_execution_id__in)
+
+    class _FakeChatMessageModel:
+        class objects:
+            @staticmethod
+            def filter(*, call_execution_id__in):
+                ids = list(call_execution_id__in)
+
+                class _DelQS:
+                    def delete(self):
+                        counts["chat_delete"] += 1
+                        recorded["chat_delete_chunks"].append(ids)
+                        return (0, {})
+
+                return _DelQS()
+
+    def _chat_by_call(chunk_ids):
+        counts["chat_fetch"] += 1
+        return {
+            cid: [dict(row) for row in chat_rows.get(cid, [])] for cid in chunk_ids
+        }
 
     class _FakeSDKSendModel:
         class objects:
@@ -194,9 +221,10 @@ def _run_batched_clear(
         patch.object(call_rerun, "CallExecutionSnapshot", _FakeSnapshot),
         patch.object(call_rerun, "CallTranscript", _FakeTranscriptModel),
         patch.object(call_rerun, "SDKPromptChatSend", _FakeSDKSendModel),
+        patch.object(call_rerun, "ChatMessageModel", _FakeChatMessageModel),
         patch.object(call_rerun, "with_speakers", lambda qs: qs),
         patch.object(call_rerun, "hide_earlier_call_logs", _hide),
-        patch.object(call_rerun, "timed_messages", lambda _c: []),
+        patch.object(call_rerun, "timed_messages_by_call", _chat_by_call),
         patch.object(call_rerun, "attempt_end", lambda _c: {"status": "failed"}),
         patch.object(
             call_rerun,
@@ -226,9 +254,11 @@ def test_clear_calls_for_rerun_batches_operations_independent_of_call_count():
 
     expected_constant = {
         "select_for_update": 1,
+        "chat_fetch": 1,
         "transcript_fetch": 1,
         "bulk_create": 1,
         "transcript_delete": 1,
+        "chat_delete": 1,
         "sdk_send_delete": 1,
         "retire_investigations": 1,
         "hide_logs": 1,
@@ -259,8 +289,11 @@ def test_clear_calls_for_rerun_chunks_large_batches_by_batch_size():
     flattened_locks = [cid for chunk in recorded["lock_chunks"] for cid in chunk]
     assert flattened_locks == ordered_ids
     assert recorded["delete_chunks"] == [2, 2, 1]
+    assert [len(chunk) for chunk in recorded["chat_delete_chunks"]] == [2, 2, 1]
     assert counts["select_for_update"] == 3
+    assert counts["chat_fetch"] == 3
     assert counts["transcript_delete"] == 3
+    assert counts["chat_delete"] == 3
     assert counts["sdk_send_delete"] == 3
     assert counts["retire_investigations"] == 3
     assert counts["hide_logs"] == 3
@@ -320,6 +353,54 @@ def test_clear_calls_for_rerun_snapshots_and_resets_match_single_call_parity():
     fields = recorded["bulk_update_fields"][0]
     assert len(fields) == len(set(fields))
     assert set(fields) == {"status", "eval_outputs", "call_metadata", "updated_at"}
+
+
+def test_clear_calls_for_rerun_snapshots_chat_turns_and_deletes_chat_messages():
+    chat_call = _FakeCall(metadata={"execution_key": "ex-chat"})
+    voice_call = _FakeCall(metadata={"execution_key": "ex-voice"})
+    chat_turns = [
+        {"speaker_role": "user", "content": "hi", "start_time_ms": 0},
+        {"speaker_role": "assistant", "content": "hello", "start_time_ms": 400},
+    ]
+    voice_row = {
+        "call_execution_id": voice_call.id,
+        "speaker_role": "user",
+        "content": "spoken",
+        "start_time_ms": 0,
+        "end_time_ms": 50,
+        "confidence_score": 0.9,
+        "speaker_name": "",
+        "actor_id": None,
+    }
+
+    snapshots, counts, recorded = _run_batched_clear(
+        [chat_call, voice_call],
+        transcript_rows=[voice_row],
+        chat_rows={chat_call.id: chat_turns},
+    )
+
+    by_call = {snap.call_execution.id: snap for snap in snapshots}
+    assert by_call[chat_call.id].transcripts == chat_turns
+    assert by_call[voice_call.id].transcripts == [
+        {k: v for k, v in voice_row.items() if k != "call_execution_id"}
+    ]
+    # Chat turns come from one batched read; only the call without them reads stored transcripts.
+    assert counts["chat_fetch"] == 1
+    assert recorded["transcript_fetch_ids"] == [{voice_call.id}]
+    # The earlier attempt's chat rows go for every reset call, as `clear_call_for_rerun` does.
+    assert counts["chat_delete"] == 1
+    assert set(recorded["chat_delete_chunks"][0]) == {chat_call.id, voice_call.id}
+
+
+def test_clear_calls_for_rerun_resets_a_repeated_call_once():
+    call = _FakeCall(metadata={"execution_key": "ex-1"})
+
+    snapshots, counts, recorded = _run_batched_clear([call, call])
+
+    assert len(snapshots) == 1
+    assert len(recorded["created_snapshots"]) == 1
+    assert recorded["lock_chunks"] == [[call.id]]
+    assert len(call.call_metadata[call_rerun.ATTEMPTS_KEY]) == 1
 
 
 def test_clear_calls_for_rerun_empty_input_performs_no_work():
