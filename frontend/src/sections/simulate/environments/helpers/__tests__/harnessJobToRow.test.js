@@ -138,6 +138,13 @@ describe("harnessEnvToRow", () => {
     ).toBe(true);
     expect(
       isStaleInProgress(
+        ENV_STATUS.BUILDING,
+        "2026-09-15T09:00:00Z",
+        baseMs + STALE_IN_PROGRESS_MS,
+      ),
+    ).toBe(false);
+    expect(
+      isStaleInProgress(
         ENV_STATUS.FINALIZING,
         "2026-09-15T09:00:00Z",
         baseMs + STALE_IN_PROGRESS_MS - 1000,

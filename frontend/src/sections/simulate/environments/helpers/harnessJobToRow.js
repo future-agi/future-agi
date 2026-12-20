@@ -207,7 +207,7 @@ export function isStaleInProgress(status, updatedAt, nowMs = Date.now()) {
   if (!IN_PROGRESS_BUILD_STATUSES.has(status) || !updatedAt) return false;
   const updatedMs = Date.parse(updatedAt);
   if (!Number.isFinite(updatedMs)) return false;
-  return nowMs - updatedMs >= STALE_IN_PROGRESS_MS;
+  return nowMs - updatedMs > STALE_IN_PROGRESS_MS;
 }
 
 // Map one harness-jobs list item ({ job, status, credentials }) to the flat row
