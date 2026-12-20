@@ -236,6 +236,11 @@ COPY: Mapping[str, str] = {
     "design_unfinished": (
         "The design ran out of time. Continue it from where it stopped."
     ),
+    "service_schema_change_refused": (
+        "This environment's service tried to change the database schema, "
+        "which isn't allowed while it runs. Move the schema change into "
+        "the environment's setup."
+    ),
     EGRESS_BLOCKED: egress_blocked_message(),
     "cua_endpoint_unreachable": (
         "We couldn't get a reply from your CUA endpoint. Check that it's "
@@ -424,6 +429,10 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
+    "service_schema_change_refused": (
+        Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
@@ -457,6 +466,10 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
     "tool_not_bound": (Attribution.USER_ACTIONABLE, "tool_not_bound"),
     "design_waiting": (Attribution.USER_ACTIONABLE, "design_waiting"),
     "design_unfinished": (Attribution.USER_ACTIONABLE, "design_unfinished"),
+    "service_schema_change_refused": (
+        Attribution.USER_ACTIONABLE,
+        "service_schema_change_refused",
+    ),
     "cua_endpoint_unreachable": (
         Attribution.USER_ACTIONABLE,
         "cua_endpoint_unreachable",
