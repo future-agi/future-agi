@@ -297,6 +297,7 @@ def _bundles(
     *,
     filename: str | None = None,
     omissions: list[dict] | None = None,
+    lock_rejections: list[dict] | None = None,
 ) -> list[dict]:
     roots: list[str] = []
     for path in sorted(files, key=lambda name: (name.count("/"), name)):
@@ -307,7 +308,10 @@ def _bundles(
             _reject(rejected, path, "ignored_nested")
         else:
             roots.append(root)
-    locks = langfuse_lock.install_locks(files, roots, omissions or [])
+    # Retained plans track rejected members as blockers separately from check errors.
+    locks = langfuse_lock.install_locks(
+        files, roots, lock_rejections or omissions or []
+    )
     bundles = []
     for root in roots:
         prefix = root + "/" if root else ""

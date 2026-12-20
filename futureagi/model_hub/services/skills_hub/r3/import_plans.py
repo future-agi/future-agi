@@ -430,6 +430,11 @@ def _upload_items(
             posixpath.splitext(posixpath.basename(group["filename"] or "skill"))[0],
             rejected,
             filename=group["filename"],
+            lock_rejections=[
+                finding
+                for finding in rejected
+                if finding.get("source") == group["source"]
+            ],
         )
         roots = [bundle["root"] for bundle in bundles]
         rejected.extend(
