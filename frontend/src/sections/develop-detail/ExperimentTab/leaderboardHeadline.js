@@ -177,7 +177,10 @@ const isActive = (run) => {
 export function coverageOf(run, baseline) {
   const v = run?.dataset_version?.number ?? null;
   const bv = baseline?.dataset_version?.number ?? null;
-  const sameVersion = v == null || bv == null || v === bv;
+  const runHash = run?.dataset_version?.content_hash || null;
+  const baseHash = baseline?.dataset_version?.content_hash || null;
+  const sameContent = Boolean(runHash && baseHash && runHash === baseHash);
+  const sameVersion = v == null || bv == null || v === bv || sameContent;
   const done = run?.progress?.total;
   const total = baseline?.progress?.total;
   const full = !isNum(done) || !isNum(total) || done >= total;
