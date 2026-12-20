@@ -171,6 +171,17 @@ def _list_versions(project, lens: str, current: int) -> dict:
     }
 
 
+def _list_started(project, lens: str):
+    """When the lens's current topic list was made: its newest setup
+    version's row was written then (its ``frozen_at`` may be set earlier,
+    to the day Topics was turned on). None without one."""
+    setups = TopicTaxonomyVersion.objects.filter(
+        project=project, lens=lens, source=TopicTaxonomySource.SETUP
+    )
+    setup = setups.order_by("-version").first()
+    return setup.created_at if setup is not None else None
+
+
 class _Refused(Exception):
     def __init__(self, response):
         super().__init__()
@@ -1089,11 +1100,15 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         if project is None:
             return self._gm.not_found("Project not found")
         lens = data["lens"]
-        edits = (
-            TopicEdit.objects.filter(project=project, lens=lens)
-            .select_related("actor")
-            .order_by("-at", "-id")[:EDITS_SHOWN]
-        )
+        version = current_version(project, lens)
+        listed = _list_versions(project, lens, version)
+        edits = TopicEdit.objects.filter(project=project, lens=lens)
+        started = _list_started(project, lens)
+        if started is not None:
+            # Only the current list's changes: a list made again (a reseed)
+            # starts over, and its older changes would fill the window.
+            edits = edits.filter(at__gte=started)
+        edits = edits.select_related("actor").order_by("-at", "-id")[:EDITS_SHOWN]
         # Hidden topics are found again here (Edit topics), each with Show it.
         # A removed one (a topic a person added) is gone: Undo in its toast
         # brings it back. Containment keeps rows with no "removed" key.
@@ -1107,11 +1122,10 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
             .exclude(origin_ref__contains={"removed": True})
             .order_by("name")[:HIDDEN_SHOWN]
         )
-        version = current_version(project, lens)
         return self._gm.success_response(
             {
                 "version": version,
-                **_list_versions(project, lens, version),
+                **listed,
                 "edits": [_edit_item(edit) for edit in edits],
                 "hidden": [{"id": str(t.id), "name": t.name} for t in hidden],
             }
