@@ -3754,6 +3754,7 @@ TOKEN_FILES = {
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
     "tracer/services/clickhouse/v2/retention.py": "trace retention resolves every project's org, simulation ones included, so their expired traces are deleted too",
     "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
+    "simulate/temporal/utils/rehost_admission.py": "resolves a recording's organization for the storage admission check, simulation projects included",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"
@@ -5269,7 +5270,8 @@ def _install_recorder(monkeypatch):
         return len(spans)
 
     monkeypatch.setattr(
-        "simulate.services.sim_collector_emit.OTLPSpanExporter", Exporter
+        "simulate.services.sim_collector_emit.span_exporter",
+        lambda protocol, **kwargs: Exporter(**kwargs),
     )
     monkeypatch.setattr(
         "tracer.services.collector_ingest.emit_spans_to_collector", emit

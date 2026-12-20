@@ -9121,8 +9121,13 @@ class StartEvalsProcess(APIView):
             if {str(metric.id) for metric in eval_metrics} != requested_eval_ids:
                 return self._gm.not_found("Eval not found")
 
+            from model_hub.services.jury_versions import jury_result_column_type
             from model_hub.utils.eval_validators import validate_metric_required_mapping
 
+            # Result column type per metric, resolved before any write: a jury
+            # binding uses the aggregation of the jury version it runs, and an
+            # unavailable jury version is refused here.
+            result_types = {}
             for metric in eval_metrics:
                 if metric.column_deleted:
                     return self._gm.bad_request(
@@ -9132,6 +9137,12 @@ class StartEvalsProcess(APIView):
                     validate_metric_required_mapping(metric)
                 except ValueError as err:
                     return self._gm.bad_request(str(err))
+                try:
+                    result_types[metric.id] = jury_result_column_type(
+                        metric, infer_eval_result_column_data_type(metric.template)
+                    )
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
 
             # Update status for all specified evals
             updated = UserEvalMetric.objects.filter(
@@ -9161,9 +9172,7 @@ class StartEvalsProcess(APIView):
             column_order_changed = False
 
             for user_eval_metric in eval_metrics:
-                data_type = infer_eval_result_column_data_type(
-                    user_eval_metric.template
-                )
+                data_type = result_types[user_eval_metric.id]
 
                 source_id = str(user_eval_metric.id)
                 column = existing_columns.get(str(source_id))
@@ -9444,6 +9453,16 @@ class DeleteTemplateEvalsView(APIView):
             )
 
 
+def _validation_error_message(exc):
+    """One readable message from a DRF ValidationError raised by a service."""
+    detail = exc.detail
+    if isinstance(detail, dict):
+        detail = detail.get("detail", list(detail.values()))
+    if isinstance(detail, (list, tuple)):
+        return " ".join(str(item) for item in detail)
+    return str(detail)
+
+
 class EditAndRunUserEvalView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -9494,6 +9513,17 @@ class EditAndRunUserEvalView(APIView):
                 )
                 if not eval_metric:
                     return self._gm.not_found("Eval not found")
+
+                # Validate a jury binding's mapping and version before any
+                # binding write, against the dataset the evaluation is on.
+                from model_hub.services.jury_binding import prepare_jury_binding
+
+                try:
+                    prepare_jury_binding(
+                        request, eval_metric.dataset, request_data, eval_metric
+                    )
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
                 if eval_metric.column_deleted:
                     return self._gm.bad_request(
                         f"{get_error_message('COLUMN_DELETED')} {eval_metric.name}"
@@ -10046,6 +10076,29 @@ class AddUserEvalView(CreateAPIView):
             if not template:
                 return self._gm.not_found("Eval template not found")
 
+            is_composite_eval = (
+                getattr(template, "template_type", "single") == "composite"
+            )
+            if is_composite_eval:
+                # Validate a jury binding's mapping and version before any
+                # write (including the save-as-template copy below).
+                from model_hub.services.jury_binding import prepare_jury_binding
+
+                jury_payload = {
+                    "template_id": str(template.id),
+                    "config": validated_data.get("config", {}),
+                    "save_as_template": save_as_template,
+                }
+                if "pinned_version_id" in request_data:
+                    jury_payload["pinned_version_id"] = request_data[
+                        "pinned_version_id"
+                    ]
+                try:
+                    prepare_jury_binding(request, dataset, jury_payload)
+                except serializers.ValidationError as exc:
+                    return self._gm.bad_request(_validation_error_message(exc))
+                validated_data["config"] = jury_payload["config"]
+
             # Validate JEV binding, required mapping keys, and runtime config
             # before any save-as-template copy is written, so a refused request
             # leaves no orphan template behind to block a same-name retry.
@@ -10066,9 +10119,6 @@ class AddUserEvalView(CreateAPIView):
 
             mapping = validated_data.get("config", {}).get("mapping", {})
             required_keys = get_required_mapping_keys_for_template(template)
-            is_composite_eval = (
-                getattr(template, "template_type", "single") == "composite"
-            )
             is_user_custom_eval = bool(
                 template.config and template.config.get("custom_eval", False)
             )
@@ -10245,7 +10295,14 @@ class AddUserEvalView(CreateAPIView):
                     dataset = Dataset.no_workspace_objects.select_for_update().get(
                         id=id1
                     )
-                    data_type = infer_eval_result_column_data_type(template)
+                    # A jury binding keeps its saved version's aggregation.
+                    from model_hub.services.jury_versions import (
+                        jury_result_column_type,
+                    )
+
+                    data_type = jury_result_column_type(
+                        user_eval_metric, infer_eval_result_column_data_type(template)
+                    )
 
                     column = Column.objects.create(
                         name=validated_data.get("name"),

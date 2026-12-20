@@ -2017,6 +2017,11 @@ export const endpoints = {
         apiPath("/model-hub/eval-templates/{template_id}/dag/paths/", {
           template_id: templateId,
         }),
+      // A composite's read-only jury report
+      compositeJury: (templateId) =>
+        apiPath("/model-hub/eval-templates/{template_id}/composite/jury/", {
+          template_id: templateId,
+        }),
       // Remote scorers: create, GET · PATCH, Test on one row, Score a run,
       // the job's progress
       createRemote: apiPath("/model-hub/eval-templates/create-remote/"),
