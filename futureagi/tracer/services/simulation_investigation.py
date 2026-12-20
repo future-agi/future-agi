@@ -21,7 +21,12 @@ from simulate.selectors.debug_failures import (
     failing_call_count,
 )
 from simulate.services.harness_scenarios import authored_scenarios_for_calls
-from simulate.services.run_results_v3 import build_evaluation_catalog, eval_rows
+from simulate.services.run_results_v3 import (
+    build_evaluation_catalog,
+    call_scenario_sources,
+    eval_rows,
+    row_level_columns,
+)
 from tfc.utils.api_errors import ApiErrorCode
 from tracer.ee_boundary import (
     TraceInvestigationUsagePricing,
@@ -789,20 +794,26 @@ def _goals_payload(scenario) -> dict | None:
 _CALLER_TEXT_LIMIT = 4000
 
 
-def _situation(scenario) -> str | None:
+def _situation(scenario, classic: dict | None = None) -> str | None:
     """What the scenario set the simulated caller up to want and know."""
     instruction = scenario.instruction if scenario is not None else ""
+    if not instruction.strip() and classic is not None:
+        instruction = str(classic.get("scenario_details") or "")
     return _capped(instruction, _CALLER_TEXT_LIMIT) if instruction.strip() else None
 
 
-def _persona(scenario) -> dict | None:
-    """Who the simulated caller is, as authored.
+def _persona(scenario, classic: dict | None = None) -> dict | None:
+    """Who the simulated caller is, as authored or resolved from classic row data.
 
     The whole persona, not ``HostedHarnessProvider._PERSONA_FIELDS``: those are the
     six traits an amend may change, and they leave out the caller's name, whether
     it switches language, and the languages and identifiers under ``metadata``.
     """
     persona = scenario.persona if scenario is not None else None
+    if scenario is None and classic is not None:
+        persona = classic.get("persona_details")
+        if isinstance(persona, str):
+            persona = {"name": persona} if persona.strip() else None
     if not isinstance(persona, dict) or not persona:
         return None
     if len(json.dumps(persona, separators=(",", ":"))) <= _CALLER_TEXT_LIMIT:
@@ -963,6 +974,15 @@ def simulation_evidence_page(
     authored = authored_scenarios_for_calls(
         execution.run_test_id, rows, test_execution_id=execution.id
     )
+    classic_rows = [call for call in rows if authored.get(call.id) is None]
+    if classic_rows:
+        harness_scenarios, dimensions = call_scenario_sources(classic_rows)
+        classic_columns = {
+            call.id: row_level_columns(call, harness_scenarios, dimensions)
+            for call in classic_rows
+        }
+    else:
+        classic_columns = {}
     _, live_eval_ids = build_evaluation_catalog(execution)
     live_eval_configs = {
         str(config.id): config
@@ -974,6 +994,7 @@ def simulation_evidence_page(
     for call in rows:
         tool_calls = _tool_calls(call)
         scenario = authored.get(call.id)
+        classic = classic_columns.get(call.id)
         calls.append(
             {
                 "call_execution_id": str(call.id),
@@ -996,8 +1017,8 @@ def simulation_evidence_page(
                 "goals": _goals_payload(scenario),
                 # The simulated caller's setup, so the investigator judges the agent's
                 # replies against what that caller needed. The agent never saw these.
-                "situation": _situation(scenario),
-                "persona": _persona(scenario),
+                "situation": _situation(scenario, classic),
+                "persona": _persona(scenario, classic),
                 # The run's own verdicts: Omega explains how a goal broke, the
                 # evals decide whether it did.
                 "evaluations": [

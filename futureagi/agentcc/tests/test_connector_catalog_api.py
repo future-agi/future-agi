@@ -1033,3 +1033,144 @@ def test_managed_connector_catalog_emits_per_provider_credential_and_readiness(
         still_unready["providers"][0]["connect"]["reason"]
         == "managed_vendor_key_not_configured"
     )
+
+
+@pytest.mark.unit
+def test_org_catalog_servers_by_app_with_stubbed_live_status():
+    """Verify healthy, unhealthy, dropped-shared, missing, and failed-status cards.
+
+    A failed status call degrades to unchecked (reachable None, nothing
+    discovered), while a shared server that previously refreshed and later
+    reports healthy=False is marked unreachable even without last_error.
+    """
+    from agentcc.views.connector_catalog import _org_catalog_servers_by_app
+
+    org = SimpleNamespace(id="org-stub")
+    fake_cfg = SimpleNamespace(
+        mcp={
+            "enabled": True,
+            "servers": {
+                sid: {
+                    "enabled": True,
+                    "catalog_ref": f"{sid}/official@1.0.0",
+                    "credential_mode": "none",
+                }
+                for sid in (
+                    "healthy-docs",
+                    "unhealthy-docs",
+                    "dropped-shared-docs",
+                    "missing-docs",
+                )
+            },
+        }
+    )
+
+    class _FakeQS:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return fake_cfg
+
+    class _StatusClient:
+        def mcp_status(self, org_id=None):
+            assert org_id == "org-stub"
+            return {
+                "servers": [
+                    {
+                        "server_id": "healthy-docs",
+                        "healthy": True,
+                        "tool_count": 4,
+                        "last_refreshed_at": "2026-12-14T08:00:00Z",
+                    },
+                    {
+                        "server_id": "unhealthy-docs",
+                        "healthy": False,
+                        "tool_count": 7,
+                        "last_error": "dial tcp: i/o timeout",
+                    },
+                    {
+                        "server_id": "dropped-shared-docs",
+                        "healthy": False,
+                        "tool_count": 5,
+                        "last_error": "",
+                        "last_refreshed_at": "2026-12-14T07:55:00Z",
+                    },
+                ]
+            }
+
+    class _FailingClient:
+        def mcp_status(self, org_id=None):
+            raise RuntimeError("gateway down")
+
+    def cards(client):
+        with (
+            patch(
+                "agentcc.views.connector_catalog.AgentccOrgConfig.objects.filter",
+                return_value=_FakeQS(),
+            ),
+            patch(
+                "agentcc.views.connector_catalog.get_gateway_client",
+                return_value=client,
+            ),
+        ):
+            by_app = _org_catalog_servers_by_app(org)
+        return {app: servers[0] for app, servers in by_app.items()}
+
+    live = cards(_StatusClient())
+    assert live["healthy-docs"] == {
+        "server_id": "healthy-docs",
+        "catalog_ref": "healthy-docs/official@1.0.0",
+        "provider": "official",
+        "credential_mode": "none",
+        "trusted_annotations": False,
+        "enabled": True,
+        "connected": True,
+        "reachable": True,
+        "healthy": True,
+        "discovered": True,
+        "tool_count": 4,
+        "status": "healthy",
+        "last_discovered_at": "2026-12-14T08:00:00Z",
+    }
+
+    unhealthy = live["unhealthy-docs"]
+    assert unhealthy["connected"] is False
+    assert unhealthy["reachable"] is False
+    assert unhealthy["healthy"] is False
+    assert unhealthy["discovered"] is False
+    assert unhealthy["status"] == "unreachable"
+    assert unhealthy["last_discovered_at"] is None
+
+    dropped = live["dropped-shared-docs"]
+    assert dropped["connected"] is False
+    assert dropped["reachable"] is False
+    assert dropped["healthy"] is False
+    assert dropped["discovered"] is False
+    assert dropped["status"] == "unreachable"
+    assert dropped["last_discovered_at"] is None
+
+    # Absent from gateway status: saved, but unchecked.
+    missing = live["missing-docs"]
+    assert missing["connected"] is True
+    assert missing["reachable"] is None
+    assert missing["healthy"] is None
+    assert missing["discovered"] is False
+    assert missing["tool_count"] == 0
+    assert missing["status"] == "configured"
+
+    # When the status call fails, every server degrades to unchecked.
+    failed = cards(_FailingClient())
+    for sid in (
+        "healthy-docs",
+        "unhealthy-docs",
+        "dropped-shared-docs",
+        "missing-docs",
+    ):
+        card = failed[sid]
+        assert card["connected"] is True
+        assert card["reachable"] is None
+        assert card["healthy"] is None
+        assert card["discovered"] is False
+        assert card["tool_count"] == 0
+        assert card["status"] == "configured"
