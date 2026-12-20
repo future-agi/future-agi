@@ -799,3 +799,23 @@ describe("Legacy MCP ?tab=calls redirect route", () => {
     expect(dest.searchParams.has("tab")).toBe(false);
   });
 });
+
+describe("Retired legacy /dashboard/prompt routes", () => {
+  it("redirects /dashboard/prompt to /dashboard/workbench", () => {
+    const route = leafRoute(WITHOUT_FLAG, "/dashboard/prompt");
+    expect(route).toBeTruthy();
+    expect(route).not.toBe(CATCH_ALL);
+    expect(route.element.props.to).toBe("/dashboard/workbench");
+    expect(route.element.props.replace).toBe(true);
+  });
+
+  it("matches /dashboard/prompt/add/:id for workbench redirect", () => {
+    const routes = [
+      ...dashboardRoutes(WITHOUT_FLAG, null, { isCloud: true }),
+      CATCH_ALL,
+    ];
+    const matches = matchRoutes(routes, "/dashboard/prompt/add/prompt-123");
+    expect(matches.at(-1).route.path).toBe("add/:id");
+    expect(matches.at(-1).params.id).toBe("prompt-123");
+  });
+});

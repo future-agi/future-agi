@@ -200,7 +200,6 @@ const SkillEditorPage = lazyWithRetry(
 const SkillComparePage = lazyWithRetry(
   () => import("src/pages/dashboard/skills/SkillComparePage"),
 );
-const Prompt = lazyWithRetry(() => import("src/pages/dashboard/Prompt/Prompt"));
 const Evals = lazyWithRetry(() => import("src/pages/dashboard/evals/Evals"));
 const EvalsUsage = lazyWithRetry(
   () => import("src/pages/dashboard/evals/EvalsUsage"),
@@ -216,9 +215,6 @@ const EvalGroups = lazyWithRetry(
 );
 const EvalsIndividualGroup = lazyWithRetry(
   () => import("src/pages/dashboard/EvalGroups/EvalsIndividualGroup.jsx"),
-);
-const AddNewPrompt = lazyWithRetry(
-  () => import("src/pages/dashboard/Prompt/AddNewPrompt"),
 );
 const GatewayOverview = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayOverview"),
@@ -873,6 +869,16 @@ function CompareIndexRedirect() {
 // explanation) are registered. The Router passes useWhyExplainerRoute();
 // with it false (the default) their URLs reach the 404, as before the pages
 // existed.
+function LegacyPromptAddRedirect() {
+  const { id } = useParams();
+  return (
+    <Navigate
+      to={id ? `/dashboard/workbench/create/${id}` : "/dashboard/workbench"}
+      replace
+    />
+  );
+}
+
 export const dashboardRoutes = (
   user,
   workspaceRole,
@@ -1743,11 +1749,11 @@ export const dashboardRoutes = (
       children: [
         {
           index: true,
-          element: <Prompt />,
+          element: <Navigate to="/dashboard/workbench" replace />,
         },
         {
           path: "add/:id",
-          element: <AddNewPrompt />,
+          element: <LegacyPromptAddRedirect />,
         },
       ],
     },
