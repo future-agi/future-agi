@@ -5779,11 +5779,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                   allTracesSelected &&
                   !filterSelectionMode
                 }
-                visibleCount={
-                  getLiveGridRefApi(
+                visibleCount={Math.max(
+                  0,
+                  (getLiveGridRefApi(
                     primaryTraceGridRef,
-                  )?.getDisplayedRowCount?.() || 0
-                }
+                  )?.getDisplayedRowCount?.() || 0) -
+                    (selectedTraces?.length || 0),
+                )}
                 totalMatching={
                   traceTotalIsLowerBound
                     ? traceTotalLowerBound || 0
@@ -5885,11 +5887,13 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     allSpansSelected &&
                     !spanFilterSelectionMode
                   }
-                  visibleCount={
-                    getLiveGridRefApi(
+                  visibleCount={Math.max(
+                    0,
+                    (getLiveGridRefApi(
                       primarySpanGridRef,
-                    )?.getDisplayedRowCount?.() || 0
-                  }
+                    )?.getDisplayedRowCount?.() || 0) -
+                      (selectedSpans?.length || 0),
+                  )}
                   totalMatching={
                     spanTotalIsLowerBound
                       ? spanTotalLowerBound || 0

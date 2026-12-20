@@ -41,4 +41,33 @@ describe("SelectAllBanner", () => {
       }),
     ).not.toBeInTheDocument();
   });
+
+  it("hides the banner when all exact matching rows are already on the current page", () => {
+    render(
+      <SelectAllBanner
+        {...defaultProps}
+        visibleCount={14}
+        totalMatching={14}
+      />,
+    );
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("keeps the banner visible for a lower-bound total even when equal to visibleCount", () => {
+    render(
+      <SelectAllBanner
+        {...defaultProps}
+        visibleCount={14}
+        totalMatching={14}
+        totalMatchingIsLowerBound
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", {
+        name: "Select all matching traces (≥14)",
+      }),
+    ).toBeInTheDocument();
+  });
 });

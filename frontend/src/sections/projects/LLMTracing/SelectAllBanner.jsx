@@ -16,8 +16,14 @@ export default function SelectAllBanner({
   onSelectAll,
 }) {
   const pluralize = (n, base) => (n === 1 ? base : `${base}s`);
+  const allMatchingAlreadyOnPage =
+    !totalMatchingIsLowerBound &&
+    visibleCount > 0 &&
+    totalMatching > 0 &&
+    visibleCount >= totalMatching;
+  const shouldShow = Boolean(visible && !allMatchingAlreadyOnPage);
   return (
-    <Collapse in={visible} unmountOnExit>
+    <Collapse in={shouldShow} unmountOnExit>
       <Alert
         severity="info"
         role="status"
