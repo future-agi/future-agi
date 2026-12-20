@@ -20,6 +20,10 @@ GIT_ENV = {
     "GIT_AUTHOR_EMAIL": "t@example.invalid",
     "GIT_COMMITTER_NAME": "t",
     "GIT_COMMITTER_EMAIL": "t@example.invalid",
+    # A commit's hash includes its time. With the clock pinned, no run depends
+    # on how many commits a fast machine makes within one second.
+    "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z",
+    "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z",
 }
 
 
@@ -182,6 +186,7 @@ class UpdateSafetyBaseTest(unittest.TestCase):
             # 4. Unrelated orphan commit at origin/dev -> falls back safely.
             repo.git("checkout", "--orphan", "other-history", "-q")
             orphan = repo.commit()
+            self.assertNotEqual(orphan, base_sha, "the orphan must be a different commit")
             repo.git("checkout", "work", "-q")
             repo.origin_ref("dev", orphan)
             rc, out, err = resolve_result(
