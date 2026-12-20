@@ -501,7 +501,7 @@ def _save_connection(
         # Serialize concurrent GitHub installs across all workspaces of the
         # same organization so only one live GitHub connection is created per
         # organization.
-        Organization.objects.select_for_update().get(pk=organization.pk)
+        Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
         org_connections = list(
             IntegrationConnection.no_workspace_objects.select_for_update()
             .filter(
@@ -768,7 +768,7 @@ def disconnect_org_github_connections(organization: Organization) -> int:
     """
     now = timezone.now()
     with transaction.atomic():
-        Organization.objects.select_for_update().get(pk=organization.pk)
+        Organization.objects.select_for_update(no_key=True).get(pk=organization.pk)
         connections = (
             IntegrationConnection.no_workspace_objects.select_for_update().filter(
                 organization=organization,

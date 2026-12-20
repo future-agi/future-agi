@@ -127,8 +127,12 @@ from tracer.utils.parsers import NestingSafeJSONParser
 from tracer.utils.pii_settings import invalidate_pii_cache_on_commit
 from tracer.utils.project_tags import (
     EXISTING_TAGS_NOT_LIST,
+    MAX_TAG_OPS_ITEMS,
     TAGS_TOO_DEEP_TO_STORE,
+    TOO_MANY_TAG_OPS,
+    PreparedTagOps,
     apply_project_tag_ops,
+    prepare_project_tag_ops,
     tag_validation_error,
 )
 from tracer.utils.property_registry import validate_property_graph_namespace
@@ -1193,8 +1197,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         if not has_tags and not use_ops:
             return self._gm.bad_request("tags or add/remove field is required")
         replacement_tags: list[object] | None = None
-        add_tags: list[object] | None = None
-        remove_tags: list[object] | None = None
+        prepared_ops: PreparedTagOps | None = None
         if has_tags:
             raw_tags = request.data.get("tags")
             if not isinstance(raw_tags, list):
@@ -1204,22 +1207,27 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 return self._gm.bad_request(error)
             replacement_tags = raw_tags
         else:
-            if has_add:
-                raw_add = request.data.get("add")
-                if not isinstance(raw_add, list):
-                    return self._gm.bad_request("add must be a list")
-                error = tag_validation_error(raw_add)
-                if error:
-                    return self._gm.bad_request(error)
-                add_tags = raw_add
-            if has_remove:
-                raw_remove = request.data.get("remove")
-                if not isinstance(raw_remove, list):
-                    return self._gm.bad_request("remove must be a list")
-                error = tag_validation_error(raw_remove)
-                if error:
-                    return self._gm.bad_request(error)
-                remove_tags = raw_remove
+            raw_add = request.data.get("add") if has_add else None
+            raw_remove = request.data.get("remove") if has_remove else None
+            if raw_add is not None and not isinstance(raw_add, list):
+                return self._gm.bad_request("add must be a list")
+            if raw_remove is not None and not isinstance(raw_remove, list):
+                return self._gm.bad_request("remove must be a list")
+            # Cap the request before any per-tag work, and do all of that
+            # work before the project row is locked below.
+            if len(raw_add or ()) + len(raw_remove or ()) > MAX_TAG_OPS_ITEMS:
+                return self._gm.bad_request(TOO_MANY_TAG_OPS)
+            for raw_items in (raw_add, raw_remove):
+                if raw_items is not None:
+                    error = tag_validation_error(raw_items)
+                    if error:
+                        return self._gm.bad_request(error)
+            try:
+                prepared_ops = prepare_project_tag_ops(add=raw_add, remove=raw_remove)
+            except RecursionError:
+                # Defensive, as below: keys are canonical JSON text, written
+                # by the same C codec that stores the tags.
+                return self._gm.bad_request(TAGS_TOO_DEEP_TO_STORE)
         try:
             with transaction.atomic():
                 try:
@@ -1238,9 +1246,7 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     ):
                         return self._gm.bad_request(EXISTING_TAGS_NOT_LIST)
                     next_tags = apply_project_tag_ops(
-                        locked_project.tags,
-                        add=add_tags,
-                        remove=remove_tags,
+                        locked_project.tags, prepared=prepared_ops
                     )
                     error = tag_validation_error(next_tags)
                     if error:

@@ -353,7 +353,12 @@ def test_negative_ttl_raises_value_error():
         cleanup_unused_uploaded_bundles(ttl_seconds=-1)
 
 
-def test_task_wrapper_delegates_to_service():
+def test_task_wrapper_delegates_to_service(monkeypatch):
+    # The activity wrapper recycles DB connections; after a DB test in the same
+    # worker that would touch the blocked test connection.
+    monkeypatch.setattr(
+        "tfc.temporal.drop_in.decorator.close_old_connections", lambda: None
+    )
     expected = {
         "scanned": 1,
         "expired": 1,

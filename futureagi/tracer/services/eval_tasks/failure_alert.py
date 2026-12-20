@@ -23,6 +23,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from tfc.telemetry import otel_sync_to_async
+from tfc.utils.slack import escape_slack_text as _esc
 from tfc.utils.slack import send_critical_slack_notification
 
 logger = structlog.get_logger(__name__)
@@ -180,12 +181,6 @@ def _cache_set(key: str) -> None:
         cache.set(key, 1, _DEDUPE_TTL_SECONDS)
     except Exception:
         logger.warning("eval_task_failure_alert_cache_unavailable", op="set")
-
-
-def _esc(value) -> str:
-    """Slack mrkdwn escaping: customer-controlled names must not render as
-    mentions (``<!channel>``) or break links."""
-    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def build_failure_alert(task, workflow_id: str, reason: FailureReason | None):

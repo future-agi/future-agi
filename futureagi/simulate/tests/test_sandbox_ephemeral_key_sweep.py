@@ -309,7 +309,12 @@ def test_sweep_empty_or_zero_limit_returns_cleanly():
     }
 
 
-def test_sweep_task_wrapper_delegates_to_service():
+def test_sweep_task_wrapper_delegates_to_service(monkeypatch):
+    # The activity wrapper recycles DB connections; after a DB test in the same
+    # worker that would touch the blocked test connection.
+    monkeypatch.setattr(
+        "tfc.temporal.drop_in.decorator.close_old_connections", lambda: None
+    )
     expected = {
         "tracked": 2,
         "due": 1,

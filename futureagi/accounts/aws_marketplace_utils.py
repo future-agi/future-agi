@@ -309,7 +309,7 @@ def process_aws_signup(email, full_name, customer_identifier):
             .get(customer_identifier=customer_identifier)
         )
         if aws_customer.organization_id is not None:
-            Organization.objects.using("default").select_for_update().filter(
+            Organization.objects.using("default").select_for_update(no_key=True).filter(
                 pk=aws_customer.organization_id
             ).first()
 
