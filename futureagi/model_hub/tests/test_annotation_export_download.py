@@ -2,7 +2,6 @@
 
 import io
 import json
-import uuid
 from datetime import timedelta
 from unittest import mock
 
@@ -196,7 +195,11 @@ def test_retention_expiry_denies_existing_link(auth_client, completed_export, st
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("replacement", ["invalid", str(uuid.uuid4())])
+# A fixed unknown id: a random one per collection gives each xdist worker a
+# different test id, and the run refuses to start.
+@pytest.mark.parametrize(
+    "replacement", ["invalid", "5f0c3a52-8d61-4c1e-9b7a-2e4f6d8c0a13"]
+)
 def test_wrong_export_id(auth_client, completed_export, replacement, storage):
     link = download_url(completed_export).replace(str(completed_export.pk), replacement)
     assert auth_client.get(link).status_code == 404
