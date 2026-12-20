@@ -80,6 +80,9 @@ export function mapDebugAnalysis(raw) {
       unexplainedCallIds: goal.unexplained_call_ids ?? [],
     })),
     oneOffs: (raw?.one_offs ?? []).map(mapWay),
+    // Issues Omega saw on goals the run's evals passed: never counted as broken
+    // goals or one-offs, listed apart so a lenient eval is visible.
+    evalDisagreements: (raw?.eval_disagreements ?? []).map(mapWay),
   };
 }
 
@@ -105,6 +108,10 @@ export function withCallContext(analysis, calls = []) {
   return {
     ...analysis,
     oneOffs: analysis.oneOffs.map((way) => ({
+      ...way,
+      title: label(way.title),
+    })),
+    evalDisagreements: (analysis.evalDisagreements ?? []).map((way) => ({
       ...way,
       title: label(way.title),
     })),

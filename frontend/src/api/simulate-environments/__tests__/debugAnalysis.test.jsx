@@ -84,6 +84,20 @@ describe("mapDebugAnalysis", () => {
     });
     expect(analysis.goals[0].ways.map((w) => w.callIds.length)).toEqual([2, 1]);
     expect(analysis.oneOffs[0]).toMatchObject({ id: "f9", callIds: ["c4"] });
+    // An older response without the group reads as none.
+    expect(analysis.evalDisagreements).toEqual([]);
+  });
+
+  it("keeps issues on goals the evals passed apart from one-offs", () => {
+    const analysis = mapDebugAnalysis({
+      ...RAW,
+      eval_disagreements: [way("d1", "asks for the PIN twice", ["c5"])],
+    });
+
+    expect(analysis.evalDisagreements).toEqual([
+      expect.objectContaining({ id: "d1", callIds: ["c5"] }),
+    ]);
+    expect(analysis.oneOffs.map((w) => w.id)).toEqual(["f9"]);
   });
 
   it("carries why the diagnosis failed", () => {
@@ -308,7 +322,9 @@ describe("useDebugAnalysis", () => {
   it("does not poll while poll is false even when diagnosis is running", async () => {
     vi.useFakeTimers();
     try {
-      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+      axios.get.mockResolvedValue({
+        data: { status: "running", findings: [] },
+      });
 
       const { result } = renderHook(
         () => useDebugAnalysis("ex1", { poll: false }),
@@ -333,7 +349,9 @@ describe("useDebugAnalysis", () => {
   it("polls every 3s while poll is true and diagnosis is running", async () => {
     vi.useFakeTimers();
     try {
-      axios.get.mockResolvedValue({ data: { status: "running", findings: [] } });
+      axios.get.mockResolvedValue({
+        data: { status: "running", findings: [] },
+      });
 
       const { result } = renderHook(
         () => useDebugAnalysis("ex1", { poll: true }),
