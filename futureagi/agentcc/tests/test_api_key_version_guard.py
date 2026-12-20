@@ -1,4 +1,4 @@
-"""The database trigger that owns each API key's sync_version (migration 0055).
+"""The database trigger that owns each API key's sync_version (migration 0056).
 
 Every writer goes through it: the ORM, raw SQL, the admin, an older release.
 A change to a column the gateway loads, or to whether it serves the key at
@@ -26,7 +26,7 @@ from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.services import auth_bridge, key_notices
 
 guard_migration = importlib.import_module(
-    "agentcc.migrations.0055_agentccapikey_version_guard"
+    "agentcc.migrations.0056_agentccapikey_version_guard"
 )
 
 # The longest a thread or lock wait in these tests may take. Each is joined,
@@ -132,6 +132,8 @@ def test_trigger_columns_cover_the_gateway_payload(organization, workspace, user
         "created_at": now - timedelta(days=2),
         "organization_id": other_org.id,
         "expires_at": now + timedelta(days=30),
+        "previous_key_hash": "f" * 64,
+        "previous_key_expires_at": now + timedelta(hours=1),
         "status": AgentccAPIKey.REVOKED,
         "deleted": True,
     }
@@ -141,6 +143,8 @@ def test_trigger_columns_cover_the_gateway_payload(organization, workspace, user
         "updated_at": now - timedelta(days=1),
         "deleted_at": now,
         "encrypted_raw_key": b"sealed",
+        "previous_key_prefix": "sk-before",
+        "secret_rotated_at": now,
     }
 
     # Every column the gateway is sent, or that decides whether a walk

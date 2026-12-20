@@ -118,6 +118,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.schedules.agentcc_managed",
     # agentcc gateway API key notices at each key's version
     "tfc.temporal.schedules.agentcc_key_notices",
+    # agentcc gateway API key secret rotation: grace period expiry
+    "tfc.temporal.schedules.agentcc_key_rotation",
     # org retention enforcement (gateway logs, eval results, simulation recordings)
     "tfc.temporal.schedules.agentcc_mcp_approvals",
     "tfc.temporal.schedules.agentcc_retention",

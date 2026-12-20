@@ -59,7 +59,16 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
     list_display = ("name", "owner", "status", "key_prefix", "created_at")
     list_filter = ("status",)
     search_fields = ("name", "owner", "key_prefix")
-    readonly_fields = ("user", "organization", "workspace", "created_at", "updated_at")
+    # The database sets the versions (migration 0056).
+    readonly_fields = (
+        "user",
+        "organization",
+        "workspace",
+        "created_at",
+        "updated_at",
+        "sync_version",
+        "gateway_notified_version",
+    )
 
     def has_add_permission(self, request):
         # Keys are issued only through the creating person's session flow.

@@ -484,6 +484,18 @@ providers:
   #   models:
   #     - nodecode-cyber-v1
 
+  # GreenPT (https://docs.greenpt.ai/get-started): EU inference at
+  # https://api.greenpt.ai/v1 by default. For US inference set
+  # base_url: "https://api.us.greenpt.ai" (the /v1 prefix is applied once).
+  # greenpt:
+  #   api_key: "${GREENPT_API_KEY}"
+  #   type: "greenpt"                # auto-sets base_url, api_format, api_path_prefix
+  #   auto_discover: true            # authenticated GET /v1/models
+  #   # Or set auto_discover: false and list the models instead:
+  #   # models:
+  #   #   - glm-5.3
+  #   #   - green-embedding
+
   # A managed provider: FutureAGI's own OpenRouter account, offered to orgs
   # that opt in (org config managed_models.enabled). Its whole live catalog is
   # routable without listing models, and every request it serves is billed to

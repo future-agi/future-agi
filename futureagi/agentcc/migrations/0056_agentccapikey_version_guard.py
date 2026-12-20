@@ -53,6 +53,8 @@ GATEWAY_LOADED_COLUMNS = (
     "metadata_enforcement",
     "created_at",
     "expires_at",
+    "previous_key_hash",
+    "previous_key_expires_at",
     "organization_id",
     "user_id",
     "workspace_id",
@@ -136,7 +138,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("prism", "0054_agentccapikey_sync_versions"),
+        ("prism", "0055_agentccapikey_sync_versions"),
     ]
 
     operations = [

@@ -365,6 +365,9 @@ const SessionsView = lazyWithRetry(
 const InsightsView = lazyWithRetry(
   () => import("src/sections/projects/Insights/InsightsView"),
 );
+const ScoreAnalyticsView = lazyWithRetry(
+  () => import("src/sections/projects/ScoreAnalytics/ScoreAnalyticsView"),
+);
 const AskPage = lazyWithRetry(
   () => import("src/sections/projects/LLMTracing/InstantEval/page/AskPage"),
 );
@@ -1553,6 +1556,10 @@ export const dashboardRoutes = (
         {
           path: "query",
           element: <SQLQueryView />,
+        },
+        {
+          path: "score-analytics",
+          element: <ScoreAnalyticsView />,
         },
         {
           path: "llm-tracing",
