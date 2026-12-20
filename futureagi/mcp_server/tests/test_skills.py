@@ -14,7 +14,11 @@ from mcp_server.api_executor import (
     DjangoAPIExecutor,
     MCPRequestContext,
 )
-from mcp_server.constants import DEFAULT_TOOL_GROUPS, TOOL_GROUPS
+from mcp_server.constants import (
+    DEFAULT_TOOL_GROUPS,
+    TOOL_GROUPS,
+    build_oauth_consent_groups,
+)
 from mcp_server.generated_registry import (
     DEFAULT_MANIFEST_PATH,
     GeneratedTool,
@@ -67,7 +71,9 @@ def test_skills_registry_count_and_default_group():
     for name in SKILLS:
         tool = required_tool(registry, name)
         assert tool.annotations["readOnlyHint"] == (name in SKILL_READS)
-        assert not tool.annotations["destructiveHint"]
+        assert tool.annotations["destructiveHint"] == (
+            name == "submit_skill_release_request"
+        )
         assert not tool.annotations["openWorldHint"]
         if name in {"preview_skill_release_request", "submit_skill_release_request"}:
             preview = name == "preview_skill_release_request"
@@ -108,6 +114,18 @@ def test_skills_registry_count_and_default_group():
         manifest_tool.request["parameters"]["query"]
     )
     assert "next_file_offset" in manifest_tool.description
+
+
+def test_skills_consent_discloses_release_request_changes():
+    assert TOOL_GROUPS["skills"]["access"] == "destructive"
+    groups = build_oauth_consent_groups(["prompts"])
+    skills = next(group for group in groups if group["slug"] == "skills")
+    assert not skills["checked"]
+    disclosure = skills["description"].lower()
+    assert "submit and revise release requests" in disclosure
+    assert "remove or replace reviewers" in disclosure
+    assert "reset approval" in disclosure
+    assert "supersede" in disclosure
 
 
 def test_skills_openapi_has_all_routes_and_errors():
@@ -1269,8 +1287,7 @@ def test_usage_and_load_reads_never_report_a_fetch_as_a_load(
     assert error.value.status_code == 400
 
 
-@pytest.fixture
-def release_reviewer(organization, workspace):
+def _release_reviewer(organization, workspace):
     from accounts.tests.test_rbac_regressions import _make_workspace_user
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
@@ -1286,6 +1303,11 @@ def release_reviewer(organization, workspace):
     )
 
 
+@pytest.fixture
+def release_reviewer(organization, workspace):
+    return _release_reviewer(organization, workspace)
+
+
 @pytest.mark.django_db
 def test_skill_release_request_through_executor(
     user, organization, workspace, release_reviewer
@@ -1293,7 +1315,10 @@ def test_skill_release_request_through_executor(
     from accounts.tests.test_rbac_regressions import _make_workspace_user
     from mcp_server.tests.test_runtime_regressions import _org_member_with_own_workspace
     from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
-    from model_hub.tests.skills_hub.r3_l05.test_release_requests import text_run
+    from model_hub.tests.skills_hub.r3_l05.test_release_requests import (
+        approve,
+        text_run,
+    )
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
 
@@ -1413,7 +1438,26 @@ def test_skill_release_request_through_executor(
     assert request.author_id == user.pk and request.status == "pending"
     assert request.hub_skill_recipients.get().recipient_id == release_reviewer.pk
     assert request.hub_skill_packets.get().packet == review["packet"]
-    update = {**body, "request_id": receipt["id"], "revision": 1}
+    # A revision can remove the original reviewer and invalidate their approval.
+    approve(
+        SkillPrincipal(
+            SkillScope(organization.pk, workspace.pk),
+            release_reviewer.pk,
+            None,
+            "human",
+        ),
+        receipt,
+        review,
+    )
+    request.refresh_from_db()
+    assert request.status == "approved"
+    replacement = _release_reviewer(organization, workspace)
+    update = {
+        **body,
+        "request_id": receipt["id"],
+        "revision": 1,
+        "recipient_ids": [str(replacement.pk)],
+    }
     rejected(
         submit, update, 409, code="idempotency_conflict"
     )  # Same key, different body.
@@ -1421,6 +1465,9 @@ def test_skill_release_request_through_executor(
         submit, {**update, "Idempotency-Key": str(uuid4())}, context
     )
     assert revised == {**receipt, "revision": 2}
+    request.refresh_from_db()
+    assert request.status == "pending"
+    assert request.hub_skill_recipients.get().recipient_id == replacement.pk
     rejected(
         submit, {**update, "Idempotency-Key": str(uuid4())}, 409, code="review_conflict"
     )
