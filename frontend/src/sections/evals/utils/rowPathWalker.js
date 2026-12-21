@@ -110,17 +110,23 @@ export function walkPaths(root, { maxDepth = EAGER_DEPTH } = {}) {
 // bag `node` is (at the root: extra sides describing the root itself). A
 // child object's sides come only from its own marker.
 const NOT_FOUND = { found: false, unknown: false };
+const UNPARSEABLE_CONTAINER = Symbol("unparseable-json-container");
 
-function tryParseJsonContainer(value) {
+// Matches Python str.strip() whitespace (JS \s excluding U+FEFF BOM, plus
+// ASCII separators \x1c-\x1f and NEL \x85).
+// eslint-disable-next-line no-control-regex
+const PY_STRIP_EDGE = /^(?:[^\S\uFEFF]|[\x1c-\x1f\x85])+|(?:[^\S\uFEFF]|[\x1c-\x1f\x85])+$/g;
+
+function resolveJsonContainerCandidate(value) {
+  if (isObjectLike(value)) return value;
   if (typeof value !== "string") return null;
-  // Python str.strip() does not strip leading U+FEFF BOM and json.loads rejects it.
-  const trimmed = value.replace(/^[^\S\uFEFF]+|[^\S\uFEFF]+$/g, "");
+  const trimmed = value.replace(PY_STRIP_EDGE, "");
   if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return null;
   try {
     const parsed = JSON.parse(trimmed);
-    return isObjectLike(parsed) ? parsed : null;
+    return isObjectLike(parsed) ? parsed : UNPARSEABLE_CONTAINER;
   } catch {
-    return null;
+    return UNPARSEABLE_CONTAINER;
   }
 }
 
@@ -199,9 +205,10 @@ function descendSegments(node, segments, ownerSides = [], inSpanAttrs = false) {
       const rest = segments.slice(k);
       for (const key of [`${prefix}.value`, prefix]) {
         if (!Object.prototype.hasOwnProperty.call(entries, key)) continue;
-        const parsed = tryParseJsonContainer(entries[key]);
-        if (!parsed) continue;
-        const res = walkParsedDottedPath(parsed, rest);
+        const candidate = resolveJsonContainerCandidate(entries[key]);
+        if (candidate === UNPARSEABLE_CONTAINER) return NOT_FOUND;
+        if (!candidate) continue;
+        const res = walkParsedDottedPath(candidate, rest);
         if (res.found) {
           return {
             ...res,

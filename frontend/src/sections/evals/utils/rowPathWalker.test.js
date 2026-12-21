@@ -514,6 +514,78 @@ describe("JSON-stringified span attributes (_resolve_attr parity)", () => {
         path: "bom.a",
         expected: { status: "missing" },
       },
+      {
+        name: "aborts fallback on single-quoted Python dict in <prefix>.value instead of returning later candidate",
+        spanAttributes: {
+          "input.value": "{'prompt': 'A'}",
+          input: JSON.stringify({ prompt: "B" }),
+        },
+        path: "input.prompt",
+        expected: { status: "missing" },
+      },
+      {
+        name: "aborts fallback on trailing-comma JSON in <prefix>.value instead of returning later candidate",
+        spanAttributes: {
+          "input.value": '{"prompt": "A",}',
+          input: JSON.stringify({ prompt: "B" }),
+        },
+        path: "input.prompt",
+        expected: { status: "missing" },
+      },
+      {
+        name: "aborts fallback on NaN/Infinity JSON in <prefix>.value instead of returning later candidate",
+        spanAttributes: {
+          "input.value": '{"score": NaN, "prompt": "A"}',
+          input: JSON.stringify({ prompt: "B" }),
+        },
+        path: "input.prompt",
+        expected: { status: "missing" },
+      },
+      {
+        name: "aborts fallback on raw newline in JSON string in <prefix>.value instead of returning later candidate",
+        spanAttributes: {
+          "input.value": '{"prompt": "line1\nline2"}',
+          input: JSON.stringify({ prompt: "B" }),
+        },
+        path: "input.prompt",
+        expected: { status: "missing" },
+      },
+      {
+        name: "aborts fallback on comments or unquoted keys in <prefix>.value instead of returning later candidate",
+        spanAttributes: {
+          "input.value": '{prompt: /* c */ "A"}',
+          input: JSON.stringify({ prompt: "B" }),
+        },
+        path: "input.prompt",
+        expected: { status: "missing" },
+      },
+      {
+        name: "trims Python whitespace (\\x1c-\\x1f, \\x85) around JSON in <prefix>.value",
+        spanAttributes: {
+          "input.value": '\x1c\x1f{"prompt": "A"}\x85',
+          input: JSON.stringify({ prompt: "B" }),
+        },
+        path: "input.prompt",
+        expected: { status: "resolved", value: "A" },
+      },
+      {
+        name: "walks already-object <prefix>.value without falling through to later candidate",
+        spanAttributes: {
+          "input.value": { prompt: "A" },
+          input: JSON.stringify({ prompt: "B" }),
+        },
+        path: "input.prompt",
+        expected: { status: "resolved", value: "A" },
+      },
+      {
+        name: "walks already-array <prefix>.value without falling through to later candidate",
+        spanAttributes: {
+          "input.value": ["A", "B"],
+          input: JSON.stringify(["C"]),
+        },
+        path: "input.0",
+        expected: { status: "resolved", value: "A" },
+      },
     ];
 
     rowShapes.forEach(({ kind, wrap, prefix }) => {
