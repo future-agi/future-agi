@@ -537,6 +537,10 @@ def _totals_of(mods, project, unit: str, window, matching, stamp) -> Callable | 
     )
 
 
+# The 14 days' ids, left to be joined from the two weeks' (``_scopes``).
+_JOIN = object()
+
+
 def _scopes(mods, project, unit: str, filters, window, previous) -> tuple:
     """The units ``filters`` keep in the window and in its compare window
     (``previous``; None for no compare), each None when nothing narrows.
@@ -545,9 +549,13 @@ def _scopes(mods, project, unit: str, filters, window, previous) -> tuple:
     topics' series, the hero card and the movers' sparklines read
     (``scope.matching_unit_ids`` keeps each answer, so those reads find
     it): a broad filter's three ClickHouse reads take the longest of them,
-    not their sum. A ScopeUnavailable from the window or its compare window
-    answers the request, read once; the 14 days' is left to the reads that
-    need them, which leave their series out as before."""
+    not their sum. When the compare window is the week before and the
+    filters' reads tile, the 14 days are the two weeks' ids joined, kept as
+    the 14 days' own read would be: two reads, not three, and the rows'
+    reads start once the two weeks are in. A ScopeUnavailable from the
+    window or its compare window answers the request, read once; the 14
+    days' is left to the reads that need them, which leave their series
+    out as before."""
     project_id = str(project.id)
     if not filters:
         return scope.matching_unit_ids(project_id, unit, filters, window), None
@@ -567,10 +575,23 @@ def _scopes(mods, project, unit: str, filters, window, previous) -> tuple:
 
         return run
 
+    # The week before and the week are the 14 days (prev7): when the
+    # filters' reads tile (``scope.reads_tile``) the 14 days' ids are the
+    # two weeks' joined (``scope.joined_unit_ids``), not a third read.
+    adjoining = (
+        previous is not None and previous[1] == window[0] and previous[0] == span[0]
+    )
+
+    def read_span() -> None:
+        if adjoining and scope.reads_tile(project_id, unit, filters, span):
+            out["span"] = (True, _JOIN)
+            return
+        keep("span", span)()
+
     calls = {"now": keep("now", window)}
     if previous is not None:
         calls["before"] = keep("before", previous)
-    calls["span"] = keep("span", span)
+    calls["span"] = read_span
     prefetch = getattr(getattr(mods, "analytics", None), "prefetch", None)
     if prefetch is not None:
         prefetch(list(calls.values()))
@@ -585,6 +606,20 @@ def _scopes(mods, project, unit: str, filters, window, previous) -> tuple:
         if not done:
             raise value
         found[name] = value
+    if out["span"][1] is _JOIN:
+        joined = scope.joined_unit_ids(
+            project_id,
+            unit,
+            filters,
+            span,
+            [(previous, found["before"]), (window, found["now"])],
+        )
+        if joined is None:
+            # They did not tile after all (an answer kept from before):
+            # read the 14 days, as the reads that need them would.
+            keep("span", span)()
+        else:
+            out["span"] = (True, joined)
     if not out["span"][0]:
         logger.warning(
             "topics_org_span_scope_unread",
