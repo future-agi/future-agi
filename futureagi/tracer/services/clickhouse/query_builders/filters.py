@@ -3203,7 +3203,9 @@ class ClickHouseFilterBuilder:
                 f = canonicalize_native_trace_tag_filter(f)
                 col_id = f.get("column_id") or f.get("columnId")
                 config = f.get("filter_config") or f.get("filterConfig") or {}
-                col_type = config.get("col_type") or config.get("colType") or self.NORMAL
+                col_type = (
+                    config.get("col_type") or config.get("colType") or self.NORMAL
+                )
 
                 if (
                     col_type in {"METRIC_FIELD", "metric"}
@@ -3231,7 +3233,8 @@ class ClickHouseFilterBuilder:
 
                 # Skip date filters (handled by BaseQueryBuilder.parse_time_range)
                 if (
-                    col_type not in {self.SPAN_ATTRIBUTE, self.EVAL_METRIC, self.ANNOTATION}
+                    col_type
+                    not in {self.SPAN_ATTRIBUTE, self.EVAL_METRIC, self.ANNOTATION}
                     and col_id in ("created_at", "start_time")
                     and filter_type
                     in (
