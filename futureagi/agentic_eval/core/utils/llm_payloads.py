@@ -725,7 +725,8 @@ def strict_json_schema_response_format(
 
 
 # Re-export shared eval-judge contract helpers from their dedicated module so
-# existing callers importing from llm_payloads remain compatible.
+# existing callers importing from llm_payloads remain compatible; new code
+# should import directly from agentic_eval.core.utils.eval_judge.
 from agentic_eval.core.utils.eval_judge import (  # noqa: E402, F401
     PASS_FAIL_JUDGE_INSTRUCTIONS,
     SCORE_JUDGE_INSTRUCTIONS,

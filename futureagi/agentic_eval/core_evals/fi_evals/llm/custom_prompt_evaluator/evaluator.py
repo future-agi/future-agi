@@ -19,7 +19,6 @@ from agentic_eval.core.utils.eval_judge import (
     PASS_FAIL_JUDGE_INSTRUCTIONS,
     SCORE_JUDGE_INSTRUCTIONS,
     choices_judge_instructions,
-    compute_eval_failure,
     response_format_schema,
 )
 from agentic_eval.core.utils.jinja_utils import (
@@ -164,9 +163,8 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         self._model = model
         self._effective_model = model
         self.system_template_value = ""  # Store the template value for use in messages
-        self._pass_threshold = float(kwargs.get("pass_threshold", 0.5))
         if kwargs.get("fractional_score") and output_type in ("score", "numeric"):
-            self._fractional_score_threshold = self._pass_threshold
+            self._fractional_score_threshold = float(kwargs.get("pass_threshold", 0.5))
             self.system_template_value = "a numeric fraction between 0 and 1"
         self._choices = choices
         self._multi_choice = multi_choice
@@ -261,29 +259,8 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             "eval_prompt": self.rule_prompt,
         }
 
-    def _determine_failure(self, result_value) -> bool:
-        fractional_threshold = getattr(self, "_fractional_score_threshold", None)
-        if self._output_type in ("score", "numeric") and fractional_threshold is None:
-            return False
-        threshold = (
-            fractional_threshold
-            if fractional_threshold is not None
-            else getattr(self, "_pass_threshold", 0.5)
-        )
-        pass_threshold = 0.5 if threshold is None else float(threshold)
-        return compute_eval_failure(
-            self._output_type,
-            result_value,
-            choices=getattr(self, "_choices", None),
-            choice_scores=getattr(self, "_choice_scores", None),
-            pass_threshold=pass_threshold,
-            multi_choice=getattr(self, "_multi_choice", False),
-        )
-
     def is_failure(self, result) -> bool | None:
-        if getattr(self, "_output_type", "Pass/Fail") == "Pass/Fail":
-            return bool(str(result).lower() == "fail")
-        return self._determine_failure(result)
+        return bool(str(result).lower() == "fail")
 
     def _user_message(self, **kwargs) -> str:
         if "chat_history" in kwargs:
@@ -967,7 +944,11 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
             "name": self.name,
             "display_name": self.display_name,
             "data": {"result": result_value},
-            "failure": self._determine_failure(result_value),
+            "failure": (
+                result_value < self._fractional_score_threshold
+                if self._fractional_score_threshold is not None
+                else result_value == "Fail"
+            ),
             "metadata": metadata,
             "reason": chat_completion_response_json["explanation"],
             "runtime": eval_runtime_ms,
