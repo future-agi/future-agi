@@ -80,12 +80,13 @@ class TestEvalStuckCellsRecovery:
             column=eval_col, row=rows[0], status=CellStatus.RUNNING.value
         )
         c_legacy = Cell.objects.create(
-            column=reason_col, row=rows[1], status=StatusType.RUNNING.value
+            column=reason_col, row=rows[1], status=CellStatus.RUNNING.value
         )
+        Cell.objects.filter(pk=c_legacy.pk).update(status=StatusType.RUNNING.value)
         c_done = Cell.objects.create(
             column=eval_col,
             row=rows[2],
-            status=CellStatus.COMPLETED.value,
+            status=CellStatus.PASS.value,
             value="true",
         )
 
@@ -117,7 +118,7 @@ class TestEvalStuckCellsRecovery:
 
         assert c_running.status == CellStatus.ERROR.value
         assert c_legacy.status == CellStatus.ERROR.value
-        assert c_done.status == CellStatus.COMPLETED.value
+        assert c_done.status == CellStatus.PASS.value
         assert c_done.value == "true"
         assert uem.status == StatusType.FAILED.value
 
@@ -197,7 +198,7 @@ class TestEvalStuckCellsRecovery:
         c_batch_done = Cell.objects.create(
             column=eval_col,
             row=rows[1],
-            status=CellStatus.COMPLETED.value,
+            status=CellStatus.PASS.value,
             value="ok",
         )
         c_other_row_running = Cell.objects.create(
@@ -219,7 +220,7 @@ class TestEvalStuckCellsRecovery:
         c_other_row_running.refresh_from_db()
 
         assert c_batch_running.status == CellStatus.ERROR.value
-        assert c_batch_done.status == CellStatus.COMPLETED.value
+        assert c_batch_done.status == CellStatus.PASS.value
         assert c_batch_done.value == "ok"
         assert c_other_row_running.status == CellStatus.RUNNING.value
 
@@ -247,8 +248,7 @@ class TestEvalStuckCellsRecovery:
 
         exp = ExperimentsTable.objects.create(
             name="Cleanup Experiment",
-            organization=organization,
-            workspace=workspace,
+            dataset=dataset,
         )
         exp_col = Column.objects.create(
             name="exp-output",
@@ -257,22 +257,23 @@ class TestEvalStuckCellsRecovery:
             source=SourceChoices.EXPERIMENT.value,
         )
         exp_ds = ExperimentDatasetTable.objects.create(
+            name="Cleanup Experiment Dataset",
             experiment=exp,
-            dataset=dataset,
-            column=exp_col,
         )
+        exp_ds.columns.add(exp_col)
         assert exp_ds.id is not None
 
         c_lower = Cell.objects.create(
             column=exp_col, row=rows[0], status=CellStatus.RUNNING.value
         )
         c_title = Cell.objects.create(
-            column=exp_col, row=rows[1], status=StatusType.RUNNING.value
+            column=exp_col, row=rows[1], status=CellStatus.RUNNING.value
         )
+        Cell.objects.filter(pk=c_title.pk).update(status=StatusType.RUNNING.value)
         c_done = Cell.objects.create(
             column=exp_col,
             row=rows[2],
-            status=CellStatus.COMPLETED.value,
+            status=CellStatus.PASS.value,
             value="done",
         )
 
@@ -286,4 +287,4 @@ class TestEvalStuckCellsRecovery:
         assert result["cells_cleaned"] == 2
         assert c_lower.status == CellStatus.ERROR.value
         assert c_title.status == CellStatus.ERROR.value
-        assert c_done.status == CellStatus.COMPLETED.value
+        assert c_done.status == CellStatus.PASS.value
