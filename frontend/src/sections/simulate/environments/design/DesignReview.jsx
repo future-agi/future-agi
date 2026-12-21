@@ -68,9 +68,10 @@ const READS = {
 function FilePreview({ file, summary, onClose }) {
   const from = `From ${file?.name}`;
   const fromIt = (x) =>
-    file?.reviewed
+    !x.removed &&
+    (file?.reviewed
       ? x.sourceIds?.includes(file.id)
-      : x.src === from || x.src?.startsWith(`${from} ·`);
+      : x.src === from || x.src?.startsWith(`${from} ·`));
   const gave = [
     ...(summary.records || [])
       .filter(fromIt)
@@ -325,7 +326,7 @@ export default function DesignReview({
                         startIcon={
                           <Iconify
                             icon="solar:check-circle-linear"
-                            width={14}
+                            width={13}
                           />
                         }
                       >
@@ -368,7 +369,7 @@ export default function DesignReview({
         >
           <Iconify
             icon="solar:danger-triangle-linear"
-            width={16}
+            width={14}
             sx={{ color: "status.warning.fg", flexShrink: 0 }}
           />
           <Typography sx={{ typography: "s1", color: "text.primary", flex: 1 }}>
@@ -409,7 +410,7 @@ export default function DesignReview({
                 variant="outlined"
                 onClick={() => setAdding(true)}
                 startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={14} />
+                  <Iconify icon="solar:add-circle-linear" width={13} />
                 }
                 sx={{
                   color: "text.primary",
@@ -517,6 +518,7 @@ export default function DesignReview({
                 key={t.index ?? t.name}
                 src={t.src}
                 actions={rowActions?.("records", t)}
+                removed={Boolean(t.removed)}
               >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
@@ -549,6 +551,7 @@ export default function DesignReview({
                 key={t.index ?? t.name}
                 src={t.src}
                 actions={rowActions?.("tools", t)}
+                removed={Boolean(t.removed)}
               >
                 <Box component="span" sx={{ fontWeight: 500 }}>
                   {t.name}
@@ -582,6 +585,8 @@ export default function DesignReview({
                     key={r.index ?? `${r.src}-${r.text}`}
                     src={r.src}
                     actions={rowActions?.("rules", r)}
+                    removed={Boolean(r.removed)}
+                    wrap
                   >
                     {r.text}
                   </PlanLine>
@@ -598,6 +603,7 @@ export default function DesignReview({
               key={p.index ?? p.name}
               src={p.src}
               actions={rowActions?.("people", p)}
+              removed={Boolean(p.removed)}
             >
               {p.name}
               {p.note && <Quiet>{p.note}</Quiet>}

@@ -87,6 +87,16 @@ func NewRateLimiter(client *Client, local LocalLimiter, prefix string) *RateLimi
 	return &RateLimiter{client: client, local: local, prefix: prefix}
 }
 
+// Distributed reports whether this limiter was configured with a Redis client.
+func (r *RateLimiter) Distributed() bool {
+	return r != nil && r.client != nil
+}
+
+// Available reports whether the backing Redis client is currently healthy.
+func (r *RateLimiter) Available() bool {
+	return r != nil && r.client != nil && r.client.Available()
+}
+
 // Allow checks the rate limit. Returns (allowed, remaining, resetSeconds).
 // On Redis failure, falls back to the local limiter.
 func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {
@@ -136,15 +146,13 @@ func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {
 		ttl = 1
 	}
 
-	// Write-through: also update local limiter so it stays warm for fallback.
-	// We skip this for now — local will catch up on its own.
-
 	if !allowed {
 		// A refusal's reset is sent as Retry-After. The key's TTL is twice the
 		// window from its first request, so it told callers to wait up to
 		// 120 s for a window that reopens within about 60.
 		return false, remaining, secondsUntilAdmitted(result[3], result[4], limit, now)
 	}
+	r.mirrorLocal([]LimitCheck{{Key: key, Limit: int64(limit), Cost: 1}})
 	return allowed, remaining, ttl
 }
 

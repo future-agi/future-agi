@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "tradeshift"
+version: "1.0.0"
+name: "Tradeshift"
+description: "Global B2B commerce and e-invoicing network automating supplier collaboration and early payments."
+vendor:
+  name: "Tradeshift"
+  domains:
+    - "tradeshift.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "e-invoicing"
+  - "procurement"
+  - "supply-chain"
+tags:
+  - "tradeshift"
+  - "b2b-network"
+  - "ap"
+  - "trade-finance"
+docsUrl: "https://developers.tradeshift.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.tradeshift.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

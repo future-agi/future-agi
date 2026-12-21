@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, cast
 from uuid import UUID
 
 from django.db.models import Manager, QuerySet
@@ -86,6 +86,10 @@ def _error(message: str, status_code: int, **headers):
         status=status_code,
         headers=headers or None,
     )
+
+
+class _ReadQueryPostMarker(Protocol):
+    _read_query_post: bool
 
 
 class SamplingPreviewMixin:
@@ -222,6 +226,9 @@ class SamplingPreviewMixin:
         from tracer.selectors.eval_tasks.row_resolver import (
             EvalTaskSelectionRejected,
         )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+        )
 
         actor = f"{project.organization_id}:{getattr(request.user, 'pk', '')}"
         try:
@@ -239,6 +246,10 @@ class SamplingPreviewMixin:
             # Validation, unsupported filters, oversized identities and read
             # ceilings are deterministic for this request: fix the request.
             return self._gm.bad_request(str(exc))
+        except TrajectoryHydrationUnavailable:
+            # A refused or unreadable trajectory read is the typed 503 from
+            # custom_exception_handler, never a 500 or a preview.
+            raise
         except Exception as exc:
             import logging
 
@@ -247,6 +258,10 @@ class SamplingPreviewMixin:
                 return _error(_UNAVAILABLE, 503)
             return _error("Sampling preview failed unexpectedly.", 500)
         return self._gm.success_response(result)
+
+    # Preview does not save a task. DRF's @action returns the function itself,
+    # so auth can read this application-specific marker on the routed handler.
+    cast(_ReadQueryPostMarker, sampling_preview)._read_query_post = True
 
     @action(
         detail=False,
@@ -272,6 +287,9 @@ class SamplingPreviewMixin:
         from tracer.models.eval_task import EvalTask
         from tracer.selectors.eval_tasks.row_resolver import (
             EvalTaskSelectionRejected,
+        )
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
         )
 
         query = request.validated_query_data
@@ -310,6 +328,8 @@ class SamplingPreviewMixin:
             EvalTaskSelectionRejected,
         ) as exc:
             return self._gm.bad_request(str(exc))
+        except TrajectoryHydrationUnavailable:
+            raise
         except Exception as exc:
             import logging
 

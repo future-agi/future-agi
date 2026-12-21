@@ -35,10 +35,10 @@ func reapStdioGroup(pgid int) error {
 // live transport owns, never the group leader (its status belongs to
 // Cmd.Wait) and never processes of any other group.
 var adoptedWorkers struct {
-	once   sync.Once
-	mu     sync.Mutex
-	groups map[int]struct{}
-	kick   chan struct{}
+	mu      sync.Mutex
+	started bool
+	groups  map[int]struct{}
+	kick    chan struct{}
 }
 
 // trackStdioGroup registers a started command's group for collection while
@@ -49,7 +49,9 @@ func trackStdioGroup(pgid int) (untrack func()) {
 		return func() {}
 	}
 	r := &adoptedWorkers
-	r.once.Do(func() {
+	r.mu.Lock()
+	if !r.started {
+		r.started = true
 		r.groups = make(map[int]struct{})
 		r.kick = make(chan struct{}, 1)
 		sig := make(chan os.Signal, 1)
@@ -63,8 +65,7 @@ func trackStdioGroup(pgid int) (untrack func()) {
 				collectAdoptedWorkers()
 			}
 		}()
-	})
-	r.mu.Lock()
+	}
 	r.groups[pgid] = struct{}{}
 	r.mu.Unlock()
 	// A worker may have exited before registration; scan once now.

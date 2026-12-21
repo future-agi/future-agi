@@ -20,6 +20,7 @@ type Profile struct {
 	Operations         map[string]string `json:"operations"`
 	SessionFallback    string            `json:"session_fallback"`
 	SessionPresence    bool              `json:"session_presence"`
+	ContentPresence    bool              `json:"content_presence"`
 	SummaryOperations  []string          `json:"summary_operations"`
 	TimingNames        []string          `json:"timing_names"`
 	TimingPrefixes     []string          `json:"timing_prefixes"`
@@ -68,6 +69,7 @@ func NonAdditive(attrs pcommon.Map) bool { return String(attrs, "fi.usage.contri
 // Normalize preserves native trace/span/parent IDs and original operation and
 // conversation attributes. It is idempotent, including across adapter passes.
 func Normalize(attrs pcommon.Map, profile *Profile, names ...string) {
+	NormalizeAttachmentRefs(attrs)
 	op := String(attrs, "gen_ai.operation.name")
 	if profile != nil {
 		attrs.PutStr("fi.normalization.profile", profile.ID)
@@ -103,6 +105,12 @@ func Normalize(attrs pcommon.Map, profile *Profile, names ...string) {
 		if slices.Contains(profile.SummaryOperations, op) && (!hasContribution || (contribution.Type() == pcommon.ValueTypeStr && contribution.Str() == "none")) {
 			attrs.PutStr("fi.usage.contribution", "none")
 			attrs.PutStr("fi.usage.scope", "turn")
+		}
+	} else {
+		// Honor OTel GenAI gen_ai.conversation.id as a generic session fallback
+		// when no named profile matches and session.id is absent or empty.
+		if session := String(attrs, "gen_ai.conversation.id"); String(attrs, "session.id") == "" && len(session) > 0 && len(session) <= 4096 {
+			attrs.PutStr("session.id", session)
 		}
 	}
 	if !NonAdditive(attrs) {

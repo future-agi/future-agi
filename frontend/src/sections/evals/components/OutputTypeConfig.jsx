@@ -13,7 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -34,17 +34,31 @@ const OutputTypeConfig = ({
   // scores, pass threshold) remains editable. Used to prevent users from
   // switching the fundamental output shape while still letting them tune it.
   categoryLocked = false,
+  // L7c g7 (evalcreate:output-type): Create offers no Choices output: a
+  // choice label never reaches a judged cell, so the option is absent there
+  // (an eval that already is Choices still shows it).
+  hideChoices = false,
   isJevModel = false,
   modelLabel = "Jev",
 }) => {
   // Category radio is locked if either the whole component is disabled OR
   // categoryLocked is explicitly set.
   const radioDisabled = disabled || categoryLocked;
+  const [duplicateErrors, setDuplicateErrors] = useState({});
+
   // Add an empty row — user types the label inline
   const handleAddEmptyRow = useCallback(
     (defaultScore = 0.5) => {
-      const key = `Choice ${Object.keys(choiceScores || {}).length + 1}`;
-      onChoiceScoresChange({ ...(choiceScores || {}), [key]: defaultScore });
+      const existing = choiceScores || {};
+      const existingLower = new Set(
+        Object.keys(existing).map((k) => k.toLowerCase()),
+      );
+      let idx = Object.keys(existing).length + 1;
+      while (existingLower.has(`choice ${idx}`)) {
+        idx += 1;
+      }
+      const key = `Choice ${idx}`;
+      onChoiceScoresChange({ ...existing, [key]: defaultScore });
     },
     [choiceScores, onChoiceScoresChange],
   );
@@ -53,6 +67,12 @@ const OutputTypeConfig = ({
     (key) => {
       const next = { ...choiceScores };
       delete next[key];
+      setDuplicateErrors((prev) => {
+        if (!(key in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
       onChoiceScoresChange(next);
     },
     [choiceScores, onChoiceScoresChange],
@@ -60,11 +80,32 @@ const OutputTypeConfig = ({
 
   // Rename a choice label (inline editing)
   const handleRenameChoice = useCallback(
-    (oldKey, newKey) => {
+    (oldKey, newKey, inputEl) => {
       const trimmed = newKey.trim();
-      if (!trimmed || (trimmed !== oldKey && trimmed in (choiceScores || {})))
+      const existing = choiceScores || {};
+      const isDuplicate =
+        Boolean(trimmed) &&
+        Object.keys(existing).some(
+          (k) => k !== oldKey && k.toLowerCase() === trimmed.toLowerCase(),
+        );
+      if (!trimmed || isDuplicate) {
+        if (inputEl) {
+          inputEl.value = oldKey;
+        }
+        setDuplicateErrors((prev) => ({
+          ...prev,
+          [oldKey]: isDuplicate ? "Choice name already exists" : "",
+        }));
         return;
-      const entries = Object.entries(choiceScores || {});
+      }
+      setDuplicateErrors((prev) => {
+        if (!(oldKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[oldKey];
+        return copy;
+      });
+      if (trimmed === oldKey) return;
+      const entries = Object.entries(existing);
       const updated = {};
       for (const [k, v] of entries) {
         updated[k === oldKey ? trimmed : k] = v;
@@ -110,8 +151,8 @@ const OutputTypeConfig = ({
           >
             <Iconify
               icon="solar:info-circle-bold"
-              width={14}
-              height={14}
+              width={13}
+              height={13}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             <Typography variant="caption" color="text.secondary">
@@ -145,6 +186,7 @@ const OutputTypeConfig = ({
                 // with no choices. Jev scores use ordered levels, and Jev
                 // rejects choice scores on a rubric, so skip the row there.
                 if (
+                  !hideChoices &&
                   (val === "deterministic" ||
                     (val === "percentage" && !isJevModel)) &&
                   Object.keys(choiceScores || {}).length === 0
@@ -167,11 +209,13 @@ const OutputTypeConfig = ({
                 control={<Radio size="small" disabled={radioDisabled} />}
                 label="Scoring"
               />
-              <FormControlLabel
-                value="deterministic"
-                control={<Radio size="small" disabled={radioDisabled} />}
-                label="Choices"
-              />
+              {hideChoices && outputType !== "deterministic" ? null : (
+                <FormControlLabel
+                  value="deterministic"
+                  control={<Radio size="small" disabled={radioDisabled} />}
+                  label="Choices"
+                />
+              )}
             </RadioGroup>
           </Box>
         </CustomTooltip>
@@ -181,7 +225,7 @@ const OutputTypeConfig = ({
       {outputType === "percentage" && (
         <>
           {/* Score mapping */}
-          {(!isJevModel || Object.keys(choiceScores || {}).length > 0) && (
+          {!hideChoices && (!isJevModel || Object.keys(choiceScores || {}).length > 0) && (
             <Box>
               <Typography
                 variant="caption"
@@ -212,7 +256,7 @@ const OutputTypeConfig = ({
                     placeholder="Choice name"
                     sx={{
                       flex: 1,
-                      "& .MuiInputBase-root": { fontSize: "12px", height: 30 },
+                      "& .MuiInputBase-root": { fontSize: "11px", height: 30 },
                     }}
                   />
                   <Typography
@@ -253,7 +297,7 @@ const OutputTypeConfig = ({
                     onClick={() => handleRemoveChoice(label)}
                     disabled={disabled}
                   >
-                    <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+                    <Iconify icon="solar:trash-bin-trash-bold" width={14} />
                   </IconButton>
                 </Box>
               ))}
@@ -262,7 +306,7 @@ const OutputTypeConfig = ({
               <Button
                 size="small"
                 color="primary"
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={() => handleAddEmptyRow(0.5)}
                 disabled={disabled}
                 sx={{
@@ -352,12 +396,25 @@ const OutputTypeConfig = ({
                 <TextField
                   size="small"
                   defaultValue={label}
-                  onBlur={(e) => handleRenameChoice(label, e.target.value)}
+                  onChange={() => {
+                    if (duplicateErrors[label]) {
+                      setDuplicateErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy[label];
+                        return copy;
+                      });
+                    }
+                  }}
+                  onBlur={(e) =>
+                    handleRenameChoice(label, e.target.value, e.target)
+                  }
                   disabled={disabled}
                   placeholder="Choice name"
+                  error={Boolean(duplicateErrors[label])}
+                  helperText={duplicateErrors[label] || undefined}
                   sx={{
                     flex: 1,
-                    "& .MuiInputBase-root": { fontSize: "12px", height: 30 },
+                    "& .MuiInputBase-root": { fontSize: "11px", height: 30 },
                   }}
                 />
                 <Typography
@@ -378,7 +435,7 @@ const OutputTypeConfig = ({
                       [label]: map[e.target.value] ?? 0.5,
                     });
                   }}
-                  sx={{ minWidth: 120, fontSize: "12px", height: 30 }}
+                  sx={{ minWidth: 120, fontSize: "11px", height: 30 }}
                   renderValue={(val) => (
                     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                       <Box
@@ -443,7 +500,7 @@ const OutputTypeConfig = ({
                   onClick={() => handleRemoveChoice(label)}
                   disabled={disabled}
                 >
-                  <Iconify icon="solar:trash-bin-trash-bold" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-bold" width={14} />
                 </IconButton>
               </Box>
             );
@@ -461,7 +518,7 @@ const OutputTypeConfig = ({
             <Button
               size="small"
               color="primary"
-              startIcon={<Iconify icon="solar:add-linear" width={14} />}
+              startIcon={<Iconify icon="solar:add-linear" width={13} />}
               onClick={() => handleAddEmptyRow(0.5)}
               disabled={disabled}
             >
@@ -500,6 +557,7 @@ const OutputTypeConfig = ({
 
 OutputTypeConfig.propTypes = {
   outputType: PropTypes.oneOf(["pass_fail", "percentage", "deterministic"]),
+  hideChoices: PropTypes.bool,
   onOutputTypeChange: PropTypes.func.isRequired,
   choiceScores: PropTypes.object,
   onChoiceScoresChange: PropTypes.func.isRequired,

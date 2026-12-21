@@ -33,6 +33,7 @@ export function PreflightReport({
   status = null,
   versionLabel = null,
   fetchExcerpt = false,
+  fallback = null,
 }) {
   const [logsOpen, setLogsOpen] = useState(false);
   const [focusLineId, setFocusLineId] = useState(null);
@@ -63,7 +64,16 @@ export function PreflightReport({
   });
   const preflightLog = logsQuery?.data ?? null;
 
-  if (!hasReportContent && !hasSandboxCheck) return null;
+  if (!hasReportContent && !hasSandboxCheck) {
+    if (!fallback) return null;
+    return (
+      <Stack spacing={0.5} sx={{ mt: 0.5 }} data-testid="preflight-report">
+        <Typography sx={{ typography: "s3", color: "text.secondary" }}>
+          {fallback}
+        </Typography>
+      </Stack>
+    );
+  }
 
   const openLogs = (lineId = null) => {
     setFocusLineId(lineId || null);
@@ -99,6 +109,7 @@ export function PreflightReport({
         <Box sx={{ pt: 0.5 }}>
           <LogExcerpt
             log={preflightLog}
+            defaultOpen
             onViewAll={() => openLogs(firstErrorOf(preflightLog)?.line?.id)}
           />
         </Box>
@@ -110,7 +121,7 @@ export function PreflightReport({
             variant="outlined"
             color="inherit"
             onClick={() => openLogs(null)}
-            startIcon={<Iconify icon="solar:document-text-linear" width={14} />}
+            startIcon={<Iconify icon="solar:document-text-linear" width={13} />}
           >
             Logs
           </Button>
@@ -123,6 +134,8 @@ export function PreflightReport({
           log={preflightLog}
           loading={Boolean(logsQuery?.isLoading)}
           error={logsQuery?.error ?? null}
+          onRetry={logsQuery?.refetch}
+          retrying={Boolean(logsQuery?.isFetching)}
           title={
             preflightLog?.title ||
             (versionLabel ? `Check ${versionLabel}` : "Preflight check")
@@ -134,6 +147,7 @@ export function PreflightReport({
                 ? `Version ${versionLabel}`
                 : "Agent version check"
           }
+          backLabel="Back to the agent"
           focusLineId={focusLineId}
           emptyText="No sandbox log recorded for this check yet."
           onDownload={preflightLog ? logsQuery?.download : undefined}
@@ -151,4 +165,5 @@ PreflightReport.propTypes = {
   status: PropTypes.string,
   versionLabel: PropTypes.string,
   fetchExcerpt: PropTypes.bool,
+  fallback: PropTypes.string,
 };

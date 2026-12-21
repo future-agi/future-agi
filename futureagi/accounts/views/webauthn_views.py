@@ -3,12 +3,16 @@ import json
 import structlog
 from django.core.cache import cache
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.webauthn_credential import WebAuthnCredential
-from accounts.permissions import RequiresIndependentAuth
+from accounts.permissions import (
+    RequiresIndependentAuth,
+    RequiresPersonalSignIn,
+    RequiresUserSignIn,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsEmptyRequestSerializer,
@@ -26,6 +30,7 @@ from accounts.serializers.two_factor import (
 from accounts.services.token_service import issue_tokens
 from accounts.services.webauthn_service import (
     get_authentication_options,
+    get_configured_origin,
     get_registration_options,
     verify_authentication,
     verify_registration,
@@ -39,7 +44,12 @@ logger = structlog.get_logger(__name__)
 class PasskeyRegisterOptionsView(APIView):
     """POST /accounts/passkey/register/options/ - Get registration options."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -51,15 +61,22 @@ class PasskeyRegisterOptionsView(APIView):
         try:
             options_json, _ = get_registration_options(request.user)
             return Response(options_json)
-        except Exception as e:
-            logger.exception("passkey_register_options_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning(
+                "passkey_register_options_failed", error_type=type(e).__name__
+            )
             return self._gm.bad_request("Failed to generate registration options.")
 
 
 class PasskeyRegisterVerifyView(APIView):
     """POST /accounts/passkey/register/verify/ - Verify registration."""
 
-    permission_classes = [IsAuthenticated, RequiresIndependentAuth]
+    permission_classes = [
+        IsAuthenticated,
+        RequiresIndependentAuth,
+        RequiresPersonalSignIn,
+        RequiresUserSignIn,
+    ]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -89,6 +106,22 @@ class PasskeyRegisterVerifyView(APIView):
                 request.user, credential_response, expected_challenge, name=name
             )
 
+            org = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            if org is not None:
+                from accounts.models.audit_log import AuditAction, AuditScope
+                from tfc.utils.audit import log_audit
+
+                log_audit(
+                    organization=org,
+                    action=AuditAction.PASSKEY_REGISTERED,
+                    scope=AuditScope.ORGANIZATION,
+                    target_id=credential.id,
+                    changes={"name": credential.name},
+                    actor=request.user,
+                )
+
             # If this is the user's first 2FA method, generate recovery codes
             from accounts.services.recovery_service import (
                 generate_recovery_codes,
@@ -110,15 +143,22 @@ class PasskeyRegisterVerifyView(APIView):
 
             return Response(response_data, status=status.HTTP_201_CREATED)
 
-        except Exception as e:
-            logger.exception("passkey_registration_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning("passkey_registration_failed", error_type=type(e).__name__)
+            if "origin" in str(e).lower():
+                configured_origin = get_configured_origin()
+                return self._gm.bad_request(
+                    f"Passkey registration failed because the browser origin does not match "
+                    f"the configured app URL ({configured_origin}). Update FRONTEND_URL or "
+                    f"WEBAUTHN_ALLOWED_ORIGINS if accessing behind a proxy."
+                )
             return self._gm.bad_request("Failed to register passkey.")
 
 
 class PasskeyListView(APIView):
     """GET /accounts/passkeys/ - List user's passkeys."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, RequiresPersonalSignIn]
 
     @validated_request(
         responses={
@@ -139,9 +179,11 @@ class PasskeyDetailView(APIView):
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = [IsAuthenticated]
+        permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method in {"PATCH", "DELETE"}:
             permission_classes.append(RequiresIndependentAuth)
+            permission_classes.append(RequiresPersonalSignIn)
+            permission_classes.append(RequiresUserSignIn)
         return [permission() for permission in permission_classes]
 
     @validated_request(
@@ -167,7 +209,25 @@ class PasskeyDetailView(APIView):
         except WebAuthnCredential.DoesNotExist:
             return self._gm.not_found("Passkey not found.")
 
+        passkey_id = passkey.id
+        passkey_name = passkey.name
         passkey.delete()
+
+        org = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        if org is not None:
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.PASSKEY_DELETED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=passkey_id,
+                changes={"name": passkey_name},
+                actor=request.user,
+            )
 
         # If no more 2FA methods, clean up recovery codes
         user = request.user
@@ -195,8 +255,8 @@ class PasskeyAuthenticateOptionsView(APIView):
         try:
             options_json, _ = get_authentication_options(user=None)
             return Response(options_json)
-        except Exception as e:
-            logger.exception("passkey_auth_options_failed", error=str(e))
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.warning("passkey_auth_options_failed", error_type=type(e).__name__)
             return self._gm.bad_request("Failed to generate authentication options.")
 
 
@@ -248,8 +308,8 @@ class PasskeyAuthenticateVerifyView(APIView):
             # Clean up challenge
             cache.delete(f"webauthn_auth_challenge:{session_id}")
 
-            # Issue tokens
-            tokens = issue_tokens(user)
+            # Issue tokens: the passkey was just verified.
+            tokens = issue_tokens(user, interactive=True)
             return Response(tokens)
 
         except WebAuthnCredential.DoesNotExist:

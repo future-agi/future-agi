@@ -291,49 +291,16 @@ class SessionTimeSeriesQueryBuilder(BaseQueryBuilder):
 # when the requested metric needs it; in particular the ``latency_q`` t-digest
 # state, by far the widest column on ``spans_per_session``, is read only for
 # ``latency``.
+#
+# There is deliberately no cost or token entry. The rollup's sum states add
+# every physically inserted copy of a span, so a repeat delivery or a newer
+# version of a span is counted again and can never be taken back. Those graphs
+# are exact snapshots that sum the billable usage of every live member span's
+# latest version, as the Sessions list does; a sum metric routed here raises
+# ValueError instead of being served.
 _ROLLUP_METRIC_PLAN: dict[str, tuple[str, str, str]] = {
     "traffic": ("", "count()", "traffic_count"),
     "session_count": ("", "count()", "session_count"),
-    "cost": (
-        "sumMerge(sps.cost_sum) AS session_total_cost",
-        "avg(session_total_cost)",
-        "avg_cost",
-    ),
-    "total_cost": (
-        "sumMerge(sps.cost_sum) AS session_total_cost",
-        "sum(session_total_cost)",
-        "total_cost_sum",
-    ),
-    "tokens": (
-        "sumMerge(sps.total_tokens_sum) AS session_total_tokens",
-        "sum(session_total_tokens)",
-        "total_tokens",
-    ),
-    "total_tokens": (
-        "sumMerge(sps.total_tokens_sum) AS session_total_tokens",
-        "sum(session_total_tokens)",
-        "total_tokens",
-    ),
-    "prompt_tokens": (
-        "sumMerge(sps.prompt_tokens_sum) AS session_prompt_tokens",
-        "sum(session_prompt_tokens)",
-        "prompt_tokens",
-    ),
-    "input_tokens": (
-        "sumMerge(sps.prompt_tokens_sum) AS session_prompt_tokens",
-        "sum(session_prompt_tokens)",
-        "prompt_tokens",
-    ),
-    "completion_tokens": (
-        "sumMerge(sps.completion_tokens_sum) AS session_completion_tokens",
-        "sum(session_completion_tokens)",
-        "completion_tokens",
-    ),
-    "output_tokens": (
-        "sumMerge(sps.completion_tokens_sum) AS session_completion_tokens",
-        "sum(session_completion_tokens)",
-        "completion_tokens",
-    ),
     "error_rate": (
         "countIfMerge(sps.error_count) AS session_error_count",
         "countIf(session_error_count > 0) * 100.0 / greatest(count(), 1)",
@@ -364,7 +331,14 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
     ``metric_id`` consumes are merged, so a traffic or session-count graph
     never pays for the per-session t-digest. ``format_result`` still returns
     every metric key; the ones this statement did not compute default to zero
-    and the dispatcher reads only the requested one.
+    and the dispatcher reads only the requested one. Cost and token metrics are
+    not answerable here: their sum states count repeat deliveries.
+
+    The rollup is insert-only and never subtracts a tombstoned span, so a
+    deleted session would stay in it. ``excluded_session_ids`` (the caller's
+    deleted-session ids, bounded) are left out of the per-session source by
+    raw id. With none, the statement and its parameters are exactly the
+    unfiltered ones.
     """
 
     ROLLUP_TABLE = "spans_per_session"
@@ -375,6 +349,7 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
         filters: list[dict] | None = None,
         interval: str = "day",
         metric_id: str = "session_count",
+        excluded_session_ids: list[str] | tuple[str, ...] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, filters=filters, interval=interval, **kwargs)
@@ -382,6 +357,8 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
         if normalized not in _ROLLUP_METRIC_PLAN:
             raise ValueError(f"session rollup graphs cannot answer {metric_id!r}")
         self.metric_id = normalized
+        excluded = (str(value) for value in excluded_session_ids or () if value)
+        self.excluded_session_ids = tuple(dict.fromkeys(excluded))
 
     @property
     def result_columns(self) -> frozenset[str]:
@@ -420,6 +397,8 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
             rollup_scan_end += timedelta(hours=1)
         self.params["rollup_scan_start"] = rollup_scan_start
         self.params["rollup_scan_end"] = rollup_scan_end
+        if self.excluded_session_ids:
+            self.params["excluded_session_ids"] = self.excluded_session_ids
         bucket_fn = self.time_bucket_expr(self.interval)
         query = self._rollup_query(bucket_fn=bucket_fn)
         return query, self.params
@@ -450,6 +429,13 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
     def _rollup_session_source(self) -> str:
         state = _ROLLUP_METRIC_PLAN[self.metric_id][0]
         metric_state = f",\n                {state}" if state else ""
+        # Deleted sessions, by raw id, bound (never inlined by this builder).
+        # Absent when there are none, so the default statement is unchanged.
+        excluded = (
+            "\n            WHERE sps.trace_session_id NOT IN %(excluded_session_ids)s"
+            if self.excluded_session_ids
+            else ""
+        )
         return f"""
             SELECT
                 sps.trace_session_id AS session_id,
@@ -457,6 +443,6 @@ class SessionRollupTimeSeriesQueryBuilder(SessionTimeSeriesQueryBuilder):
             FROM {self.ROLLUP_TABLE} AS sps
             PREWHERE sps.project_id = toUUID(%(project_id)s)
               AND sps.hour_first_seen >= %(rollup_scan_start)s
-              AND sps.hour_first_seen < %(rollup_scan_end)s
+              AND sps.hour_first_seen < %(rollup_scan_end)s{excluded}
             GROUP BY session_id
         """

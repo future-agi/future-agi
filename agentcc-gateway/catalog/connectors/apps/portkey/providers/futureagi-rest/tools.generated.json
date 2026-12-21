@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://portkey.ai/docs",
+    "sha256": "892d57360022b07ae78e35d305cac3600f9f42998e62d28a22b2fce0df2701dd"
+  },
+  "tools": [
+    {
+      "name": "list_virtual_keys",
+      "title": "List Portkey virtual keys",
+      "description": "Retrieve a paginated list of virtual keys from Portkey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/virtual-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum virtual keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_virtual_key",
+      "title": "Get Portkey virtual key",
+      "description": "Fetch full details for one Portkey virtual key by virtual_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/virtual-keys/{virtual_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "virtual_key_id": {
+            "type": "string",
+            "description": "Portkey virtual key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "virtual_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_virtual_key",
+      "title": "Create Portkey virtual key",
+      "description": "Create a new virtual key record in Portkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/virtual-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Virtual key name"
+          },
+          "provider": {
+            "type": "string",
+            "description": "openai, anthropic, or bedrock"
+          },
+          "usage_limits": {
+            "type": "object",
+            "description": "Budget limit rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "name",
+          "provider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_virtual_key",
+      "title": "Update Portkey virtual key",
+      "description": "Update fields on an existing Portkey virtual key.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/virtual-keys/{virtual_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "virtual_key_id": {
+            "type": "string",
+            "description": "Portkey virtual key identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Virtual key name"
+          },
+          "provider": {
+            "type": "string",
+            "description": "openai, anthropic, or bedrock"
+          },
+          "usage_limits": {
+            "type": "object",
+            "description": "Budget limit rules"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "virtual_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_virtual_key",
+      "title": "Delete Portkey virtual key",
+      "description": "Permanently delete a virtual key from Portkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/virtual-keys/{virtual_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "virtual_key_id": {
+            "type": "string",
+            "description": "Portkey virtual key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "virtual_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_portkey_prompts",
+      "title": "List Portkey portkey prompts",
+      "description": "Retrieve a paginated list of portkey prompts from Portkey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/prompts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum portkey prompts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_portkey_prompt",
+      "title": "Get Portkey portkey prompt",
+      "description": "Fetch full details for one Portkey portkey prompt by portkey_prompt_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/prompts/{portkey_prompt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portkey_prompt_id": {
+            "type": "string",
+            "description": "Portkey portkey prompt identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "portkey_prompt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_portkey_prompt",
+      "title": "Create Portkey portkey prompt",
+      "description": "Create a new portkey prompt record in Portkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/prompts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Prompt template name"
+          },
+          "string": {
+            "type": "string",
+            "description": "Prompt template body"
+          },
+          "model": {
+            "type": "string",
+            "description": "Default model slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "name",
+          "string",
+          "model"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_portkey_prompt",
+      "title": "Update Portkey portkey prompt",
+      "description": "Update fields on an existing Portkey portkey prompt.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/prompts/{portkey_prompt_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portkey_prompt_id": {
+            "type": "string",
+            "description": "Portkey portkey prompt identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Prompt template name"
+          },
+          "string": {
+            "type": "string",
+            "description": "Prompt template body"
+          },
+          "model": {
+            "type": "string",
+            "description": "Default model slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "portkey_prompt_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gateway_configs",
+      "title": "List Portkey gateway configs",
+      "description": "Retrieve a paginated list of gateway configs from Portkey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gateway configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gateway_config",
+      "title": "Get Portkey gateway config",
+      "description": "Fetch full details for one Portkey gateway config by gateway_config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/configs/{gateway_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gateway_config_id": {
+            "type": "string",
+            "description": "Portkey gateway config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "gateway_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gateway_config",
+      "title": "Create Portkey gateway config",
+      "description": "Create a new gateway config record in Portkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/configs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Routing config name"
+          },
+          "config": {
+            "type": "object",
+            "description": "Fallback, retry, and cache JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "name",
+          "config"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gateway_config",
+      "title": "Update Portkey gateway config",
+      "description": "Update fields on an existing Portkey gateway config.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/configs/{gateway_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gateway_config_id": {
+            "type": "string",
+            "description": "Portkey gateway config identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Routing config name"
+          },
+          "config": {
+            "type": "object",
+            "description": "Fallback, retry, and cache JSON"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "gateway_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_portkey_guardrails",
+      "title": "List Portkey portkey guardrails",
+      "description": "Retrieve a paginated list of portkey guardrails from Portkey.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/guardrails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum portkey guardrails per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_portkey_guardrail",
+      "title": "Get Portkey portkey guardrail",
+      "description": "Fetch full details for one Portkey portkey guardrail by portkey_guardrail_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/guardrails/{portkey_guardrail_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "portkey_guardrail_id": {
+            "type": "string",
+            "description": "Portkey portkey guardrail identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "portkey_guardrail_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_portkey_guardrail",
+      "title": "Create Portkey portkey guardrail",
+      "description": "Create a new portkey guardrail record in Portkey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/guardrails"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Guardrail suite name"
+          },
+          "checks": {
+            "type": "array",
+            "description": "PII, regex, or toxicity checks",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "name",
+          "checks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "render_portkey_prompt",
+      "title": "Render and run Portkey prompt",
+      "description": "Execute a versioned Portkey prompt template with input variables.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/prompts/{prompt_id}/completions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "prompt_id": {
+            "type": "string",
+            "description": "Prompt ID"
+          },
+          "variables": {
+            "type": "object",
+            "description": "Template variable map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "prompt_id",
+          "variables"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_gateway_logs",
+      "title": "Export Portkey gateway logs",
+      "description": "Create an async log export of LLM latency, cost, and token traces.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/logs/exports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filters": {
+            "type": "object",
+            "description": "Time range and model filters"
+          },
+          "requested_data": {
+            "type": "array",
+            "description": "Fields to export",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.portkey.ai",
+        "required": [
+          "filters",
+          "requested_data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

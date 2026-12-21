@@ -17,7 +17,9 @@ def get_provider_for_model(
         return decision.connection
     try:
         model_manager = LiteLLMModelManager(
-            model_name=model_name, organization_id=organization_id
+            model_name=model_name,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
         )
         return model_manager.get_provider(
             model_name=model_name,
@@ -44,15 +46,17 @@ def get_provider_logo_url(
 _NON_CHAT_MODES = ("audio", "stt", "tts", "image_generation")
 
 
-def is_model_in_catalog(model_name: str, organization_id=None) -> bool:
-    """Check if a model is available at runtime (including custom models).
+def is_model_in_catalog(
+    model_name: str, organization_id=None, workspace_id=None
+) -> bool:
+    """Check if a model is available at runtime (including custom and discovered models).
 
     Uses LiteLLMModelManager's filtered model list — the same source the
     execution path resolves against — rather than raw AVAILABLE_MODELS,
     which still contains models stripped by the runtime deny-list
-    (_remove_failed_models). Custom models are merged in by the manager
-    via the default CustomAIModel manager, which already excludes
-    soft-deleted rows.
+    (_remove_failed_models). Custom models and discovered provider models
+    are merged in by the manager, and gateway-prefixed aliases (e.g.
+    "openai/gpt-4o-mini") or OpenRouter slugs resolve via resolve_model_alias.
 
     Audio/image requests send bare model names (e.g. "tts-1", "dall-e-3")
     while the catalog stores provider- or size-prefixed variants
@@ -63,9 +67,21 @@ def is_model_in_catalog(model_name: str, organization_id=None) -> bool:
     from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 
     manager = LiteLLMModelManager(
-        model_name=model_name, organization_id=organization_id
+        model_name=model_name,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
     )
     if any(m["model_name"] == model_name for m in manager.models):
+        return True
+
+    if (
+        manager.resolve_model_alias(
+            model_name,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        )
+        is not None
+    ):
         return True
 
     suffix = f"/{model_name}"

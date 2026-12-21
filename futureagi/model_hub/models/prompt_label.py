@@ -51,6 +51,7 @@ class PromptLabel(BaseModel):
             get_current_organization,
             get_current_user,
             get_current_workspace,
+            no_workspace_access_bound,
             set_workspace_context,
         )
 
@@ -59,6 +60,7 @@ class PromptLabel(BaseModel):
         current_workspace = get_current_workspace()
         current_organization = get_current_organization()
         current_user = get_current_user()
+        no_workspace_access = no_workspace_access_bound()
         clear_workspace_context()
         try:
             for label_name in default_labels:
@@ -80,6 +82,7 @@ class PromptLabel(BaseModel):
                 workspace=current_workspace,
                 organization=current_organization,
                 user=current_user,
+                no_workspace_access=no_workspace_access,
             )
         return created_labels
 
@@ -103,6 +106,50 @@ class PromptLabel(BaseModel):
         indexes = [
             models.Index(fields=["organization", "type"]),
             models.Index(fields=["name"]),
+        ]
+
+
+class PromptLabelHead(models.Model):
+    """Where one label sits within one prompt, and how many times that has changed (webhooks DESIGN.md section 14.3).
+
+    One row per (prompt, label). It is the serialization point of the one label writer
+    (``model_hub.services.prompt_label``): every change locks the affected heads ``FOR UPDATE`` in ``label_id`` order,
+    after the version rows it writes to (``model_hub.services.prompt_locks``), reads from and to under the lock,
+    writes the attachment, bumps ``revision`` and moves ``version``. A label is on at most one version of a prompt;
+    ``version`` is null when it is on none. ``revision`` orders the label's ``prompt.label.changed`` events for
+    receivers.
+
+    Rolling deploy: a pod still on code from before migration 0123 writes attachments without moving heads, and
+    publishes nothing. The writer does not trust ``version`` for where the label is: under the lock it reads the real
+    holder from the attachment table and repairs a stale head first (``prompt_locks.real_holders``), so the next
+    change names the right ``from_version``. A label edit an old pod makes during the rollout publishes no event and
+    takes no head lock; only the writer's own changes are ordered and published.
+    """
+
+    template = models.ForeignKey(
+        "model_hub.PromptTemplate",
+        on_delete=models.CASCADE,
+        related_name="label_heads",
+    )
+    label = models.ForeignKey(
+        PromptLabel, on_delete=models.CASCADE, related_name="heads"
+    )
+    version = models.ForeignKey(
+        "model_hub.PromptVersion",
+        on_delete=models.SET_NULL,
+        related_name="label_heads",
+        null=True,
+        blank=True,
+    )
+    revision = models.PositiveIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "model_hub_promptlabelhead"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["template", "label"], name="prompt_label_head_unique"
+            )
         ]
 
 

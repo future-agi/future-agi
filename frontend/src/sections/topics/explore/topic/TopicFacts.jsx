@@ -1,0 +1,195 @@
+import React from "react";
+import PropTypes from "prop-types";
+import { Box, Chip, Stack, Tooltip } from "@mui/material";
+import Iconify from "src/components/iconify";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { metric, shortDay } from "../exploreModel";
+
+// Under the topic's name: three plain facts (live, how many sessions and
+// their share of traffic, since when), then at most two state chips. The
+// facts are neutral pills; only the state chips take a colour.
+
+// The header says what kind of topic this is, never how it moved (the
+// metric strip shows that). At most one of these shows, the first that
+// applies. A topic still sorting also says where it came from; then
+// whether an alert watches it.
+export const FLAGS = [
+  [
+    "silent_failure",
+    "No errors",
+    "These conversations end badly without an error, so only behaviour shows the problem",
+  ],
+  ["new", "New", null],
+  [
+    "no_tool",
+    "No tool",
+    "Users ask for it, but the agent has no tool that can do it",
+  ],
+];
+export const ORIGINS = {
+  from_reports: "From Reports",
+  from_review: "From review",
+  from_ask: "From Ask",
+};
+export const MAX_CHIPS = 2;
+
+/** Whether the topic's past sessions are still being sorted into it. */
+export const isSorting = (topic) =>
+  Boolean(topic?.sorting) || (topic?.chips ?? []).includes("sorting");
+
+/** Whether an alert watches the topic now: a muted or disabled one does not. */
+export const alertOn = (alert) =>
+  Boolean(alert) && (alert.status ?? "on") === "on";
+
+export function headerChips(topic, alert) {
+  const chips = topic?.chips ?? [];
+  const has = (id) =>
+    chips.includes(id) ||
+    (id === "silent_failure" && topic?.silent_failure === true);
+  const found = [];
+  const flag = FLAGS.find(([id]) => has(id));
+  if (flag) {
+    const [id, label, tip] = flag;
+    const since = Number.isFinite(Date.parse(topic.first_seen_at))
+      ? `First seen ${shortDay(topic.first_seen_at)}`
+      : null;
+    found.push({ id, label, tip: id === "new" ? since : tip });
+  }
+  if (isSorting(topic)) {
+    found.push({
+      id: "sorting",
+      label: "Sorting",
+      tip: "Past sessions are still being sorted into this topic",
+    });
+    const origin = chips.find((id) => ORIGINS[id]);
+    if (origin) found.push({ id: origin, label: ORIGINS[origin], tip: null });
+  }
+  if (alertOn(alert))
+    found.push({
+      id: "alert",
+      label: "Alert on",
+      tip: "An alert watches this topic",
+      color: "info",
+      icon: "solar:bell-linear",
+    });
+  return found.slice(0, MAX_CHIPS);
+}
+
+/**
+ * The facts row: "Live" while Topics sorts new sessions into this topic,
+ * "12,480 sessions · 7% of traffic", "Since Nov 2", then the state chips
+ * (`chips`, from headerChips). The "Alert on" chip opens the alert editor
+ * through `onAlert`, when given.
+ */
+export default function TopicFacts({
+  topic,
+  configStatus,
+  units = "sessions",
+  chips = [],
+  onAlert,
+}) {
+  const facts = [];
+  if (configStatus === "live" && !isSorting(topic) && !topic.hidden)
+    facts.push({
+      id: "live",
+      label: "Live",
+      tip: "New sessions are sorted in a few minutes after they end",
+      live: true,
+    });
+  if (topic.sessions > 0) {
+    const share = Number.isFinite(topic.share)
+      ? ` · ${metric(topic.share, "pct")} of traffic`
+      : "";
+    facts.push({
+      id: "sessions",
+      label: `${formatCount(topic.sessions)} ${units}${share}`,
+      tip: "Share of all sessions in this time range",
+    });
+  }
+  if (Number.isFinite(Date.parse(topic.first_seen_at)))
+    facts.push({
+      id: "since",
+      label: `Since ${shortDay(topic.first_seen_at)}`,
+      tip: "When this topic was first seen",
+    });
+  if (!facts.length && !chips.length) return null;
+  return (
+    <Stack
+      direction="row"
+      alignItems="center"
+      gap={0.75}
+      flexWrap="wrap"
+      data-testid="topic-facts"
+    >
+      {facts.map((fact) => (
+        <Tooltip key={fact.id} title={fact.tip} arrow describeChild>
+          <Chip
+            size="small"
+            variant="outlined"
+            label={fact.label}
+            icon={
+              fact.live ? (
+                <Box
+                  component="span"
+                  aria-hidden="true"
+                  sx={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
+                    bgcolor: "success.main",
+                  }}
+                />
+              ) : undefined
+            }
+            sx={{
+              fontVariantNumeric: "tabular-nums",
+              ...(fact.live && { color: "success.main" }),
+            }}
+          />
+        </Tooltip>
+      ))}
+      {chips.map((chip) => {
+        const opens = chip.id === "alert" && Boolean(onAlert);
+        const tip = opens ? `${chip.tip}. Click to edit it.` : chip.tip || "";
+        return (
+          <Tooltip key={chip.id} title={tip} arrow describeChild>
+            <Chip
+              size="small"
+              label={chip.label}
+              color={chip.color}
+              icon={
+                chip.icon ? <Iconify icon={chip.icon} width={13} /> : undefined
+              }
+              {...(opens ? { onClick: onAlert, clickable: true } : {})}
+            />
+          </Tooltip>
+        );
+      })}
+    </Stack>
+  );
+}
+TopicFacts.propTypes = {
+  topic: PropTypes.shape({
+    sessions: PropTypes.number,
+    share: PropTypes.number,
+    first_seen_at: PropTypes.string,
+    hidden: PropTypes.bool,
+    sorting: PropTypes.object,
+    chips: PropTypes.arrayOf(PropTypes.string),
+  }).isRequired,
+  // The project's Topics status (off, previewing, backfilling, live,
+  // paused_credits).
+  configStatus: PropTypes.string,
+  // The project's unit, many ("sessions", "runs", "calls").
+  units: PropTypes.string,
+  chips: PropTypes.arrayOf(
+    PropTypes.shape({
+      id: PropTypes.string.isRequired,
+      label: PropTypes.string.isRequired,
+      tip: PropTypes.string,
+      color: PropTypes.string,
+      icon: PropTypes.string,
+    }),
+  ),
+  onAlert: PropTypes.func,
+};

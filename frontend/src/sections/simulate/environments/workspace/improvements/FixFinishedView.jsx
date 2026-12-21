@@ -29,14 +29,16 @@ import FixVerdict from "./FixVerdict";
 import FixDecisionDrawer from "./FixDecisionDrawer";
 import KeepAsMustPassBar from "./KeepAsMustPassBar";
 import LaunchFixDialog from "./LaunchFixDialog";
-import RaiseBudgetBar from "./RaiseBudgetBar";
+import ExtendEpochBar from "./ExtendEpochBar";
 import RetryButton from "./RetryButton";
 import ShipButton from "./ShipButton";
 import StaleRecheckBanner from "./StaleRecheckBanner";
 import TrialChart from "./TrialChart";
 import VerifyChangeDrawer from "./VerifyChangeDrawer";
 import {
+  candidateNumber,
   endingBroke,
+  checkRunHref,
   endingLabel,
   endingSentence,
   endingSpent,
@@ -44,6 +46,7 @@ import {
   isReadyToShip,
   isStaleForShip,
   noSafeNumbers,
+  ranVariations,
   winnerOf,
 } from "./fixRunView";
 
@@ -59,7 +62,7 @@ export function FinishedActions({ fix, onReview }) {
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:shield-check-linear" width={16} />}
+          startIcon={<Iconify icon="solar:shield-check-linear" width={14} />}
           onClick={() => setDeciding(true)}
         >
           How it was decided
@@ -69,10 +72,10 @@ export function FinishedActions({ fix, onReview }) {
         <Button
           size="small"
           variant="outlined"
-          endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+          endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
           onClick={() => onReview(winner.id)}
         >
-          {`Review Candidate ${winner.attempt}`}
+          {`Review Candidate ${candidateNumber(winner, fix.candidates)}`}
         </Button>
       )}
       <ShipButton fix={fix} />
@@ -89,11 +92,16 @@ FinishedActions.propTypes = {
   onReview: PropTypes.func.isRequired,
 };
 
-// The run page's tab strip (RunDetail), so a fix's tabs read the same.
+// The run page's tab strip (RunDetail), so a fix's tabs read the same. It stays
+// pinned while a long tab scrolls, so the open tab is always in view.
 const TABS_SX = {
   borderBottom: "1px solid",
   borderColor: "divider",
-  mb: 2,
+  mb: 1.5,
+  position: "sticky",
+  top: 0,
+  zIndex: 2,
+  bgcolor: "background.paper",
 };
 
 const TABS = [
@@ -137,10 +145,10 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
   const [deciding, setDeciding] = useState(false);
   const { canRun } = useSimulationAccess();
   const tried = (fix.candidates || []).length > 0;
-  const line = { typography: "s2", color: "text.secondary" };
+  const line = { typography: "s1", color: "text.secondary" };
   return (
     <Box data-testid="what-to-try-next">
-      <Typography sx={{ typography: "s2", fontWeight: 600, mb: 0.5 }}>
+      <Typography sx={{ typography: "s1", fontWeight: 500, mb: 0.5 }}>
         What to try next
       </Typography>
       <Stack spacing={0.5}>
@@ -153,10 +161,10 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
             <Typography sx={line}>
               Read why each candidate was rejected.
             </Typography>
-            <Button size="small" onClick={() => onTab?.("trials")}>
+            <Button variant="outlined" size="small" onClick={() => onTab?.("trials")}>
               See the candidates
             </Button>
-            <Button size="small" onClick={() => setDeciding(true)}>
+            <Button variant="outlined" size="small" onClick={() => setDeciding(true)}>
               How it was decided
             </Button>
           </Stack>
@@ -168,7 +176,7 @@ function WhatToTryNext({ fix, onTab, onLaunch }) {
               the agent.
             </Typography>
             <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
-              <Button size="small" disabled={!canRun} onClick={onLaunch}>
+              <Button variant="outlined" size="small" disabled={!canRun} onClick={onLaunch}>
                 Run a new epoch
               </Button>
             </ViewerLock>
@@ -198,25 +206,9 @@ WhatToTryNext.propTypes = {
 // A viewer sees each one locked, with why.
 // An attempt from a person's own coding agent goes on in that agent: its one way on
 // is the brief to paste there, never a retry or Run Epoch. After the run's last
-// counted attempt the brief is refused: the ending says to run the environment again.
-function AttemptPrimary({ fix }) {
-  const enabled = useCodingAgentAttemptsEnabled();
-  if (!enabled || !fix.source_run_id) return null;
-  if (
-    usedTheRunsLastAttempt(fix.request?.outside_candidate?.number, fix.counted)
-  )
-    return null;
-  return (
-    <CopyForCodingAgentButton
-      sourceRunId={fix.source_run_id}
-      variant="contained"
-      data-testid="attempt-copy-for-coding-agent"
-    />
-  );
-}
-AttemptPrimary.propTypes = { fix: PropTypes.object.isRequired };
-
-function endingPrimary(fix, onLaunch, onVerify, canRun) {
+// counted attempt, or while coding-agent attempts are disabled, return null so
+// EpochEnding renders no empty action container.
+function endingPrimary(fix, onLaunch, onVerify, canRun, codingAgentEnabled) {
   if (isVerifyChange(fix)) {
     return (
       <ViewerLock locked={!canRun} title={WORKSPACE_COPY.viewer.run}>
@@ -225,7 +217,7 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
           variant="contained"
           color="primary"
           disabled={!canRun}
-          startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
           onClick={onVerify}
         >
           Verify another version
@@ -233,22 +225,45 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
       </ViewerLock>
     );
   }
-  if (isOutsideAttempt(fix)) return <AttemptPrimary fix={fix} />;
+  if (isOutsideAttempt(fix)) {
+    if (
+      !codingAgentEnabled ||
+      !fix.source_run_id ||
+      usedTheRunsLastAttempt(
+        fix.request?.outside_candidate?.number,
+        fix.counted,
+      )
+    ) {
+      return null;
+    }
+    return (
+      <CopyForCodingAgentButton
+        sourceRunId={fix.source_run_id}
+        variant="contained"
+        data-testid="attempt-copy-for-coding-agent"
+      />
+    );
+  }
   // Retry lives here, never in the header: the ending's one primary.
   if (fix.state === "failed" && fix.retryable) return <RetryButton fix={fix} />;
-  // Raise budget and continue lives in RaiseBudgetBar below the ending.
-  if (fix.state === "out_of_budget" && fix.continuable) return null;
+  // Extending budget or time to continue lives in ExtendEpochBar.
+  if (
+    (fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+    fix.continuable
+  ) {
+    return null;
+  }
   const again = {
     size: "small",
     variant: "contained",
     color: "primary",
     disabled: !canRun,
-    startIcon: <Iconify icon="solar:play-linear" width={16} />,
+    startIcon: <Iconify icon="solar:play-linear" width={14} />,
   };
   let button = null;
   if (fix.issue) {
     button = (
-      <Button
+      <Button variant="outlined"
         {...again}
         component={RouterLink}
         href={paths.dashboard.errorFeed.detail(fix.issue.cluster_id)}
@@ -258,7 +273,7 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
     );
   } else if (fix.source_run_id && fix.state !== "no_improvement") {
     button = (
-      <Button {...again} onClick={onLaunch}>
+      <Button variant="outlined" {...again} onClick={onLaunch}>
         Run Epoch again
       </Button>
     );
@@ -273,23 +288,28 @@ function endingPrimary(fix, onLaunch, onVerify, canRun) {
 
 function variationEvidence(fix, backTo) {
   if (fix.state !== "too_few_cases") return null;
+  const showGuidance = ranVariations(fix) && Boolean(fix.failure?.message);
   const kept = Object.entries(fix.request?.variation_parents || {});
   const names = fix.scenario_names;
-  const run = fix.check_runs?.find((check) => check.label === "variations");
-  const href =
-    fix.environment_id && run?.run_id && run.test_execution_id
-      ? paths.dashboard.simulate.environments.execution(
-          fix.environment_id,
-          run.run_id,
-          run.test_execution_id,
-        )
-      : null;
-  if (!kept.length && !href) return null;
+  const href = checkRunHref(fix, "variations");
+  if (!showGuidance && !kept.length && !href) return null;
   return (
     <>
+      {showGuidance && (
+        <Typography
+          sx={{
+            typography: "s1",
+            color: "text.secondary",
+            mb: kept.length || href ? 1 : 0,
+          }}
+          data-testid="too-few-variations-guidance"
+        >
+          Add more failing scenarios to the environment or run again.
+        </Typography>
+      )}
       {kept.length > 0 && (
         <>
-          <Typography component="h3" sx={{ typography: "s2", fontWeight: 600 }}>
+          <Typography component="h3" sx={{ typography: "s1", fontWeight: 500 }}>
             Kept variations
           </Typography>
           <Box
@@ -297,7 +317,7 @@ function variationEvidence(fix, backTo) {
             sx={{
               my: 0.5,
               pl: 2.5,
-              typography: "s2",
+              typography: "s1",
               overflowWrap: "anywhere",
             }}
           >
@@ -314,7 +334,7 @@ function variationEvidence(fix, backTo) {
           component={RouterLink}
           href={href}
           state={{ backTo }}
-          sx={{ typography: "s2" }}
+          sx={{ typography: "s1" }}
         >
           Open variations run
         </Link>
@@ -337,6 +357,7 @@ export default function FixFinishedView({
   const [launching, setLaunching] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const { canRun } = useSimulationAccess();
+  const codingAgentEnabled = useCodingAgentAttemptsEnabled();
   const verify = isVerifyChange(fix);
   const ready = isReadyToShip(fix);
   const trials = fix.candidates || [];
@@ -345,6 +366,10 @@ export default function FixFinishedView({
   const noSafe =
     fix.state === "no_improvement" && !isOutsideAttempt(fix) && !verify;
   const ending = !ready && headline(fix);
+  const hasDiagnosis = Boolean(
+    fix.diagnosis &&
+      ((fix.diagnosis.causes?.length ?? 0) > 0 || fix.state !== "failed"),
+  );
   const infraEnded =
     fix.state === "failed" &&
     (!fix.failure?.code || OUR_FAILURES.has(fix.failure.code));
@@ -372,18 +397,26 @@ export default function FixFinishedView({
       {isStaleForShip(fix) && <StaleRecheckBanner fix={fix} />}
       {ready && <FixVerdict fix={fix} />}
       {ready && <KeepAsMustPassBar fix={fix} />}
-      {fix.state === "out_of_budget" && fix.continuable && (
-        <RaiseBudgetBar fix={fix} />
-      )}
+      {(fix.state === "out_of_budget" || fix.state === "out_of_time") &&
+        fix.continuable && <ExtendEpochBar fix={fix} />}
       {ending && (
         <EpochEnding
           label={endingLabel(fix)}
           danger={endingBroke(fix)}
           sentence={endingSentence(fix)}
           spent={endingSpent(fix)}
-          primary={endingPrimary(fix, launch, openVerify, canRun)}
+          primary={endingPrimary(
+            fix,
+            launch,
+            openVerify,
+            canRun,
+            codingAgentEnabled,
+          )}
           fixLog={infraEnded ? resolvedLog : null}
           onOpenLogs={onOpenLogs ?? (() => onTab?.("logs"))}
+          diagnosis={
+            hasDiagnosis ? <FinishedDiagnosis fix={fix} embedded /> : null
+          }
         >
           {noSafe ? (
             <>
@@ -395,13 +428,13 @@ export default function FixFinishedView({
           )}
         </EpochEnding>
       )}
-      <FinishedDiagnosis fix={fix} />
+      {!ending && <FinishedDiagnosis fix={fix} />}
       {flaky.length > 0 && (
         <Box data-testid="flaky-protected" sx={{ mb: 2 }}>
           {flaky.map((line) => (
             <Typography
               key={line}
-              sx={{ typography: "s2", color: "text.secondary" }}
+              sx={{ typography: "s1", color: "text.secondary" }}
             >
               {line}
             </Typography>
@@ -431,7 +464,7 @@ export default function FixFinishedView({
             </Box>
           </>
         ) : (
-          <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
+          <Typography sx={{ typography: "s1", color: "text.subtitle" }}>
             No candidates ran.
           </Typography>
         )
@@ -440,6 +473,8 @@ export default function FixFinishedView({
           log={resolvedLog}
           loading={!resolvedLog && fixLogQuery.isLoading}
           error={fixLogQuery.error ?? null}
+          onRetry={fixLogQuery.refetch}
+          retrying={Boolean(fixLogQuery.isFetching)}
           emptyText="No sandbox log for this Epoch yet."
           onDownload={resolvedLog ? fixLogQuery?.download : undefined}
           onLoadMore={fixLogQuery?.hasMore ? fixLogQuery.loadMore : undefined}

@@ -168,6 +168,16 @@ describe("ReadyToRunSection", () => {
     expect(screen.queryByText(/Couldn't check/)).toBeNull();
   });
 
+  it("shows nothing for a ready release, which was proved when it was sealed", () => {
+    render(
+      <Section
+        error={{ statusCode: 404, error: "readiness_not_applicable" }}
+      />,
+    );
+    expect(screen.queryByTestId("ready-to-run-no-versions")).toBeNull();
+    expect(screen.queryByText(/Couldn't check/)).toBeNull();
+  });
+
   it("says in its row that it couldn't check, with Try again", async () => {
     const user = userEvent.setup();
     const refetch = vi.fn();
@@ -647,5 +657,91 @@ describe("ReadyToRunSection", () => {
     render(<Section picks={picks} />);
     expect(screen.getByText(text)).toBeVisible();
     if (message) expect(screen.getByText(message)).toBeVisible();
+  });
+
+  it("says Run will validate first instead of Can't start when selection.next is validate_first", () => {
+    report = {
+      ...blockedReport("pair"),
+      pairing: {
+        evidence: "none",
+        agent_version: { id: "agent-v2", label: "v2" },
+      },
+    };
+    const { rerender } = render(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: "validate_first" }}
+      />,
+    );
+    const summary = screen.getByTestId("readiness-summary");
+    expect(summary).toHaveTextContent("Run will validate first");
+    expect(summary).toHaveTextContent("not checked for these versions yet");
+    expect(summary).not.toHaveTextContent("Can't start");
+
+    report = blockedReport("pair");
+    rerender(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: "validate_first" }}
+      />,
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Run will validate first",
+    );
+    expect(screen.getByTestId("readiness-summary")).not.toHaveTextContent(
+      "Can't start",
+    );
+  });
+
+  it("says Will run unvalidated instead of Can't start when selection.next is run_unvalidated", () => {
+    report = {
+      ...blockedReport("pair"),
+      validation: { state: "check_unavailable", error: null },
+    };
+    render(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: "run_unvalidated" }}
+      />,
+    );
+    const summary = screen.getByTestId("readiness-summary");
+    expect(summary).toHaveTextContent("Will run unvalidated");
+    expect(summary).toHaveTextContent(
+      "the check couldn't run on our side, so nothing is held",
+    );
+    expect(summary).not.toHaveTextContent("Can't start");
+  });
+
+  it("still says Can't start when running is 0 and selection.next is absent, or when the check failed", () => {
+    report = blockedReport("pair");
+    const { rerender } = render(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: null }}
+      />,
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Can't start",
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "all 3 picked scenarios are held back",
+    );
+
+    report = {
+      ...blockedReport("pair"),
+      validation: { state: "failed", error: null },
+    };
+    rerender(
+      <Section
+        picks={picks}
+        selection={{ running: 0, requested: 3, next: "validate_first" }}
+      />,
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "Can't start",
+    );
+    expect(screen.getByTestId("readiness-summary")).toHaveTextContent(
+      "the last check failed",
+    );
   });
 });

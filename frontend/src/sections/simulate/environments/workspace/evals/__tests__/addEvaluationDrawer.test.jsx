@@ -182,11 +182,27 @@ describe("AddEvaluationDrawer — Evaluations tab", () => {
     expect(picker.props.hideCompositeCreate).toBe(true);
   });
 
-  it("offers the chat fields to a chat environment", async () => {
+  it("starts a new eval with each hosted call's context ticked", async () => {
+    render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
+    await screen.findByTestId("eval-picker");
+    expect(picker.props.defaultContextOptions).toEqual(["call_context"]);
+  });
+
+  it("excludes audio-unsupported Turing models on a voice environment", async () => {
+    render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
+    await screen.findByTestId("eval-picker");
+    expect(picker.props.excludeModels).toEqual([
+      "turing_small",
+      "turing_flash",
+    ]);
+  });
+
+  it("offers the chat fields and keeps all Turing models on a chat environment", async () => {
     getHarnessEnvironment.mockResolvedValue(detail({ agentType: "chat" }));
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     await screen.findByTestId("eval-picker");
     expect(picker.props.sourceColumns).toBe(chatEvalColumns);
+    expect(picker.props.excludeModels).toBeUndefined();
   });
 
   it("adds through the run test's own endpoint with the picker's payload", async () => {
@@ -332,7 +348,7 @@ describe("AddEvaluationDrawer — inside a run", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        expect.stringContaining("Reload this run to see the new verdicts."),
+        expect.stringContaining("This run updates when grading finishes."),
         { variant: "success" },
       ),
     );
@@ -482,6 +498,10 @@ describe("AddEvaluationDrawer — load states", () => {
     render(<AddEvaluationDrawer open env={ENV} onClose={vi.fn()} />);
     await waitFor(() => expect(axios.get).toHaveBeenCalled());
     expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
+    const paper = document.querySelector(".MuiDrawer-paper");
+    expect(paper).not.toBeNull();
+    expect(getComputedStyle(paper).width).toBe("560px");
     expect(screen.queryByText("Not ready yet")).toBeNull();
     expect(screen.queryByTestId("eval-picker")).toBeNull();
   });
@@ -661,6 +681,8 @@ describe("AddEvaluationDrawer — editing an eval", () => {
     expect(picker.props.addedEvals).toBeFalsy();
     expect(picker.props.addedEvalAction).toBeFalsy();
     expect(picker.props.requireInputs).toBe(true);
+    // An edited eval keeps the data injection it was saved with.
+    expect(picker.props.defaultContextOptions).toBeNull();
   });
 
   it("saves through the environment's edit, without the locked name or the template, and hands back the updated eval", async () => {
@@ -944,6 +966,7 @@ describe("AddEvaluationDrawer — editing an eval by id", () => {
     renderById();
 
     expect(await screen.findByRole("progressbar")).toBeInTheDocument();
+    expect(document.querySelector(".MuiSkeleton-root")).toBeNull();
     expect(screen.queryByText("This evaluation no longer exists.")).toBeNull();
   });
 

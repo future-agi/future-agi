@@ -154,6 +154,10 @@ def test_legacy_runner_retrieves_with_correct_input_keys(
 
     feedback = [{"type": "text", "text": "Stored correction"}]
     manager = Mock()
+    manager.input_types = ["text"]
+    manager.retrieve_avg_rag_based_examples.return_value = [
+        [{"output": "current case"}]
+    ]
     manager.process_examples.return_value = feedback
     monkeypatch.setattr("model_hub.views.eval_runner.EmbeddingManager", lambda: manager)
     template = SimpleNamespace(
@@ -270,6 +274,10 @@ def test_runtime_context_is_not_used_for_feedback_lookup(monkeypatch, context_ke
     from agentic_eval.core.embeddings import embedding_manager
 
     manager = Mock()
+    manager.input_types = ["text", "text", "text"]
+    manager.retrieve_avg_rag_based_examples.return_value = [
+        [{"output": "current case"}]
+    ]
     manager.process_examples.return_value = [{"type": "text", "text": "correction"}]
     monkeypatch.setattr(embedding_manager, "EmbeddingManager", lambda: manager)
     template = SimpleNamespace(

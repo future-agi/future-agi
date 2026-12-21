@@ -244,9 +244,12 @@ def _piece_item(
         "required_variable_names": None,
         "activation_outcome": None,
         "requested_here": None,
-        # A release-backed version follows its environment's releases: move_default
-        # refuses every one, so History offers no roll back for it.
-        "pickable": False if version.hash_kind == HashKind.RELEASE else None,
+        # A release-backed version follows its environment's releases: only the
+        # current release default is accepted by run / run-plan, while older
+        # release versions are not pickable.
+        "pickable": (
+            version.id == default_id if version.hash_kind == HashKind.RELEASE else None
+        ),
         "discardable": None,
         "release_checks": None,
         "candidate_state": _candidate_state(version, candidate_states or {}),
@@ -273,7 +276,16 @@ def _candidate_state(version: Any, states: Mapping[str, str]) -> str | None:
     return None
 
 
-def _agent_definition_id(job: HostedHarnessJob) -> Any:
+def _default_agent_id(job: HostedHarnessJob) -> Any:
+    """The agent a run uses, without setting authored-version pointers on a release."""
+    if composition_of(job) is not None and job.run_test_id:
+        run_test = job.run_test
+        if run_test is not None:
+            return run_test.agent_version_id
+    return job.agent_version_id
+
+
+def environment_agent_definition_id(job: HostedHarnessJob) -> Any:
     if job.agent_version_id:
         definition_id = (
             AgentVersion._base_manager.filter(id=job.agent_version_id)
@@ -312,7 +324,7 @@ def agent_in_lineage(job: HostedHarnessJob, agent_id: Any) -> bool:
     from a request scopes it here."""
     from simulate.services.harness_agent_versions import lineage_version_ids
 
-    definition_id = _agent_definition_id(job)
+    definition_id = environment_agent_definition_id(job)
     if (
         definition_id is None
         or not AgentVersion.no_workspace_objects.filter(
@@ -336,7 +348,7 @@ def _agent_versions(
     so a stray pin never lists another workspace's versions. The environment's pinned
     version is always listed, even soft-deleted, so a pin always has its default row.
     """
-    definition_id = _agent_definition_id(job)
+    definition_id = environment_agent_definition_id(job)
     if definition_id is None:
         return []
     scope = {
@@ -355,7 +367,7 @@ def _agent_versions(
     allowed = lineage_version_ids(job, definition_id)
     if allowed is not None:
         found = [version for version in found if str(version.id) in allowed]
-    pinned = job.agent_version_id
+    pinned = _default_agent_id(job)
     if pinned and pinned not in {version.id for version in found}:
         if ids is None or str(pinned) in {str(one) for one in ids}:
             found.extend(
@@ -497,6 +509,8 @@ def _agent_item(
     parents: Mapping[Any, Any],
     job: HostedHarnessJob,
     lineage: set[Any],
+    *,
+    held_elsewhere_ids: Collection[Any] | None = None,
 ) -> dict[str, Any]:
     from simulate.services.harness_agent_versions import (
         _held_elsewhere,
@@ -552,10 +566,13 @@ def _agent_item(
             else "active"
         ),
         "is_default": version.id == default_id,
-        # As a run's pick or a move takes it: the default, a version whose check
-        # passed, or a legacy or pre-versioning one of the default's lineage.
-        "pickable": version.id == default_id
-        or agent_pick_allowed(job, version.id, runtime, lineage),
+        # A release runs only its bound agent. Authored environments may also pick
+        # a checked version or a legacy version of the default's lineage.
+        "pickable": is_default
+        or (
+            composition_of(job) is None
+            and agent_pick_allowed(job, version.id, runtime, lineage)
+        ),
         "created_at": version.created_at.isoformat(),
         "created_by": _person(runtime.created_by) if runtime is not None else None,
         "origin": (runtime.trigger or None) if runtime is not None else None,
@@ -599,8 +616,12 @@ def _agent_item(
         and runtime.preflight_status != Status.DISCARDED
         and version.id != default_id
         and (asked_here or version.id in lineage)
-        and not _held_elsewhere(
-            version, getattr(runtime, "asked_for", None), environment_id
+        and (
+            version.id not in held_elsewhere_ids
+            if held_elsewhere_ids is not None
+            else not _held_elsewhere(
+                version, getattr(runtime, "asked_for", None), environment_id
+            )
         ),
         "candidate_state": None,
         "saved_without_check": False,
@@ -615,7 +636,7 @@ def agent_version_item(job: HostedHarnessJob, version: AgentVersion) -> dict[str
     return _agent_item(
         version,
         runtimes.get(version.id),
-        job.agent_version_id,
+        _default_agent_id(job),
         _parent_agent_versions(job, runtimes),
         job,
         _default_lineage(job),
@@ -640,23 +661,35 @@ class VersionsRead(TypedDict):
 
 def list_versions(job: HostedHarnessJob) -> VersionsRead:
     environments = _newest_first(
-        HarnessEnvironmentVersion.no_workspace_objects.filter(job=job)
+        HarnessEnvironmentVersion.no_workspace_objects.filter(
+            job=job, evidence_import__isnull=True
+        )
         .exclude(_SAVED_DRAFT)
         .select_related("created_by")
         .defer(*_PIECE_DEFERRED)
-        .annotate(uncertified_flag=KeyTextTransform("uncertified", "documents"))
+        .annotate(
+            uncertified_flag=KeyTextTransform("uncertified", "documents"),
+            bundle_provenance=F("documents__bundle_provenance"),
+        )
     )
     suites = _newest_first(
-        # A suite version private to a fix is never listed.
-        HarnessSuiteVersion.no_workspace_objects.filter(job=job, fix_run__isnull=True)
+        # Suite versions private to a fix or evidence reproduce run are never listed.
+        HarnessSuiteVersion.no_workspace_objects.filter(
+            job=job, fix_run__isnull=True, evidence_import__isnull=True
+        )
         .exclude(_SAVED_DRAFT)
         .select_related("created_by")
         .defer(*_PIECE_DEFERRED)
         .annotate(uncertified_flag=KeyTextTransform("uncertified", "documents"))
     )
-    from simulate.services.harness_agent_versions import _default_lineage
+    from simulate.services.harness_agent_versions import (
+        _default_lineage,
+        _held_elsewhere_ids,
+        requested_here,
+    )
     from simulate.services.harness_readiness.release import release_checks_for
     from simulate.services.harness_versioning import locked_versions
+    from simulate.services.harness_versioning.assembly import legacy_runtime
 
     # Two documents of each environment version, read in one query; never the rest.
     release = {
@@ -664,7 +697,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
             {"stage_outputs": outputs or [], "release_checks": recorded}
         )
         for one, outputs, recorded in HarnessEnvironmentVersion.no_workspace_objects.filter(
-            job=job
+            job=job, evidence_import__isnull=True
         ).values_list("id", "documents__stage_outputs", "documents__release_checks")
     }
 
@@ -685,6 +718,28 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
     parents = _parent_agent_versions(job, runtimes)
     lineage = _default_lineage(job)
     agent_default = default_agent_version_id(job)
+    Status = HarnessAgentVersionRuntime.PreflightStatus
+    held_candidates = [
+        version
+        for version in agents
+        if version.id != agent_default
+        and (runtime := runtimes.get(version.id)) is not None
+        and not legacy_runtime(runtime)
+        and runtime.preflight_status != Status.DISCARDED
+        and (
+            requested_here(
+                getattr(runtime, "asked_by", None),
+                getattr(runtime, "asked_for", None),
+                job.id,
+            )
+            or version.id in lineage
+        )
+    ]
+    held_elsewhere = (
+        _held_elsewhere_ids(job.id, held_candidates, runtimes)
+        if held_candidates
+        else set()
+    )
     from simulate.services.public_benchmarks import (
         benchmark_release_metadata,
         benchmark_upstream_update,
@@ -699,6 +754,7 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
                 parents,
                 job,
                 lineage,
+                held_elsewhere_ids=held_elsewhere,
             )
             for version in agents
         ],
@@ -710,6 +766,11 @@ def list_versions(job: HostedHarnessJob) -> VersionsRead:
                     suite=False,
                     candidate_states=states,
                 ),
+                "source_kind": (version.bundle_provenance or {}).get(
+                    "source_kind", "platform"
+                ),
+                "bundle_digest": (version.bundle_provenance or {}).get("bundle_digest"),
+                "built_at": (version.bundle_provenance or {}).get("built_at"),
                 "release_checks": release.get(version.id),
             }
             for version in environments
@@ -1070,6 +1131,7 @@ def run_version_labels(
             environment_version__isnull=True,
             suite_version__isnull=True,
             locked_version__isnull=True,
+            payload__metadata__release_versions__isnull=True,
         )
         .order_by("created_at")
     )
@@ -1090,6 +1152,7 @@ def run_version_labels(
         "locked_version_id",
         "locked_version__label",
         "locked_version__unlocked_at",
+        "payload__metadata__release_versions",
     )
     from simulate.services.harness_readiness.report import snapshot_as_read
 
@@ -1105,27 +1168,52 @@ def run_version_labels(
         if readiness
         else {}
     )
-    return {
-        str(execution_id): {
-            "environment_version": (
-                {"id": str(env_id), "label": _label(env_number)} if env_id else None
-            ),
-            "suite_version": (
-                {"id": str(suite_id), "label": _label(suite_number)}
-                if suite_id
-                else None
-            ),
-            "agent_version": (
-                {
-                    "id": str(agent_id),
-                    "label": _agent_label(agent_name, agent_number),
-                    **_agent_git_fields(
-                        agent_source_kind, agent_runtime_source, run_source
-                    ),
-                }
-                if agent_id
-                else None
-            ),
+    out: dict[str, dict[str, Any]] = {}
+    for (
+        execution_id,
+        env_id,
+        env_number,
+        suite_id,
+        suite_number,
+        agent_id,
+        agent_name,
+        agent_number,
+        agent_source_kind,
+        agent_runtime_source,
+        run_source,
+        built_with,
+        split,
+        locked_version_id,
+        locked_label,
+        unlocked_at,
+        release_versions,
+    ) in rows:
+        rel = release_versions if isinstance(release_versions, Mapping) else {}
+        env_ref = (
+            {"id": str(env_id), "label": _label(env_number)}
+            if env_id
+            else (rel.get("environment") if locked_version_id is None else None)
+        )
+        suite_ref = (
+            {"id": str(suite_id), "label": _label(suite_number)}
+            if suite_id
+            else (rel.get("suite") if locked_version_id is None else None)
+        )
+        agent_ref = (
+            {
+                "id": str(agent_id),
+                "label": _agent_label(agent_name, agent_number),
+                **_agent_git_fields(
+                    agent_source_kind, agent_runtime_source, run_source
+                ),
+            }
+            if agent_id
+            else (rel.get("agent") if locked_version_id is None else None)
+        )
+        out[str(execution_id)] = {
+            "environment_version": env_ref,
+            "suite_version": suite_ref,
+            "agent_version": agent_ref,
             "agent_differs": bool(agent_id and built_with and agent_id != built_with),
             "split": split,
             "locked_version": locked_version_ref(
@@ -1144,22 +1232,4 @@ def run_version_labels(
                 else {}
             ),
         }
-        for (
-            execution_id,
-            env_id,
-            env_number,
-            suite_id,
-            suite_number,
-            agent_id,
-            agent_name,
-            agent_number,
-            agent_source_kind,
-            agent_runtime_source,
-            run_source,
-            built_with,
-            split,
-            locked_version_id,
-            locked_label,
-            unlocked_at,
-        ) in rows
-    }
+    return out

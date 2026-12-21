@@ -393,6 +393,17 @@ def test_scoring_warning_emitted_when_tool_eval_off_and_env_has_tools(
     assert "Omega" not in warning["message"]
     assert warning["regrade_call_count"] == 1
     assert warning["estimated_regrade_credits"] == 2.0
+    # The warning is the run-level action; the finding itself is listed once,
+    # apart from the one-offs, as an issue Omega saw on a passing goal.
+    assert result["one_offs"] == []
+    assert result["eval_disagreements"] == [
+        {
+            "id": "finding-1",
+            "title": "Agent promised a refund without calling issue_refund.",
+            "phrase": "outcome",
+            "call_ids": [str(call.id)],
+        }
+    ]
 
 
 def test_scoring_warning_suppressed_when_tool_eval_on_or_no_tools_or_recovered(
@@ -423,6 +434,9 @@ def test_scoring_warning_suppressed_when_tool_eval_on_or_no_tools_or_recovered(
         {},
     )
     assert recovered["scoring_warning"] is None
+    # A recovered issue is neither a disagreement nor a one-off.
+    assert recovered["eval_disagreements"] == []
+    assert recovered["one_offs"] == []
 
     # 2. Environment with no declared tools does not warn.
     env.stage_outputs = [{"kind": "contract", "data": {"tools": []}}]
@@ -449,6 +463,10 @@ def test_scoring_warning_suppressed_when_tool_eval_on_or_no_tools_or_recovered(
         {},
     )
     assert already_on["scoring_warning"] is None
+    # The disagreement is listed whether or not the warning applies.
+    assert [way["call_ids"] for way in already_on["eval_disagreements"]] == [
+        [str(call.id)]
+    ]
 
 
 def test_scoring_warning_suppressed_for_voice_envs_and_missing_agent_definition(

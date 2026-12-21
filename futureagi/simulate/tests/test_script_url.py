@@ -401,10 +401,9 @@ def own_storage(monkeypatch, settings):
         monkeypatch.setattr(storage_client, "STORAGE_BACKEND", backend)
         monkeypatch.setenv("MINIO_URL", minio_url)
         monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
-        # is_own_storage_url reads the MINIO_URL setting its module imported.
-        monkeypatch.setitem(
-            script_url_module.is_own_storage_url.__globals__, "MINIO_URL", minio_url
-        )
+        # Own-storage URLs are read on MINIO_URL as the environment and the
+        # settings give it.
+        monkeypatch.setattr("tfc.settings.settings.MINIO_URL", minio_url)
 
     def get_object(bucket, key):
         store.reads.append((bucket, key))

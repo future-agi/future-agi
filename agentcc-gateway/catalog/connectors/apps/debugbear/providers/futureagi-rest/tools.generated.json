@@ -1,0 +1,633 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.debugbear.com/docs/api/",
+    "sha256": "8a7a65088deed39d0bc56f053d6745b2524ce30f80934221e865bb193193c801"
+  },
+  "tools": [
+    {
+      "name": "list_dbear_projects",
+      "title": "List DebugBear dbear projects",
+      "description": "Retrieve a paginated list of dbear projects from DebugBear.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbear projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbear_project",
+      "title": "Get DebugBear dbear project",
+      "description": "Fetch full details for one DebugBear dbear project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "DebugBear dbear project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbear_pages",
+      "title": "List DebugBear dbear pages",
+      "description": "Retrieve a paginated list of dbear pages from DebugBear.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "DebugBear project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbear pages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbear_page",
+      "title": "Get DebugBear dbear page",
+      "description": "Fetch full details for one DebugBear dbear page by page_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "DebugBear project ID"
+          },
+          "page_id": {
+            "type": "string",
+            "description": "DebugBear dbear page identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id",
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dbear_page",
+      "title": "Create DebugBear dbear page",
+      "description": "Create a new dbear page record in DebugBear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/projects/{project_id}/pages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "DebugBear project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitored page label"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target HTTPS URL"
+          },
+          "device": {
+            "type": "string",
+            "description": "mobile or desktop"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id",
+          "name",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dbear_page",
+      "title": "Update DebugBear dbear page",
+      "description": "Update fields on an existing DebugBear dbear page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/projects/{project_id}/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "DebugBear project ID"
+          },
+          "page_id": {
+            "type": "string",
+            "description": "DebugBear dbear page identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Monitored page label"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target HTTPS URL"
+          },
+          "device": {
+            "type": "string",
+            "description": "mobile or desktop"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id",
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dbear_page",
+      "title": "Delete DebugBear dbear page",
+      "description": "Permanently delete a dbear page from DebugBear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/projects/{project_id}/pages/{page_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "DebugBear project ID"
+          },
+          "page_id": {
+            "type": "string",
+            "description": "DebugBear dbear page identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id",
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbear_builds",
+      "title": "List DebugBear dbear builds",
+      "description": "Retrieve a paginated list of dbear builds from DebugBear.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/builds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbear builds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbear_build",
+      "title": "Get DebugBear dbear build",
+      "description": "Fetch full details for one DebugBear dbear build by build_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/builds/{build_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "DebugBear dbear build identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dbear_budgets",
+      "title": "List DebugBear dbear budgets",
+      "description": "Retrieve a paginated list of dbear budgets from DebugBear.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pages/{page_id}/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "integer",
+            "description": "Monitored page ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dbear budgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dbear_budget",
+      "title": "Get DebugBear dbear budget",
+      "description": "Fetch full details for one DebugBear dbear budget by budget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/pages/{page_id}/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "integer",
+            "description": "Monitored page ID"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "DebugBear dbear budget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "page_id",
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dbear_budget",
+      "title": "Create DebugBear dbear budget",
+      "description": "Create a new dbear budget record in DebugBear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pages/{page_id}/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "integer",
+            "description": "Monitored page ID"
+          },
+          "metric": {
+            "type": "string",
+            "description": "lcp, inp, or performanceScore"
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Alert ceiling"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "page_id",
+          "metric",
+          "threshold"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dbear_budget",
+      "title": "Delete DebugBear dbear budget",
+      "description": "Permanently delete a dbear budget from DebugBear.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/pages/{page_id}/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "integer",
+            "description": "Monitored page ID"
+          },
+          "budget_id": {
+            "type": "string",
+            "description": "DebugBear dbear budget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "page_id",
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_dbear_page_test",
+      "title": "Trigger DebugBear Lighthouse audit",
+      "description": "Launch an on-demand Lighthouse and Core Web Vitals test for a page.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/pages/{page_id}/analyze"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_id": {
+            "type": "integer",
+            "description": "Page ID"
+          },
+          "commitHash": {
+            "type": "string",
+            "description": "Optional Git commit SHA"
+          },
+          "commitBranch": {
+            "type": "string",
+            "description": "Optional branch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "page_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dbear_analysis",
+      "title": "Fetch DebugBear analysis report",
+      "description": "Download complete LCP, INP, CLS, and bundle size breakdown for a run.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/analyses/{analysis_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "analysis_id": {
+            "type": "string",
+            "description": "Analysis UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "analysis_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "compare_dbear_builds",
+      "title": "Compare DebugBear CI perf builds",
+      "description": "Diff Core Web Vitals regressions between a branch and baseline build.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/projects/{project_id}/builds/{build_id}/compare"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "integer",
+            "description": "Project ID"
+          },
+          "build_id": {
+            "type": "string",
+            "description": "Build ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.debugbear.com",
+        "required": [
+          "project_id",
+          "build_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

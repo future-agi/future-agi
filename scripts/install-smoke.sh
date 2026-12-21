@@ -8,6 +8,25 @@
 SMOKE_API=${SMOKE_API:-http://127.0.0.1:8000}
 SMOKE_OTLP=${SMOKE_OTLP:-http://127.0.0.1:4318}
 
+# >>> object store migration rehearsal >>>
+# In the Standalone install job (GITHUB_JOB=standalone-install), sourcing this
+# file also runs deploy/tests/standalone_object_migration_rehearsal.sh once:
+# deploy/standalone/migrate-object-store from a MinIO-era release to the image
+# the job built, on containers, networks and volumes of its own (the install
+# the smoke test checks is left alone). Sourcing fails when the rehearsal does.
+# Every other job and caller only gets the functions below;
+# FAGI_OBJECT_MIGRATION_REHEARSAL=skip skips it.
+if [ "${GITHUB_JOB:-}" = standalone-install ] \
+    && [ "${FAGI_OBJECT_MIGRATION_REHEARSAL:-}" != skip ] \
+    && [ "${FAGI_OBJECT_MIGRATION_REHEARSAL:-}" != done ]; then
+  export FAGI_OBJECT_MIGRATION_REHEARSAL=done
+  if ! bash "$(dirname -- "${BASH_SOURCE[0]}")/../deploy/tests/standalone_object_migration_rehearsal.sh"; then
+    echo "::error::object store migration rehearsal failed (deploy/tests/standalone_object_migration_rehearsal.sh)" >&2
+    return 1 2>/dev/null || exit 1
+  fi
+fi
+# <<< object store migration rehearsal <<<
+
 # seconds, command...: rerun the command until it succeeds
 eventually() {
   local deadline=$((SECONDS + $1))
@@ -103,5 +122,83 @@ smoke_services_run_tag() {
         return 1
       fi
     done
+  done
+}
+
+# [timeout seconds]: restarts the app container's gateway the way a crash
+# would, and returns once supervisord runs a new gateway process (default
+# timeout 60 s). `supervisorctl restart gateway` cannot do it from a default
+# `docker compose exec` (which runs as user 0 without CAP_KILL), and uid 0
+# without CAP_KILL may not signal the gateway, which runs as uid 10001. Send
+# the SIGTERM as uid 10001 instead so the gateway's autorestart=true starts it
+# again.
+smoke_restart_gateway() {
+  local timeout=${1:-60} old new deadline
+  local -a ctl=(supervisorctl -c /etc/futureagi/supervisord.conf)
+  old=$(docker compose exec -T app "${ctl[@]}" pid gateway 2>/dev/null) || true
+  if [[ ! $old =~ ^[1-9][0-9]*$ ]]; then
+    echo "gateway is not running (supervisorctl pid gateway: ${old:-no answer})" >&2
+    return 1
+  fi
+  if ! docker compose exec -T -u 10001 app sh -c 'kill -TERM "$1"' sh "$old"; then
+    echo "could not send SIGTERM to the gateway (pid $old) as uid 10001" >&2
+    return 1
+  fi
+  deadline=$((SECONDS + timeout))
+  while true; do
+    new=$(docker compose exec -T app "${ctl[@]}" pid gateway 2>/dev/null) || true
+    if [[ $new =~ ^[1-9][0-9]*$ && $new != "$old" ]]; then
+      echo "gateway restarted (pid $old, then $new)"
+      return 0
+    fi
+    if (( SECONDS >= deadline )); then
+      echo "gateway not restarted within ${timeout} s of SIGTERM to pid $old (supervisorctl pid gateway: ${new:-no answer})" >&2
+      return 1
+    fi
+    sleep 1
+  done
+}
+
+# gateway URL [budget seconds] [bind grace seconds]: after a gateway (re)start,
+# /readyz must turn 200 within the budget (default 15 s), and every answer
+# before that must be a 503 with Retry-After: the port answers while the
+# connector catalog loads instead of resetting connections (OME-1643). Only
+# in the first seconds after a restart (the bind grace, default 5 s), before
+# the process has bound its port, may a connection fail; one that fails later,
+# or after the gateway has answered, fails the check.
+smoke_gateway_startup_budget() {
+  local url=${1:-http://127.0.0.1:${AGENTCC_GATEWAY_PORT:-8090}} budget=${2:-15} grace=${3:-5}
+  local start=$SECONDS hdr="$RUNNER_TEMP/gateway-readyz.hdr" code answered=0 refused=0
+  while true; do
+    if ! code=$(curl -sS --max-time 5 -D "$hdr" -o /dev/null -w '%{http_code}' "$url/readyz" 2>/dev/null); then
+      if (( answered )) || (( SECONDS - start >= grace )); then
+        echo "gateway $url/readyz: connection failed $((SECONDS - start)) s after the restart (reset or refused, not a 503)" >&2
+        return 1
+      fi
+      refused=$((refused + 1))
+    else
+      answered=1
+      case $code in
+        200)
+          echo "gateway ready in $((SECONDS - start)) s (budget ${budget} s; $refused refused before it bound its port)"
+          return 0
+          ;;
+        503)
+          if ! grep -qi '^retry-after:' "$hdr"; then
+            echo "gateway $url/readyz answered 503 without Retry-After" >&2
+            return 1
+          fi
+          ;;
+        *)
+          echo "gateway $url/readyz answered $code while starting (want 503 with Retry-After, then 200)" >&2
+          return 1
+          ;;
+      esac
+    fi
+    if (( SECONDS - start >= budget )); then
+      echo "gateway $url/readyz not ready within ${budget} s" >&2
+      return 1
+    fi
+    sleep 1
   done
 }

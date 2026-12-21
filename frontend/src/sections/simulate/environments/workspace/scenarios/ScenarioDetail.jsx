@@ -4,6 +4,7 @@ import { Box, Stack, Typography, Collapse } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { SCENARIO_SHAPE } from "./scenarios.shapes";
+import SurfaceTaskChips from "./SurfaceTaskChips";
 import { normaliseSubTasks } from "./scenarioEditor.constants";
 import { genderLabel } from "./personaLabels";
 
@@ -39,7 +40,7 @@ export default function ScenarioDetail({ row, defaultOpen = false, mark = null }
       >
         <Iconify
           icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
-          width={13}
+          width={12}
           sx={{ color: "text.subtitle", flexShrink: 0 }}
         />
         <Typography
@@ -116,6 +117,12 @@ export function ScenarioDetailBody({ row, sx }) {
         ...sx,
       }}
     >
+      {row.surfaceTask && (
+        <Section title="Surface task">
+          <SurfaceTaskChips surfaceTask={row.surfaceTask} />
+        </Section>
+      )}
+
       {(s.task || s.persona?.name) && (
       <Section title="The person is told">
         <Typography

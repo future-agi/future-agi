@@ -35,7 +35,11 @@ from model_hub.models.evals_metric import Feedback
 from tfc.routers import force_primary
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401  (fixture)
 from tracer.models.eval_task import EvalTask, EvalTaskStatus
-from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+from tracer.models.observation_span import (
+    EvalEntryStatus,
+    EvalLogger,
+    ObservationSpan,
+)
 from tracer.tests.eval_task_factories import make_fresh_span, make_row
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -536,18 +540,27 @@ def test_failed_recalculate_keeps_the_previous_result(
 
 @pytest.fixture
 def ch_export(monkeypatch):
-    """Serve span rows for the requested ids instead of reading ClickHouse."""
+    """Serve span rows for the requested ids instead of reading ClickHouse.
+
+    Each row carries its span's trace id, as the ClickHouse row does: the copy
+    attaches only the results recorded on that trace and span."""
     import tracer.services.clickhouse.v2 as ch_v2
     import tracer.tasks.dataset as dataset_tasks
 
+    def export_span_rows(reader, span_ids, fields, project_id=None, org_id=None):
+        ids = [str(span_id) for span_id in span_ids]
+        trace_ids = dict(
+            ObservationSpan.no_workspace_objects.using("default")
+            .filter(id__in=ids)
+            .values_list("id", "trace_id")
+        )
+        return {
+            span_id: {"id": span_id, "trace_id": str(trace_ids[span_id])}
+            for span_id in ids
+        }
+
     monkeypatch.setattr(ch_v2, "get_reader", lambda: contextlib.nullcontext(None))
-    monkeypatch.setattr(
-        dataset_tasks,
-        "_export_span_rows",
-        lambda reader, span_ids, fields, project_id=None, org_id=None: {
-            str(span_id): {"id": str(span_id)} for span_id in span_ids
-        },
-    )
+    monkeypatch.setattr(dataset_tasks, "_export_span_rows", export_span_rows)
     return dataset_tasks
 
 
@@ -561,6 +574,8 @@ def test_d16_dataset_copy_keeps_result_created_after_freeze(
     observation_span,
     custom_eval_config,
 ):
+    from tracer.services.dataset_export_scope import export_scope
+
     dataset = Dataset.objects.create(
         id=uuid.uuid4(),
         name="from spans " + uuid.uuid4().hex[:6],
@@ -598,6 +613,7 @@ def test_d16_dataset_copy_keeps_result_created_after_freeze(
         ],
         str(observation_span.project_id),
         str(organization.id),
+        scope=export_scope(organization, workspace, user),
     )
 
     assert created == {"rows_created": 1, "cells_created": 1}

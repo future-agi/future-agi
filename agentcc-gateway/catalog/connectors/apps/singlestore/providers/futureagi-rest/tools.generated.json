@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.singlestore.com/cloud/reference/management-api/",
+    "sha256": "b597398b31e919aa458d051febc16f28f873a32381fa140f0aa635ec18353106"
+  },
+  "tools": [
+    {
+      "name": "list_s2_workspace_groups",
+      "title": "List SingleStore Helios s2 workspace groups",
+      "description": "Retrieve a paginated list of s2 workspace groups from SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaceGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s2 workspace groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s2_workspace_group",
+      "title": "Get SingleStore Helios s2 workspace group",
+      "description": "Fetch full details for one SingleStore Helios s2 workspace group by workspace_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaceGroups/{workspace_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_group_id": {
+            "type": "string",
+            "description": "SingleStore Helios s2 workspace group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s2_workspace_group",
+      "title": "Create SingleStore Helios s2 workspace group",
+      "description": "Create a new s2 workspace group record in SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workspaceGroups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workspace group name"
+          },
+          "regionID": {
+            "type": "string",
+            "description": "Cloud region UUID"
+          },
+          "firewallRanges": {
+            "type": "array",
+            "description": "Allowed IP CIDRs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "name",
+          "regionID",
+          "firewallRanges"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s2_workspace_group",
+      "title": "Update SingleStore Helios s2 workspace group",
+      "description": "Update fields on an existing SingleStore Helios s2 workspace group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workspaceGroups/{workspace_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_group_id": {
+            "type": "string",
+            "description": "SingleStore Helios s2 workspace group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace group name"
+          },
+          "regionID": {
+            "type": "string",
+            "description": "Cloud region UUID"
+          },
+          "firewallRanges": {
+            "type": "array",
+            "description": "Allowed IP CIDRs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s2_workspace_group",
+      "title": "Delete SingleStore Helios s2 workspace group",
+      "description": "Permanently delete a s2 workspace group from SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/workspaceGroups/{workspace_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_group_id": {
+            "type": "string",
+            "description": "SingleStore Helios s2 workspace group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s2_workspaces",
+      "title": "List SingleStore Helios s2 workspaces",
+      "description": "Retrieve a paginated list of s2 workspaces from SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s2 workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s2_workspace",
+      "title": "Get SingleStore Helios s2 workspace",
+      "description": "Fetch full details for one SingleStore Helios s2 workspace by workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "SingleStore Helios s2 workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s2_workspace",
+      "title": "Create SingleStore Helios s2 workspace",
+      "description": "Create a new s2 workspace record in SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "workspaceGroupID": {
+            "type": "string",
+            "description": "Workspace group UUID"
+          },
+          "size": {
+            "type": "string",
+            "description": "Compute size (e.g. S-00, S-2)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "name",
+          "workspaceGroupID",
+          "size"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_s2_workspace",
+      "title": "Update SingleStore Helios s2 workspace",
+      "description": "Update fields on an existing SingleStore Helios s2 workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "SingleStore Helios s2 workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Workspace name"
+          },
+          "workspaceGroupID": {
+            "type": "string",
+            "description": "Workspace group UUID"
+          },
+          "size": {
+            "type": "string",
+            "description": "Compute size (e.g. S-00, S-2)"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s2_workspace",
+      "title": "Delete SingleStore Helios s2 workspace",
+      "description": "Permanently delete a s2 workspace from SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "SingleStore Helios s2 workspace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s2_private_links",
+      "title": "List SingleStore Helios s2 private links",
+      "description": "Retrieve a paginated list of s2 private links from SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/privateConnections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s2 private links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s2_private_link",
+      "title": "Get SingleStore Helios s2 private link",
+      "description": "Fetch full details for one SingleStore Helios s2 private link by connection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/privateConnections/{connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "description": "SingleStore Helios s2 private link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_s2_private_link",
+      "title": "Create SingleStore Helios s2 private link",
+      "description": "Create a new s2 private link record in SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/privateConnections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceGroupID": {
+            "type": "string",
+            "description": "Workspace group UUID"
+          },
+          "serviceName": {
+            "type": "string",
+            "description": "AWS/Azure PrivateLink endpoint"
+          },
+          "type": {
+            "type": "string",
+            "description": "INBOUND or OUTBOUND"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspaceGroupID",
+          "serviceName",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s2_private_link",
+      "title": "Delete SingleStore Helios s2 private link",
+      "description": "Permanently delete a s2 private link from SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/privateConnections/{connection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connection_id": {
+            "type": "string",
+            "description": "SingleStore Helios s2 private link identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "connection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_s2_stage_files",
+      "title": "List SingleStore Helios s2 stage files",
+      "description": "Retrieve a paginated list of s2 stage files from SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stages/{workspace_group_id}/fs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_group_id": {
+            "type": "string",
+            "description": "Workspace group UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum s2 stage files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_s2_stage_file",
+      "title": "Get SingleStore Helios s2 stage file",
+      "description": "Fetch full details for one SingleStore Helios s2 stage file by file_path.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/stages/{workspace_group_id}/fs/{file_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_group_id": {
+            "type": "string",
+            "description": "Workspace group UUID"
+          },
+          "file_path": {
+            "type": "string",
+            "description": "SingleStore Helios s2 stage file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_group_id",
+          "file_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_s2_stage_file",
+      "title": "Delete SingleStore Helios s2 stage file",
+      "description": "Permanently delete a s2 stage file from SingleStore Helios.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/stages/{workspace_group_id}/fs/{file_path}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_group_id": {
+            "type": "string",
+            "description": "Workspace group UUID"
+          },
+          "file_path": {
+            "type": "string",
+            "description": "SingleStore Helios s2 stage file identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_group_id",
+          "file_path"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suspend_s2_workspace",
+      "title": "Suspend SingleStore workspace",
+      "description": "Suspend compute resources for a SingleStore Helios workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workspaces/{workspace_id}/suspend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "resume_s2_workspace",
+      "title": "Resume SingleStore workspace",
+      "description": "Resume a suspended SingleStore Helios SQL workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workspaces/{workspace_id}/resume"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.singlestore.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

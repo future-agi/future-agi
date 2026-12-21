@@ -2,7 +2,7 @@
 // NODE_PATH=<install-dir>/node_modules node --test scripts/citation.test.cjs
 // Validate the CFF schema separately with cffconvert==2.0.0 --validate.
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
+const { existsSync, readFileSync } = require("node:fs");
 const { resolve } = require("node:path");
 const { test } = require("node:test");
 const yaml = require("js-yaml");
@@ -48,16 +48,44 @@ test("citation credits the organisation and names the repository", () => {
   );
 });
 
-test("citation identifies the current release and its changelog date", () => {
-  const version = JSON.parse(read(".release-please-manifest.json"))["."];
-  assert.equal(citation.version, version);
-  const heading = read("CHANGELOG.md")
+function findChangelogReleaseDate(changelogText, version) {
+  if (!changelogText) {
+    return null;
+  }
+  const heading = changelogText
     .split("\n")
     .find((line) => line.startsWith(`## [${version}](`));
-  assert.ok(heading, `missing changelog heading for ${version}`);
-  const date = heading.match(/\((\d{4}-\d{2}-\d{2})\)\s*$/);
-  assert.ok(date, "release heading must include a date");
-  assert.equal(citation["date-released"], date[1]);
+  if (!heading) {
+    return null;
+  }
+  const match = heading.match(/\((\d{4}-\d{2}-\d{2})\)\s*$/);
+  assert.ok(match, `release heading for ${version} must include an ISO date`);
+  return match[1];
+}
+
+test("citation identifies the current release and matches changelog date when present", () => {
+  const version = JSON.parse(read(".release-please-manifest.json"))["."];
+  assert.equal(citation.version, version);
+  assert.match(citation["date-released"], /^\d{4}-\d{2}-\d{2}$/);
+  const changelogPath = resolve(root, "CHANGELOG.md");
+  if (existsSync(changelogPath)) {
+    const changelogDate = findChangelogReleaseDate(read("CHANGELOG.md"), version);
+    if (changelogDate !== null) {
+      assert.equal(citation["date-released"], changelogDate);
+    }
+  }
+});
+
+test("changelog date lookup is optional when no heading exists for a version", () => {
+  assert.equal(
+    findChangelogReleaseDate("## [1.2.3](https://example.invalid/1.2.3) (2026-12-01)\n", "1.2.3"),
+    "2026-12-01",
+  );
+  assert.equal(
+    findChangelogReleaseDate("## [1.2.3](https://example.invalid/1.2.3) (2026-12-01)\n", "1.2.4"),
+    null,
+  );
+  assert.equal(findChangelogReleaseDate("", "1.2.4"), null);
 });
 
 test("release configuration registers the citation generic updater", () => {

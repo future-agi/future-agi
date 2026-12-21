@@ -5,7 +5,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,7 +22,12 @@ import (
 //   - the operator key DefaultGateKey in Redis (set by the backend's
 //     trajectory_store_gate command; deleting it is the stop button);
 //   - the six spans pointer columns and the seven trajectory_items columns
-//     with exactly the 040 types;
+//     with exactly the 040 types, and the spans pointer columns with exactly
+//     the 040 defaults when the prober reports defaults (DefinitionProber),
+//     which is what the backend's read-state probe compares;
+//   - with GateConfig.Cluster set, the six spans pointer columns exact on
+//     every replica of that cluster (ClusterProber), as the backend checks
+//     them with FI_TRAJECTORY_READ_PROBE_CLUSTER;
 //   - spans and trajectory_items stored in local MergeTree-family tables
 //     (a Distributed facade keeps the gate closed);
 //   - for a Replicated trajectory_items, every replica active (the insert
@@ -43,7 +50,8 @@ const (
 	// gate, whatever the probes say: the probe and the insert may have reached
 	// different replicas.
 	DefaultSchemaErrorHold = 10 * time.Minute
-	// gateCheckTimeout bounds one check (Redis plus four metadata queries).
+	// gateCheckTimeout bounds one check (Redis plus up to five metadata
+	// queries).
 	gateCheckTimeout = 5 * time.Second
 )
 
@@ -101,6 +109,28 @@ type SchemaProber interface {
 	TableTopology(ctx context.Context, table string) (TableTopology, error)
 }
 
+// DefinitionProber is a SchemaProber that also reports column defaults. The
+// gate then compares the spans pointer columns' default_kind and
+// default_expression too (DefinitionProblems); with a prober that reports
+// types only it compares types (SchemaProblems).
+type DefinitionProber interface {
+	// TableColumnDefinitions returns name -> (type, default_kind,
+	// default_expression) for every column of table in the writer's database
+	// (empty when the table is missing or not visible).
+	TableColumnDefinitions(ctx context.Context, table string) (map[string]ColumnDefinition, error)
+}
+
+// ClusterProber reads column definitions on every replica of a cluster. The
+// gate needs it when GateConfig.Cluster is set and stays closed without it.
+type ClusterProber interface {
+	// ClusterTableColumnDefinitions returns, keyed by each replica's
+	// hostName(), name -> definition for the columns of table in the writer's
+	// database on that replica. Every replica of the cluster is present, a
+	// replica that reports no column of table with an empty map, so a
+	// replica without the table counts as missing every column.
+	ClusterTableColumnDefinitions(ctx context.Context, cluster, table string) (map[string]map[string]ColumnDefinition, error)
+}
+
 // GateConfig configures a Gate. Zero durations take the defaults.
 type GateConfig struct {
 	Prober SchemaProber
@@ -109,7 +139,12 @@ type GateConfig struct {
 	// Key overrides DefaultGateKey (tests).
 	Key string
 	// SpansTable is the writer's pinned span table (default "spans").
-	SpansTable      string
+	SpansTable string
+	// Cluster, when set, names the ClickHouse cluster whose every replica
+	// must report the spans pointer columns exactly (the backend's
+	// FI_TRAJECTORY_READ_PROBE_CLUSTER). The Prober must then implement
+	// ClusterProber, or the gate stays closed.
+	Cluster         string
 	Interval        time.Duration
 	UnknownInterval time.Duration
 	BreakerHold     time.Duration
@@ -134,6 +169,8 @@ type Gate struct {
 	mu          sync.Mutex // serializes Check
 	lastSuccess time.Time
 	reason      string
+	// typesOnlyLogged: the types-only comparison has been logged once.
+	typesOnlyLogged bool
 }
 
 // NewGate builds a closed gate. Call Check, or Run in a goroutine.
@@ -211,11 +248,11 @@ func (g *Gate) ReportItemsFailure(err error) {
 	until := g.cfg.Now().Add(g.cfg.BreakerHold)
 	g.breakerUntil.Store(until.UnixNano())
 	g.cfg.Log.Warn("trajectory dedup paused after a trajectory_items insert failure",
-		"event", "trajectory_breaker_open", "until", until.UTC().Format(time.RFC3339), "err", errString(err))
+		"event", "trajectory_breaker_open", "until", until.UTC().Format(time.RFC3339), "reason", itemsFailureReason(err))
 }
 
 // ReportSpansSchemaError closes the gate for SchemaErrorHold.
-func (g *Gate) ReportSpansSchemaError(err error) {
+func (g *Gate) ReportSpansSchemaError(_ error) {
 	if g == nil {
 		return
 	}
@@ -223,7 +260,7 @@ func (g *Gate) ReportSpansSchemaError(err error) {
 	g.schemaErrUntil.Store(until.UnixNano())
 	g.cfg.Log.Error("trajectory dedup closed: ClickHouse refused pointer columns on the spans insert",
 		"event", "trajectory_dedup_gate_closed", "reason", "spans_schema_error",
-		"until", until.UTC().Format(time.RFC3339), "err", errString(err))
+		"until", until.UTC().Format(time.RFC3339))
 }
 
 // Run checks at once, then every Interval (UnknownInterval while no check
@@ -264,15 +301,19 @@ func (g *Gate) Check(ctx context.Context) {
 	now := g.cfg.Now()
 	if err != nil {
 		state := GateState(g.state.Load())
+		fields := []any{"event", "trajectory_dedup_gate_check_failed", "reason", "probe_failed", "state", state.String()}
+		var diagnostic interface{ ClickHouseStatus() (int, int) }
+		if errors.As(err, &diagnostic) {
+			status, code := diagnostic.ClickHouseStatus()
+			fields = append(fields, "status", status, "code", code)
+		}
 		switch {
 		case state == GateUnknown:
-			g.cfg.Log.Warn("trajectory dedup gate check failed; dedup stays off until a check succeeds",
-				"event", "trajectory_dedup_gate_check_failed", "err", err.Error())
+			g.cfg.Log.Warn("trajectory dedup gate check failed; dedup stays off until a check succeeds", fields...)
 		case state == GateOpen && now.Sub(g.lastSuccess) > 2*g.cfg.Interval:
 			g.setLocked(GateClosed, "checks_failing")
 		default:
-			g.cfg.Log.Debug("trajectory dedup gate check failed; keeping the last state",
-				"event", "trajectory_dedup_gate_check_failed", "state", state.String(), "err", err.Error())
+			g.cfg.Log.Debug("trajectory dedup gate check failed; keeping the last state", fields...)
 		}
 		return
 	}
@@ -326,14 +367,23 @@ func (g *Gate) probe(ctx context.Context) (open bool, reason string, settings ur
 		{g.cfg.SpansTable, SpansPointerColumns},
 		{ItemsTable, ItemsColumns},
 	} {
-		cols, err := g.cfg.Prober.TableColumns(ctx, table.name)
+		problems, err := g.tableProblems(ctx, table.name, table.contract)
 		if err != nil {
 			return false, "", nil, errors.Join(errProbe, err)
 		}
-		if problems := SchemaProblems(table.contract, cols); len(problems) > 0 {
+		if len(problems) > 0 {
 			g.cfg.Log.Error("trajectory schema does not match 040_trajectory_items.sql; dedup stays off",
 				"event", "trajectory_schema_missing", "table", table.name, "columns", problems)
 			return false, "schema_missing:" + table.name, nil, nil
+		}
+	}
+	if g.cfg.Cluster != "" {
+		exact, why, clusterErr := g.clusterSpansExact(ctx)
+		if clusterErr != nil {
+			return false, "", nil, errors.Join(errProbe, clusterErr)
+		}
+		if !exact {
+			return false, why, nil, nil
 		}
 	}
 	spans, err := g.cfg.Prober.TableTopology(ctx, g.cfg.SpansTable)
@@ -362,6 +412,67 @@ func (g *Gate) probe(ctx context.Context) (open bool, reason string, settings ur
 	return true, "", ItemsInsertSettingsFor(quorum, g.cfg.ItemsInsertTimeout), nil
 }
 
+// tableProblems compares table's columns on the writer's endpoint with a
+// contract: types and defaults when the prober reports defaults, types only
+// otherwise (logged once). Called with g.mu held.
+func (g *Gate) tableProblems(ctx context.Context, table string, contract []ColumnContract) ([]string, error) {
+	if dp, ok := g.cfg.Prober.(DefinitionProber); ok {
+		defs, err := dp.TableColumnDefinitions(ctx, table)
+		if err != nil {
+			return nil, err
+		}
+		return DefinitionProblems(contract, defs), nil
+	}
+	if !g.typesOnlyLogged {
+		g.typesOnlyLogged = true
+		g.cfg.Log.Warn("trajectory gate prober reports column types only; the spans pointer column defaults are not compared",
+			"event", "trajectory_gate_defaults_unchecked")
+	}
+	cols, err := g.cfg.Prober.TableColumns(ctx, table)
+	if err != nil {
+		return nil, err
+	}
+	return SchemaProblems(contract, cols), nil
+}
+
+// clusterSpansExact checks the spans pointer columns, types and defaults, on
+// every replica of g.cfg.Cluster, as the backend's read-state probe does with
+// FI_TRAJECTORY_READ_PROBE_CLUSTER: a replica missing one, or declaring one
+// otherwise, keeps the gate closed, because a reader on that replica would
+// not hydrate the pointer rows. A cluster that reports no replica is a probe
+// error. Called with g.mu held.
+func (g *Gate) clusterSpansExact(ctx context.Context) (open bool, reason string, err error) {
+	cp, ok := g.cfg.Prober.(ClusterProber)
+	if !ok {
+		g.cfg.Log.Error("trajectory gate has a cluster but its prober cannot read every replica; dedup stays off",
+			"event", "trajectory_cluster_probe_unsupported", "cluster", g.cfg.Cluster)
+		return false, "cluster_probe_unsupported", nil
+	}
+	byHost, err := cp.ClusterTableColumnDefinitions(ctx, g.cfg.Cluster, g.cfg.SpansTable)
+	if err != nil {
+		return false, "", err
+	}
+	if len(byHost) == 0 {
+		return false, "", errors.New("cluster " + strconv.Quote(g.cfg.Cluster) + " reported no replicas")
+	}
+	lagging := map[string][]string{}
+	var hosts []string
+	for host, defs := range byHost {
+		if problems := DefinitionProblems(SpansPointerColumns, defs); len(problems) > 0 {
+			lagging[host] = problems
+			hosts = append(hosts, host)
+		}
+	}
+	if len(hosts) == 0 {
+		return true, "", nil
+	}
+	sort.Strings(hosts)
+	g.cfg.Log.Error("trajectory spans pointer columns are not exact on every replica; dedup stays off",
+		"event", "trajectory_schema_lagging_replicas", "table", g.cfg.SpansTable, "cluster", g.cfg.Cluster,
+		"replicas", hosts, "columns", lagging)
+	return false, "schema_lagging_replicas:" + g.cfg.SpansTable, nil
+}
+
 // ItemsInsertSettingsFor builds the trajectory_items insert settings for a
 // quorum and a per-attempt timeout: insert_quorum, an insert_quorum_timeout
 // one second shorter than the attempt (at least one second), and
@@ -378,11 +489,27 @@ func ItemsInsertSettingsFor(quorum string, attemptTimeout time.Duration) url.Val
 	}
 }
 
-func errString(err error) string {
-	if err == nil {
-		return ""
+// An insert error may quote a row. Emit only fixed labels, whether the
+// caller provides the typed failure or the drain's preclassified diagnostic.
+func itemsFailureReason(err error) string {
+	var diagnostic interface{ ClickHouseStatus() (int, int) }
+	switch {
+	case errors.As(err, &diagnostic):
+		return "clickhouse_error"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "context_ended"
+	case err != nil:
+		msg := err.Error()
+		switch msg {
+		case "clickhouse_error", "context_ended", "dead_letter_write_failed", "not_inserted":
+			return msg
+		}
+		// gateWriteError appends numeric status and code to this class.
+		if strings.HasPrefix(msg, "clickhouse_error [status ") {
+			return "clickhouse_error"
+		}
 	}
-	return err.Error()
+	return "items_insert_failed"
 }
 
 // FixedGate returns a gate that is always open or always closed, for tests

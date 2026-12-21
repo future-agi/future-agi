@@ -241,7 +241,7 @@ describe("EnvironmentWorkspace run start", () => {
     });
   });
 
-  it("starts the run directly while versioning is off", async () => {
+  it("opens the run plan dialog even while versioning is off", async () => {
     getHarnessJob.mockResolvedValue(JOB);
     const user = userEvent.setup();
     renderWorkspace();
@@ -249,18 +249,57 @@ describe("EnvironmentWorkspace run start", () => {
     await user.click(await headerRun());
     await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
 
+    expect(await screen.findByTestId("run-dialog")).toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "submit picks" }));
+
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
-        { trials: 1 },
+        {
+          trials: 1,
+          environment_version_id: "e1",
+          agent_version_id: "a1",
+          suite_version_id: "s1",
+        },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
     );
-    expect(screen.queryByTestId("run-dialog")).toBeNull();
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent(
         "/dashboard/simulate/environments/job-done/runs/rt1/ex2",
       ),
+    );
+  });
+
+  it("passes the sealed release composition into the versioned run plan", async () => {
+    getHarnessJob.mockResolvedValue(VERSIONED_JOB);
+    const composition = { suite: { name: "ready_base" }, alignment: {} };
+    const get = axios.get.getMockImplementation();
+    axios.get.mockImplementation((url) =>
+      url.endsWith("/harness-environments/job-done/")
+        ? Promise.resolve({
+            data: {
+              id: "job-done",
+              overview: {
+                id: "job-done",
+                name: "Done Environment",
+                status: "completed",
+                agent_type: "chat",
+                scenario_count: 1,
+                run: { run_test_id: "rt1", test_execution_id: "ex1" },
+              },
+              composition,
+            },
+          })
+        : get(url),
+    );
+    const user = userEvent.setup();
+    renderWorkspace();
+    await user.click(await headerRun());
+    await user.click(screen.getByRole("menuitem", { name: /Run here/ }));
+    await waitFor(() =>
+      expect(dialog.mock.lastCall[0].env.composition).toEqual(composition),
     );
   });
 
@@ -508,16 +547,25 @@ describe("EnvironmentWorkspace run start", () => {
     expect(axios.post).not.toHaveBeenCalled();
   });
 
-  it("re-runs with the run's seed while versioning is off", async () => {
+  it("re-runs with the run's seed through the run plan while versioning is off", async () => {
     getHarnessJob.mockResolvedValue(JOB);
     const user = userEvent.setup();
     renderWorkspace("/dashboard/simulate/environments/job-done/runs/rt1/ex1");
 
     await user.click(await screen.findByRole("button", { name: "run again" }));
+    expect(await screen.findByTestId("run-dialog")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "submit picks" }));
     await waitFor(() =>
       expect(axios.post).toHaveBeenCalledWith(
         RUN_URL,
-        { scenario_ids: ["k1"], trials: 3, seed: "7902065059689103066" },
+        {
+          scenario_ids: ["k1"],
+          trials: 3,
+          seed: "7902065059689103066",
+          environment_version_id: "e1",
+          agent_version_id: "a1",
+          suite_version_id: "s1",
+        },
         { headers: { "Idempotency-Key": "key-1" } },
       ),
     );

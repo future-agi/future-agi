@@ -305,7 +305,7 @@ class TestCreateDemoTracesAndSpans:
 
         for project in projects:
             session = TraceSession.objects.get(project=project)
-            assert f"Demo SQL Agent Session" in session.name
+            assert "Demo SQL Agent Session" in session.name
 
     def test_creates_traces(self, user_with_workspace):
         """Traces are created for each demo project."""
@@ -365,7 +365,7 @@ class TestCreateDemoTracesAndSpans:
         import uuid
 
         fake_org_id = uuid.uuid4()
-        result = create_demo_traces_and_spans(organization_id=fake_org_id)
+        create_demo_traces_and_spans(organization_id=fake_org_id)
 
         # Function catches the exception and returns None or handles it
         # The function uses try/except and logs errors
@@ -445,14 +445,14 @@ class TestWorkspaceCreationDuringOnboarding:
         org = user_with_workspace.organization
 
         # First call - should succeed
-        result1 = create_demo_traces_and_spans(
+        create_demo_traces_and_spans(
             organization_id=org.id, user_id=user_with_workspace.id
         )
 
         # Second call - may fail due to unique constraint on project name
         # The function should handle this gracefully
         try:
-            result2 = create_demo_traces_and_spans(
+            create_demo_traces_and_spans(
                 organization_id=org.id, user_id=user_with_workspace.id
             )
         except IntegrityError:
@@ -474,8 +474,9 @@ class TestWorkspaceCreationEdgeCases:
         """
         org = user_without_workspace.organization
 
-        # Mock filter().first() to return None (workspace doesn't exist despite IntegrityError)
+        # Mock filter().only(...).first() to return None (workspace doesn't exist despite IntegrityError)
         mock_filter_result = MagicMock()
+        mock_filter_result.only.return_value = mock_filter_result
         mock_filter_result.first.return_value = None
 
         with (

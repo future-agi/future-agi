@@ -71,6 +71,10 @@ export const EVALS_COPY = {
     "Pick one from the suggestions above, or open the library for more.",
   emptyNoSuggestions:
     "Optional. Sub-goals decide pass or fail. Add evaluations to score each conversation.",
+  // A saved eval that reads the call recording on an environment whose
+  // artifact level keeps none: it stays listed and removable, but cannot grade.
+  notRunnableNoRecordings:
+    "Can't run here: this environment's artifact level doesn't keep call recordings.",
   // Fallbacks the picker's returned config is normalised against.
   pickerBlurb: "Added from the eval library",
   pickerFallbackName: "Eval",

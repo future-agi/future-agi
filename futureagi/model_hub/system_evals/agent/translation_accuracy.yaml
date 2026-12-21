@@ -1,5 +1,6 @@
 eval_id: 67
 name: translation_accuracy
+display_name: "Translation Accuracy"
 description: Evaluates the quality of translation by checking semantic accuracy, cultural appropriateness, and preservation
   of original meaning. Considers both literal accuracy and natural expression in the target language.
 criteria: "You are evaluating whether the translated output accurately conveys the meaning of the original input text.\n\n\

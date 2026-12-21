@@ -1,0 +1,744 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.sage.com/accounting/reference/",
+    "sha256": "e1ff01a8b385ee9dfbf92a6bd6f20ef6596cbeee2467ae75e27672f46f0f02bc"
+  },
+  "tools": [
+    {
+      "name": "list_sage_sales_invs",
+      "title": "List Sage Accounting sage sales invs",
+      "description": "Retrieve a paginated list of sage sales invs from Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/sales_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "UNPAID/PART_PAID/PAID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sage sales invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sage_sales_inv",
+      "title": "Get Sage Accounting sage sales inv",
+      "description": "Fetch full details for one Sage Accounting sage sales inv by sage_sales_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/sales_invoices/{sage_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "UNPAID/PART_PAID/PAID"
+          },
+          "sage_sales_inv_id": {
+            "type": "string",
+            "description": "Sage Accounting sage sales inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "sage_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sage_sales_inv",
+      "title": "Create Sage Accounting sage sales inv",
+      "description": "Create a new sage sales inv record in Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/sales_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "UNPAID/PART_PAID/PAID"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Customer contact UUID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Invoice date YYYY-MM-DD"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "Line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "contact_id",
+          "date",
+          "invoice_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sage_sales_inv",
+      "title": "Delete Sage Accounting sage sales inv",
+      "description": "Permanently delete a sage sales inv from Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.1/sales_invoices/{sage_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "UNPAID/PART_PAID/PAID"
+          },
+          "sage_sales_inv_id": {
+            "type": "string",
+            "description": "Sage Accounting sage sales inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "sage_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sage_purch_invs",
+      "title": "List Sage Accounting sage purch invs",
+      "description": "Retrieve a paginated list of sage purch invs from Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/purchase_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "UNPAID/PAID/VOID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sage purch invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sage_purch_inv",
+      "title": "Get Sage Accounting sage purch inv",
+      "description": "Fetch full details for one Sage Accounting sage purch inv by sage_purch_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/purchase_invoices/{sage_purch_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "UNPAID/PAID/VOID"
+          },
+          "sage_purch_inv_id": {
+            "type": "string",
+            "description": "Sage Accounting sage purch inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "sage_purch_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sage_purch_inv",
+      "title": "Create Sage Accounting sage purch inv",
+      "description": "Create a new sage purch inv record in Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/purchase_invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "UNPAID/PAID/VOID"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Supplier contact UUID"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Supplier ref"
+          },
+          "invoice_lines": {
+            "type": "array",
+            "description": "Expense lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "contact_id",
+          "reference",
+          "invoice_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sage_purch_inv",
+      "title": "Delete Sage Accounting sage purch inv",
+      "description": "Permanently delete a sage purch inv from Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3.1/purchase_invoices/{sage_purch_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "type": "string",
+            "description": "UNPAID/PAID/VOID"
+          },
+          "sage_purch_inv_id": {
+            "type": "string",
+            "description": "Sage Accounting sage purch inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "sage_purch_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sage_ledger_accts",
+      "title": "List Sage Accounting sage ledger accts",
+      "description": "Retrieve a paginated list of sage ledger accts from Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/ledger_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visible_in": {
+            "type": "string",
+            "description": "sales/expenses/journals"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sage ledger accts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sage_ledger_acct",
+      "title": "Get Sage Accounting sage ledger acct",
+      "description": "Fetch full details for one Sage Accounting sage ledger acct by sage_ledger_acct_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/ledger_accounts/{sage_ledger_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visible_in": {
+            "type": "string",
+            "description": "sales/expenses/journals"
+          },
+          "sage_ledger_acct_id": {
+            "type": "string",
+            "description": "Sage Accounting sage ledger acct identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "sage_ledger_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sage_ledger_acct",
+      "title": "Create Sage Accounting sage ledger acct",
+      "description": "Create a new sage ledger acct record in Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/ledger_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visible_in": {
+            "type": "string",
+            "description": "sales/expenses/journals"
+          },
+          "nominal_code": {
+            "type": "integer",
+            "description": "Nominal ledger code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Account title"
+          },
+          "ledger_account_type_id": {
+            "type": "string",
+            "description": "SALES/OVERHEADS/BANK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "nominal_code",
+          "name",
+          "ledger_account_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sage_ledger_acct",
+      "title": "Update Sage Accounting sage ledger acct",
+      "description": "Update fields on an existing Sage Accounting sage ledger acct.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.1/ledger_accounts/{sage_ledger_acct_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visible_in": {
+            "type": "string",
+            "description": "sales/expenses/journals"
+          },
+          "sage_ledger_acct_id": {
+            "type": "string",
+            "description": "Sage Accounting sage ledger acct identifier"
+          },
+          "nominal_code": {
+            "type": "integer",
+            "description": "Nominal ledger code"
+          },
+          "name": {
+            "type": "string",
+            "description": "Account title"
+          },
+          "ledger_account_type_id": {
+            "type": "string",
+            "description": "SALES/OVERHEADS/BANK"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "sage_ledger_acct_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sage_journals",
+      "title": "List Sage Accounting sage journals",
+      "description": "Retrieve a paginated list of sage journals from Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sage journals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sage_journal",
+      "title": "Get Sage Accounting sage journal",
+      "description": "Fetch full details for one Sage Accounting sage journal by sage_journal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/journals/{sage_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "sage_journal_id": {
+            "type": "string",
+            "description": "Sage Accounting sage journal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "sage_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sage_journal",
+      "title": "Create Sage Accounting sage journal",
+      "description": "Create a new sage journal record in Sage Accounting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/journals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "date": {
+            "type": "string",
+            "description": "Journal posting date"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Journal ref"
+          },
+          "journal_lines": {
+            "type": "array",
+            "description": "Balanced GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "date",
+          "reference",
+          "journal_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sage_journal",
+      "title": "Update Sage Accounting sage journal",
+      "description": "Update fields on an existing Sage Accounting sage journal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3.1/journals/{sage_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start ISO date"
+          },
+          "sage_journal_id": {
+            "type": "string",
+            "description": "Sage Accounting sage journal identifier"
+          },
+          "date": {
+            "type": "string",
+            "description": "Journal posting date"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Journal ref"
+          },
+          "journal_lines": {
+            "type": "array",
+            "description": "Balanced GL lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "sage_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sage_trial_bal",
+      "title": "Fetch Sage Trial Balance",
+      "description": "Retrieve nominal ledger trial balance totals for a date window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3.1/trial_balance"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Period start YYYY-MM-DD"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "Period end YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "from_date",
+          "to_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "release_sage_sales_inv",
+      "title": "Release Sage Draft Invoice",
+      "description": "Convert a draft Sage Accounting sales invoice to active AR status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3.1/sales_invoices/{invoice_id}/release"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Sales invoice UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.accounting.sage.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

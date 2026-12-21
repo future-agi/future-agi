@@ -28,10 +28,10 @@ const LeftSection = () => {
       <Box sx={{ paddingTop: "120px", paddingLeft: "90px" }}>
         <Logo width={185} height={43} sx={{ width: "185px", height: "43px" }} />
         <Box height="15px" />
-        <Typography fontWeight={600} fontSize="24px">
+        <Typography fontWeight={600} fontSize="22px">
           Sign-up to get world&apos;s most advanced
         </Typography>
-        <Typography fontWeight={600} fontSize="24px">
+        <Typography fontWeight={600} fontSize="22px">
           <Box
             component="span"
             sx={{
@@ -51,7 +51,12 @@ const LeftSection = () => {
         <List>
           {[
             {
-              icon: <SvgColor width={24} src="/assets/icons/auth/ic_bulb_brain.svg" />,
+              icon: (
+                <SvgColor
+                  width={22}
+                  src="/assets/icons/auth/ic_bulb_brain.svg"
+                />
+              ),
               primary: "Exponentially better than Manual process:",
               secondary:
                 "Critique AI agent saves 95% of human effort, time and cost",
@@ -62,7 +67,9 @@ const LeftSection = () => {
               secondary: "Open source solutions are not working for most teams",
             },
             {
-              icon: <SvgColor width={24} src="/assets/icons/auth/ic_scale_up.svg" />,
+              icon: (
+                <SvgColor width={22} src="/assets/icons/auth/ic_scale_up.svg" />
+              ),
               primary: "Highly Scalable for enterprise grade apps:",
               secondary:
                 "Can handle billions of inferences instead of just a sample",
@@ -84,12 +91,12 @@ const LeftSection = () => {
               </ListItemIcon>
               <ListItemText
                 primary={
-                  <Typography fontWeight={600} fontSize="20px">
+                  <Typography fontWeight={600} fontSize="18px">
                     {item.primary}
                   </Typography>
                 }
                 secondary={
-                  <Typography fontSize="12px">{item.secondary}</Typography>
+                  <Typography fontSize="11px">{item.secondary}</Typography>
                 }
               />
             </ListItem>

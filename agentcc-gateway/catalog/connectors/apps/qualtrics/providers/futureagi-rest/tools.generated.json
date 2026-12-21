@@ -1,0 +1,709 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://api.qualtrics.com/",
+    "sha256": "7b2e5f1a49bce1117ffa7fd1368ea39a4f158cf9d2f76019f23cb8ab86aa498a"
+  },
+  "tools": [
+    {
+      "name": "list_xm_surveys",
+      "title": "List Qualtrics XM xm surveys",
+      "description": "Retrieve a paginated list of xm surveys from Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm surveys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_survey",
+      "title": "Get Qualtrics XM xm survey",
+      "description": "Fetch full details for one Qualtrics XM xm survey by survey_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/surveys/{survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Qualtrics XM xm survey identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_survey",
+      "title": "Create Qualtrics XM xm survey",
+      "description": "Create a new xm survey record in Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/v3/surveys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_name": {
+            "type": "string",
+            "description": "Survey title"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "survey_name",
+          "language"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xm_survey",
+      "title": "Update Qualtrics XM xm survey",
+      "description": "Update fields on an existing Qualtrics XM xm survey.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/API/v3/surveys/{survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Qualtrics XM xm survey identifier"
+          },
+          "survey_name": {
+            "type": "string",
+            "description": "Survey title"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_survey",
+      "title": "Delete Qualtrics XM xm survey",
+      "description": "Permanently delete a xm survey from Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/API/v3/surveys/{survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Qualtrics XM xm survey identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xm_distributions",
+      "title": "List Qualtrics XM xm distributions",
+      "description": "Retrieve a paginated list of xm distributions from Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/distributions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm distributions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_distribution",
+      "title": "Get Qualtrics XM xm distribution",
+      "description": "Fetch full details for one Qualtrics XM xm distribution by distribution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/distributions/{distribution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distribution_id": {
+            "type": "string",
+            "description": "Qualtrics XM xm distribution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "distribution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_distribution",
+      "title": "Create Qualtrics XM xm distribution",
+      "description": "Create a new xm distribution record in Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/v3/distributions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "mailing_list_id": {
+            "type": "string",
+            "description": "Directory list ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "survey_id",
+          "mailing_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_xm_distribution",
+      "title": "Delete Qualtrics XM xm distribution",
+      "description": "Permanently delete a xm distribution from Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/API/v3/distributions/{distribution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "distribution_id": {
+            "type": "string",
+            "description": "Qualtrics XM xm distribution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "distribution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_directory_contacts",
+      "title": "List Qualtrics XM directory contacts",
+      "description": "Retrieve a paginated list of directory contacts from Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/directories/{directory_id}/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Qualtrics XM directory id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum directory contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "directory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_directory_contact",
+      "title": "Get Qualtrics XM directory contact",
+      "description": "Fetch full details for one Qualtrics XM directory contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/directories/{directory_id}/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Qualtrics XM directory id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Qualtrics XM directory contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "directory_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_directory_contact",
+      "title": "Create Qualtrics XM directory contact",
+      "description": "Create a new directory contact record in Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/v3/directories/{directory_id}/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Qualtrics XM directory id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "directory_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_directory_contact",
+      "title": "Update Qualtrics XM directory contact",
+      "description": "Update fields on an existing Qualtrics XM directory contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/API/v3/directories/{directory_id}/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "directory_id": {
+            "type": "string",
+            "description": "Qualtrics XM directory id parameter"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Qualtrics XM directory contact identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "directory_id",
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_xm_tickets",
+      "title": "List Qualtrics XM xm tickets",
+      "description": "Retrieve a paginated list of xm tickets from Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum xm tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_xm_ticket",
+      "title": "Get Qualtrics XM xm ticket",
+      "description": "Fetch full details for one Qualtrics XM xm ticket by ticket_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/tickets/{ticket_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_key": {
+            "type": "string",
+            "description": "Qualtrics XM xm ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "ticket_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_xm_ticket",
+      "title": "Create Qualtrics XM xm ticket",
+      "description": "Create a new xm ticket record in Qualtrics XM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/v3/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Closed-loop CX ticket title"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Low, Medium, or High"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_xm_ticket",
+      "title": "Update Qualtrics XM xm ticket",
+      "description": "Update fields on an existing Qualtrics XM xm ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/API/v3/tickets/{ticket_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_key": {
+            "type": "string",
+            "description": "Qualtrics XM xm ticket identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Closed-loop CX ticket title"
+          },
+          "priority": {
+            "type": "string",
+            "description": "Low, Medium, or High"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "ticket_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_qualtrics_export",
+      "title": "Start Qualtrics response export",
+      "description": "Launch an asynchronous export of survey responses in JSON or CSV format.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/API/v3/surveys/{survey_id}/export-responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          },
+          "format": {
+            "type": "string",
+            "description": "json or csv"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "survey_id",
+          "format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_qualtrics_survey_meta",
+      "title": "Get Qualtrics survey definition",
+      "description": "Inspect survey questions, blocks, and embedded CX data fields.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/API/v3/survey-definitions/{survey_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "survey_id": {
+            "type": "string",
+            "description": "Survey ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://yul1.qualtrics.com",
+        "required": [
+          "survey_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

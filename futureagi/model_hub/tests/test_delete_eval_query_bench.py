@@ -2,7 +2,7 @@
 
 Run explicitly:
 
-    docker exec backend bash -c "DJANGO_SETTINGS_MODULE=tfc.settings.test \
+    docker exec backend bash -c "DELETE_EVAL_BENCH_FULL=1 DJANGO_SETTINGS_MODULE=tfc.settings.test \
         pytest model_hub/tests/test_delete_eval_query_bench.py -v -s"
 
 Seeds a Dataset with an eval column + reason column + N cells, then measures:
@@ -15,6 +15,7 @@ Seeds a Dataset with an eval column + reason column + N cells, then measures:
 Prints both plans + timings so the PR body can carry the evidence.
 """
 
+import os
 import time
 import uuid
 
@@ -26,9 +27,13 @@ from django.utils import timezone
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 
-CELL_COUNT_PER_COL = 5_000  # target: 5k eval + 5k reason  = 10k
-DISTRACTOR_COLUMNS = 40  # unrelated columns (other evals, other datasets)
-DISTRACTOR_CELLS_PER_COL = 5_000  # 40 x 5k = 200k unrelated cells
+# CI checks the delete on a small seed. DELETE_EVAL_BENCH_FULL=1 seeds the
+# prod-shaped data the plans and timings below are meant to be read against:
+# 5k eval + 5k reason cells, and 40 unrelated columns x 5k = 200k cells.
+FULL = os.environ.get("DELETE_EVAL_BENCH_FULL") == "1"
+CELL_COUNT_PER_COL = 5_000 if FULL else 200
+DISTRACTOR_COLUMNS = 40 if FULL else 4
+DISTRACTOR_CELLS_PER_COL = 5_000 if FULL else 200
 # The OLD Seq-Scan approach must pass over ALL 210k cells to decide which to
 # delete; the NEW column_id-IN approach uses the FK index to touch only the
 # ~10k cells belonging to the 2 target columns. That's the prod shape at

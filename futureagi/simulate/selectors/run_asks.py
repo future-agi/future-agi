@@ -13,8 +13,12 @@ from simulate.models.ask import SimulateAsk
 from simulate.models.eval_result_store import SimulateEvalResult
 from simulate.models.test_execution import TestExecution
 from simulate.services import ask_engine
-
-UNTITLED_SCENARIO = "Untitled scenario"
+from simulate.services.ask_selection import (
+    UNTITLED_SCENARIO as UNTITLED_SCENARIO,
+)
+from simulate.services.ask_selection import (
+    format_call_label,
+)
 
 
 def asks_of_run(
@@ -71,10 +75,29 @@ def ask_summary(
                 "answer_type": question["answer_type"],
                 "labels": question.get("labels") or [],
                 "kinds": [kind for _, kind in question.get("inputs") or []],
+                "configured_eval": _configured_eval(question),
                 "counts": counts[question["key"]],
             }
             for question in ask.questions
         ],
+    }
+
+
+def _configured_eval(question: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The eval a configured question ran, what each input read by kind, and the run
+    config settings that were applied; None for a typed question."""
+    if not question.get("configured"):
+        return None
+    has_applied_config = "runtime_config" in question
+    return {
+        "name": question["name"],
+        "eval_config_id": (
+            question.get("eval_config_id") if has_applied_config else None
+        ),
+        "mapping": dict(question.get("inputs") or []),
+        "applied_settings": (
+            question.get("applied_settings") if has_applied_config else None
+        ),
     }
 
 
@@ -126,6 +149,7 @@ def ask_rows(ask: SimulateAsk) -> list[dict[str, Any]]:
                 for key, value in row.items()
                 if not key.startswith("call_execution__")
             },
+            "reason": ask_engine.format_ask_reason(row["reason"], label=row["label"]),
             "test_execution_id": row["call_execution__test_execution_id"],
             "call_name": _call_name(row),
         }
@@ -135,10 +159,8 @@ def ask_rows(ask: SimulateAsk) -> list[dict[str, Any]]:
 
 def _call_name(row: Mapping[str, Any]) -> str:
     """The call as the run's table names it: its scenario, and its trial."""
-    name = (
-        row["call_execution__call_metadata__harness_scenario_key"]
-        or row["call_execution__scenario__name"]
-        or UNTITLED_SCENARIO
+    return format_call_label(
+        harness_scenario_key=row["call_execution__call_metadata__harness_scenario_key"],
+        scenario_name=row["call_execution__scenario__name"],
+        trial_index=row["call_execution__call_metadata__harness_trial_index"],
     )
-    trial = row["call_execution__call_metadata__harness_trial_index"]
-    return f"{name} · Trial {trial}" if trial else str(name)

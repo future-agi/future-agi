@@ -35,6 +35,7 @@ VIEWER_REFUSALS = [
     ("post", f"{JOBS}{ID}/runs/", "start a paid run"),
     ("post", f"/simulate/run-tests/{ID}/execute/", "start a paid run"),
     ("post", f"/simulate/test-executions/{ID}/cancel/", "cancel a run"),
+    ("post", f"/simulate/test-executions/{ID}/rerun-calls/", "rerun calls"),
     (
         "post",
         f"/simulate/v3/test-executions/{ID}/asks/check/",
@@ -48,6 +49,8 @@ VIEWER_REFUSALS = [
     ),
     ("post", f"{JOBS}secret-values/", "add or change secrets"),
     ("post", f"{JOBS}secret-files/", "add or change secrets"),
+    ("post", f"{JOBS}bundles/", "upload an environment bundle"),
+    ("post", f"{ENVIRONMENT}secrets/compare/", "compare secrets"),
     ("post", JOBS, "create an environment"),
     ("post", "/simulate/api/harness-environment-designs/", "create environment design"),
     (
@@ -87,12 +90,18 @@ VIEWER_REFUSALS = [
         "prepare environment source uploads",
     ),
     ("post", f"{JOBS}{ID}/cancel/", "cancel a build"),
+    ("post", f"{JOBS}{ID}/build-questions/{OTHER}/secret/", "answer a build question"),
     ("post", f"{JOBS}{ID}/conversation/messages/", "send messages to the builder"),
     ("patch", ENVIRONMENT, "edit an environment"),
     ("delete", ENVIRONMENT, "delete an environment"),
     ("post", f"{ENVIRONMENT}versions/agent/", "create an agent version"),
     ("post", f"{ENVIRONMENT}versions/lock/", "lock versions"),
     ("post", f"{ENVIRONMENT}versions/unlock/", "unlock versions"),
+    (
+        "post",
+        f"{ENVIRONMENT}versions/lock-split/choose/",
+        "move a task between train and test",
+    ),
     ("post", f"{ENVIRONMENT}nudges/{OTHER}/answer/", "answer a rebuild prompt"),
     ("post", f"{ENVIRONMENT}design-review/edits/", "change the environment's design"),
     (
@@ -139,12 +148,14 @@ VIEWER_REFUSALS = [
         "edit evaluations",
     ),
     ("post", f"{ENVIRONMENT}build/retry/", "start the build again"),
+    ("post", f"{ENVIRONMENT}build/resume/", "resume the build"),
     ("post", f"{ENVIRONMENT}actors/", "change actors"),
     ("put", f"{ENVIRONMENT}actors/caller/", "change actors"),
     ("delete", f"{ENVIRONMENT}actors/caller/", "change actors"),
     ("post", f"{ENVIRONMENT}actor-validation/", "change actors"),
     ("put", f"{ENVIRONMENT}actor-limits/", "change actor limits"),
     ("post", f"{ENVIRONMENT}actor-unresolved/accept/", "change actors"),
+    ("put", f"{ENVIRONMENT}observability/", "change observability"),
     ("put", f"{ENVIRONMENT}scenario-tags/scenarios/one/", "change scenario tags"),
     ("post", f"{ENVIRONMENT}scenario-tags/change/", "change scenario tags"),
     ("post", "/simulate/agent-definitions/create/", "create an agent"),
@@ -158,7 +169,18 @@ VIEWER_REFUSALS = [
     ("post", f"{AGENT}found-check/", "confirm what a reading found"),
     ("post", f"{AGENT}tracing-pr/", "open a tracing pull request"),
     ("post", "/simulate/agents/scan/", "scan a source for agents"),
+    ("post", f"/simulate/agents/scan/{ID}/stop/", "stop a scan"),
     ("post", "/simulate/agents/connect/", "connect an agent"),
+    (
+        "post",
+        "/simulate/api/harness-releases/catalogue/open-environments/",
+        "add an open environment",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-releases/catalogue/interest/",
+        "request support for a catalogue environment",
+    ),
     (
         "post",
         "/simulate/api/harness-releases/fit/",
@@ -181,6 +203,31 @@ VIEWER_REFUSALS = [
         "approve an adaptation",
     ),
     ("post", "/simulate/api/harness-hosted-agents/", "create an environment"),
+    (
+        "post",
+        "/simulate/api/harness-image-worlds/inspect/",
+        "inspect a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/review/",
+        "review a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/build/",
+        "build a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/prove/",
+        "prove a container image world",
+    ),
+    (
+        "post",
+        f"/simulate/api/harness-image-worlds/{ID}/publish/",
+        "publish a container image world",
+    ),
     (
         "post",
         f"{ENVIRONMENT}agent-policy/",
@@ -236,6 +283,51 @@ VIEWER_REFUSALS = [
         f"{ENVIRONMENT}scenarios/quality-review/bulk/",
         "review scenarios",
     ),
+    (
+        "post",
+        "/simulate/api/harness-releases/publishing/publish/",
+        "publish an environment",
+    ),
+    (
+        "post",
+        "/simulate/api/harness-releases/publishing/install/",
+        "install an environment",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/",
+        "create a schedule",
+    ),
+    (
+        "patch",
+        f"{ENVIRONMENT}suite-schedules/{ID}/",
+        "update a schedule",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/{ID}/pause/",
+        "pause a schedule",
+    ),
+    (
+        "post",
+        f"{ENVIRONMENT}suite-schedules/{ID}/resume/",
+        "resume a schedule",
+    ),
+    (
+        "delete",
+        f"{ENVIRONMENT}suite-schedules/{ID}/",
+        "delete a schedule",
+    ),
+    (
+        "put",
+        f"/simulate/test-executions/{ID}/verdict-overrides/",
+        "review grader verdicts",
+    ),
+    (
+        "post",
+        f"/simulate/test-executions/{ID}/grader-agreement/regrade/",
+        "grade labelled calls again",
+    ),
 ]
 
 # A Member can't take these either, so the refusal names who can.
@@ -245,6 +337,7 @@ MEMBER_ROLE_ADVICE = "Ask a workspace admin for the Member role."
 LABELS_WITHOUT_A_ROUTE_CASE = {
     "add evaluations",
     "add evaluations to a run",
+    "ask about a report on calls",
     "change a build",
     "change an environment's default version",
     "change scenarios",
@@ -252,12 +345,17 @@ LABELS_WITHOUT_A_ROUTE_CASE = {
     "check an environment setup",
     "create a test run",
     "delete agents",
+    "delete a report on calls",
     "delete an agent",
     "discard environment drafts",
     "dismiss a rebuild prompt",
     "extend a build",
+    "preview a report on calls",
+    "price a report on calls",
     "restore an agent version",
+    "run a report on calls",
     "run evaluations",
+    "save a report on calls",
     "save environment drafts",
     "upload agent code",
 }

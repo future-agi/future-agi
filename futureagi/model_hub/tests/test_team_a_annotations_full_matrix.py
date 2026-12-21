@@ -2922,8 +2922,7 @@ class TestGetAnnotationLabelsLegacy:
 
     def test_project_trace_config_includes_all_label_types_before_scores(
         self,
-        api_client,
-        user,
+        auth_client,
         project,
         observation_span,
         star_label,
@@ -2949,8 +2948,7 @@ class TestGetAnnotationLabelsLegacy:
             "resolve_user_ids",
             lambda self, trace_ids, analytics: {},
         )
-        api_client.force_authenticate(user=user)
-        resp = api_client.get(
+        resp = auth_client.get(
             "/tracer/trace/list_traces_of_session/",
             {
                 "project_id": str(project.id),

@@ -2,15 +2,13 @@ import React, { useId } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
-  Dialog,
   DialogContent,
-  IconButton,
   List,
   ListItemButton,
   Stack,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { relativeTime } from "src/utils/format-time";
 import { MetaLine, StatePill } from "./queryUi";
 
@@ -22,7 +20,7 @@ export default function QueryHistoryDialog({
 }) {
   const titleId = useId();
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       aria-labelledby={titleId}
       onClose={onClose}
@@ -30,7 +28,7 @@ export default function QueryHistoryDialog({
       maxWidth="sm"
       PaperProps={{ sx: { borderRadius: 1, p: 2, gap: 1.5 } }}
     >
-      <Stack direction="row" alignItems="flex-start" gap={1}>
+      <Stack direction="row" alignItems="flex-start" gap={1} sx={{ pr: 4 }}>
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography
             component="h2"
@@ -44,13 +42,6 @@ export default function QueryHistoryDialog({
             editor.
           </Typography>
         </Box>
-        <IconButton
-          aria-label="Close"
-          onClick={onClose}
-          sx={{ color: "text.primary", mt: -0.5, mr: -0.5 }}
-        >
-          <Iconify icon="akar-icons:cross" />
-        </IconButton>
       </Stack>
       <DialogContent sx={{ p: 0 }}>
         {history.length ? (
@@ -139,7 +130,7 @@ export default function QueryHistoryDialog({
           </Box>
         )}
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

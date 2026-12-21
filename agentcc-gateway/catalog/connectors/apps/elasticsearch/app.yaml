@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "elasticsearch"
+version: "1.0.0"
+name: "Elasticsearch"
+description: "Inspect cluster health, list indices, run Elasticsearch Query DSL searches, index and delete."
+vendor:
+  name: "Elasticsearch"
+  domains:
+    - "elastic.co"
+    - "es.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "databases"
+  - "search"
+tags:
+  - "data"
+  - "databases"
+  - "search"
+docsUrl: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://www.elastic.co/guide/en/elasticsearch/reference/current/rest-apis.html"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -169,25 +169,26 @@ def test_runner_refusal_is_not_rerun_through_the_eval_class(fake_eval):
     assert fake_eval.runs == []
 
 
-def test_other_eval_errors_still_score_zero(fake_eval):
+def test_other_eval_errors_are_unscored(fake_eval):
     configs = [_config("measured_eval", "pass"), _config("broken_eval", "error")]
 
     (result,) = _evaluate(configs)
 
-    assert result.score == 0.5
+    assert result.measured is True
+    assert result.score == 1.0
     assert result.reason.startswith(
-        "Evals: 0.50 [measured_eval: 1.00, broken_eval: 0.00] ("
+        "Evals: 1.00 [measured_eval: 1.00, broken_eval: not measured] ("
     )
     assert result.metadata["component_evals"] == {
         "cfg-measured_eval": {"score": 1.0, "reason": "good"},
-        "cfg-broken_eval": {"score": 0.0, "reason": "Evaluation error: eval boom"},
     }
     assert "not_measured" not in result.metadata
     assert sorted(fake_eval.runs) == ["error", "pass"]
 
 
 # The Temporal route: each scenario runs as its own activity and comes back as a
-# dict, so a refusal and the "not measured" list must survive that dict.
+# dict, so a refusal and the "not measured" list must survive that dict. The
+# activity wrapper closes stale DB connections around each scenario task.
 
 
 def _scenario_task(outcome):
@@ -207,6 +208,7 @@ def _scenario_task(outcome):
         )
 
 
+@pytest.mark.django_db
 def test_a_scenario_with_every_eval_refused_comes_back_refused_not_zero():
     out = _scenario_task(_refusal())
 
@@ -217,6 +219,7 @@ def test_a_scenario_with_every_eval_refused_comes_back_refused_not_zero():
     }
 
 
+@pytest.mark.django_db
 def test_a_scenario_task_keeps_which_evals_were_not_measured():
     not_measured = [{"eval": "refused_eval", "reason": str(_refusal())}]
     result = SimpleNamespace(
@@ -232,6 +235,7 @@ def test_a_scenario_task_keeps_which_evals_were_not_measured():
     assert out["not_measured"] == not_measured
 
 
+@pytest.mark.django_db
 def test_a_not_measured_scenario_comes_back_refused_not_scored():
     from ee.agent_opt.types import EvaluationResult
 

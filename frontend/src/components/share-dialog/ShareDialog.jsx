@@ -1,10 +1,10 @@
+import { ClosableDialog } from "src/components/custom-dialog";
 /* eslint-disable react/prop-types */
-import React, { useState, useMemo, useCallback } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogContent,
   IconButton,
   Stack,
@@ -13,14 +13,21 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { ConfirmDialog } from "src/components/custom-dialog";
+import { replayBlockProps } from "src/utils/replay-block";
 import { enqueueSnackbar } from "notistack";
 import {
+  useGetSharedLinkDetail,
   useAddSharedLinkAccess,
   useRemoveSharedLinkAccess,
 } from "src/api/shared-links";
 import useDialogGeneration from "./useDialogGeneration";
 import useShareLink from "./useShareLink";
 import useShareAccess from "./useShareAccess";
+import useShareExpiry, {
+  EXPIRY_PRESETS,
+  formatExpiryLabel,
+} from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
 
 /* ── AccessOption ─────────────────────────────── */
@@ -80,33 +87,33 @@ const AccessOption = ({
     >
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: selected ? "primary.main" : iconColor }}
       />
     </Box>
     <Box sx={{ flex: 1 }}>
-      <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 500, color: "text.primary" }}>
         {label}
       </Typography>
       <Typography
-        sx={{ fontSize: 12, color: "text.disabled", lineHeight: "14px" }}
+        sx={{ fontSize: 11, color: "text.disabled", lineHeight: "13px" }}
       >
         {description}
       </Typography>
     </Box>
     {pending ? (
-      <Typography sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}>
+      <Typography sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}>
         Updating…
       </Typography>
     ) : selected && unconfirmed ? (
-      <Typography sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}>
+      <Typography sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}>
         Last confirmed
       </Typography>
     ) : (
       selected && (
         <Iconify
           icon="solar:check-circle-bold"
-          width={20}
+          width={18}
           sx={{ color: "primary.main", flexShrink: 0 }}
         />
       )
@@ -114,11 +121,20 @@ const AccessOption = ({
   </Box>
 );
 
+const isGrant = (entry) =>
+  Boolean(entry?.id) &&
+  typeof entry.email === "string" &&
+  Boolean(entry.email.trim());
+const normalizedEmail = (email) => email.trim().toLowerCase();
+
 /* ── ShareDialog ──────────────────────────────── */
 
 const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   const [emailInput, setEmailInput] = useState("");
-  const [localEmails, setLocalEmails] = useState([]); // optimistic local ACL
+  const [pendingInvite, setPendingInvite] = useState(null);
+  const [removingId, setRemovingId] = useState(null);
+  const [aclChanges, setAclChanges] = useState([]);
+  const [linkConfirmation, setLinkConfirmation] = useState(null);
 
   const generation = useDialogGeneration(
     open,
@@ -132,8 +148,39 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
     refetch: link.refetch,
     generation,
   });
+  const expiry = useShareExpiry({
+    shareLink: link.shareLink,
+    linksUpdatedAt: link.linksUpdatedAt,
+    linkBlocked: link.blocked,
+    refetch: link.refetch,
+    generation,
+  });
   const { shareLink, loading } = link;
   const shareLinkReady = access.ready;
+  const linkId = shareLink?.id;
+  const detail = useGetSharedLinkDetail(open ? linkId || null : null);
+
+  // Each open/resource/link has its own ACL work. A stale callback must not
+  // populate, notify, or unlock a later session (including after unmount).
+  const aclScope = useMemo(
+    () => ({ open, resourceType, resourceId, linkId }),
+    [open, resourceType, resourceId, linkId],
+  );
+  const currentAclScope = useRef(aclScope);
+  const aclOperation = useRef(false);
+  currentAclScope.current = aclScope;
+  useEffect(() => {
+    currentAclScope.current = aclScope;
+    aclOperation.current = false;
+    setEmailInput("");
+    setPendingInvite(null);
+    setRemovingId(null);
+    setAclChanges([]);
+    setLinkConfirmation(null);
+    return () => {
+      if (currentAclScope.current === aclScope) currentAclScope.current = null;
+    };
+  }, [aclScope]);
 
   // Only a token link is shareable: a dashboard page URL needs sign-in.
   const shareUrl = link.tokenUrl || null;
@@ -144,38 +191,116 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
     generation,
   });
 
-  const notice = link.notice || access.notice;
-  const handleRetry = () => link.retry(access.clearUnknown);
+  const notice = link.notice || access.notice || expiry.notice;
+  const handleRetry = () =>
+    link.retry(() => {
+      access.clearUnknown();
+      expiry.clearUnknown();
+    });
 
   const addAccessMutation = useAddSharedLinkAccess();
   const removeAccessMutation = useRemoveSharedLinkAccess();
 
   const allEmails = useMemo(() => {
-    const accessList = shareLink?.access_list || [];
-    const backendEmails = accessList.map((e) => ({
-      id: e.id,
-      email: e.email,
-      source: "server",
-    }));
-    const localOnly = localEmails
-      .filter((e) => !backendEmails.some((b) => b.email === e))
-      .map((e) => ({ id: e, email: e, source: "local" }));
-    return [...backendEmails, ...localOnly];
-  }, [shareLink, localEmails]);
+    const accessList =
+      linkId && detail.data?.id === linkId ? detail.data.access_list : [];
+    const grants = new Map(
+      (Array.isArray(accessList) ? accessList : [])
+        .filter(isGrant)
+        .map((entry) => [entry.id, entry]),
+    );
+    // Mutation acknowledgements carry real IDs. Keep them until a newer
+    // successful detail read supersedes them, not just until any rerender.
+    aclChanges.forEach((change) => {
+      if (change.scope !== aclScope) return;
+      if (
+        !detail.isError &&
+        detail.data?.id === linkId &&
+        detail.dataUpdatedAt > change.at
+      )
+        return;
+      if (change.removed) grants.delete(change.grant.id);
+      else grants.set(change.grant.id, change.grant);
+    });
+    return [...grants.values()];
+  }, [
+    detail.data,
+    detail.dataUpdatedAt,
+    detail.isError,
+    linkId,
+    aclChanges,
+    aclScope,
+  ]);
 
-  const handleAddEmail = useCallback(() => {
-    const email = emailInput.trim().toLowerCase();
+  const rememberGrant = (grant, removed = false) => {
+    setAclChanges((previous) => [
+      ...previous.filter(
+        (change) => change.scope === aclScope && change.grant.id !== grant.id,
+      ),
+      { scope: aclScope, grant, removed, at: Date.now() },
+    ]);
+  };
+  const aclBusy = Boolean(pendingInvite || removingId);
+  const isCurrentAcl = () => currentAclScope.current === aclScope;
+
+  const confirmInvitation = (grant) => {
+    rememberGrant(grant);
+    setPendingInvite(null);
+    aclOperation.current = false;
+    enqueueSnackbar(`Shared with ${grant.email}`, {
+      variant: "success",
+      autoHideDuration: 2000,
+    });
+  };
+
+  // A duplicate POST returns []; an error may also have committed. Neither
+  // outcome supplies a removable grant until a successful detail read does.
+  const recheckInvitation = async (email) => {
+    if (!isCurrentAcl()) return;
+    setPendingInvite({ email, unknown: false });
+    try {
+      const result = await detail.refetch();
+      if (!isCurrentAcl()) return;
+      if (
+        result?.isError ||
+        result?.data?.id !== linkId ||
+        !Array.isArray(result?.data?.access_list)
+      ) {
+        throw new Error("Unconfirmed invitation");
+      }
+      const grant = result.data.access_list.find(
+        (entry) => isGrant(entry) && normalizedEmail(entry.email) === email,
+      );
+      if (grant) confirmInvitation(grant);
+      else {
+        setPendingInvite(null);
+        aclOperation.current = false;
+        enqueueSnackbar("Invitation was not confirmed. Please try again.", {
+          variant: "warning",
+        });
+      }
+    } catch {
+      if (!isCurrentAcl()) return;
+      setPendingInvite({ email, unknown: true });
+      enqueueSnackbar("Couldn't confirm the invitation. Recheck access.", {
+        variant: "warning",
+      });
+    }
+  };
+
+  const handleAddEmail = () => {
+    if (!open || aclOperation.current) return;
+    const email = normalizedEmail(emailInput);
     if (!email || !email.includes("@")) {
       if (email)
         enqueueSnackbar("Enter a valid email address", { variant: "warning" });
       return;
     }
-    if (allEmails.some((e) => e.email === email)) {
+    if (allEmails.some((e) => normalizedEmail(e.email) === email)) {
       enqueueSnackbar("Already shared with this email", { variant: "info" });
       setEmailInput("");
       return;
     }
-    const linkId = shareLink?.id;
     if (!linkId || !shareLinkReady) {
       enqueueSnackbar(
         loading
@@ -186,37 +311,68 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
       return;
     }
 
-    // Try backend, always add locally for instant feedback
-    setLocalEmails((prev) => [...prev, email]);
+    // Serialize ACL writes: per-call mutation callbacks otherwise only run
+    // for the last consecutive mutation, stranding earlier pending invites.
+    aclOperation.current = true;
+    setPendingInvite({ email, unknown: false });
     setEmailInput("");
-    enqueueSnackbar(`Shared with ${email}`, {
-      variant: "success",
-      autoHideDuration: 2000,
-    });
+    addAccessMutation.mutate(
+      { linkId, emails: [email] },
+      {
+        onSuccess: (response) => {
+          if (!isCurrentAcl()) return;
+          const created = response?.data?.result;
+          const grant =
+            Array.isArray(created) &&
+            created.find(
+              (entry) =>
+                isGrant(entry) && normalizedEmail(entry.email) === email,
+            );
+          if (grant) confirmInvitation(grant);
+          else return recheckInvitation(email);
+        },
+        onError: () => {
+          if (isCurrentAcl()) return recheckInvitation(email);
+        },
+      },
+    );
+  };
 
-    addAccessMutation.mutate({ linkId, emails: [email] });
-  }, [
-    emailInput,
-    allEmails,
-    shareLink,
-    shareLinkReady,
-    loading,
-    addAccessMutation,
-  ]);
-
-  const handleRemoveEmail = useCallback(
-    (entry) => {
-      if (entry.source === "local") {
-        setLocalEmails((prev) => prev.filter((e) => e !== entry.email));
-      } else if (shareLink?.id) {
-        removeAccessMutation.mutate({
-          linkId: shareLink.id,
-          accessId: entry.id,
-        });
-      }
-    },
-    [shareLink, removeAccessMutation],
-  );
+  const handleRemoveEmail = (entry) => {
+    if (
+      !open ||
+      !linkId ||
+      !shareLinkReady ||
+      aclOperation.current ||
+      !isGrant(entry)
+    )
+      return;
+    aclOperation.current = true;
+    setRemovingId(entry.id);
+    removeAccessMutation.mutate(
+      { linkId, accessId: entry.id },
+      {
+        onSuccess: () => {
+          if (!isCurrentAcl()) return;
+          rememberGrant(entry, true);
+          setRemovingId(null);
+          aclOperation.current = false;
+        },
+        onError: () => {
+          if (!isCurrentAcl()) return;
+          setRemovingId(null);
+          aclOperation.current = false;
+          enqueueSnackbar(
+            "Couldn't confirm removal. Recheck access or try again.",
+            { variant: "warning" },
+          );
+          // A lost DELETE response is not evidence of rollback. Refresh the
+          // authoritative list, but never hide the row merely on failure.
+          detail.refetch?.().catch(() => {});
+        },
+      },
+    );
+  };
 
   const handleKeyDown = (e) => {
     if (e.key === "Enter") {
@@ -226,7 +382,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -243,9 +399,8 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
         {/* ── Header ──────────────────────────── */}
         <Stack
           direction="row"
-          justifyContent="space-between"
           alignItems="center"
-          sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}
+          sx={{ px: 2.5, pt: 2.5, pb: 1.5, pr: 6 }}
         >
           <Stack direction="row" alignItems="center" spacing={1}>
             <Box
@@ -261,23 +416,16 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             >
               <Iconify
                 icon="solar:share-linear"
-                width={16}
+                width={14}
                 sx={{ color: "primary.main" }}
               />
             </Box>
             <Typography
-              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
             >
               Share
             </Typography>
           </Stack>
-          <IconButton
-            size="small"
-            onClick={onClose}
-            sx={{ color: "text.disabled" }}
-          >
-            <Iconify icon="solar:close-linear" width={20} />
-          </IconButton>
         </Stack>
 
         <Box sx={{ px: 2.5, pb: 2.5 }}>
@@ -297,12 +445,12 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           >
             <Iconify
               icon="solar:link-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             {loading || !shareUrl ? (
               <Typography
-                sx={{ flex: 1, fontSize: 12, color: "text.disabled" }}
+                sx={{ flex: 1, fontSize: 11, color: "text.disabled" }}
               >
                 {link.generating
                   ? "Generating share link..."
@@ -311,15 +459,20 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                     : "Share link not available"}
               </Typography>
             ) : (
+              // The link names its share token, so replay records it as a
+              // blocked box. It has no title or label: Replay writes those
+              // into its click breadcrumbs from the live element. The full
+              // link shows, wrapped across lines.
               <Typography
-                noWrap
-                title={shareUrl}
+                variant="s1"
+                {...replayBlockProps()}
                 sx={{
                   flex: 1,
-                  fontSize: 12,
+                  minWidth: 0,
                   fontFamily: "monospace",
                   color: "text.secondary",
                   userSelect: "all",
+                  wordBreak: "break-all",
                 }}
               >
                 {shareUrl}
@@ -333,7 +486,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               startIcon={
                 <Iconify
                   icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                  width={14}
+                  width={13}
                 />
               }
               sx={{
@@ -359,7 +512,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               aria-live="polite"
               sx={{ mt: -1, mb: 2 }}
             >
-              <Typography sx={{ flex: 1, fontSize: 12, color: "warning.dark" }}>
+              <Typography sx={{ flex: 1, fontSize: 11, color: "warning.dark" }}>
                 {notice.message}
               </Typography>
               {notice.action && (
@@ -368,7 +521,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                   variant="text"
                   onClick={handleRetry}
                   disabled={link.retryBusy || loading}
-                  sx={{ textTransform: "none", fontSize: 12, flexShrink: 0 }}
+                  sx={{ flexShrink: 0 }}
                 >
                   {notice.action}
                 </Button>
@@ -376,10 +529,96 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             </Stack>
           )}
 
+          {resourceType !== "trace" && !shareLink && link.canCreateFresh && (
+            <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={aclBusy}
+                onClick={() => link.createFresh()}
+              >
+                Create new link
+              </Button>
+            </Stack>
+          )}
+          {resourceType === "trace" && (
+            <Stack spacing={1} sx={{ mb: 2 }}>
+              {shareLink && !shareUrl && (
+                <Typography variant="s1" color="text.secondary">
+                  For security, existing links cannot be recovered. Create a new
+                  link to copy it.
+                </Typography>
+              )}
+              <Stack direction="row" spacing={1}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  disabled={
+                    (shareLink ? !shareLinkReady : !link.canCreateFresh) ||
+                    aclBusy
+                  }
+                  onClick={() =>
+                    setLinkConfirmation(shareLink ? "rotate" : "create")
+                  }
+                >
+                  Create new link
+                </Button>
+                {shareLink && (
+                  <Button
+                    variant="text"
+                    size="small"
+                    color="inherit"
+                    disabled={!shareLinkReady || aclBusy}
+                    onClick={() => setLinkConfirmation("revoke")}
+                  >
+                    Revoke link
+                  </Button>
+                )}
+              </Stack>
+            </Stack>
+          )}
+          <ConfirmDialog
+            open={open && Boolean(linkConfirmation)}
+            onClose={() => setLinkConfirmation(null)}
+            title={
+              linkConfirmation === "revoke"
+                ? "Revoke link?"
+                : "Create new link?"
+            }
+            content={
+              linkConfirmation === "revoke"
+                ? "This link will stop working for everyone. Revoking it cannot be undone."
+                : linkConfirmation === "create"
+                  ? "Create a new restricted link. Revoked links will stay revoked. Copy and share the new link after creating it."
+                  : "The old link will stop working for everyone. Copy and share the new link after creating it."
+            }
+            action={
+              <Button
+                variant="contained"
+                color={linkConfirmation === "revoke" ? "error" : "primary"}
+                disabled={
+                  (linkConfirmation === "create"
+                    ? !link.canCreateFresh
+                    : !shareLinkReady) || aclBusy
+                }
+                onClick={() => {
+                  if (linkConfirmation === "revoke") link.revoke();
+                  else if (linkConfirmation === "create") link.createFresh();
+                  else link.rotate();
+                  setLinkConfirmation(null);
+                }}
+              >
+                {linkConfirmation === "revoke"
+                  ? "Revoke link"
+                  : "Create new link"}
+              </Button>
+            }
+          />
+
           {/* ── Access Mode ───────────────────── */}
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.disabled",
               mb: 1,
@@ -414,10 +653,68 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             />
           </Stack>
 
+          {/* ── Link Expiration ───────────────── */}
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            spacing={1.5}
+            sx={{ mb: 2 }}
+          >
+            <Box>
+              <Typography
+                sx={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "text.disabled",
+                  textTransform: "none",
+                  letterSpacing: "0.5px",
+                }}
+              >
+                Link expiration
+              </Typography>
+              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+                {expiry.pending
+                  ? "Updating…"
+                  : formatExpiryLabel(expiry.confirmedExpiresAt)}
+              </Typography>
+            </Box>
+            <TextField
+              select
+              size="small"
+              value={expiry.selectedValue}
+              disabled={!shareLinkReady || !expiry.ready}
+              onChange={(e) => expiry.changeExpiry(e.target.value)}
+              SelectProps={{
+                native: true,
+                inputProps: { "aria-label": "Link expiration" },
+              }}
+              sx={{
+                minWidth: 140,
+                "& .MuiInputBase-root": {
+                  fontSize: 12,
+                  borderRadius: "8px",
+                  bgcolor: "background.paper",
+                },
+              }}
+            >
+              {expiry.selectedValue === "custom" && (
+                <option value="custom" disabled>
+                  {formatExpiryLabel(expiry.confirmedExpiresAt)}
+                </option>
+              )}
+              {EXPIRY_PRESETS.map((preset) => (
+                <option key={preset.value} value={preset.value}>
+                  {preset.label}
+                </option>
+              ))}
+            </TextField>
+          </Stack>
+
           {/* ── Invite People ─────────────────── */}
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.disabled",
               mb: 1,
@@ -437,14 +734,14 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               onKeyDown={handleKeyDown}
               InputProps={{
                 sx: {
-                  fontSize: 12,
+                  fontSize: 11,
                   borderRadius: "8px",
                   bgcolor: "background.paper",
                 },
                 startAdornment: (
                   <Iconify
                     icon="solar:letter-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled", mr: 0.75 }}
                   />
                 ),
@@ -454,7 +751,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               variant="contained"
               size="small"
               onClick={handleAddEmail}
-              disabled={!emailInput.trim() || !shareLinkReady}
+              disabled={!emailInput.trim() || !shareLinkReady || aclBusy}
               sx={{
                 flexShrink: 0,
                 bgcolor: "primary.main",
@@ -465,6 +762,54 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               Invite
             </Button>
           </Stack>
+
+          {pendingInvite && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              role="status"
+              sx={{ my: 1 }}
+            >
+              <Box sx={{ flex: 1 }}>
+                <Typography sx={{ fontSize: 11 }}>
+                  {pendingInvite.email}
+                </Typography>
+                <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
+                  {pendingInvite.unknown
+                    ? "Invitation not confirmed"
+                    : "Pending invitation"}
+                </Typography>
+              </Box>
+              {pendingInvite.unknown && (
+                <Button
+                  size="small"
+                  onClick={() => recheckInvitation(pendingInvite.email)}
+                >
+                  Recheck invitation
+                </Button>
+              )}
+            </Stack>
+          )}
+          {detail.isError && (
+            <Stack
+              direction="row"
+              alignItems="center"
+              spacing={1}
+              role="status"
+            >
+              <Typography sx={{ fontSize: 11, color: "warning.dark" }}>
+                {"Couldn't load people with access."}
+              </Typography>
+              <Button
+                size="small"
+                disabled={aclBusy}
+                onClick={() => detail.refetch().catch(() => {})}
+              >
+                Recheck access
+              </Button>
+            </Stack>
+          )}
 
           {/* ── People with access ────────────── */}
           {allEmails.length > 0 && (
@@ -479,7 +824,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             >
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                   textTransform: "none",
@@ -520,7 +865,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                         alignItems: "center",
                         justifyContent: "center",
                         color: "white",
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                       }}
                     >
@@ -529,27 +874,32 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                     <Box>
                       <Typography
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           color: "text.primary",
-                          lineHeight: "16px",
+                          lineHeight: "14px",
                         }}
                       >
                         {entry.email}
                       </Typography>
-                      <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
-                        Can view
+                      <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
+                        {removingId === entry.id
+                          ? "Removing access…"
+                          : "Can view"}
                       </Typography>
                     </Box>
                   </Stack>
                   <Tooltip title="Remove access">
-                    <IconButton
-                      size="small"
-                      aria-label={`Remove access for ${entry.email}`}
-                      onClick={() => handleRemoveEmail(entry)}
-                      sx={{ opacity: 0.4, "&:hover": { opacity: 1 } }}
-                    >
-                      <Iconify icon="solar:close-linear" width={14} />
-                    </IconButton>
+                    <span>
+                      <IconButton
+                        size="small"
+                        aria-label={`Remove access for ${entry.email}`}
+                        onClick={() => handleRemoveEmail(entry)}
+                        disabled={!shareLinkReady || aclBusy}
+                        sx={{ opacity: 0.4, "&:hover": { opacity: 1 } }}
+                      >
+                        <Iconify icon="solar:close-linear" width={13} />
+                      </IconButton>
+                    </span>
                   </Tooltip>
                 </Stack>
               ))}
@@ -557,7 +907,7 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           )}
         </Box>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

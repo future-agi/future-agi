@@ -120,10 +120,10 @@ describe("Instant eval and Insights on open source", () => {
     expect(screen.queryByText(page)).toBeNull();
   });
 
-  it("names Jev evaluators as included on the Instant eval gate", async () => {
+  it("names AI evaluators as included on the Instant eval gate", async () => {
     renderAt(`/dashboard/observe/${PROJECT}/ask`);
     expect(
-      await screen.findByText(/Jev evaluators come with every edition/),
+      await screen.findByText(/AI evaluators come with every edition/),
     ).toBeInTheDocument();
   });
 

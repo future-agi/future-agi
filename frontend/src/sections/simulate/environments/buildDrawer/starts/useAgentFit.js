@@ -1,15 +1,67 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import {
   fitStillReading,
   useHarnessReleaseFit,
 } from "src/api/harness/releases";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
+import {
+  readByEnvironmentText,
+  stillCheckingText,
+} from "src/sections/agent-playground/connected/detail/preflightFixes";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // "Use with my agent"'s version pick and fit check, shared with an environment's Connect agent.
+
+const VERSION_CHECK_POLL_MS = MIN_FALLBACK_POLL_MS;
+
+const anyVersionPending = (data) =>
+  (data?.pages || []).some((page) =>
+    (page?.results || []).some(
+      (v) => v.preflight_status === "pending" || v.reading_environment,
+    ),
+  );
+
+export const versionNotReadyText = (version) => {
+  if (!version) return null;
+  const label = version.version_name_display || `v${version.version_number}`;
+  if (version.preflight_status === "pending") {
+    return stillCheckingText(label, version.check_step);
+  }
+  if (version.reading_environment) {
+    return readByEnvironmentText(label, version.reading_environment.name);
+  }
+  if (version.preflight_status === "failed") {
+    const reason = (version.check_failure?.message || "")
+      .trim()
+      .replace(/\.$/, "");
+    return reason
+      ? `${label} failed its check: ${reason}. Fix it on the Agents page to use it here.`
+      : `${label} failed its check. Fix it on the Agents page to use it here.`;
+  }
+  return null;
+};
 
 /* The version adapted: the agent's active (production) version, else its latest. Versions come a
    page at a time, newest first, so pages are read until the active one is found. */
 export function useAdaptedVersion(agentId) {
+  const queryClient = useContext(QueryClientContext);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: Boolean(agentId),
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+      event.agent_definition_id === String(agentId),
+    onInvalidate: () => {
+      queryClient?.invalidateQueries({
+        queryKey: ["agent-definition-versions", agentId],
+      });
+    },
+  });
   const {
     data,
     isLoading,
@@ -18,7 +70,17 @@ export function useAdaptedVersion(agentId) {
     refetch,
     hasNextPage,
     fetchNextPage,
-  } = useAgentDefinitionVersions({ selectedAgentId: agentId });
+  } = useAgentDefinitionVersions({
+    selectedAgentId: agentId,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active: anyVersionPending(queryState.state.data),
+        baseMs: VERSION_CHECK_POLL_MS,
+      }),
+  });
   const rows = useMemo(
     () => (data?.pages || []).flatMap((p) => p?.results || []),
     [data],
@@ -52,10 +114,13 @@ export function useFit(choice) {
     // False while the fit shown counts another pairing than the one asked for.
     counted: Boolean(query.data && !query.isPlaceholderData),
     isFetching: Boolean(query.isFetching),
-    // A just-connected code agent whose code is still being read.
+    // A new or older code agent being prepared by the shared reader.
     reading:
       query.isError && fitStillReading(query.error, query.errorUpdateCount),
     error: query.isError ? query.error : null,
-    retry: query.refetch,
+    retry: query.retryReading,
+    // Where the fit has got while it runs, step by step (`AdaptProgress`).
+    progress: query.progress,
+    running: Boolean(query.isFetching && !query.isPlaceholderData),
   };
 }

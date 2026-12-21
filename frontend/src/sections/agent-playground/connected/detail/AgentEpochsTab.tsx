@@ -124,12 +124,13 @@ export default function AgentEpochsTab() {
     change({ page: next > 0 ? String(next + 1) : null });
   const backTo = `${location.pathname}${location.search}`;
 
+  const noEnvironments = agent?.environmentCount === 0;
   const {
     fixes,
     count,
     environmentCounts,
     environments: listed,
-    isLoading,
+    isLoading: runsLoading,
     error,
     refetch,
   } = useWorkspaceFixRuns({
@@ -139,8 +140,9 @@ export default function AgentEpochsTab() {
     pageSize,
     states: option.states,
     search,
-    enabled: !!agentId,
+    enabled: Boolean(agentId && agent && !noEnvironments),
   });
+  const isLoading = !noEnvironments && (!agent || runsLoading);
   const environments = useLastEnvironments(agentId, listed as EnvironmentRow[]);
 
   useEffect(() => {
@@ -181,7 +183,7 @@ export default function AgentEpochsTab() {
       variant="contained"
       color="primary"
       disabled={!presetAgent}
-      startIcon={<Iconify icon="solar:add-linear" width={16} />}
+      startIcon={<Iconify icon="solar:add-linear" width={14} />}
       onClick={() => setCreating(true)}
       data-testid="agent-epochs-new-button"
     >
@@ -234,7 +236,7 @@ export default function AgentEpochsTab() {
                   <InputAdornment position="start">
                     <Iconify
                       icon="solar:magnifer-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: "text.subtitle" }}
                     />
                   </InputAdornment>

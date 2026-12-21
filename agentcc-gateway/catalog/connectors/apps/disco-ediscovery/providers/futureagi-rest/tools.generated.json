@@ -1,0 +1,657 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.csdisco.com/",
+    "sha256": "52380ee797af2f52b57d240255793270df2d94fab0ca3e499d7ca9abf2b03f30"
+  },
+  "tools": [
+    {
+      "name": "list_disco_matters",
+      "title": "List CS DISCO disco matters",
+      "description": "Retrieve a paginated list of disco matters from CS DISCO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/matters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/ARCHIVED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum disco matters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_disco_matter",
+      "title": "Get CS DISCO disco matter",
+      "description": "Fetch full details for one CS DISCO disco matter by disco_matter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/matters/{disco_matter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/ARCHIVED"
+          },
+          "disco_matter_id": {
+            "type": "string",
+            "description": "CS DISCO disco matter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "disco_matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_disco_matters",
+      "title": "Search CS DISCO disco matters",
+      "description": "Search and filter CS DISCO disco matters by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/matters/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACTIVE/ARCHIVED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for disco matters"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_disco_holds",
+      "title": "List CS DISCO disco holds",
+      "description": "Retrieve a paginated list of disco holds from CS DISCO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/holds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/ISSUED/RELEASED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum disco holds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_disco_hold",
+      "title": "Get CS DISCO disco hold",
+      "description": "Fetch full details for one CS DISCO disco hold by disco_hold_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/holds/{disco_hold_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/ISSUED/RELEASED"
+          },
+          "disco_hold_id": {
+            "type": "string",
+            "description": "CS DISCO disco hold identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "disco_hold_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_disco_hold",
+      "title": "Create CS DISCO disco hold",
+      "description": "Create a new disco hold record in CS DISCO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/holds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/ISSUED/RELEASED"
+          },
+          "name": {
+            "type": "string",
+            "description": "Litigation hold notice"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "DISCO matter UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "name",
+          "matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_disco_hold",
+      "title": "Update CS DISCO disco hold",
+      "description": "Update fields on an existing CS DISCO disco hold.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/holds/{disco_hold_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "DRAFT/ISSUED/RELEASED"
+          },
+          "disco_hold_id": {
+            "type": "string",
+            "description": "CS DISCO disco hold identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Litigation hold notice"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "DISCO matter UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "disco_hold_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_disco_custodians",
+      "title": "List CS DISCO disco custodians",
+      "description": "Retrieve a paginated list of disco custodians from CS DISCO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custodians"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Filter acknowledged holds"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum disco custodians per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_disco_custodian",
+      "title": "Get CS DISCO disco custodian",
+      "description": "Fetch full details for one CS DISCO disco custodian by disco_custodian_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custodians/{disco_custodian_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Filter acknowledged holds"
+          },
+          "disco_custodian_id": {
+            "type": "string",
+            "description": "CS DISCO disco custodian identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "disco_custodian_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_disco_custodian",
+      "title": "Create CS DISCO disco custodian",
+      "description": "Create a new disco custodian record in CS DISCO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/custodians"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Filter acknowledged holds"
+          },
+          "email": {
+            "type": "string",
+            "description": "Custodian email address"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Custodian legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "email",
+          "full_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_disco_custodian",
+      "title": "Delete CS DISCO disco custodian",
+      "description": "Permanently delete a disco custodian from CS DISCO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/custodians/{disco_custodian_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "acknowledged": {
+            "type": "boolean",
+            "description": "Filter acknowledged holds"
+          },
+          "disco_custodian_id": {
+            "type": "string",
+            "description": "CS DISCO disco custodian identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "disco_custodian_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_disco_folders",
+      "title": "List CS DISCO disco folders",
+      "description": "Retrieve a paginated list of disco folders from CS DISCO.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum disco folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_disco_folder",
+      "title": "Get CS DISCO disco folder",
+      "description": "Fetch full details for one CS DISCO disco folder by disco_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders/{disco_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder UUID"
+          },
+          "disco_folder_id": {
+            "type": "string",
+            "description": "CS DISCO disco folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "disco_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_disco_folder",
+      "title": "Create CS DISCO disco folder",
+      "description": "Create a new disco folder record in CS DISCO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder UUID"
+          },
+          "matter_id": {
+            "type": "string",
+            "description": "Matter UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Review folder title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "matter_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_disco_folder",
+      "title": "Delete CS DISCO disco folder",
+      "description": "Permanently delete a disco folder from CS DISCO.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/folders/{disco_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder UUID"
+          },
+          "disco_folder_id": {
+            "type": "string",
+            "description": "CS DISCO disco folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "disco_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "issue_disco_hold_notice",
+      "title": "Issue CS DISCO Hold Notice",
+      "description": "Dispatch custodian preservation notice and track acknowledgement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/holds/{hold_id}/issue"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "hold_id": {
+            "type": "string",
+            "description": "Legal hold UUID"
+          },
+          "custodian_ids": {
+            "type": "array",
+            "description": "Recipient custodian UUIDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "hold_id",
+          "custodian_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_disco_review_stats",
+      "title": "Fetch CS DISCO Review Metrics",
+      "description": "Retrieve tagged, responsive, privileged, and unreviewed document counts.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/matters/{matter_id}/metrics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "matter_id": {
+            "type": "string",
+            "description": "DISCO matter UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.csdisco.com",
+        "required": [
+          "matter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

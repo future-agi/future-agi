@@ -7,14 +7,15 @@ import logging
 import secrets
 import tarfile
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from functools import partial
-from typing import Any
+from typing import Any, TypedDict
 
 from django.conf import settings
-from django.db import transaction
+from django.db import Error as DatabaseDriverError
+from django.db import connection, transaction
 from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Value
 from django.utils import timezone
 from minio.error import S3Error
@@ -42,12 +43,13 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.run_outcome import (
-    graded_receipt_outcome,
     receipt_outcome_expressions,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from simulate.services.run_results_v3_scoring import HARNESS_PASSED
+from simulate.utils.processing_outcomes import is_harness_verdict_withheld
+from tfc.utils.private_storage import get_private_object, put_private_object
+from tfc.utils.storage_client import get_storage_client
 
 CONVERSATION_SCHEMA_VERSION = "futureagi.harness-conversation.v1"
 EVENT_SCHEMA_VERSION = "futureagi.harness-conversation-event.v1"
@@ -61,6 +63,8 @@ logger = logging.getLogger(__name__)
 # A chat process polls for commands every half second, even mid-turn; one that has not
 # polled for this long is gone, whatever its provider still reports.
 RUNTIME_STALE_SECONDS = 90
+# Own-chat leases silent this long are reaped and their sandboxes stopped even when idle.
+RUNTIME_DEAD_SECONDS = max(10 * 60, 6 * RUNTIME_STALE_SECONDS)
 _HEARTBEAT_WRITE_SECONDS = 5
 # Restarts that keep failing back off, then give up so the user is not left waiting forever.
 RUNTIME_RETRY_BACKOFF_SECONDS = 60
@@ -123,6 +127,7 @@ def serialize_conversation(
     conversation: HostedHarnessConversation,
     *,
     events_after: int | None = None,
+    audience: str = "customer",
 ) -> dict[str, Any]:
     """The conversation with its newest messages and events. Messages change in place (a streamed reply, a state), so
     every read carries the newest ones whole. Events never change, so `events_after` limits them to the ones past the
@@ -164,11 +169,13 @@ def serialize_conversation(
         "blocking_input": conversation.blocking_input,
         "messages": [
             _serialize_message(
-                message, acked_through=conversation.command_acked_through
+                message,
+                acked_through=conversation.command_acked_through,
+                audience=audience,
             )
             for message in messages
         ],
-        "events": [_serialize_event(event) for event in events],
+        "events": [_serialize_event(event, audience=audience) for event in events],
         "event_watermark": conversation.event_acked_through,
         "history": {
             "messages": _history(messages, older_messages),
@@ -198,6 +205,7 @@ def conversation_history(
     kind: str,
     before: int | None = None,
     around: uuid.UUID | None = None,
+    audience: str = "customer",
 ) -> dict[str, Any]:
     """One page of `EVENT_LIMIT` messages or events, oldest first: the ones just before sequence `before`, for reading
     back past the window a conversation read carries, or, with `around`, the messages around that message, so a change
@@ -236,9 +244,15 @@ def conversation_history(
     return {
         "kind": kind,
         "messages": (
-            [_serialize_message(row) for row in rows] if kind == "messages" else []
+            [_serialize_message(row, audience=audience) for row in rows]
+            if kind == "messages"
+            else []
         ),
-        "events": [_serialize_event(row) for row in rows] if kind == "events" else [],
+        "events": (
+            [_serialize_event(row, audience=audience) for row in rows]
+            if kind == "events"
+            else []
+        ),
         "oldest_sequence": oldest,
         "newest_sequence": newest,
         "has_older": oldest is not None
@@ -296,6 +310,293 @@ def settle_interrupted_turn(conversation: HostedHarnessConversation) -> None:
         conversation.active_invocation_id = None
 
 
+_STOP_COMMANDS = ("interrupt", "cancel_operation")
+
+
+def settle_stop_only_queue(conversation: HostedHarnessConversation) -> bool:
+    """Under the conversation's lock, with no turn running: settle Stop commands that
+    have nothing to stop so no sandbox starts or stays for them."""
+    waiting = _unacked_commands(conversation)
+    count = waiting.count()
+    if (
+        not count
+        or waiting.filter(payload__command_kind__in=_STOP_COMMANDS).count() != count
+    ):
+        return False
+    waiting.update(
+        state=HostedHarnessConversationMessage.State.COMPLETED,
+        updated_at=timezone.now(),
+    )
+    settle_interrupted_turn(conversation)
+    _close_open_question(conversation)
+    if (conversation.blocking_input or {}).get("source") != "build":
+        conversation.state = HostedHarnessConversation.State.COLD
+    conversation.save(
+        update_fields=["state", "active_invocation_id", "blocking_input", "updated_at"]
+    )
+    return True
+
+
+def _command_ids(turn: HostedHarnessConversationEvent) -> list[str]:
+    command_id = (turn.payload or {}).get("command_message_id")
+    return [str(command_id)] if command_id else []
+
+
+def _is_post_build_check_command(
+    command: HostedHarnessConversationMessage | None,
+) -> bool:
+    if command is None:
+        return False
+    payload = command.payload or {}
+    return bool(payload.get("from_platform")) and (
+        payload.get("command_kind") == "post_build_check"
+        or str(command.client_request_id or "").startswith("check-")
+    )
+
+
+def _platform_check_checkpoint(
+    turn: HostedHarnessConversationEvent | None,
+) -> HostedHarnessConversationEvent | None:
+    """The checkpoint a successful post-build check turn committed, chosen as its
+    promotion chooses it."""
+    if turn is None or (turn.payload or {}).get("outcome") != "success":
+        return None
+    command = HostedHarnessConversationMessage.no_workspace_objects.filter(
+        conversation_id=turn.conversation_id,
+        id__in=_command_ids(turn),
+        role=HostedHarnessConversationMessage.Role.USER,
+    ).first()
+    if not _is_post_build_check_command(command):
+        return None
+    checkpoints = HostedHarnessConversationEvent.no_workspace_objects.filter(
+        conversation_id=turn.conversation_id,
+        kind="checkpoint_committed",
+        sequence__lt=turn.sequence,
+        payload__has_key="digest",
+    )
+    if turn.invocation_id:
+        checkpoints = checkpoints.filter(invocation_id=turn.invocation_id)
+    return checkpoints.order_by("-sequence").first()
+
+
+# Two sweep backoffs short of the give-up so a message queued after the check is
+# restarted, not abandoned, if its publish never settles.
+PLATFORM_LANDING_WAIT_SECONDS = (
+    RUNTIME_GIVE_UP_SECONDS - 2 * RUNTIME_RETRY_BACKOFF_SECONDS
+)
+
+
+class ConversationCheckpointEntry(TypedDict, total=False):
+    """Published checkpoint record stored under
+    ``metadata.conversation_checkpoints[<conversation id>]``."""
+
+    digest: str
+    sequence: int
+    content_revision: str
+    refused_sequence: int
+    draft_basis: dict[str, Any]
+
+
+def parse_checkpoint_entry(raw: Any) -> ConversationCheckpointEntry:
+    """Normalize a stored checkpoint entry while keeping unknown fields and legacy
+    entries without ``refused_sequence`` intact."""
+    if not isinstance(raw, dict):
+        return {}
+    entry: dict[str, Any] = dict(raw)
+    for name in ("sequence", "refused_sequence"):
+        if name in entry:
+            try:
+                entry[name] = int(entry[name] or 0)
+            except (TypeError, ValueError):
+                del entry[name]
+    return entry  # type: ignore[return-value]
+
+
+def _unsettled_platform_landing(
+    *, job: HostedHarnessJob, conversation: HostedHarnessConversation
+) -> tuple[HostedHarnessConversationEvent, HostedHarnessConversationEvent] | None:
+    """The post-build check turn and its committed checkpoint while neither landed
+    nor refused."""
+    environment = job.environment or job
+    if environment.state != HostedHarnessJob.State.COMPLETED:
+        return None
+    turn = (
+        conversation.events.filter(kind="turn_completed").order_by("-sequence").first()
+    )
+    committed = _platform_check_checkpoint(turn)
+    if turn is None or committed is None:
+        return None
+    env_id = job.environment_id or job.id
+    fresh = (
+        HostedHarnessJob.no_workspace_objects.filter(id=env_id)
+        .values("state", "payload")
+        .first()
+    )
+    if fresh is None or fresh["state"] != HostedHarnessJob.State.COMPLETED:
+        return None
+    settled = parse_checkpoint_entry(
+        (
+            ((fresh["payload"] or {}).get("metadata") or {}).get(
+                "conversation_checkpoints"
+            )
+            or {}
+        ).get(str(conversation.id))
+    )
+    if (
+        settled.get("digest") != (committed.payload or {}).get("digest")
+        and settled.get("sequence", 0) < committed.sequence
+        and settled.get("refused_sequence", 0) < committed.sequence
+    ):
+        return turn, committed
+    return None
+
+
+def platform_landing_pending(
+    *,
+    job: HostedHarnessJob,
+    conversation: HostedHarnessConversation,
+    now: datetime | None = None,
+) -> bool:
+    """True while a successful post-build check's files have neither landed nor been
+    refused within ``PLATFORM_LANDING_WAIT_SECONDS``."""
+    now = now or timezone.now()
+    unsettled = _unsettled_platform_landing(job=job, conversation=conversation)
+    return unsettled is not None and now - unsettled[0].created_at <= timedelta(
+        seconds=PLATFORM_LANDING_WAIT_SECONDS
+    )
+
+
+PLATFORM_LANDING_NOT_KEPT = (
+    "The build's check changed your files, but they were not published in time, so "
+    "those changes were not kept. Ask again if you want them."
+)
+
+
+def give_up_platform_landing(
+    *,
+    job: HostedHarnessJob,
+    conversation: HostedHarnessConversation,
+    now: datetime | None = None,
+) -> bool:
+    """Stop waiting for an expired post-build check publish: fence its checkpoint so a
+    late landing stays out and post ``PLATFORM_LANDING_NOT_KEPT`` once."""
+    now = now or timezone.now()
+    unsettled = _unsettled_platform_landing(job=job, conversation=conversation)
+    if unsettled is None or now - unsettled[0].created_at <= timedelta(
+        seconds=PLATFORM_LANDING_WAIT_SECONDS
+    ):
+        return False
+    if not record_platform_landing_refused(
+        conversation_id=str(conversation.id), turn_sequence=unsettled[0].sequence
+    ):
+        return False
+    try:
+        _post_chat_line(str(conversation.id), PLATFORM_LANDING_NOT_KEPT)
+    except Exception:  # noqa: BLE001 - the fence holds; chat still starts
+        logger.exception(
+            "conversation landing give-up not reported conversation=%s", conversation.id
+        )
+    return True
+
+
+def record_platform_landing_refused(
+    *, conversation_id: str, turn_sequence: int
+) -> bool:
+    """Record a post-build check checkpoint as refused under the environment lock.
+    Returns True only when ``refused_sequence`` actually advances."""
+    try:
+        committed = _platform_check_checkpoint(
+            HostedHarnessConversationEvent.no_workspace_objects.filter(
+                conversation__id=conversation_id,
+                kind="turn_completed",
+                sequence=turn_sequence,
+            ).first()
+        )
+        if committed is None:
+            return False
+        job = (
+            HostedHarnessConversation.no_workspace_objects.select_related("job")
+            .get(id=conversation_id)
+            .job
+        )
+        with transaction.atomic():
+            environment = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=job.environment_id or job.id
+            )
+            payload = dict(environment.payload or {})
+            metadata = dict(payload.get("metadata") or {})
+            checkpoints = dict(metadata.get("conversation_checkpoints") or {})
+            entry = parse_checkpoint_entry(checkpoints.get(str(conversation_id)))
+            if (
+                entry.get("refused_sequence", 0) >= committed.sequence
+                # Keep files that landed between the read above and this lock.
+                or entry.get("digest") == (committed.payload or {}).get("digest")
+                or entry.get("sequence", 0) >= committed.sequence
+            ):
+                return False
+            entry["refused_sequence"] = committed.sequence
+            checkpoints[str(conversation_id)] = entry
+            metadata["conversation_checkpoints"] = checkpoints
+            payload["metadata"] = metadata
+            environment.payload = payload
+            environment.save(update_fields=["payload", "updated_at"])
+        return True
+    except Exception:  # noqa: BLE001 - chat still starts past the wait bound
+        logger.exception(
+            "conversation landing refusal not recorded conversation=%s",
+            conversation_id,
+        )
+        return False
+
+
+def start_chat_after_platform_landing(
+    *, conversation_id: str, turn_sequence: int
+) -> None:
+    """Wake waiting commands once a post-build check's files land or are refused and
+    no chat runtime is already live."""
+    from simulate.services.hosted_harness_ingress import _public_base_url
+    from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
+
+    try:
+        turn = HostedHarnessConversationEvent.no_workspace_objects.filter(
+            conversation__id=conversation_id,
+            kind="turn_completed",
+            sequence=turn_sequence,
+        ).first()
+        command = (
+            HostedHarnessConversationMessage.no_workspace_objects.select_related(
+                "conversation"
+            )
+            .filter(
+                conversation__id=conversation_id,
+                id__in=_command_ids(turn),
+                role=HostedHarnessConversationMessage.Role.USER,
+            )
+            .first()
+            if turn is not None
+            else None
+        )
+        if command is None or not _is_post_build_check_command(command):
+            return
+        if not _unacked_commands(command.conversation).exists():
+            return
+        lease = HostedHarnessConversationLease.no_workspace_objects.filter(
+            conversation__id=conversation_id
+        ).first()
+        if runtime_is_live(lease):
+            return
+        # Distinct wakeup ID so an in-flight start that read pending cannot absorb it.
+        schedule_conversation_runtime(
+            conversation_id,
+            _public_base_url(None),
+            wakeup=f"landing-{turn_sequence}",
+        )
+    except Exception:  # noqa: BLE001 - the recovery sweep starts it
+        logger.exception(
+            "conversation start after landing failed conversation=%s", conversation_id
+        )
+
+
 def _past_give_up(
     conversation: HostedHarnessConversation,
     oldest: HostedHarnessConversationMessage,
@@ -304,9 +605,17 @@ def _past_give_up(
 ) -> bool:
     """Whether the oldest command has waited too long. A chat process that polled after
     it was queued was still working on it, so the wait counts from its last poll."""
+    from simulate.models import SandboxSlot
     from simulate.services.harness_versioning.rebuild import waiting_since
+    from simulate.services.sandbox_admission import has_fresh_waiting_slot
 
     since = waiting_since(conversation, oldest)
+    if now - since > timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS):
+        return True
+    if has_fresh_waiting_slot(
+        SandboxSlot.Kind.CHAT, owner_id=str(conversation.id), now=now
+    ):
+        return False
     # Only the process's own polls make a lease active; a start sets it to starting.
     last_poll = (
         lease.heartbeat_at
@@ -315,9 +624,7 @@ def _past_give_up(
         and lease.heartbeat_at is not None
         else since
     )
-    return now - since > timedelta(seconds=RUNTIME_GIVE_UP_CAP_SECONDS) or (
-        now - max(since, last_poll) > timedelta(seconds=RUNTIME_GIVE_UP_SECONDS)
-    )
+    return now - max(since, last_poll) > timedelta(seconds=RUNTIME_GIVE_UP_SECONDS)
 
 
 def recover_stalled_conversations(
@@ -367,6 +674,16 @@ def recover_stalled_conversations(
             | (
                 Q(job__environment__isnull=True)
                 & ~Q(job__state__in=_TERMINAL_JOB_STATES)
+                # An uploaded bundle builds nothing: its harness is never the build. (A
+                # missing key compares as NULL, so it is matched explicitly.)
+                & (
+                    Q(job__payload__metadata__provided_bundle__isnull=True)
+                    | ~Q(job__payload__metadata__provided_bundle=True)
+                )
+                & (
+                    Q(job__payload__source__kind__isnull=True)
+                    | ~Q(job__payload__source__kind="website")
+                )
                 if session_builds
                 else Q(pk__in=[])
             )
@@ -390,7 +707,9 @@ def recover_stalled_conversations(
         "restarted": 0,
         "settled": 0,
         "abandoned": 0,
+        "lost": 0,
         "errors": 0,
+        "reaped": 0,
     }
     for candidate in candidates:
         lease = leases.get(candidate.id)
@@ -401,9 +720,17 @@ def recover_stalled_conversations(
             session_builds
             and candidate.job.environment_id is None
             and candidate.job.state not in _TERMINAL_JOB_STATES
+            and not ((candidate.job.payload or {}).get("metadata") or {}).get(
+                "provided_bundle"
+            )
+            and ((candidate.job.payload or {}).get("source") or {}).get("kind")
+            != "website"
         )
         if not candidate.outstanding and not building:
             counts["settled"] += _settle_idle(candidate.id)
+            continue
+        if building and _fail_out_of_touch_build(candidate, lease, now):
+            counts["lost"] += 1
             continue
         oldest = _unacked_commands(candidate).order_by("sequence").first()
         if (
@@ -427,7 +754,55 @@ def recover_stalled_conversations(
             counts["errors"] += 1
             continue
         counts["restarted"] += 1
+    # Run after the candidates loop so give-up and abandon still observe ACTIVE leases.
+    counts["reaped"] = _reap_dead_chat_leases(now, limit=limit)
     return counts
+
+
+# How long a build's harness may go without reaching the platform before the build fails instead of
+# being restarted again. Every restart of a sandbox that cannot call back stops the same way.
+BUILD_LOST_SECONDS = 15 * 60
+
+
+def _fail_out_of_touch_build(conversation, lease, now) -> bool:
+    """Fail the attempt of a build whose harness has not reached the platform for the bound: its
+    last event, or its last poll on a lease it made active. A restart's new lease is not contact."""
+    from simulate.services.hosted_harness import build_lost, fail_lost_build
+
+    if lease is None or lease.attempt_id is None:
+        return False
+    bound = int(getattr(settings, "ALK_HOSTED_BUILD_LOST_SECONDS", BUILD_LOST_SECONDS))
+    contact = conversation.last_activity_at
+    if (
+        lease.state == HostedHarnessConversationLease.State.ACTIVE
+        and lease.heartbeat_at is not None
+        and (contact is None or lease.heartbeat_at > contact)
+    ):
+        contact = lease.heartbeat_at
+    if contact is None or now - contact < timedelta(seconds=bound):
+        return False
+    with transaction.atomic():
+        attempt = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .filter(id=lease.attempt_id)
+            .first()
+        )
+        if attempt is not None and build_lost(attempt):
+            return True  # Already failed: its poll deletes the sandbox; nothing restarts it.
+        if attempt is None or attempt.terminal_stage is not None:
+            return False
+        fail_lost_build(
+            attempt,
+            lease_expired=lease.expires_at <= now,
+            quiet_seconds=int((now - contact).total_seconds()),
+        )
+    logger.warning(
+        "build lost the platform conversation=%s attempt=%s",
+        conversation.id,
+        attempt.id,
+    )
+    return True
 
 
 def _settle_idle(conversation_id) -> int:
@@ -500,6 +875,19 @@ def _abandon_outstanding(conversation_id) -> int:
                 and lease.heartbeat_at > oldest.created_at
             )
         )
+        if (
+            lease is not None
+            and lease.attempt_id is None
+            and lease.state
+            in (
+                HostedHarnessConversationLease.State.ACTIVE,
+                HostedHarnessConversationLease.State.STARTING,
+            )
+            and lease.provider_ref
+            and not lease.provider_ref.startswith("pending:")
+        ):
+            # Its process stopped answering; the sandbox is not left to idle.
+            stop_chat_sandbox_after_commit(conversation.id, lease.provider_ref)
         return _fail_outstanding(
             conversation,
             state=HostedHarnessConversation.State.DEGRADED,
@@ -512,6 +900,119 @@ def _abandon_outstanding(conversation_id) -> int:
                 "delivered. Send it again to retry."
             ),
         )
+
+
+def _reap_dead_chat_leases(now: datetime, *, limit: int = 100) -> int:
+    """Expire own-chat leases silent past RUNTIME_DEAD_SECONDS and stop their sandboxes."""
+    cutoff = now - timedelta(seconds=RUNTIME_DEAD_SECONDS)
+    dead = list(
+        HostedHarnessConversationLease.no_workspace_objects.filter(
+            state=HostedHarnessConversationLease.State.ACTIVE,
+            attempt__isnull=True,
+            heartbeat_at__lt=cutoff,
+        )
+        .exclude(provider_ref="")
+        .exclude(provider_ref__startswith="pending:")
+        .order_by("heartbeat_at", "id")
+        .values_list("id", "conversation_id", "provider_ref")[:limit]
+    )
+    started_in_autocommit = (
+        not connection.in_atomic_block and transaction.get_autocommit()
+    )
+    stops: list[tuple[str, str]] = []
+    try:
+        for lease_id, conversation_id, provider_ref in dead:
+            with transaction.atomic():
+                # Lock conversation before lease to match the global conversation -> lease order.
+                conversation = (
+                    HostedHarnessConversation.no_workspace_objects.select_for_update()
+                    .filter(id=conversation_id)
+                    .first()
+                )
+                # Re-check heartbeat and ref so a lease that resumed polling or restarted is spared.
+                updated = HostedHarnessConversationLease.no_workspace_objects.filter(
+                    id=lease_id,
+                    state=HostedHarnessConversationLease.State.ACTIVE,
+                    attempt__isnull=True,
+                    provider_ref=provider_ref,
+                    heartbeat_at__lt=cutoff,
+                ).update(
+                    state=HostedHarnessConversationLease.State.EXPIRED,
+                    updated_at=now,
+                )
+                if not updated:
+                    continue
+                if (
+                    conversation is not None
+                    and conversation.state == HostedHarnessConversation.State.WARM_IDLE
+                    and not conversation.active_invocation_id
+                    and not _unacked_commands(conversation).exists()
+                ):
+                    conversation.state = HostedHarnessConversation.State.COLD
+                    conversation.save(update_fields=["state", "updated_at"])
+            stops.append((str(conversation_id), str(provider_ref)))
+    finally:
+        # Flush committed stops even if a later row fails or drops the connection;
+        # outer rollback still drops the hook.
+        if stops:
+            try:
+                stop_chat_sandboxes_after_commit(stops)
+            except DatabaseDriverError:
+                if started_in_autocommit and not connection.in_atomic_block:
+                    _dispatch_chat_sandbox_stops(stops)
+                else:
+                    raise
+    reaped = len(stops)
+    if limit > 0 and len(dead) == limit:
+        logger.warning(
+            "dead_chat_lease_reaper_limit_reached reaped=%d limit=%d",
+            reaped,
+            limit,
+        )
+    return reaped
+
+
+def _dispatch_chat_sandbox_stops(pending: list[tuple[str, str]]) -> None:
+    from simulate.services.chat_sandbox_cleanup import retain_pending_sandbox_stop
+    from simulate.tasks import harness_nudges as nudge_tasks
+
+    for index, (conversation_id, provider_ref) in enumerate(pending):
+        try:
+            nudge_tasks.schedule_sandbox_stop(conversation_id, provider_ref)
+        except Exception:  # noqa: BLE001 - durable markers cover remaining stops
+            remaining = pending[index:]
+            logger.exception(
+                "stop_chat_sandboxes_failed conversation=%s skipped=%d",
+                conversation_id,
+                len(remaining) - 1,
+            )
+            for rem_conversation_id, rem_provider_ref in remaining:
+                retain_pending_sandbox_stop(rem_conversation_id, rem_provider_ref)
+            return
+
+
+def stop_chat_sandbox_after_commit(conversation_id: Any, provider_ref: str) -> None:
+    """Delete a chat's own sandbox once this transaction commits; at once in autocommit.
+    A failure to schedule retains a durable pending-stop marker and never fails the caller."""
+    stop_chat_sandboxes_after_commit([(conversation_id, provider_ref)])
+
+
+def stop_chat_sandboxes_after_commit(stops: Iterable[tuple[Any, str]]) -> None:
+    """Delete several chat sandboxes once this transaction commits, in one hook.
+
+    The first schedule that fails ends dispatch so a slow or down Temporal frontend
+    never holds the request for repeated deadlines. The failed stop and every
+    remaining stop are retained as durable pending-stop markers for the sweep, and
+    the failure is logged once with how many were skipped.
+    """
+    pending = [(str(conversation_id), str(ref)) for conversation_id, ref in stops]
+    if not pending:
+        return
+
+    def stop_chat_sandboxes() -> None:
+        _dispatch_chat_sandbox_stops(pending)
+
+    transaction.on_commit(stop_chat_sandboxes, robust=True)
 
 
 @transaction.atomic
@@ -627,8 +1128,14 @@ def send_to_harness(
     client_request_id: str,
     endpoint_base_url: str,
     kind: str = "user_message",
+    wake_on_commit: bool = False,
+    expected_revision: str | None = None,
 ) -> None:
-    """Put a platform message into the environment's conversation and wake its harness."""
+    """Put a platform message into the environment's conversation and wake its harness.
+    With ``wake_on_commit``, the harness is woken once the caller's transaction commits,
+    and a wake that fails leaves the queued message to the conversation recovery.
+    ``expected_revision`` is passed to enqueue_message: a caller holding locks reads
+    the revision before it takes them."""
     from simulate.tasks.hosted_harness_conversation import schedule_conversation_runtime
 
     conversation, _message, _created = enqueue_message(
@@ -637,8 +1144,22 @@ def send_to_harness(
         client_request_id=client_request_id,
         kind=kind,
         payload={"from_platform": True},
+        expected_revision=expected_revision,
     )
-    schedule_conversation_runtime(str(conversation.id), endpoint_base_url)
+    conversation_id = str(conversation.id)
+    if not wake_on_commit:
+        schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        return
+
+    def wake() -> None:
+        try:
+            schedule_conversation_runtime(conversation_id, endpoint_base_url)
+        except Exception:  # noqa: BLE001 - the queued message waits for recovery
+            logger.exception(
+                "could not wake the harness conversation=%s", conversation_id
+            )
+
+    transaction.on_commit(wake)
 
 
 def _refuse_while_design_review_pending(job: HostedHarnessJob) -> None:
@@ -671,10 +1192,14 @@ def enqueue_message(
     server_payload: dict[str, Any] | None = None,
     expected_revision: str | None = None,
     admit_authoring: bool = False,
+    user: Any = None,
+    base_url: str | None = None,
 ) -> tuple[HostedHarnessConversation, HostedHarnessConversationMessage, bool]:
     """Queue a user command. ``server_payload`` holds the ``_`` keys only the platform
     sets; ``expected_revision`` is the environment revision when the caller read it."""
     _refuse_while_design_review_pending(job)
+    from simulate.services.harness_build_questions import answer_build_question
+
     revision = (
         environment_authoring_revision(job)
         if expected_revision is None
@@ -690,6 +1215,7 @@ def enqueue_message(
     }
     from simulate.services.harness_releases import adaptation_of, record_approval
 
+    build_answer_route: dict[str, Any] | None = None
     with transaction.atomic():
         adaptation = None
         if reply_to is not None and adaptation_of(job) is not None:
@@ -754,9 +1280,8 @@ def enqueue_message(
                     HostedHarnessConversationMessage.Kind.CONFIRMATION,
                 ),
             ).first()
-            blocking_id = str(
-                (conversation.blocking_input or {}).get("message_id") or ""
-            )
+            blocking = conversation.blocking_input or {}
+            blocking_id = str(blocking.get("message_id") or "")
             already_answered = conversation.messages.filter(reply_to=reply_to).exists()
             if (
                 target is not None
@@ -778,42 +1303,91 @@ def enqueue_message(
                     "reply_to does not identify the open harness question",
                     status_code=409,
                 )
-        message = HostedHarnessConversationMessage.no_workspace_objects.create(
-            conversation=conversation,
-            client_request_id=client_request_id,
-            sequence=conversation.next_message_sequence,
-            role=HostedHarnessConversationMessage.Role.USER,
-            kind=HostedHarnessConversationMessage.Kind.MESSAGE,
-            state=HostedHarnessConversationMessage.State.QUEUED,
-            stage=conversation.current_stage,
-            content=content,
-            payload=command_payload,
-            reply_to=reply_to,
-        )
-        conversation.next_message_sequence += 1
-        conversation.last_activity_at = timezone.now()
-        if reply_to is not None:
-            if adaptation is not None:
-                record_approval(adaptation, conversation.blocking_input, content)
-            # Answered: the turn waiting on it runs on, so the question is no longer open.
-            conversation.blocking_input = None
-            if conversation.state == HostedHarnessConversation.State.WAITING_FOR_USER:
-                conversation.state = HostedHarnessConversation.State.RESPONDING
-        if conversation.state in {
-            HostedHarnessConversation.State.COLD,
-            HostedHarnessConversation.State.DEGRADED,
-        }:
-            conversation.state = HostedHarnessConversation.State.STARTING
-        conversation.save(
-            update_fields=[
-                "next_message_sequence",
-                "last_activity_at",
-                "state",
-                "blocking_input",
-                "updated_at",
-            ]
-        )
-        return conversation, message, True
+            if blocking.get("source") == "build":
+                if blocking.get("secret"):
+                    raise HostedHarnessError(
+                        "secret_answer_requires_secure_field",
+                        "Use the secure input field to submit this secret.",
+                        status_code=400,
+                    )
+                raw_payload = payload or {}
+                if blocking.get("multi"):
+                    raw_value = (
+                        raw_payload.get("values")
+                        if "values" in raw_payload
+                        else raw_payload.get("selected")
+                        if "selected" in raw_payload
+                        else raw_payload.get("value")
+                        if "value" in raw_payload
+                        else content
+                    )
+                else:
+                    raw_value = (
+                        raw_payload["value"]
+                        if "value" in raw_payload and raw_payload["value"] is not None
+                        else content
+                    )
+                build_answer_route = {
+                    "conversation": conversation,
+                    "question_id": str(blocking.get("question_id") or ""),
+                    "value": raw_value,
+                }
+            else:
+                _enforce_options_only(blocking, content=content, payload=payload)
+        if build_answer_route is None:
+            message = HostedHarnessConversationMessage.no_workspace_objects.create(
+                conversation=conversation,
+                client_request_id=client_request_id,
+                sequence=conversation.next_message_sequence,
+                role=HostedHarnessConversationMessage.Role.USER,
+                kind=HostedHarnessConversationMessage.Kind.MESSAGE,
+                state=HostedHarnessConversationMessage.State.QUEUED,
+                stage=conversation.current_stage,
+                content=content,
+                payload=command_payload,
+                reply_to=reply_to,
+            )
+            conversation.next_message_sequence += 1
+            conversation.last_activity_at = timezone.now()
+            if reply_to is not None:
+                if adaptation is not None:
+                    record_approval(adaptation, conversation.blocking_input, content)
+                # Answered: the turn waiting on it runs on, so the question is no longer open.
+                # Never clear an active build question from a chat reply path.
+                if (conversation.blocking_input or {}).get("source") != "build":
+                    conversation.blocking_input = None
+                    if (
+                        conversation.state
+                        == HostedHarnessConversation.State.WAITING_FOR_USER
+                    ):
+                        conversation.state = HostedHarnessConversation.State.RESPONDING
+            if conversation.state in {
+                HostedHarnessConversation.State.COLD,
+                HostedHarnessConversation.State.DEGRADED,
+            }:
+                conversation.state = HostedHarnessConversation.State.STARTING
+            conversation.save(
+                update_fields=[
+                    "next_message_sequence",
+                    "last_activity_at",
+                    "state",
+                    "blocking_input",
+                    "updated_at",
+                ]
+            )
+            return conversation, message, True
+
+    build_message = answer_build_question(
+        build_answer_route["conversation"],
+        question_id=build_answer_route["question_id"],
+        value=build_answer_route["value"],
+        user=user,
+        client_request_id=client_request_id,
+        reply_to=reply_to,
+        base_url=base_url,
+    )
+    build_answer_route["conversation"].refresh_from_db()
+    return build_answer_route["conversation"], build_message, True
 
 
 def post_system_message(
@@ -1323,8 +1897,18 @@ def ingest_conversation_events(
                 sequence__lte=acknowledged_through,
                 state=HostedHarnessConversationMessage.State.QUEUED,
             ).update(state=HostedHarnessConversationMessage.State.DELIVERED)
+        pending_messages: dict[str, HostedHarnessConversationMessage] = {}
         for event in events:
-            _ingest_event(conversation, event, chat_only=lease.attempt_id is None)
+            if event.get("kind") not in {"assistant_delta", "assistant_message"}:
+                _flush_pending_messages(pending_messages)
+            _ingest_event(
+                conversation,
+                event,
+                chat_only=lease.attempt_id is None,
+                lease_scope=f"lease:{lease.id}:{lease.fence_hash}",
+                pending_messages=pending_messages,
+            )
+        _flush_pending_messages(pending_messages)
         lease.command_watermark = max(
             lease.command_watermark, conversation.command_acked_through
         )
@@ -1358,11 +1942,23 @@ def ingest_conversation_events(
     return {"acked_through_sequence": conversation.event_acked_through}
 
 
+def _flush_pending_messages(
+    pending_messages: dict[str, HostedHarnessConversationMessage],
+) -> None:
+    if not pending_messages:
+        return
+    for message in pending_messages.values():
+        message.save(update_fields=["content", "state", "updated_at"])
+    pending_messages.clear()
+
+
 def _ingest_event(
     conversation: HostedHarnessConversation,
     event: dict[str, Any],
     *,
     chat_only: bool = False,
+    lease_scope: str = "",
+    pending_messages: dict[str, HostedHarnessConversationMessage] | None = None,
 ) -> None:
     canonical = {key: value for key, value in event.items() if key != "digest"}
     if canonical_digest(canonical) != event["digest"]:
@@ -1384,6 +1980,29 @@ def _ingest_event(
                 "event_id is already bound to different content",
                 status_code=409,
             )
+        if chat_only and existing.kind == "turn_completed":
+            existing_payload = existing.payload or {}
+            command_id = existing_payload.get("command_message_id")
+            if command_id and isinstance(existing_payload.get("usage"), dict):
+                try:
+                    parsed_command_id = uuid.UUID(str(command_id))
+                except (ValueError, TypeError):
+                    parsed_command_id = None
+                if parsed_command_id is not None:
+                    from simulate.models import HostedHarnessBuilderTurnUsage
+                    from simulate.services.harness_usage import bill_builder_turn
+
+                    if not HostedHarnessBuilderTurnUsage.no_workspace_objects.filter(
+                        command_message_id=parsed_command_id
+                    ).exists():
+                        transaction.on_commit(
+                            partial(
+                                bill_builder_turn,
+                                str(conversation.id),
+                                existing_payload,
+                                lease_scope=lease_scope,
+                            )
+                        )
         return
     expected = conversation.event_acked_through + 1
     if event["sequence"] != expected:
@@ -1441,9 +2060,14 @@ def _ingest_event(
 
         # A turn in a chat sandbox of its own: no attempt's ledger covers its spend.
         transaction.on_commit(
-            partial(bill_builder_turn, str(conversation.id), event.get("payload") or {})
+            partial(
+                bill_builder_turn,
+                str(conversation.id),
+                event.get("payload") or {},
+                lease_scope=lease_scope,
+            )
         )
-    _project_event(conversation, event)
+    _project_event(conversation, event, pending_messages=pending_messages)
 
 
 # Why an answer was not taken: the builder asked its question again, to be answered with one of its options.
@@ -1487,10 +2111,287 @@ def _questions_asked_this_turn(
     }
 
 
+_MAX_QUESTION_PAYLOAD_BYTES = 16384
+_MAX_QUESTION_OPTIONS = 12
+_MAX_QUESTION_OPTION_CHARS = 200
+_MAX_QUESTION_TEXT_CHARS = 1000
+_MAX_QUESTION_HEADER_CHARS = 80
+
+
+def _reject_question_payload(
+    conversation: HostedHarnessConversation, reason: str, *, kind: str
+) -> None:
+    logger.warning(
+        "conversation_question_payload_rejected conversation=%s kind=%s reason=%s",
+        conversation.id,
+        kind,
+        reason,
+    )
+
+
+def _validate_question_payload(
+    conversation: HostedHarnessConversation,
+    payload: Any,
+    *,
+    kind: str,
+) -> dict[str, Any] | None:
+    if not isinstance(payload, dict):
+        _reject_question_payload(conversation, "payload_not_object", kind=kind)
+        return None
+    try:
+        encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    except (TypeError, ValueError):
+        _reject_question_payload(conversation, "payload_not_serializable", kind=kind)
+        return None
+    if len(encoded) > _MAX_QUESTION_PAYLOAD_BYTES:
+        _reject_question_payload(conversation, "payload_too_large", kind=kind)
+        return None
+
+    for text_key in ("prompt", "question"):
+        text_val = payload.get(text_key)
+        if text_val is not None and (
+            not isinstance(text_val, str) or len(text_val) > _MAX_QUESTION_TEXT_CHARS
+        ):
+            _reject_question_payload(conversation, f"{text_key}_too_long", kind=kind)
+            return None
+
+    header = payload.get("header")
+    if header is not None and (
+        not isinstance(header, str) or len(header) > _MAX_QUESTION_HEADER_CHARS
+    ):
+        _reject_question_payload(conversation, "header_too_long", kind=kind)
+        return None
+
+    options = payload.get("options")
+    if options is not None:
+        if not isinstance(options, list) or len(options) > _MAX_QUESTION_OPTIONS:
+            _reject_question_payload(conversation, "too_many_options", kind=kind)
+            return None
+        for opt in options:
+            if isinstance(opt, str):
+                if len(opt) > _MAX_QUESTION_OPTION_CHARS:
+                    _reject_question_payload(conversation, "option_too_long", kind=kind)
+                    return None
+            elif isinstance(opt, dict):
+                label = opt.get("label")
+                if (
+                    not isinstance(label, str)
+                    or len(label) > _MAX_QUESTION_OPTION_CHARS
+                ):
+                    _reject_question_payload(
+                        conversation, "option_label_too_long", kind=kind
+                    )
+                    return None
+                desc = opt.get("description")
+                if desc is not None and (
+                    not isinstance(desc, str) or len(desc) > _MAX_QUESTION_OPTION_CHARS
+                ):
+                    _reject_question_payload(
+                        conversation, "option_description_too_long", kind=kind
+                    )
+                    return None
+            else:
+                _reject_question_payload(conversation, "option_invalid_type", kind=kind)
+                return None
+    return payload
+
+
+def _enforce_options_only(
+    blocking: dict[str, Any],
+    *,
+    content: str,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    """Enforce ``options_only`` server-side for chat/confirmation questions (PLAT-3 §6.5)."""
+    if not blocking.get("options_only"):
+        return
+    raw_options = blocking.get("options") or []
+    allowed: set[str] = set()
+    for opt in raw_options:
+        if isinstance(opt, str) and opt:
+            allowed.add(opt)
+        elif isinstance(opt, dict):
+            if isinstance(opt.get("label"), str) and opt["label"]:
+                allowed.add(opt["label"])
+            if isinstance(opt.get("value"), str) and opt["value"]:
+                allowed.add(opt["value"])
+    if not allowed:
+        raise HostedHarnessError(
+            "answer_not_an_option",
+            "Choose one of the offered options.",
+            status_code=400,
+        )
+
+    multi = bool(
+        blocking.get("multiSelect")
+        or blocking.get("multi_select")
+        or blocking.get("multi")
+    )
+    stripped = (content or "").strip()
+    if multi:
+        raw_payload = payload or {}
+        has_selected = "selected" in raw_payload or "values" in raw_payload
+        if has_selected:
+            selected = (
+                raw_payload["selected"]
+                if "selected" in raw_payload
+                else raw_payload["values"]
+            )
+            if not isinstance(selected, list) or not selected:
+                raise HostedHarnessError(
+                    "answer_not_an_option",
+                    "Choose only from the offered options.",
+                    status_code=400,
+                )
+            choices = [
+                item.strip() if isinstance(item, str) else "" for item in selected
+            ]
+            if not all(item and item in allowed for item in choices):
+                raise HostedHarnessError(
+                    "answer_not_an_option",
+                    "Choose only from the offered options.",
+                    status_code=400,
+                )
+            # Never allow arbitrary free text to ride alongside a valid selected list.
+            if stripped:
+                content_choices = _parse_multi_option_content(stripped, allowed)
+                if not content_choices or not all(
+                    item in allowed for item in content_choices
+                ):
+                    raise HostedHarnessError(
+                        "answer_not_an_option",
+                        "Choose only from the offered options.",
+                        status_code=400,
+                    )
+        else:
+            choices = _parse_multi_option_content(stripped, allowed)
+            if not choices or not all(item in allowed for item in choices):
+                raise HostedHarnessError(
+                    "answer_not_an_option",
+                    "Choose only from the offered options.",
+                    status_code=400,
+                )
+    else:
+        if stripped not in allowed:
+            raise HostedHarnessError(
+                "answer_not_an_option",
+                "Choose one of the offered options.",
+                status_code=400,
+            )
+
+
+def _parse_multi_option_content(stripped: str, allowed: set[str]) -> list[str]:
+    if not stripped:
+        return []
+    if stripped in allowed:
+        return [stripped]
+    try:
+        parsed = json.loads(stripped)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, list):
+        return [item.strip() if isinstance(item, str) else "" for item in parsed]
+    if "\n" in stripped:
+        return [line.strip() for line in stripped.splitlines() if line.strip()]
+    if "," in stripped:
+        return [part.strip() for part in stripped.split(",") if part.strip()]
+    return [stripped]
+
+
+def _project_question(
+    conversation: HostedHarnessConversation,
+    *,
+    event: dict[str, Any],
+    message_id: Any,
+    kind: str,
+    payload: Any,
+) -> bool:
+    """Project a ``question_requested`` or ``confirmation_requested`` event safely.
+
+    Enforces 16 KiB payload cap and option/text/header caps (rejecting and logging
+    oversized payloads without stalling event ingestion), and places platform keys
+    (``message_id``, ``kind``, ``source``) AFTER the payload spread so guest data can
+    never override them or pose as a build question.
+    """
+    from simulate.services.harness_releases import adaptation_of, record_approval
+
+    if not message_id:
+        raise HostedHarnessError(
+            "conversation_message_id_missing",
+            f"{kind} requires message_id",
+            status_code=422,
+        )
+    validated = _validate_question_payload(conversation, payload, kind=kind)
+    if validated is None:
+        return False
+    HostedHarnessConversationMessage.no_workspace_objects.get_or_create(
+        id=message_id,
+        defaults={
+            "conversation": conversation,
+            "sequence": conversation.next_message_sequence,
+            "role": HostedHarnessConversationMessage.Role.ASSISTANT,
+            "kind": (
+                HostedHarnessConversationMessage.Kind.QUESTION
+                if kind == "question_requested"
+                else HostedHarnessConversationMessage.Kind.CONFIRMATION
+            ),
+            "state": HostedHarnessConversationMessage.State.COMPLETED,
+            "stage": event.get("stage") or conversation.current_stage,
+            "content": str(validated.get("prompt") or ""),
+            "payload": validated,
+            "invocation_id": event.get("invocation_id") or None,
+            "function_call_id": event.get("function_call_id") or None,
+        },
+    )
+    conversation.next_message_sequence += 1
+    if conversation.messages.filter(
+        role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
+    ).exists():
+        # Asked again after a restart, but already answered.
+        if adaptation_of(conversation.job) is not None:
+            # With the answer it takes now: an earlier attempt's approval was cleared.
+            answer = conversation.messages.filter(
+                role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
+            ).order_by("sequence")[0]
+            record_approval(conversation.job, validated, answer.content)
+        return True
+    asked_this_turn = _questions_asked_this_turn(conversation, event["sequence"])
+    for stale in conversation.messages.filter(
+        role=HostedHarnessConversationMessage.Role.USER,
+        state=HostedHarnessConversationMessage.State.QUEUED,
+        reply_to__isnull=False,
+    ).exclude(reply_to=message_id):
+        if stale.reply_to in asked_this_turn:
+            stale.state = HostedHarnessConversationMessage.State.COMPLETED
+            stale.save(update_fields=["state", "updated_at"])
+            continue
+        stale.state = HostedHarnessConversationMessage.State.FAILED
+        stale.payload = {**(stale.payload or {}), "failure_reason": ASKED_AGAIN}
+        stale.save(update_fields=["state", "payload", "updated_at"])
+    # Never let a stray chat question overwrite an open typed build question.
+    if (conversation.blocking_input or {}).get("source") == "build":
+        return True
+    conversation.state = HostedHarnessConversation.State.WAITING_FOR_USER
+    conversation.blocking_input = {
+        **validated,
+        "message_id": str(message_id),
+        "kind": kind,
+        "source": "chat",
+    }
+    return True
+
+
 def _close_open_question(conversation: HostedHarnessConversation) -> bool:
     """End the open question of a turn that is over, so the chat takes a new message;
-    the question keeps why it closed. Whether one was open."""
-    blocking_id = (conversation.blocking_input or {}).get("message_id")
+    the question keeps why it closed. Whether one was open.
+
+    Never closes an open build question (``source == "build"``) — only build-question
+    answers, parking/expiry, cancellation, or build settlement may close those (P1-9).
+    """
+    blocking = conversation.blocking_input or {}
+    if blocking.get("source") == "build":
+        return False
+    blocking_id = blocking.get("message_id")
     conversation.blocking_input = None
     if not blocking_id:
         return False
@@ -1554,10 +2455,11 @@ def _close_taken_answers(conversation: HostedHarnessConversation) -> None:
 
 
 def _project_event(
-    conversation: HostedHarnessConversation, event: dict[str, Any]
+    conversation: HostedHarnessConversation,
+    event: dict[str, Any],
+    *,
+    pending_messages: dict[str, HostedHarnessConversationMessage] | None = None,
 ) -> None:
-    from simulate.services.harness_releases import adaptation_of, record_approval
-
     kind = event["kind"]
     payload = event.get("payload") or {}
     message_id = event.get("message_id")
@@ -1590,7 +2492,12 @@ def _project_event(
                 f"{kind} requires message_id",
                 status_code=422,
             )
-        message = conversation.messages.filter(id=message_id).first()
+        message_key = str(message_id)
+        message = (
+            pending_messages.get(message_key) if pending_messages is not None else None
+        )
+        if message is None:
+            message = conversation.messages.filter(id=message_id).first()
         if message is None:
             message = HostedHarnessConversationMessage.no_workspace_objects.create(
                 id=message_id,
@@ -1611,65 +2518,19 @@ def _project_event(
         else:
             message.content = text or message.content
             message.state = HostedHarnessConversationMessage.State.COMPLETED
-        message.save(update_fields=["content", "state", "updated_at"])
+        if pending_messages is not None:
+            pending_messages[message_key] = message
+        else:
+            message.save(update_fields=["content", "state", "updated_at"])
         return
     if kind in {"question_requested", "confirmation_requested"}:
-        if not message_id:
-            raise HostedHarnessError(
-                "conversation_message_id_missing",
-                f"{kind} requires message_id",
-                status_code=422,
-            )
-        HostedHarnessConversationMessage.no_workspace_objects.get_or_create(
-            id=message_id,
-            defaults={
-                "conversation": conversation,
-                "sequence": conversation.next_message_sequence,
-                "role": HostedHarnessConversationMessage.Role.ASSISTANT,
-                "kind": (
-                    HostedHarnessConversationMessage.Kind.QUESTION
-                    if kind == "question_requested"
-                    else HostedHarnessConversationMessage.Kind.CONFIRMATION
-                ),
-                "state": HostedHarnessConversationMessage.State.COMPLETED,
-                "stage": event.get("stage") or conversation.current_stage,
-                "content": str(payload.get("prompt") or ""),
-                "payload": payload,
-                "invocation_id": event.get("invocation_id") or None,
-                "function_call_id": event.get("function_call_id") or None,
-            },
+        _project_question(
+            conversation,
+            event=event,
+            message_id=message_id,
+            kind=kind,
+            payload=payload,
         )
-        conversation.next_message_sequence += 1
-        if conversation.messages.filter(
-            role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
-        ).exists():
-            # Asked again after a restart, but already answered.
-            if adaptation_of(conversation.job) is not None:
-                # With the answer it takes now: an earlier attempt's approval was cleared.
-                answer = conversation.messages.filter(
-                    role=HostedHarnessConversationMessage.Role.USER, reply_to=message_id
-                ).order_by("sequence")[0]
-                record_approval(conversation.job, payload, answer.content)
-            return
-        asked_this_turn = _questions_asked_this_turn(conversation, event["sequence"])
-        for stale in conversation.messages.filter(
-            role=HostedHarnessConversationMessage.Role.USER,
-            state=HostedHarnessConversationMessage.State.QUEUED,
-            reply_to__isnull=False,
-        ).exclude(reply_to=message_id):
-            if stale.reply_to in asked_this_turn:
-                stale.state = HostedHarnessConversationMessage.State.COMPLETED
-                stale.save(update_fields=["state", "updated_at"])
-                continue
-            stale.state = HostedHarnessConversationMessage.State.FAILED
-            stale.payload = {**(stale.payload or {}), "failure_reason": ASKED_AGAIN}
-            stale.save(update_fields=["state", "payload", "updated_at"])
-        conversation.state = HostedHarnessConversation.State.WAITING_FOR_USER
-        conversation.blocking_input = {
-            "message_id": str(message_id),
-            "kind": kind,
-            **payload,
-        }
         return
     if kind == "question_answered":
         # The builder took the reply in the middle of its turn. A design builds for an hour after
@@ -1698,8 +2559,11 @@ def _project_event(
             from simulate.services.harness_design_edits import record_refusal
 
             record_refusal(conversation.job_id, refused)
-        open_question = (conversation.blocking_input or {}).get("message_id")
-        if str(open_question or "") == str(message_id):
+        blocking = conversation.blocking_input or {}
+        open_question = blocking.get("message_id")
+        if blocking.get("source") != "build" and str(open_question or "") == str(
+            message_id
+        ):
             conversation.blocking_input = None
             conversation.state = HostedHarnessConversation.State.RESPONDING
         return
@@ -1764,12 +2628,21 @@ def _project_event(
 
 def conversation_run_status(
     conversation: HostedHarnessConversation,
+    *,
+    audience: str = "customer",
 ) -> dict[str, Any]:
+    from simulate.services.harness_provider import _sanitize_customer_receipt
+
     job = HostedHarnessJob.no_workspace_objects.get(id=conversation.job_id)
-    receipts = list(
+    raw_receipts = list(
         HostedHarnessReceipt.no_workspace_objects.filter(job=job)
         .order_by("created_at")
         .values_list("body", flat=True)[: job.scenario_count]
+    )
+    receipts = (
+        [_sanitize_customer_receipt(body) for body in raw_receipts]
+        if audience != "staff"
+        else raw_receipts
     )
     return {
         "job_id": str(job.id),
@@ -2070,7 +2943,9 @@ def _number_ranges(numbers: list[int]) -> str:
     return ", ".join(f"#{one}" for one in spans)
 
 
-def conversation_overview(conversation: HostedHarnessConversation) -> dict[str, Any]:
+def conversation_overview(
+    conversation: HostedHarnessConversation, *, audience: str = "customer"
+) -> dict[str, Any]:
     """What the chat should know about its environment before the first question."""
     from simulate.services.harness_scenarios import apply_ordering, coverage_grid
     from simulate.services.harness_versioning import drafts
@@ -2096,6 +2971,7 @@ def conversation_overview(conversation: HostedHarnessConversation) -> dict[str, 
     }
     grid = coverage_grid(scenarios, "task", "overlay")
     agent = (environment.payload or {}).get("agent") or {}
+    recent_runs = conversation_runs(conversation, limit=5, audience=audience)["runs"]
     overview = {
         "environment": {
             "id": str(environment.id),
@@ -2137,7 +3013,7 @@ def conversation_overview(conversation: HostedHarnessConversation) -> dict[str, 
                 name for name in _FORCED_OVERLAYS if name not in overlays
             ],
         },
-        "recent_runs": conversation_runs(conversation, limit=5)["runs"],
+        "recent_runs": recent_runs,
         "build_changes": [
             {key: item.get(key) for key in ("instruction", "target_stage", "status")}
             for item in ((job.payload or {}).get("metadata") or {}).get("adjustments")
@@ -2366,9 +3242,36 @@ def _superseded_call_ids(runs: list[HostedHarnessJob]) -> set[uuid.UUID]:
 
 
 def conversation_runs(
-    conversation: HostedHarnessConversation, *, run_id: str = "", limit: int = 10
+    conversation: HostedHarnessConversation,
+    *,
+    run_id: str = "",
+    limit: int = 10,
+    audience: str = "customer",
 ) -> dict[str, Any]:
-    """The environment's Runs, newest first, or one Run's per-call results."""
+    """The environment's Runs, newest first, or one Run's per-call results.
+
+    A Run's failure and each call's receipt failure read as the job read
+    (``serialize_job``) shows them to ``audience``.
+    """
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+    )
+    from simulate.services.harness_provider import (
+        _public_failure,
+        _sanitize_customer_receipt,
+    )
+
+    attr_on = attribution_enabled()
+    customer_view = attr_on and audience != "staff"
+
+    def run_failure(run: HostedHarnessJob) -> dict[str, Any]:
+        shown = run.failure if audience == "staff" else _public_failure(run.failure)
+        return {
+            "failure": None if customer_view else (shown or None),
+            **({"public_failure": public_failure(run)} if attr_on else {}),
+        }
+
     job = conversation.job
     environment = job.environment or job
     runs = user_environment_runs(environment)
@@ -2395,12 +3298,17 @@ def conversation_runs(
                     "failed": run.failed_count,
                     "pass_rate": graded.get(run.test_execution_id, {}).get("pass_rate"),
                     "measured": graded.get(run.test_execution_id, {}).get("measured"),
-                    "failure": run.failure or None,
+                    **run_failure(run),
                 }
                 for run in page
             ]
         }
-    run = runs.filter(id=run_id).first()
+    try:
+        run_pk = uuid.UUID(str(run_id))
+    except ValueError:
+        run = None
+    else:
+        run = runs.filter(id=run_pk).first()
     if run is None:
         return {"error": "no Run with that id belongs to this environment"}
     receipt_of_deleted_call = Q(execution__call_execution__deleted=True) | Q(
@@ -2410,31 +3318,63 @@ def conversation_runs(
     # replacement receipts and soft-deleted calls are historical, not results.
     # Each row also carries the graded outcome the run tallies count it as; the
     # raw receipt status stays for clients that already read it.
+    from simulate.services.hosted_harness_ingestion import withheld_receipt
+
     call_outcome, outcome = receipt_outcome_expressions()
     receipts = (
         HostedHarnessReceipt.no_workspace_objects.filter(current_receipt_filter(run))
         .exclude(receipt_of_deleted_call)
         .annotate(call_outcome=call_outcome, outcome=outcome)
-        .select_related("scenario", "execution")
+        .select_related(
+            "scenario",
+            "execution",
+            "execution__call_execution",
+            "scenario__call_execution",
+        )
     )
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
-        body = receipt.body if isinstance(receipt.body, dict) else {}
-        call = body.get("call") or {}
+        call_exec = (
+            receipt.execution.call_execution
+            if receipt.execution is not None
+            else (
+                receipt.scenario.call_execution
+                if receipt.scenario is not None
+                else None
+            )
+        )
+        withheld = is_harness_verdict_withheld(
+            call_exec.call_metadata if call_exec is not None else None
+        )
+        raw_body = receipt.body if isinstance(receipt.body, dict) else {}
+        body = (
+            withheld_receipt({**raw_body, "status": receipt.status})
+            if withheld
+            else raw_body
+        )
+        shown_status = (
+            "inconclusive"
+            if withheld and str(receipt.status or "").strip().lower() in HARNESS_PASSED
+            else receipt.status
+        )
+        raw_shown_body = (
+            _sanitize_customer_receipt(body) if audience != "staff" else body
+        )
+        shown_body = raw_shown_body if isinstance(raw_shown_body, dict) else {}
+        raw_shown_call = shown_body.get("call")
+        shown_call = raw_shown_call if isinstance(raw_shown_call, dict) else {}
         calls.append(
             {
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
-                "status": receipt.status,
-                "outcome": graded_receipt_outcome(
-                    receipt.outcome, receipt.call_outcome
-                ),
+                "status": shown_status,
+                "outcome": receipt.outcome,
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
-                "scenario_attempt": body.get("scenario_attempt"),
+                "scenario_attempt": shown_body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
-                "turns": call.get("turns"),
-                "duration_seconds": round((call.get("duration_ms") or 0) / 1000),
-                "stop_reason": call.get("stop_reason"),
+                "turns": shown_call.get("turns"),
+                "duration_seconds": round((shown_call.get("duration_ms") or 0) / 1000),
+                "stop_reason": shown_call.get("stop_reason"),
                 "sub_goals": [
                     {
                         "name": one.get("name"),
@@ -2442,18 +3382,18 @@ def conversation_runs(
                         "judged": one.get("judged"),
                         "reason": one.get("reason"),
                     }
-                    for one in body.get("sub_goals") or []
+                    for one in shown_body.get("sub_goals") or []
                     if isinstance(one, dict)
                 ],
-                "evaluations": body.get("evaluations") or [],
-                "failure": body.get("failure"),
+                "evaluations": shown_body.get("evaluations") or [],
+                "failure": shown_body.get("failure"),
             }
         )
     return {
         "run_id": str(run.id),
         "state": run.state,
         "stage": run.current_stage,
-        "failure": run.failure or None,
+        **run_failure(run),
         "calls": calls,
     }
 
@@ -2471,6 +3411,7 @@ def start_conversation_run(
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.harness_versioning.rebuild import turn_command
     from simulate.services.hosted_harness import create_selected_harness_run
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     refuse_run(turn_command(conversation))
@@ -2493,6 +3434,7 @@ def start_conversation_run(
             status_code=400,
         )
     require_harness_call_usage(environment)
+    endpoint_base_url = public_base_url()
     child, created = create_selected_harness_run(
         environment,
         scenario_keys=[rows[number] for number in wanted],
@@ -2506,7 +3448,7 @@ def start_conversation_run(
         retry = child.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(child.id),
-            str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+            endpoint_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -2628,6 +3570,11 @@ def promote_turn_checkpoint(
 
 def report_checkpoint_rejection(conversation_id: str, message: str) -> None:
     """Tell the person in chat that a turn's changes were not saved, and why."""
+    _post_chat_line(conversation_id, f"These changes were not saved: {message}")
+
+
+def _post_chat_line(conversation_id: str, content: str) -> None:
+    """Post a standalone assistant status line without starting a turn."""
     with transaction.atomic():
         conversation = (
             HostedHarnessConversation.no_workspace_objects.select_for_update()
@@ -2643,7 +3590,7 @@ def report_checkpoint_rejection(conversation_id: str, message: str) -> None:
             kind=HostedHarnessConversationMessage.Kind.MESSAGE,
             state=HostedHarnessConversationMessage.State.FAILED,
             stage=conversation.current_stage,
-            content=f"These changes were not saved: {message}",
+            content=content,
         )
         conversation.next_message_sequence += 1
         conversation.save(update_fields=["next_message_sequence", "updated_at"])
@@ -2818,7 +3765,13 @@ def promote_conversation_checkpoint(
     if command is not None and agent_fix_variations.is_fix_command(command):
         # A fix's variations land in the fix's own suite version, never in the
         # environment's drafts or defaults.
-        agent_fix_variations.land(environment, conversation, archive, command)
+        agent_fix_variations.land(
+            environment,
+            conversation,
+            archive,
+            command,
+            workspace_token=draft_basis_token(checkpoint) or None,
+        )
         return environment
     content_revision = authoring_content_digest(archive)
     checkpoint_basis = authoring_basis(checkpoint)
@@ -2848,11 +3801,15 @@ def promote_conversation_checkpoint(
         current_revision = str(metadata.get("authoring_revision") or observed_revision)
         checkpoints = dict(metadata.get("conversation_checkpoints") or {})
         conversation_id = str(conversation.id)
-        published = dict(checkpoints.get(conversation_id) or {})
-        published_sequence = int(published.get("sequence") or 0)
+        published = parse_checkpoint_entry(checkpoints.get(conversation_id))
+        published_sequence = published.get("sequence", 0)
         if published.get("digest") == digest:
             return environment
         if sequence < published_sequence:
+            return environment
+        # Refused for good when chat gave up waiting: keep late landings out.
+        refused_sequence = published.get("refused_sequence", 0)
+        if refused_sequence and sequence <= refused_sequence:
             return environment
         # A composed workspace records its draft basis before anything is published.
         if sequence == published_sequence and published.get("digest"):
@@ -2861,11 +3818,13 @@ def promote_conversation_checkpoint(
                 "the conversation sequence is already bound to another checkpoint",
                 status_code=409,
             )
-        entry = {
+        entry: ConversationCheckpointEntry = {
             "digest": digest,
             "sequence": sequence,
             "content_revision": content_revision,
         }
+        if refused_sequence:
+            entry["refused_sequence"] = refused_sequence
 
         def store_checkpoints() -> HostedHarnessJob:
             metadata["conversation_checkpoints"] = checkpoints
@@ -3171,20 +4130,32 @@ def store_workspace_archive(
     validate_workspace_archive(body)
     scenario_count = _workspace_scenario_count(body)
     key = _workspace_object_key(conversation, actual)
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        UPLOAD_BUCKET_NAME,
+    put_private_object(
         key,
         io.BytesIO(body),
         len(body),
         content_type="application/gzip",
+        client=get_storage_client(),
     )
     HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
         latest_workspace_digest=actual,
         latest_workspace_object_key=key,
         latest_scenario_count=scenario_count,
         last_activity_at=timezone.now(),
+    )
+    from simulate.utils.websocket_notifications import (
+        EnvironmentUpdateResource,
+        schedule_environment_update,
+    )
+
+    schedule_environment_update(
+        organization_id=conversation.organization_id,
+        workspace_id=conversation.workspace_id,
+        resource=EnvironmentUpdateResource.CONVERSATION,
+        environment_id=conversation.job_id,
+        job_id=conversation.job_id,
+        state=conversation.state,
+        stage=conversation.current_stage,
     )
     return {"digest": actual, "size": size}
 
@@ -3205,7 +4176,7 @@ def load_workspace_archive(conversation: HostedHarnessConversation) -> bytes | N
 
 def _read_object(object_key: str) -> bytes | None:
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=get_storage_client())
     except S3Error as exc:
         if exc.code != "NoSuchKey":
             raise
@@ -3263,9 +4234,36 @@ def _shown_state(message: HostedHarnessConversationMessage, acked_through: int) 
     return message.state
 
 
+_SANITIZED_CONVERSATION_KINDS = frozenset(
+    {"tool_result", "authoring_activity", "turn_interrupted"}
+)
+
+
 def _serialize_message(
-    message: HostedHarnessConversationMessage, *, acked_through: int = 0
+    message: HostedHarnessConversationMessage,
+    *,
+    acked_through: int = 0,
+    audience: str = "customer",
 ) -> dict[str, Any]:
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        sanitize_payload_strings,
+        sanitize_public_text,
+    )
+
+    content = (
+        ""
+        if (message.payload or {}).get("command_kind") == "nudge"
+        else message.content
+    )
+    payload = message.payload
+    if (
+        attribution_enabled()
+        and audience != "staff"
+        and message.kind in _SANITIZED_CONVERSATION_KINDS
+    ):
+        content = sanitize_public_text(content, limit=2000)
+        payload = sanitize_payload_strings(payload, limit=2000)
     return {
         "message_id": str(message.id),
         "sequence": message.sequence,
@@ -3274,12 +4272,8 @@ def _serialize_message(
         "state": _shown_state(message, acked_through),
         "stage": message.stage,
         # A rebuild's briefing is for its sandbox; the workspace shows its labels.
-        "content": (
-            ""
-            if (message.payload or {}).get("command_kind") == "nudge"
-            else message.content
-        ),
-        "payload": message.payload,
+        "content": content,
+        "payload": payload,
         "invocation_id": message.invocation_id,
         "function_call_id": message.function_call_id,
         "reply_to": str(message.reply_to) if message.reply_to else None,
@@ -3287,7 +4281,23 @@ def _serialize_message(
     }
 
 
-def _serialize_event(event: HostedHarnessConversationEvent) -> dict[str, Any]:
+def _serialize_event(
+    event: HostedHarnessConversationEvent,
+    *,
+    audience: str = "customer",
+) -> dict[str, Any]:
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        sanitize_payload_strings,
+    )
+
+    payload = event.payload
+    if (
+        attribution_enabled()
+        and audience != "staff"
+        and event.kind in _SANITIZED_CONVERSATION_KINDS
+    ):
+        payload = sanitize_payload_strings(payload, limit=2000)
     return {
         "event_id": event.event_id,
         "sequence": event.sequence,
@@ -3296,7 +4306,7 @@ def _serialize_event(event: HostedHarnessConversationEvent) -> dict[str, Any]:
         "stage": event.stage,
         "invocation_id": event.invocation_id,
         "function_call_id": event.function_call_id,
-        "payload": event.payload,
+        "payload": payload,
         "emitted_at": event.emitted_at.isoformat(),
     }
 

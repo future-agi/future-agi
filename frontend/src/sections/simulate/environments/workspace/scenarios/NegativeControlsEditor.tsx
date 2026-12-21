@@ -148,7 +148,7 @@ export default function NegativeControlsEditor({
                     onClick={() => removeControl(index)}
                     sx={{ color: "text.subtitle" }}
                   >
-                    <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                    <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                   </IconButton>
                 </Tooltip>
               )}
@@ -238,7 +238,7 @@ export default function NegativeControlsEditor({
             size="small"
             variant="outlined"
             color="inherit"
-            startIcon={<Iconify icon="solar:add-circle-linear" width={15} />}
+            startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
             onClick={addControl}
           >
             Add wrong-way example

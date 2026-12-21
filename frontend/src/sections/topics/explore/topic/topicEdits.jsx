@@ -1,0 +1,95 @@
+import React from "react";
+import { Button } from "@mui/material";
+import { closeSnackbar, enqueueSnackbar } from "notistack";
+import { editErrorText, postTopicEdit, undoTopicEdit } from "../api/editsApi";
+import { invalidateTopics, isTopicsKeyOf } from "../api/topicsKeys";
+
+// A change to a topic applies at once and says so in a message with Undo, as
+// the prototype does; the server keeps each change undoable for 24 hours.
+// The query client is optional: some mounts of the topic page have none,
+// and then there is nothing cached to refresh.
+
+// Refreshes the project's Topics reads, leaving out the kinds in `skip`
+// (["sessions"] keeps a list someone is reading in place).
+function refresh(client, projectId, skip) {
+  if (!client || !projectId) return;
+  if (!skip?.length) {
+    invalidateTopics(client, projectId);
+    return;
+  }
+  client.invalidateQueries({
+    predicate: (query) =>
+      isTopicsKeyOf(query.queryKey, projectId) &&
+      !skip.includes(query.queryKey[2]),
+  });
+}
+
+/**
+ * Undoes a change by its edit id, refreshes every Topics read of the
+ * project and calls `onUndone`. A refused undo (too late, stale, already
+ * done) says why. Resolves true once undone.
+ */
+export async function undoTopicChange({
+  client,
+  projectId,
+  lens,
+  editId,
+  onUndone,
+}) {
+  try {
+    await undoTopicEdit({ project_id: projectId, lens, edit_id: editId });
+  } catch (error) {
+    enqueueSnackbar(editErrorText(error), { variant: "error" });
+    return false;
+  }
+  refresh(client, projectId);
+  onUndone?.();
+  return true;
+}
+
+/**
+ * Posts one change to the lens's topics (`body` holds `op` and its
+ * fields), refreshes the project's Topics reads (but the kinds in `skip`),
+ * calls `onDone(result)` and shows `message` (a string, or a function of
+ * the result) with an Undo button. Undo posts the change's undo ref,
+ * refreshes everything and calls `onUndone`. A failure shows the server's
+ * reason. Resolves the result, or null when the change failed.
+ */
+export async function runTopicEdit({
+  client,
+  projectId,
+  lens,
+  body,
+  message,
+  skip,
+  onDone,
+  onUndone,
+}) {
+  let result;
+  try {
+    result = await postTopicEdit({ project_id: projectId, lens, ...body });
+  } catch (error) {
+    enqueueSnackbar(editErrorText(error), { variant: "error" });
+    return null;
+  }
+  refresh(client, projectId, skip);
+  onDone?.(result);
+  const editId = result?.undo?.edit_id;
+  const undo = (key) => {
+    closeSnackbar(key);
+    undoTopicChange({ client, projectId, lens, editId, onUndone });
+  };
+  enqueueSnackbar(typeof message === "function" ? message(result) : message, {
+    variant: "success",
+    ...(editId
+      ? {
+          action: (key) => (
+            <Button color="inherit" size="small" onClick={() => undo(key)}>
+              Undo
+            </Button>
+          ),
+        }
+      : {}),
+  });
+  return result ?? {};
+}

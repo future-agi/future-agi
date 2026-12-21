@@ -6,6 +6,7 @@ from rest_framework import serializers
 from accounts.models import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.roles import OrganizationRoles
+from tfc.utils.email_fields import IDNAEmailField
 
 
 class WorkspaceListSerializer(serializers.ModelSerializer):
@@ -22,6 +23,7 @@ class WorkspaceListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "display_name",
+            "allow_production_scenarios",
             "admin_names",
             "start_data",
             "last_update_date",
@@ -67,7 +69,7 @@ class WorkspaceListSerializer(serializers.ModelSerializer):
 class WorkspaceInviteSerializer(serializers.Serializer):
     """Serializer for inviting users to workspaces with select_all functionality"""
 
-    emails = serializers.ListField(child=serializers.EmailField(), min_length=1)
+    emails = serializers.ListField(child=IDNAEmailField(), min_length=1)
     role = serializers.ChoiceField(
         choices=[
             OrganizationRoles.WORKSPACE_MEMBER,
@@ -136,9 +138,10 @@ class UserListSerializer(serializers.ModelSerializer):
         ]
 
     def get_role(self, obj):
-        """Return the effective workspace role if available, otherwise organization role."""
-        # Check if computed_workspace_role annotation is available (from UserListAPIView)
-        # Fallback to organization role (may be None for workspace-only users)
+        """Return the organization role, or a workspace role for workspace members."""
+        if self.context.get("use_list_org_role"):
+            return obj.list_org_role or obj.ws_role
+
         role = obj.organization_role if obj.organization_role else None
         if not role:
             role = (

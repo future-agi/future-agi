@@ -9,7 +9,6 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
-import StatusBadge from "src/components/status-badge/StatusBadge";
 
 import { RUN_DIALOG_COPY as COPY } from "../workspace.constants";
 import { READY_TO_RUN_COPY } from "./readiness/readiness.constants";
@@ -52,7 +51,17 @@ function Reason({ reason, open, onToggle, onFix }) {
           py: 0.875,
         }}
       >
-        <StatusBadge status="blocked" label="" variant="dot" sx={{ gap: 0 }} />
+        <Box
+          component="span"
+          aria-hidden="true"
+          sx={{
+            width: 8,
+            height: 8,
+            flexShrink: 0,
+            borderRadius: "50%",
+            bgcolor: "status.danger.solid",
+          }}
+        />
         <Typography
           noWrap
           title={reason.text}
@@ -72,7 +81,7 @@ function Reason({ reason, open, onToggle, onFix }) {
         </Typography>
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={14}
+          width={13}
           sx={chevronSx(open)}
         />
       </ButtonBase>
@@ -145,7 +154,7 @@ function Reason({ reason, open, onToggle, onFix }) {
                   variant="outlined"
                   onClick={() => onFix(reason.area)}
                   endIcon={
-                    <Iconify icon="solar:arrow-down-linear" width={14} />
+                    <Iconify icon="solar:arrow-down-linear" width={13} />
                   }
                 >
                   {READY_TO_RUN_COPY.areas[reason.area] || reason.area}
@@ -270,7 +279,7 @@ export default function HeldBackBox({
                 }}
               >
                 {COPY.howToFix}
-                <Iconify icon="solar:arrow-down-linear" width={12} />
+                <Iconify icon="solar:arrow-down-linear" width={11} />
               </ButtonBase>
             ) : null
           }

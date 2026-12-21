@@ -202,10 +202,12 @@ def receive(directory, zip_path):
     image = image_identity(inspect(ALIAS, "image"))
     require(image == record["image"], "imported alias does not resolve to donor image")
     # A successful one-shot, with no database, network, mounts or fallback pull. Check the
-    # standard (not slim) variant's build-time marker AND a file only the E2E wrapper adds.
+    # standard variant's ffmpeg marker, uv and git (slim has neither) AND a file only the
+    # E2E wrapper adds.
     subprocess.run(["docker", "run", "--pull=never", "--platform", PLATFORM, "--network=none", "--read-only",
                     "--no-healthcheck", "--name", SERVICE, "--entrypoint", "/bin/sh", ALIAS, "-ec",
-                    'test "$(cat /usr/local/lib/futureagi/ffmpeg-flavor)" = debian; '
+                    'test "$(cat /usr/local/lib/futureagi/ffmpeg-flavor)" = minimal; '
+                    'command -v uv >/dev/null; command -v git >/dev/null; '
                     'test -s /app/backend/tfc/settings/e2e.py; test "$FUTURE_AGI_TELEMETRY_DISABLED" = true'], check=True)
     service = inspect(SERVICE, "container")
     check_service(image, record["image"], service)

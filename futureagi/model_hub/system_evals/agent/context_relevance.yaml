@@ -1,5 +1,6 @@
 eval_id: 9
 name: context_relevance
+display_name: "Context Relevance"
 description: Evaluates the relevancy of the context to the query
 criteria: "You are evaluating whether the retrieved context is relevant to the user's input query.\n\n## Criteria\n\n1. Topical\
   \ alignment: The context should cover the same subject matter as the query.\n   - Pass: Query about Python lists, context\

@@ -14,7 +14,7 @@ const headerComponentLabels = ({ displayName, isAverage = false }) => {
       }}
     >
       <SvgColor
-        sx={{ width: "16px" }}
+        sx={{ width: "14px" }}
         src={
           isAverage
             ? "/assets/icons/ic_average.svg"

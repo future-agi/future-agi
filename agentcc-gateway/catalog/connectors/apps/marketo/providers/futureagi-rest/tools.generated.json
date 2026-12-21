@@ -1,0 +1,705 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://experienceleague.adobe.com/en/docs/marketo-developer/marketo/rest/rest-api",
+    "sha256": "f9424bffb84cf8e9d3dc4aa30369b5137d9d96d0f76fa8cdfd847bd47fc26e9b"
+  },
+  "tools": [
+    {
+      "name": "list_marketo_leads",
+      "title": "List Adobe Marketo Engage marketo leads",
+      "description": "Retrieve a paginated list of marketo leads from Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/leads.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum marketo leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_marketo_lead",
+      "title": "Get Adobe Marketo Engage marketo lead",
+      "description": "Fetch full details for one Adobe Marketo Engage marketo lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/leads.json/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage marketo lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_marketo_lead",
+      "title": "Create Adobe Marketo Engage marketo lead",
+      "description": "Create a new marketo lead record in Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1/leads.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Lead email address"
+          },
+          "firstName": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_marketo_lead",
+      "title": "Update Adobe Marketo Engage marketo lead",
+      "description": "Update fields on an existing Adobe Marketo Engage marketo lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1/leads.json/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage marketo lead identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Lead email address"
+          },
+          "firstName": {
+            "type": "string",
+            "description": "First name"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_marketo_lead",
+      "title": "Delete Adobe Marketo Engage marketo lead",
+      "description": "Permanently delete a marketo lead from Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v1/leads.json/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage marketo lead identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_marketo_programs",
+      "title": "List Adobe Marketo Engage marketo programs",
+      "description": "Retrieve a paginated list of marketo programs from Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/asset/v1/programs.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum marketo programs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_marketo_program",
+      "title": "Get Adobe Marketo Engage marketo program",
+      "description": "Fetch full details for one Adobe Marketo Engage marketo program by program_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/asset/v1/programs.json/{program_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage marketo program identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_marketo_program",
+      "title": "Create Adobe Marketo Engage marketo program",
+      "description": "Create a new marketo program record in Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1/asset/v1/programs.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Marketing program name"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Program channel"
+          },
+          "type": {
+            "type": "string",
+            "description": "Email, Event, or Default"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "name",
+          "channel",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_marketo_program",
+      "title": "Update Adobe Marketo Engage marketo program",
+      "description": "Update fields on an existing Adobe Marketo Engage marketo program.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1/asset/v1/programs.json/{program_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "program_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage marketo program identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Marketing program name"
+          },
+          "channel": {
+            "type": "string",
+            "description": "Program channel"
+          },
+          "type": {
+            "type": "string",
+            "description": "Email, Event, or Default"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "program_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_smart_campaigns",
+      "title": "List Adobe Marketo Engage smart campaigns",
+      "description": "Retrieve a paginated list of smart campaigns from Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/asset/v1/smartCampaigns.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum smart campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_smart_campaign",
+      "title": "Get Adobe Marketo Engage smart campaign",
+      "description": "Fetch full details for one Adobe Marketo Engage smart campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/asset/v1/smartCampaigns.json/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage smart campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_smart_campaign",
+      "title": "Create Adobe Marketo Engage smart campaign",
+      "description": "Create a new smart campaign record in Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1/asset/v1/smartCampaigns.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Smart campaign title"
+          },
+          "folder": {
+            "type": "object",
+            "description": "Parent folder descriptor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "name",
+          "folder"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_smart_campaign",
+      "title": "Update Adobe Marketo Engage smart campaign",
+      "description": "Update fields on an existing Adobe Marketo Engage smart campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/rest/v1/asset/v1/smartCampaigns.json/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage smart campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Smart campaign title"
+          },
+          "folder": {
+            "type": "object",
+            "description": "Parent folder descriptor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_static_lists",
+      "title": "List Adobe Marketo Engage static lists",
+      "description": "Retrieve a paginated list of static lists from Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/lists.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum static lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_static_list",
+      "title": "Get Adobe Marketo Engage static list",
+      "description": "Fetch full details for one Adobe Marketo Engage static list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/lists.json/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage static list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_static_list",
+      "title": "Create Adobe Marketo Engage static list",
+      "description": "Create a new static list record in Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1/lists.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Static audience list name"
+          },
+          "folder_id": {
+            "type": "integer",
+            "description": "Folder ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "name",
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_static_list",
+      "title": "Delete Adobe Marketo Engage static list",
+      "description": "Permanently delete a static list from Adobe Marketo Engage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/rest/v1/lists.json/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Adobe Marketo Engage static list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_marketo_campaign",
+      "title": "Trigger Marketo smart campaign",
+      "description": "Request an API-triggered Marketo smart campaign for a batch of lead IDs.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/rest/v1/campaigns/{campaign_id}/trigger.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "integer",
+            "description": "Campaign ID"
+          },
+          "lead_ids": {
+            "type": "array",
+            "description": "Target lead IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "campaign_id",
+          "lead_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_marketo_lead_activities",
+      "title": "Get Marketo lead activities",
+      "description": "Retrieve email opens, clicks, and form fills for Marketo leads since a token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/rest/v1/activities.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "next_page_token": {
+            "type": "string",
+            "description": "Paging token"
+          },
+          "activity_type_ids": {
+            "type": "string",
+            "description": "Comma-separated activity IDs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.marketo.com",
+        "required": [
+          "next_page_token",
+          "activity_type_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -11,6 +11,8 @@ import LinkProjectModal from "src/sections/simulate/environments/evidence/LinkPr
 import RetryButton from "src/sections/simulate/environments/workspace/improvements/RetryButton";
 import ShipButton from "src/sections/simulate/environments/workspace/improvements/ShipButton";
 
+import IssueContinueButton from "./IssueContinueButton";
+
 import { epochHref, primaryAction } from "./issueEpochView";
 
 // The issue header's one main action for its epoch: Link agent when the project
@@ -32,6 +34,8 @@ export default function IssueEpochAction({
   const action = primaryAction(status);
   const fix = status?.epoch;
   if (action.kind === "ship") return <ShipButton fix={fix} />;
+  if (action.kind === "continue")
+    return <IssueContinueButton fix={fix} label={action.label} />;
   if (action.kind === "retry") return <RetryButton fix={fix} />;
   if (action.kind === "view") {
     return (
@@ -41,7 +45,7 @@ export default function IssueEpochAction({
         color="primary"
         component={RouterLink}
         href={epochHref(fix)}
-        endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+        endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
       >
         {action.label}
       </Button>
@@ -57,7 +61,7 @@ export default function IssueEpochAction({
           variant="contained"
           color="primary"
           startIcon={
-            <Iconify icon="solar:link-minimalistic-2-linear" width={14} />
+            <Iconify icon="solar:link-minimalistic-2-linear" width={13} />
           }
           onClick={() => setLinking(true)}
           data-testid="issue-link-agent"
@@ -82,7 +86,7 @@ export default function IssueEpochAction({
       size="small"
       variant="contained"
       color="primary"
-      startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+      startIcon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
       onClick={onOpenDrawer}
       data-testid="issue-run-epoch"
     >

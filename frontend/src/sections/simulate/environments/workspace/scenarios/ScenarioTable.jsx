@@ -1,3 +1,4 @@
+import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import PropTypes from "prop-types";
 import { TagChip } from "src/components/tag-picker";
 import ScenarioBatchRow from "./ScenarioBatchRow";
@@ -35,17 +36,16 @@ import {
 import {
   ROW_HEIGHTS,
   SCENARIOS_COPY,
+  evidenceOriginHref,
   isArchived,
   isUnsavedAddition,
   rowSourceLabel,
   unsavedCheckboxProps,
 } from "./scenarios.constants";
-import {
-  FIXED_WIDTHS,
-  useScenarioColumnWidths,
-} from "./scenarioColumnWidths";
+import { FIXED_WIDTHS, useScenarioColumnWidths } from "./scenarioColumnWidths";
 import { personaSubline } from "./personaLabels";
 import { BATCH_SHAPE, GROUP_SHAPE, SCENARIO_SHAPE } from "./scenarios.shapes";
+import SurfaceTaskChips from "./SurfaceTaskChips";
 
 const LOCK_TOOLTIP = "Fork this environment to edit.";
 
@@ -134,9 +134,12 @@ export default function ScenarioTable({
   editLocked = locked,
   lockTooltip = LOCK_TOOLTIP,
   rowHeight = "Short",
+  envId,
+  worldSurface = null,
   batch = null,
   total,
   isValidating,
+  isBenchmark = false,
   showHeader = true,
   headerOnly = false,
   stickyTop,
@@ -244,8 +247,10 @@ export default function ScenarioTable({
       size="small"
       sx={{
         tableLayout: "fixed",
-        width: "100%",
-        minWidth: tableWidth,
+        // A % width makes Chrome size the table as 1,000,000px inside a
+        // max-content parent, so set the px width and stretch with minWidth.
+        width: tableWidth,
+        minWidth: "100%",
         borderCollapse: "separate",
         borderSpacing: 0,
       }}
@@ -368,8 +373,7 @@ export default function ScenarioTable({
             />
           )}
           {shownSections.map((section) => {
-            const showBand =
-              Boolean(section.label) && section.label !== "Ungrouped";
+            const showBand = Boolean(section.label);
             const bandCount = section.totalInGroup ?? section.rows.length;
             return (
               <Fragment key={section.id}>
@@ -397,17 +401,23 @@ export default function ScenarioTable({
                           position: "sticky",
                           left: 12,
                           width: "max-content",
+                          // The scroll box's visible width, so the hide button never lands past its edge.
+                          maxWidth: "calc(100cqw - 24px)",
                         }}
                       >
-                        <Typography
-                          sx={{
-                            typography: "s3",
-                            fontWeight: "fontWeightMedium",
-                            color: "text.primary",
-                          }}
-                        >
-                          {section.label}
-                        </Typography>
+                        <OverflowTooltip title={section.label}>
+                          <Typography
+                            noWrap
+                            sx={{
+                              typography: "s3",
+                              fontWeight: "fontWeightMedium",
+                              color: "text.primary",
+                              minWidth: 0,
+                            }}
+                          >
+                            {section.label}
+                          </Typography>
+                        </OverflowTooltip>
                         <Typography
                           sx={{
                             typography: "s3",
@@ -434,7 +444,7 @@ export default function ScenarioTable({
                             >
                               <Iconify
                                 icon="solar:eye-closed-linear"
-                                width={14}
+                                width={13}
                               />
                             </IconButton>
                           </Tooltip>
@@ -456,7 +466,8 @@ export default function ScenarioTable({
                   const briefText = row.situation || row.task || "";
                   const passesWhenText = row.outcome || row.expected || "";
                   const namedSuites = row.namedSuites || [];
-                  const hasTags = Array.isArray(row.tags) && row.tags.length > 0;
+                  const hasTags =
+                    Array.isArray(row.tags) && row.tags.length > 0;
 
                   return (
                     <TableRow
@@ -542,7 +553,17 @@ export default function ScenarioTable({
                           verticalAlign: cellVerticalAlign,
                         }}
                       >
-                        <Stack direction="row" alignItems="center" spacing={0.75}>
+                        <Stack
+                          direction="row"
+                          alignItems="center"
+                          flexWrap="wrap"
+                          columnGap={0.75}
+                          rowGap={0.25}
+                          sx={{
+                            minWidth: 0,
+                            "& > :first-of-type": { maxWidth: "100%" },
+                          }}
+                        >
                           <TruncTooltip title={row.name || row.title}>
                             <Typography
                               noWrap
@@ -555,12 +576,21 @@ export default function ScenarioTable({
                               {row.name || row.title}
                             </Typography>
                           </TruncTooltip>
-                          <SourceChip label={rowSourceLabel(row, batch)} />
-                          <UnsavedMark row={row} />
-                          <LifecycleMark
-                            lifecycle={row.lifecycle}
-                            validating={Boolean(isValidating?.(row))}
+                          <SourceChip
+                            label={rowSourceLabel(row, batch)}
+                            evidence={Boolean(row?.evidenceOrigin)}
+                            href={evidenceOriginHref(
+                              row?.evidenceOrigin,
+                              envId,
+                            )}
                           />
+                          <UnsavedMark row={row} />
+                          {!isBenchmark && (
+                            <LifecycleMark
+                              lifecycle={row.lifecycle}
+                              validating={Boolean(isValidating?.(row))}
+                            />
+                          )}
                         </Stack>
                         {hasTags && (
                           <Stack
@@ -593,6 +623,13 @@ export default function ScenarioTable({
                               {callActorLine}
                             </Typography>
                           </TruncTooltip>
+                        )}
+                        {(row.surfaceTask || worldSurface) && (
+                          <SurfaceTaskChips
+                            surfaceTask={row.surfaceTask}
+                            worldSurface={worldSurface}
+                            compact
+                          />
                         )}
                       </TableCell>
 
@@ -804,6 +841,7 @@ ScenarioTable.propTypes = {
   lockTooltip: PropTypes.string,
   rowHeight: PropTypes.string,
   envId: PropTypes.string,
+  worldSurface: PropTypes.object,
   batch: BATCH_SHAPE,
   total: PropTypes.number,
   onToggleMustPass: PropTypes.func,
@@ -811,6 +849,7 @@ ScenarioTable.propTypes = {
   onArchiveRow: PropTypes.func,
   mustPassDisabled: PropTypes.bool,
   isValidating: PropTypes.func,
+  isBenchmark: PropTypes.bool,
   showHeader: PropTypes.bool,
   headerOnly: PropTypes.bool,
   stickyTop: PropTypes.number,

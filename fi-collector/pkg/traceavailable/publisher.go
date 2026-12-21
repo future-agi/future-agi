@@ -81,29 +81,44 @@ func IsSimulatedRow(row map[string]any) bool {
 	return false
 }
 
-// SimulatedTraceIDs returns the set of non-zero trace IDs in rows that carry a
-// canonical simulation mark on any span in the batch.
-func SimulatedTraceIDs(rows []map[string]any) map[string]struct{} {
-	var simTraces map[string]struct{}
+// TraceKey identifies a trace within one project. A trace ID is not unique
+// across the projects of one payload, so a simulation mark is keyed by both.
+type TraceKey struct {
+	ProjectID string
+	TraceID   string
+}
+
+// RowTraceKey returns the (project, trace) key of a converted span row.
+func RowTraceKey(row map[string]any) TraceKey {
+	projectID, _ := row["project_id"].(string)
+	traceID, _ := row["trace_id"].(string)
+	return TraceKey{ProjectID: projectID, TraceID: traceID}
+}
+
+// SimulatedTraceIDs returns the set of (project, non-zero trace ID) keys in
+// rows that carry a canonical simulation mark on any span in the batch. A mark
+// in one project never marks the same trace ID in another project.
+func SimulatedTraceIDs(rows []map[string]any) map[TraceKey]struct{} {
+	var simTraces map[TraceKey]struct{}
 	for _, row := range rows {
 		if !IsSimulatedRow(row) {
 			continue
 		}
-		traceID, _ := row["trace_id"].(string)
-		if traceID == "" || traceID == zeroUUIDString {
+		key := RowTraceKey(row)
+		if key.TraceID == "" || key.TraceID == zeroUUIDString {
 			continue
 		}
 		if simTraces == nil {
-			simTraces = make(map[string]struct{})
+			simTraces = make(map[TraceKey]struct{})
 		}
-		simTraces[traceID] = struct{}{}
+		simTraces[key] = struct{}{}
 	}
 	return simTraces
 }
 
 // ExtractRoots uses authenticated project scope and copies only small metadata.
-// Simulated roots (including roots whose sibling/child span in the batch is
-// marked simulated) are excluded so Error Feed investigations never inspect them.
+// Simulated roots (including roots whose sibling/child span of the same project
+// and trace in the batch is marked simulated) are excluded so Error Feed investigations never inspect them.
 // The caller must wait for the corresponding canonical insert before enqueueing.
 func ExtractRoots(rows []map[string]any, org, workspace string, projects map[string]struct{}) []Root {
 	if _, err := uuid.Parse(org); err != nil {
@@ -113,7 +128,7 @@ func ExtractRoots(rows []map[string]any, org, workspace string, projects map[str
 	roots := make([]Root, 0)
 	for _, row := range rows {
 		trace, _ := row["trace_id"].(string)
-		if _, markedTrace := simTraces[trace]; markedTrace || IsSimulatedRow(row) {
+		if _, markedTrace := simTraces[RowTraceKey(row)]; markedTrace || IsSimulatedRow(row) {
 			continue
 		}
 		parent, ok := row["parent_span_id"].(string)

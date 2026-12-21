@@ -23,6 +23,7 @@ import { visuallyHidden } from "@mui/utils";
 import {
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useNodesState,
   useEdgesState,
   useReactFlow,
@@ -42,11 +43,18 @@ import {
 import FullscreenGraphDialog from "./FullscreenGraphDialog";
 import ObservedOrderEdge from "./ObservedOrderEdge";
 import {
+  measuredPlacementGeometry,
+  withObservedOrderLabelPlacements,
+} from "./observedOrderLabelLayout";
+import {
   AGENT_NODE_HEIGHT,
   AGENT_NODE_WIDTH,
-  LAYOUT_NODESEP,
+  NODE_ORIGIN,
   SENTINEL_HEIGHT,
   SENTINEL_WIDTH,
+  boxTopLeft,
+  layoutBoxTopLeft,
+  layoutNodesep,
   layoutRanksep,
 } from "./agentGraphLayout";
 import {
@@ -186,7 +194,7 @@ export const AggregateMemberCount = ({ data }) => {
         border: "1px solid",
         borderColor: "divider",
         color: "text.secondary",
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: 600,
         lineHeight: 1.2,
       }}
@@ -279,8 +287,8 @@ export const AgentNode = ({ data }) => {
           borderBottom: "1px solid rgba(255,255,255,0.1)",
         }}
       >
-        <Iconify icon={color.icon} width={14} color={color.border} />
-        <Typography sx={{ fontWeight: 600, fontSize: 12, color: "#fff" }}>
+        <Iconify icon={color.icon} width={13} color={color.border} />
+        <Typography sx={{ fontWeight: 600, fontSize: 11, color: "#fff" }}>
           {data.name}
         </Typography>
       </Box>
@@ -290,28 +298,28 @@ export const AgentNode = ({ data }) => {
         <Box>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Duration
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
             {fmtMs(data.avg_latency_ms) || "0ms"}
           </Typography>
         </Box>
         <Box>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Total Tokens
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
             {data.total_tokens > 0
               ? `${data.total_tokens.toLocaleString()} tok`
               : "—"}
@@ -324,14 +332,14 @@ export const AgentNode = ({ data }) => {
         <Box sx={{ px: 1.25, pt: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Estimated LLM cost
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
             {monetaryCostLabel(
               (data.total_cost || data.avg_cost || 0).toFixed(4),
               data.cost_coverage,
@@ -345,14 +353,14 @@ export const AgentNode = ({ data }) => {
         <Box sx={{ px: 1.25, pt: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Runs
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
             {data.span_count}
           </Typography>
         </Box>
@@ -363,14 +371,14 @@ export const AgentNode = ({ data }) => {
         <Box sx={{ px: 1.25, pt: 0.25 }}>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
             }}
           >
             Errors
           </Typography>
-          <Typography sx={{ fontSize: 12, color: "#f87171", fontWeight: 600 }}>
+          <Typography sx={{ fontSize: 11, color: "#f87171", fontWeight: 600 }}>
             {data.error_count} {errorRate && `(${errorRate}%)`}
           </Typography>
         </Box>
@@ -389,7 +397,7 @@ export const AgentNode = ({ data }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
               mb: 0.5,
@@ -408,11 +416,11 @@ export const AgentNode = ({ data }) => {
                     mb: 0.15,
                   }}
                 >
-                  <Typography sx={{ fontSize: 12, color: "#fff" }}>
+                  <Typography sx={{ fontSize: 11, color: "#fff" }}>
                     {ev.name}
                   </Typography>
                   <Typography
-                    sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}
+                    sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}
                   >
                     {Math.round(ev.score)}%
                   </Typography>
@@ -457,7 +465,7 @@ export const AgentNode = ({ data }) => {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               color: "rgba(255,255,255,0.5)",
               fontWeight: 500,
               mb: 0.25,
@@ -474,19 +482,19 @@ export const AgentNode = ({ data }) => {
                 py: 0.15,
               }}
             >
-              <Typography sx={{ fontSize: 12, color: "#fff" }}>
+              <Typography sx={{ fontSize: 11, color: "#fff" }}>
                 {ann.label_name ||
                   ann.annotation_label_name ||
                   `Annotation ${i + 1}`}
               </Typography>
-              <Typography sx={{ fontSize: 12, color: "#fff", fontWeight: 600 }}>
+              <Typography sx={{ fontSize: 11, color: "#fff", fontWeight: 600 }}>
                 {ann.score != null ? `${ann.score}` : ann.value || "—"}
               </Typography>
             </Box>
           ))}
           {annotations.length > 3 && (
             <Typography
-              sx={{ fontSize: 12, color: "rgba(255,255,255,0.4)", mt: 0.25 }}
+              sx={{ fontSize: 11, color: "rgba(255,255,255,0.4)", mt: 0.25 }}
             >
               +{annotations.length - 3} more
             </Typography>
@@ -590,7 +598,7 @@ export const AgentNode = ({ data }) => {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 lineHeight: 1,
                 fontFamily: "ui-monospace, SFMono-Regular, monospace",
@@ -628,7 +636,7 @@ export const AgentNode = ({ data }) => {
             {/* Show span count directly on the node for non-sentinel */}
             {!isSentinel && data.span_count > 0 && (
               <Typography
-                sx={{ fontSize: 12, color: "text.disabled", lineHeight: 1 }}
+                sx={{ fontSize: 11, color: "text.disabled", lineHeight: 1 }}
               >
                 {data.span_count.toLocaleString()} spans
               </Typography>
@@ -662,6 +670,11 @@ const edgeTypes = { observedOrder: ObservedOrderEdge };
 // agentGraphLayout.ts, which the observed-order arcs are sized against.
 
 const isStopNode = (node) => node.data?.type === "end";
+
+// layoutGraph returns node centers, so React Flow must center each node on
+// its position: AgentGraph passes NODE_ORIGIN (agentGraphLayout.ts) as
+// nodeOrigin. It is a module-level constant, so React Flow gets a stable
+// reference, and the label pass reads positions with the same origin.
 
 // Read rankdir the way dagre does: case-insensitive, LR/RL lay ranks along
 // x, BT/RL reverse the rank axis, anything else is top-to-bottom.
@@ -717,7 +730,7 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
   g.setGraph({
     rankdir: direction,
     ranksep,
-    nodesep: LAYOUT_NODESEP,
+    nodesep: layoutNodesep(direction),
     ranker: rankAtEarliestLevel,
   });
 
@@ -740,14 +753,15 @@ const layoutGraph = (nodes, edges, direction = "LR") => {
   Dagre.layout(g);
   const stop = placeStop(g, laidOutIds, direction, ranksep);
 
+  // Positions are dagre's box centers, used as they are: React Flow centers
+  // each node on its position (NODE_ORIGIN). Nodes render 80-144 px wide
+  // depending on the label, so no fixed size can turn a center into the
+  // top-left corner of every node; Start and Stop would sit off the axis.
   return nodes.map((node) => {
-    const pos = stopIds.has(node.id) ? stop : g.node(node.id);
+    const center = stopIds.has(node.id) ? stop : g.node(node.id);
     return {
       ...node,
-      position: {
-        x: pos.x - AGENT_NODE_WIDTH / 2,
-        y: pos.y - AGENT_NODE_HEIGHT / 2,
-      },
+      position: { x: center.x, y: center.y },
     };
   });
 };
@@ -942,7 +956,7 @@ export const buildFlowData = (
         },
         label: "SKIPPED PATH",
         labelStyle: {
-          fontSize: 12,
+          fontSize: 11,
           fill: "#fff",
           fontWeight: 600,
           letterSpacing: 0,
@@ -977,7 +991,7 @@ export const buildFlowData = (
           ? `×${count} · ${monetaryCostLabel(null, edge.cost_coverage)}`
           : `×${count}`,
         labelStyle: {
-          fontSize: 12,
+          fontSize: 11,
           fill: edgeColor,
           fontWeight: 500,
           ...(showObserved && { opacity: dimOpacity }),
@@ -1055,21 +1069,21 @@ const ZoomControls = ({ isFullscreen, onToggleFullscreen }) => {
         onClick={() => zoomIn({ duration: 200 })}
         sx={btnSx}
       >
-        <Iconify icon="solar:add-linear" width={14} />
+        <Iconify icon="solar:add-linear" width={13} />
       </IconButton>
       <IconButton
         size="small"
         onClick={() => zoomOut({ duration: 200 })}
         sx={btnSx}
       >
-        <Iconify icon="solar:minus-linear" width={14} />
+        <Iconify icon="solar:minus-linear" width={13} />
       </IconButton>
       <IconButton
         size="small"
         onClick={() => fitView({ duration: 300, padding: 0.3 })}
         sx={btnSx}
       >
-        <Iconify icon="solar:target-linear" width={14} />
+        <Iconify icon="solar:target-linear" width={13} />
       </IconButton>
       <IconButton
         size="small"
@@ -1083,7 +1097,7 @@ const ZoomControls = ({ isFullscreen, onToggleFullscreen }) => {
               ? "solar:quit-full-screen-linear"
               : "solar:full-screen-linear"
           }
-          width={14}
+          width={13}
         />
       </IconButton>
     </Box>
@@ -1111,6 +1125,37 @@ const observedOrderEdgesPropType = PropTypes.arrayOf(
   }),
 );
 
+const EMPTY_FLOW = { nodes: [], edges: [] };
+
+const sameValues = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.is(a[key], b[key]))
+  );
+};
+
+// Whether the nodes state already holds these laid-out nodes: the same ids,
+// types, positions and data, in the same order. Switching the "As it ran"
+// layer rebuilds the flow but moves no node, so the nodes state is kept, and
+// with it the sizes React Flow measured: the chips are then placed once,
+// against the drawn boxes, instead of again against the layout boxes.
+const holdsLaidOutNodes = (current, next) =>
+  current.length === next.length &&
+  current.every((node, index) => {
+    const other = next[index];
+    return (
+      node.id === other.id &&
+      node.type === other.type &&
+      node.connectable === other.connectable &&
+      node.position?.x === other.position?.x &&
+      node.position?.y === other.position?.y &&
+      sameValues(node.data, other.data)
+    );
+  });
+
 const AgentGraphInner = ({
   data,
   isLoading,
@@ -1124,21 +1169,85 @@ const AgentGraphInner = ({
 }) => {
   const theme = useTheme();
   const [isHovering, setIsHovering] = useState(false);
-  const { nodes: layoutNodes, edges: layoutEdges } = useMemo(
+  const flow = useMemo(
     () =>
       isLoading || isError || !data
-        ? { nodes: [], edges: [] }
+        ? EMPTY_FLOW
         : buildFlowData(data, direction, theme, observedOrderEdges),
     [data, direction, isError, isLoading, theme, observedOrderEdges],
   );
 
-  const [nodes, setNodes, onNodesChange] = useNodesState(layoutNodes);
+  const [nodes, setNodes, onNodesChange] = useNodesState(flow.nodes);
+  const nodesInitialized = useNodesInitialized();
+  const { getInternalNode } = useReactFlow();
+
+  // Once React Flow has measured every node, the drawn boxes and handle
+  // points: position and size from the nodes state, handle boxes from React
+  // Flow's internal node. Null until then (and in jsdom, which measures
+  // nothing), so the label pass uses the layout boxes. A position is the
+  // center of the drawn box (NODE_ORIGIN), but measuredPlacementGeometry,
+  // like the handle boxes, counts from its top-left corner, so it is given
+  // that corner.
+  const measuredGeometry = useMemo(() => {
+    if (!nodesInitialized) return null;
+    const measuredNodes = nodes.map((node) => {
+      const internal = getInternalNode?.(node.id);
+      return {
+        id: node.id,
+        position:
+          node.position &&
+          boxTopLeft(
+            node.position,
+            node.measured?.width,
+            node.measured?.height,
+          ),
+        measured: node.measured,
+        handleBounds: internal?.internals?.handleBounds,
+      };
+    });
+    return measuredPlacementGeometry(measuredNodes, direction);
+  }, [direction, getInternalNode, nodes, nodesInitialized]);
+
+  // The label pass takes each node's position as the top-left corner of its
+  // AGENT_NODE_WIDTH x AGENT_NODE_HEIGHT layout box, so it is given the flow
+  // with those corners in place of the centers. Only the edges it returns
+  // are used.
+  const placementFlow = useMemo(
+    () => ({
+      nodes: flow.nodes.map((node) => ({
+        id: node.id,
+        position: layoutBoxTopLeft(node.position),
+      })),
+      edges: flow.edges,
+    }),
+    [flow],
+  );
+
+  // The label pass moves any "×N" chip of the "As it ran" layer whose default
+  // spot would cover a node or another label; it returns the edges unchanged
+  // when there is nothing to move.
+  const layoutEdges = useMemo(
+    () =>
+      withObservedOrderLabelPlacements(
+        placementFlow,
+        direction,
+        measuredGeometry,
+      ).edges,
+    [direction, placementFlow, measuredGeometry],
+  );
   const [edges, setEdges, onEdgesChange] = useEdgesState(layoutEdges);
 
+  // Separate effects: placing chips again must not reset the nodes, which
+  // would drop their measured sizes. Nor must a new flow whose nodes are the
+  // ones already held (see holdsLaidOutNodes).
   useEffect(() => {
-    setNodes(layoutNodes);
+    setNodes((current) =>
+      holdsLaidOutNodes(current, flow.nodes) ? current : flow.nodes,
+    );
+  }, [flow.nodes, setNodes]);
+  useEffect(() => {
     setEdges(layoutEdges);
-  }, [layoutNodes, layoutEdges, setNodes, setEdges]);
+  }, [layoutEdges, setEdges]);
 
   if (isLoading) {
     return (
@@ -1156,7 +1265,7 @@ const AgentGraphInner = ({
         <Typography
           variant="body2"
           color="text.secondary"
-          sx={{ fontSize: 12 }}
+          sx={{ fontSize: 11 }}
         >
           {GRAPH_LOADING_MESSAGE}
         </Typography>
@@ -1175,7 +1284,7 @@ const AgentGraphInner = ({
           color: "text.disabled",
         }}
       >
-        <Typography variant="body2" sx={{ fontSize: 12 }}>
+        <Typography variant="body2" sx={{ fontSize: 11 }}>
           We couldn&apos;t load the agent graph. Please retry in a moment.
         </Typography>
       </Box>
@@ -1193,7 +1302,7 @@ const AgentGraphInner = ({
           color: "text.disabled",
         }}
       >
-        <Typography role="status" variant="body2" sx={{ fontSize: 12 }}>
+        <Typography role="status" variant="body2" sx={{ fontSize: 11 }}>
           {AGGREGATION_POLLING_PAUSED_MESSAGE}
         </Typography>
       </Box>
@@ -1211,7 +1320,7 @@ const AgentGraphInner = ({
           color: "text.disabled",
         }}
       >
-        <Typography variant="body2" sx={{ fontSize: 12 }}>
+        <Typography variant="body2" sx={{ fontSize: 11 }}>
           No agent graph data available
         </Typography>
       </Box>
@@ -1283,6 +1392,7 @@ const AgentGraphInner = ({
         onEdgesChange={onEdgesChange}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
+        nodeOrigin={NODE_ORIGIN}
         nodesConnectable={false}
         elementsSelectable={false}
         zoomOnScroll={false}

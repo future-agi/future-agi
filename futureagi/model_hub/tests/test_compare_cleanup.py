@@ -21,6 +21,9 @@ FIRST_ID = "6f1c2a52-6d0b-4a0e-9f5e-0c7b1a2d3e01"
 SECOND_ID = "6f1c2a52-6d0b-4a0e-9f5e-0c7b1a2d3e02"
 SWEEP_LISTING = call(storage.UPLOAD_BUCKET_NAME, prefix="compare/", recursive=True)
 
+# The Temporal activity wrapper closes stale DB connections around each call.
+pytestmark = pytest.mark.django_db
+
 
 @pytest.fixture(autouse=True)
 def isolated_storage(monkeypatch, tmp_path, settings):

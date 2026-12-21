@@ -2,6 +2,7 @@ import PropTypes from "prop-types";
 import { Children, isValidElement, useEffect, useRef } from "react";
 import { Box, Fade, Stack, Typography, useMediaQuery } from "@mui/material";
 import ReadingLine from "./ReadingLine";
+import { REVIEW_COPY } from "../workspace/designReview/designReview.constants";
 
 const hairline = { borderBottom: "1px solid", borderColor: "divider" };
 
@@ -19,7 +20,7 @@ export function PlanRow({ label, count, reading, children }) {
     ? ""
     : count ??
       Children.toArray(children).filter(
-        (c) => isValidElement(c) && !c.props.empty,
+        (c) => isValidElement(c) && !c.props.empty && !c.props.removed,
       ).length;
   return (
     <Box>
@@ -74,46 +75,66 @@ export function PlanLine({
   empty = false,
   actions = null,
   flush = false,
+  wrap = false,
+  removed = false,
 }) {
+  const reduce = useMediaQuery("(prefers-reduced-motion: reduce)");
+  // Fades only a swap between kept and removed, not the first paint.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+  }, []);
   return (
-    <Stack
-      direction="row"
-      alignItems="center"
-      spacing={0.5}
-      sx={{
-        px: flush ? 0 : 1.5,
-        minHeight: 36,
-        // An empty line is a note, not something to act on, so it doesn't light up.
-        ...(!empty && { "&:hover": { bgcolor: "action.hover" } }),
-      }}
+    <Fade
+      key={removed ? "removed" : "kept"}
+      in
+      appear={mounted.current}
+      timeout={reduce ? 0 : undefined}
     >
-      <Typography
-        component="div"
-        noWrap={!empty}
+      <Stack
+        direction="row"
+        alignItems="center"
+        spacing={0.5}
         sx={{
-          typography: "s1",
-          color: empty ? "text.tertiary" : "text.primary",
-          flex: 1,
-          minWidth: 0,
+          px: flush ? 0 : 1.5,
+          py: wrap ? 0.75 : 0,
+          minHeight: 36,
+          // An empty line is a note, not something to act on, so it doesn't light up.
+          ...(!empty && { "&:hover": { bgcolor: "action.hover" } }),
         }}
       >
-        {children}
-      </Typography>
-      {src && (
         <Typography
-          noWrap
+          component="div"
+          noWrap={!empty && !wrap}
           sx={{
-            typography: "s3",
-            color: "text.tertiary",
-            flexShrink: 0,
-            pl: 1.5,
+            typography: "s1",
+            color: empty
+              ? "text.tertiary"
+              : removed
+                ? "text.secondary"
+                : "text.primary",
+            flex: 1,
+            minWidth: 0,
           }}
         >
-          {src}
+          {children}
         </Typography>
-      )}
-      {actions}
-    </Stack>
+        {(removed || src) && (
+          <Typography
+            noWrap
+            sx={{
+              typography: "s3",
+              color: "text.tertiary",
+              flexShrink: 0,
+              pl: 1.5,
+            }}
+          >
+            {removed ? REVIEW_COPY.removed : src}
+          </Typography>
+        )}
+        {actions}
+      </Stack>
+    </Fade>
   );
 }
 PlanLine.propTypes = {
@@ -122,6 +143,10 @@ PlanLine.propTypes = {
   empty: PropTypes.bool,
   actions: PropTypes.node,
   flush: PropTypes.bool,
+  // A sentence: show all of it on as many lines as it takes.
+  wrap: PropTypes.bool,
+  // Removed by the user: greyed and marked, its actions offer Undo.
+  removed: PropTypes.bool,
 };
 
 export const Quiet = ({ children }) => (

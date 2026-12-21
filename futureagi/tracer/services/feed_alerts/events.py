@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
+from time import monotonic
 from urllib.parse import quote
 
 import structlog
@@ -31,6 +32,7 @@ from tracer.queries.feed import priority_to_severity
 
 logger = structlog.get_logger(__name__)
 _SEVERITY_RANK = {"low": 1, "medium": 2, "high": 3, "critical": 4}
+EMAIL_DELIVERY_CHANNEL_ID = "email"
 
 
 def issue_snapshot(cluster) -> dict:
@@ -81,6 +83,23 @@ def record_issue_event(*, cluster, before: dict | None, source_key: str) -> None
     )
 
 
+_FILTER_FIELDS = {
+    "sources": "source",
+    "severities": "severity",
+    "statuses": "status",
+    "issue_groups": "issue_group",
+    "issue_categories": "issue_category",
+}
+
+
+def _filters_match(rule: ErrorFeedAlertRule, snapshot: dict) -> bool:
+    filters = getattr(rule, "filters", None) or {}
+    return all(
+        not filters.get(key) or snapshot.get(field) in filters[key]
+        for key, field in _FILTER_FIELDS.items()
+    )
+
+
 def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
     before, after = event.before, event.after
     if not after.get("visible"):
@@ -107,17 +126,7 @@ def _matches(rule: ErrorFeedAlertRule, event: ErrorFeedIssueEvent) -> bool:
         trigger = before.get("occurrences", 0) < value <= after.get("occurrences", 0)
     if not trigger:
         return False
-    filter_fields = {
-        "sources": "source",
-        "severities": "severity",
-        "statuses": "status",
-        "issue_groups": "issue_group",
-        "issue_categories": "issue_category",
-    }
-    return all(
-        not rule.filters.get(key) or after.get(field) in rule.filters[key]
-        for key, field in filter_fields.items()
-    )
+    return _filters_match(rule, after)
 
 
 def _queue_event(event: ErrorFeedIssueEvent) -> None:
@@ -137,6 +146,15 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
         for rule in rules:
             if not _matches(rule, event):
                 continue
+            channels_to_queue: list[str] = []
+            if getattr(rule, "slack_enabled", True) and rule.slack_channel_id:
+                channels_to_queue.append(rule.slack_channel_id)
+            if getattr(rule, "email_enabled", False) and (
+                getattr(rule, "email_recipients", None) or []
+            ):
+                channels_to_queue.append(EMAIL_DELIVERY_CHANNEL_ID)
+            if not channels_to_queue:
+                continue
             state, _ = ErrorFeedAlertIssueState.no_workspace_objects.get_or_create(
                 rule=rule, cluster=event.cluster
             )
@@ -154,18 +172,19 @@ def _queue_event(event: ErrorFeedIssueEvent) -> None:
                 < state.last_queued_at + timedelta(seconds=rule.cooldown_seconds)
             ):
                 continue
-            delivery, created = (
-                ErrorFeedAlertDelivery.no_workspace_objects.get_or_create(
+            any_created = False
+            for channel_id in channels_to_queue:
+                _, created = ErrorFeedAlertDelivery.no_workspace_objects.get_or_create(
                     rule=rule,
                     event=event,
-                    channel_id=rule.slack_channel_id,
+                    channel_id=channel_id,
                     defaults={
                         "cluster": event.cluster,
                         "next_attempt_at": timezone.now(),
                     },
                 )
-            )
-            if created:
+                any_created = any_created or created
+            if any_created:
                 state.last_event = event
                 state.last_queued_at = event.created_at
                 fields = ["last_event", "last_queued_at", "updated_at"]
@@ -277,60 +296,140 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
         delivery.save(update_fields=["status", "attempts", "updated_at"])
 
     rule = delivery.rule
-    connection = IntegrationConnection.no_workspace_objects.filter(
-        pk=rule.slack_connection_id,
-        organization_id=rule.organization_id,
-        workspace_id=rule.workspace_id,
-        platform=IntegrationPlatform.SLACK,
-        status=ConnectionStatus.ACTIVE,
-        deleted=False,
-    ).first()
-    if not rule.enabled or rule.deleted or connection is None:
-        delivery.status = FeedAlertDeliveryStatus.FAILED
-        delivery.error_code = "rule_or_integration_unavailable"
-    else:
-        from integrations.services.slack_service import SlackApiError, SlackService
+    if delivery.channel_id == EMAIL_DELIVERY_CHANNEL_ID:
+        recipients = list(getattr(rule, "email_recipients", None) or [])
+        if (
+            not rule.enabled
+            or rule.deleted
+            or not getattr(rule, "email_enabled", False)
+            or not recipients
+        ):
+            delivery.status = FeedAlertDeliveryStatus.FAILED
+            delivery.error_code = "rule_or_integration_unavailable"
+        else:
+            from tfc.utils.email import email_helper
+            from tfc.utils.email_unsubscribe import ERROR_FEED_ALERTS
 
-        try:
-            text, blocks = _message(delivery)
-            credentials = CredentialManager.decrypt(
-                bytes(connection.encrypted_credentials)
+            after = delivery.event.after
+            title = " ".join(str(after.get("title") or "Error Feed issue").split())[
+                :200
+            ]
+            project_name = str(delivery.event.project.name)[:100]
+            severity = str(after.get("severity") or "unknown").lower()
+            status_label = (
+                str(after.get("status") or "unknown").replace("_", " ").title()
             )
-            sent = SlackService().post_message(
-                credentials, delivery.channel_id, text, blocks=blocks
+            issue_id = str(after.get("cluster_id") or "")
+            frontend_base = (
+                getattr(settings, "FRONTEND_BASE_URL", "")
+                or getattr(settings, "APP_BASE_URL", "")
+            ).rstrip("/")
+            issue_url = (
+                f"{frontend_base}/dashboard/error-feed/{quote(issue_id, safe='')}"
+                if frontend_base and issue_id
+                else ""
             )
-            delivery.status = FeedAlertDeliveryStatus.SENT
-            delivery.slack_ts = str(sent.get("ts") or "")
-            delivery.sent_at = timezone.now()
-            delivery.error_code = ""
-            ErrorFeedAlertRule.no_workspace_objects.filter(pk=rule.pk).update(
-                last_triggered_at=delivery.sent_at
+            alert_message = (
+                f"{title} — Project: {project_name} · Severity: {severity.title()} · "
+                f"State: {status_label}"
+                + (f" · Inspect: {issue_url}" if issue_url else "")
             )
-        except SlackApiError as exc:
-            delivery.error_code = str(exc.code)[:100]
-            retry_after = exc.retry_after
-            permanent = exc.code in {
-                "invalid_auth",
-                "account_inactive",
-                "channel_not_found",
-                "not_in_channel",
-                "missing_scope",
-            }
-            delivery.status = (
-                FeedAlertDeliveryStatus.FAILED
-                if permanent or delivery.attempts >= 5
-                else FeedAlertDeliveryStatus.RETRY
-            )
-        except Exception:
-            logger.exception(
-                "feed_alert_slack_send_failed", delivery_id=str(delivery.id)
-            )
-            delivery.error_code = "send_failed"
-            delivery.status = (
-                FeedAlertDeliveryStatus.FAILED
-                if delivery.attempts >= 5
-                else FeedAlertDeliveryStatus.RETRY
-            )
+            try:
+                template_data = {
+                    "alert_name": rule.name,
+                    "alert_message": alert_message,
+                    "alert_type": "Error Feed",
+                }
+                if frontend_base:
+                    template_data["base_url"] = frontend_base
+                email_helper(
+                    mail_subject=f"[Error Feed · {severity.upper()}] {title}",
+                    template_name="alert_user.html",
+                    template_data=template_data,
+                    to_email_list=recipients,
+                    notification_category=ERROR_FEED_ALERTS,
+                    unsubscribe_scope=str(rule.id),
+                )
+                delivery.status = FeedAlertDeliveryStatus.SENT
+                delivery.sent_at = timezone.now()
+                delivery.error_code = ""
+                ErrorFeedAlertRule.no_workspace_objects.filter(pk=rule.pk).update(
+                    last_triggered_at=delivery.sent_at
+                )
+            except Exception:
+                logger.exception(
+                    "feed_alert_email_send_failed", delivery_id=str(delivery.id)
+                )
+                delivery.error_code = "email_send_failed"
+                delivery.status = (
+                    FeedAlertDeliveryStatus.FAILED
+                    if delivery.attempts >= 5
+                    else FeedAlertDeliveryStatus.RETRY
+                )
+    else:
+        connection = (
+            IntegrationConnection.no_workspace_objects.filter(
+                pk=rule.slack_connection_id,
+                organization_id=rule.organization_id,
+                workspace_id=rule.workspace_id,
+                platform=IntegrationPlatform.SLACK,
+                status=ConnectionStatus.ACTIVE,
+                deleted=False,
+            ).first()
+            if rule.slack_connection_id
+            else None
+        )
+        if (
+            not rule.enabled
+            or rule.deleted
+            or not getattr(rule, "slack_enabled", True)
+            or connection is None
+        ):
+            delivery.status = FeedAlertDeliveryStatus.FAILED
+            delivery.error_code = "rule_or_integration_unavailable"
+        else:
+            from integrations.services.slack_service import SlackApiError, SlackService
+
+            try:
+                text, blocks = _message(delivery)
+                credentials = CredentialManager.decrypt(
+                    bytes(connection.encrypted_credentials)
+                )
+                sent = SlackService().post_message(
+                    credentials, delivery.channel_id, text, blocks=blocks
+                )
+                delivery.status = FeedAlertDeliveryStatus.SENT
+                delivery.slack_ts = str(sent.get("ts") or "")
+                delivery.sent_at = timezone.now()
+                delivery.error_code = ""
+                ErrorFeedAlertRule.no_workspace_objects.filter(pk=rule.pk).update(
+                    last_triggered_at=delivery.sent_at
+                )
+            except SlackApiError as exc:
+                delivery.error_code = str(exc.code)[:100]
+                retry_after = exc.retry_after
+                permanent = exc.code in {
+                    "invalid_auth",
+                    "account_inactive",
+                    "channel_not_found",
+                    "not_in_channel",
+                    "missing_scope",
+                }
+                delivery.status = (
+                    FeedAlertDeliveryStatus.FAILED
+                    if permanent or delivery.attempts >= 5
+                    else FeedAlertDeliveryStatus.RETRY
+                )
+            except Exception:
+                logger.exception(
+                    "feed_alert_slack_send_failed", delivery_id=str(delivery.id)
+                )
+                delivery.error_code = "send_failed"
+                delivery.status = (
+                    FeedAlertDeliveryStatus.FAILED
+                    if delivery.attempts >= 5
+                    else FeedAlertDeliveryStatus.RETRY
+                )
     if delivery.status == FeedAlertDeliveryStatus.RETRY:
         delivery.next_attempt_at = timezone.now() + timedelta(
             seconds=max(
@@ -352,15 +451,162 @@ def _send_delivery(delivery_id: uuid.UUID) -> None:
     )
 
 
-@temporal_activity(max_retries=0, time_limit=120, queue="tasks_s")
+def _active_slack_connection(
+    rule: ErrorFeedAlertRule,
+) -> IntegrationConnection | None:
+    if not rule.slack_connection_id:
+        return None
+    return IntegrationConnection.no_workspace_objects.filter(
+        pk=rule.slack_connection_id,
+        organization_id=rule.organization_id,
+        workspace_id=rule.workspace_id,
+        platform=IntegrationPlatform.SLACK,
+        status=ConnectionStatus.ACTIVE,
+        deleted=False,
+    ).first()
+
+
+def _escape_slack_url(url: str) -> str:
+    cleaned = " ".join(str(url).split())
+    return _escape_slack(cleaned).replace("|", "%7C")
+
+
+def _epoch_ended_slack_line(
+    *,
+    ending: str,
+    epoch_url: str = "",
+    pr_url: str = "",
+    epoch_label: str = "Epoch",
+) -> str:
+    label = _escape_slack(" ".join(str(epoch_label or "Epoch").split())[:80])
+    outcome = _escape_slack(" ".join(str(ending or "Finished").split())[:120])
+    parts = [f"{label} ended: {outcome}"]
+    if pr_url:
+        parts.append(f"<{_escape_slack_url(pr_url)}|View PR>")
+    if epoch_url:
+        parts.append(f"<{_escape_slack_url(epoch_url)}|View epoch>")
+    return " · ".join(parts)
+
+
+def notify_issue_epoch_ended(
+    *,
+    cluster,
+    ending: str,
+    epoch_url: str = "",
+    pr_url: str = "",
+    epoch_label: str = "Epoch",
+) -> bool:
+    """Post a one-line epoch-finished notice to the issue's Slack alert thread, or to
+    the alert rule's channel when no alert thread exists. Fails open."""
+    if cluster is None:
+        return False
+    channel_id = ""
+    thread_ts: str | None = None
+    connection: IntegrationConnection | None = None
+
+    deliveries = (
+        ErrorFeedAlertDelivery.no_workspace_objects.select_related("rule")
+        .filter(
+            cluster=cluster,
+            status=FeedAlertDeliveryStatus.SENT,
+            rule__enabled=True,
+            rule__deleted=False,
+            rule__slack_enabled=True,
+            rule__slack_connection_id__isnull=False,
+        )
+        .exclude(channel_id=EMAIL_DELIVERY_CHANNEL_ID)
+        .exclude(slack_ts="")
+        .order_by("-sent_at", "-created_at")[:5]
+    )
+    for delivery in deliveries:
+        conn = _active_slack_connection(delivery.rule)
+        if conn is not None and delivery.channel_id and delivery.slack_ts:
+            connection = conn
+            channel_id = delivery.channel_id
+            thread_ts = delivery.slack_ts
+            break
+
+    if connection is None:
+        project = getattr(cluster, "project", None)
+        org_id = getattr(project, "organization_id", None)
+        ws_id = getattr(project, "workspace_id", None)
+        project_id = getattr(cluster, "project_id", None)
+        if org_id is None or ws_id is None:
+            return False
+        snapshot = issue_snapshot(cluster)
+        if not snapshot.get("visible"):
+            return False
+        rules = (
+            ErrorFeedAlertRule.no_workspace_objects.filter(
+                organization_id=org_id,
+                workspace_id=ws_id,
+                enabled=True,
+                deleted=False,
+                slack_enabled=True,
+                slack_connection_id__isnull=False,
+            )
+            .filter(Q(project_id=project_id) | Q(project__isnull=True))
+            .exclude(slack_channel_id="")
+            .order_by("project_id", "-created_at")[:50]
+        )
+        for rule in rules:
+            if not _filters_match(rule, snapshot):
+                continue
+            conn = _active_slack_connection(rule)
+            if conn is not None and rule.slack_channel_id:
+                connection = conn
+                channel_id = rule.slack_channel_id
+                thread_ts = None
+                break
+
+    if connection is None or not channel_id:
+        return False
+
+    from integrations.services.slack_service import SlackApiError, SlackService
+
+    text = _epoch_ended_slack_line(
+        ending=ending,
+        epoch_url=epoch_url,
+        pr_url=pr_url,
+        epoch_label=epoch_label,
+    )
+    try:
+        credentials = CredentialManager.decrypt(bytes(connection.encrypted_credentials))
+        SlackService().post_message(credentials, channel_id, text, thread_ts=thread_ts)
+        return True
+    except SlackApiError as exc:
+        logger.warning(
+            "feed_alert_epoch_ended_slack_api_error",
+            cluster_id=str(getattr(cluster, "id", "")),
+            error_code=str(exc.code)[:100],
+        )
+        return False
+    except Exception:  # noqa: BLE001 - Slack notice never blocks epoch completion
+        logger.exception(
+            "feed_alert_epoch_ended_slack_failed",
+            cluster_id=str(getattr(cluster, "id", "")),
+        )
+        return False
+
+
+DRAIN_BUDGET_SECONDS = 90
+# Budget is checked between items; one Slack call or query may run past it.
+DRAIN_TIME_LIMIT_SECONDS = 180
+
+
+@temporal_activity(max_retries=0, time_limit=DRAIN_TIME_LIMIT_SECONDS, queue="tasks_s")
 def drain_feed_alerts() -> None:
     """Recover missed dispatch and process bounded event/delivery batches."""
+    started = monotonic()
     event_ids = list(
         ErrorFeedIssueEvent.no_workspace_objects.filter(processed_at__isnull=True)
         .order_by("created_at", "id")
         .values_list("id", flat=True)[:100]
     )
     for event_id in event_ids:
+        if monotonic() - started >= DRAIN_BUDGET_SECONDS:
+            logger.warning("feed_alert_drain_budget_reached", stage="events")
+            break
         try:
             _queue_event(ErrorFeedIssueEvent.no_workspace_objects.get(pk=event_id))
         except Exception:
@@ -384,6 +630,9 @@ def drain_feed_alerts() -> None:
         .values_list("id", flat=True)[:100]
     )
     for delivery_id in due_ids:
+        if monotonic() - started >= DRAIN_BUDGET_SECONDS:
+            logger.warning("feed_alert_drain_budget_reached", stage="deliveries")
+            break
         try:
             _send_delivery(delivery_id)
         except Exception:

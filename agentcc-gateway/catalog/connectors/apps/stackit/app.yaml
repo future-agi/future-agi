@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "stackit"
+version: "1.0.1"
+name: "STACKIT Cloud"
+description: "Provision STACKIT sovereign European cloud VMs, SKE Kubernetes clusters, volumes, and networks."
+vendor:
+  name: "Schwarz IT"
+  domains:
+    - "stackit.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "cloud-compute"
+  - "european-cloud"
+  - "infrastructure"
+tags:
+  - "stackit"
+  - "sovereign-cloud"
+  - "ske"
+  - "germany"
+docsUrl: "https://docs.api.stackit.cloud/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.api.stackit.cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

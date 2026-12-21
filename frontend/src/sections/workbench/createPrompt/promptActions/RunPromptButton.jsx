@@ -9,12 +9,12 @@ const RunPromptButton = ({ children, ...props }) => {
       variant="contained"
       color="primary"
       size="small"
-      sx={{ minWidth: "130px" }}
+      sx={{ minWidth: "130px", whiteSpace: "nowrap" }}
       startIcon={
         <Iconify
           icon="solar:play-linear"
-          width="16px"
-          height="16px"
+          width="14px"
+          height="14px"
           sx={{
             cursor: "pointer",
             marginRight: "-4px",

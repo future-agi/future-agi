@@ -54,6 +54,9 @@ from tracer.services.clickhouse.graph_read_cost import (
     user_graph_scan_fits_wall,
     user_graph_scan_window,
 )
+from tracer.services.clickhouse.query_builders.agent_graph import (
+    AGENT_GRAPH_PATH_ORDERING_BASIS,
+)
 from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
 from tracer.services.clickhouse.query_builders.time_series import (
     TimeSeriesQueryBuilder,
@@ -81,8 +84,12 @@ GRAPH_RESULT_BYTES = settings.DASHBOARD_ROLLUP_MAX_RESULT_BYTES
 # Part of the cache identity, not a database schema version. Incrementing this
 # prevents a rolling deploy from serving a 30-day cached payload produced by
 # the retired hierarchy-as-path projection. 7: retires snapshots whose window
-# bounds were read truncated to the whole second.
-AGENT_GRAPH_PAYLOAD_VERSION = 7
+# bounds were read truncated to the whole second. 8: retires snapshots whose
+# ``path_edges`` were always empty, before observed sibling order was published.
+# An older worker taking a version-8 job mid-deploy ignores the version, so a
+# snapshot is also served only when it carries ``path_ordering_basis``
+# (``_snapshot_publishes_path_order``).
+AGENT_GRAPH_PAYLOAD_VERSION = 8
 # The same, for the exact system-metric snapshots (observe-system-graph,
 # observe-session-system-graph, observe-user-system-graph). The version
 # rotates the identity, and with it the cache, alias, refresh-lock and
@@ -92,8 +99,10 @@ AGENT_GRAPH_PAYLOAD_VERSION = 7
 # (graph_metric_statistic.snapshot_names_its_statistic), which covers an
 # older worker taking a current-version job mid-deploy. 4: retires snapshots
 # whose fractional-second window bounds were read truncated to the second (a
-# default "now" window counted the wrong second at each edge).
-OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 4
+# default "now" window counted the wrong second at each edge). 5: retires
+# Sessions cost and token snapshots that summed root spans only; those charts
+# now sum the billable usage of every live member span.
+OBSERVE_SYSTEM_GRAPH_PAYLOAD_VERSION = 5
 # A short-window selector may prove as many as 4,096 trace matches. Decoration
 # fans each trace set into child-span reads, so keep the same finite 40-trace
 # envelope used by the long-window sampler before any decoration query runs.
@@ -968,14 +977,19 @@ def _snapshot_has_monetary_coverage(
     namespace: str, metric_id: str | None, payload: Any
 ) -> bool:
     """An old worker must not publish a price-only payload under a new cache key."""
+    if namespace == "observe-eval-chart-series":
+        # The eval chart caches one series per choice as a list and carries no
+        # money, so a list of series dicts is covered.
+        return isinstance(payload, list) and all(
+            isinstance(series, dict) for series in payload
+        )
     if not isinstance(payload, dict):
         return False
     if namespace == "observe-agent-graph":
-        points = [
-            point
-            for key in ("nodes", "edges", "path_edges")
-            for point in payload.get(key, [])
-        ]
+        # Path edges are ordering-only and carry no money by design, so they
+        # are not monetary points; requiring coverage there would reject
+        # every snapshot with a sibling sequence.
+        points = [point for key in ("nodes", "edges") for point in payload.get(key, [])]
     elif namespace == "observe-all-system-graphs":
         points = payload.get("cost", [])
     elif namespace in {"observe-system-graph", "observe-user-system-graph"} and str(
@@ -987,6 +1001,21 @@ def _snapshot_has_monetary_coverage(
     return all(
         isinstance(point, dict) and isinstance(point.get("cost_coverage"), dict)
         for point in points
+    )
+
+
+def _snapshot_publishes_path_order(namespace: str, payload: Any) -> bool:
+    """An old worker must not publish always-empty path edges under a new key.
+
+    Such a worker ignores ``payload_version`` and writes no
+    ``path_ordering_basis``; its snapshot is a miss a current worker
+    recomputes. Other namespaces pass through.
+    """
+    if namespace != "observe-agent-graph":
+        return True
+    return (
+        isinstance(payload, dict)
+        and payload.get("path_ordering_basis") == AGENT_GRAPH_PATH_ORDERING_BASIS
     )
 
 
@@ -1022,10 +1051,12 @@ def _read_or_refresh_exact_graph(
         pending_payload=pending_payload,
         schedule_on_miss=schedule_on_miss,
         revalidate_open_window=revalidate_open_window,
-        # A stale worker's missing companion is a miss, never a free price.
+        # A stale worker's missing companion is a miss, never a free price
+        # or an empty path.
         accept_snapshot=lambda payload: (
             snapshot_names_its_statistic(namespace, metric_id, payload)
             and _snapshot_has_monetary_coverage(namespace, metric_id, payload)
+            and _snapshot_publishes_path_order(namespace, payload)
         ),
     )
 

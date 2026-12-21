@@ -7,7 +7,6 @@ Tasks for:
 - Clustering project errors
 """
 
-import gc
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -18,6 +17,9 @@ from django.db import close_old_connections
 from django.db.models import F
 from django.utils import timezone
 
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    PRICING_SOURCE_NOT_COLLECTED,
+)
 from tfc.temporal import temporal_activity
 from tracer.models.trace_error_analysis import TraceErrorAnalysis
 from tracer.services.falcon_background_analysis import (
@@ -117,6 +119,9 @@ def analyze_single_trace(
             root = roots.get(str(trace_id))
         if project is None or root is None:
             logger.warning(f"Trace {trace_id} not found, skipping analysis.")
+            # Release the running claim so the feed reports the failure and a
+            # retry can be dispatched right away.
+            deep_analysis_state.set_failed(str(trace_id))
             return {"success": False, "trace_id": trace_id, "error": "Trace not found"}
         organization = project.organization
 
@@ -211,9 +216,9 @@ def analyze_single_trace(
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(agent, "cost", {}).get("total_cost", 0)
+            actual_cost = getattr(agent, "cost", {}).get("total_cost") or 0
             if not actual_cost and hasattr(agent, "llm"):
-                actual_cost = getattr(agent.llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(agent.llm, "cost", {}).get("total_cost") or 0
 
             credits = 0
             if BillingConfig is not None:
@@ -234,6 +239,9 @@ def analyze_single_trace(
                             "source_id": str(trace_id),
                             "errors_found": error_count,
                             "raw_cost_usd": str(actual_cost),
+                            # The agent's model calls are not read back, so the
+                            # amount above is a cost nobody collected.
+                            "pricing_source": PRICING_SOURCE_NOT_COLLECTED,
                             **llm_usage_properties(agent),
                         },
                     )
@@ -259,7 +267,6 @@ def analyze_single_trace(
 
         return {"success": False, "trace_id": trace_id, "error": str(e)}
     finally:
-        gc.collect()
         close_old_connections()
 
 

@@ -28,6 +28,8 @@ permanent historical record.
 from __future__ import annotations
 
 import os
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from django.conf import settings
@@ -60,6 +62,26 @@ def get_v2_config() -> dict[str, Any]:
             return env_value
         return fallback
 
+    from tfc.utils.clickhouse_auth import resolve_ch_password
+
+    auth_mode = configured(
+        "CH25_AUTH_MODE",
+        "CH25_AUTH_MODE",
+        legacy.get("CH_AUTH_MODE", "password"),
+    )
+    token_file = configured(
+        "CH25_TOKEN_FILE",
+        "CH25_TOKEN_FILE",
+        legacy.get("CH_TOKEN_FILE", ""),
+        allow_empty=True,
+    )
+    static_password = configured(
+        "CH25_PASSWORD",
+        "CH25_PASSWORD",
+        legacy.get("CH_PASSWORD", ""),
+        allow_empty=True,
+    )
+
     return {
         "host": configured(
             "CH25_HOST", "CH25_HOST", legacy.get("CH_HOST", "127.0.0.1")
@@ -71,12 +93,13 @@ def get_v2_config() -> dict[str, Any]:
         "user": configured(
             "CH25_USER", "CH25_USER", legacy.get("CH_USERNAME", "default")
         ),
-        "password": configured(
-            "CH25_PASSWORD",
-            "CH25_PASSWORD",
-            legacy.get("CH_PASSWORD", ""),
-            allow_empty=True,
+        "password": resolve_ch_password(
+            auth_mode=auth_mode,
+            token_file=token_file,
+            password=static_password,
         ),
+        "auth_mode": auth_mode,
+        "token_file": token_file,
         "database": configured(
             "CH25_DATABASE", "CH25_DATABASE", legacy.get("CH_DATABASE", "futureagi")
         ),
@@ -112,4 +135,20 @@ def get_reader():
     )
 
 
-__all__ = ["get_v2_config", "get_reader"]
+@contextmanager
+def reader_with_server_cap(
+    execution_cap_ms: int,
+    reader_factory: Callable[[], Any] | None = None,
+) -> Iterator[Any]:
+    """Open a ``CHSpanReader`` under an explicit application execution cap."""
+    from tracer.services.clickhouse.application_read_policy import (
+        application_read_context,
+    )
+
+    factory = reader_factory or get_reader
+    with application_read_context(True, execution_cap_ms=int(execution_cap_ms)):
+        with factory() as reader:
+            yield reader
+
+
+__all__ = ["get_v2_config", "get_reader", "reader_with_server_cap"]

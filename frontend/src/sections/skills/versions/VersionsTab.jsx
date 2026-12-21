@@ -289,7 +289,7 @@ export default function VersionsTab({ skill }) {
                     label: "Move",
                     // The server's canMove flag can still allow a viewer of this workspace; the shared rule decides too.
                     disabled: !canWrite || label.canMove !== true,
-                    reason: isViewer ? VIEWER_LABEL_REASON : label.canMove === true ? undefined : isProtectedLabel(label) ? "Only workspace admins can move it" : "Your access can't move this label",
+                    reason: isViewer ? VIEWER_LABEL_REASON : label.canMove === true ? undefined : isProtectedLabel(label) ? "Only workspace or organization admins can move it" : "Your access can't move this label",
                     onClick: () => setMove({ label: label.name }),
                   },
                   { label: "History", onClick: () => setHistory(label.name) },
@@ -342,8 +342,8 @@ export default function VersionsTab({ skill }) {
           ]}
         />
       <Menu anchorEl={labelMenu?.anchor} open={Boolean(labelMenu)} onClose={() => setLabelMenu(null)}>
-        <MenuItem onClick={() => { setHistory(''); setLabelMenu(null); }}><ListItemIcon><Iconify icon="solar:history-linear" width={16} /></ListItemIcon>History</MenuItem>
-        <MenuItem disabled={skill.permissions?.canManageLabelProtection !== true} onClick={() => { setProtectionOpen(true); setLabelMenu(null); }}><ListItemIcon><Iconify icon="solar:lock-linear" width={16} /></ListItemIcon>Protection</MenuItem>
+        <MenuItem onClick={() => { setHistory(''); setLabelMenu(null); }}><ListItemIcon><Iconify icon="solar:history-linear" width={14} /></ListItemIcon>History</MenuItem>
+        <MenuItem disabled={skill.permissions?.canManageLabelProtection !== true} onClick={() => { setProtectionOpen(true); setLabelMenu(null); }}><ListItemIcon><Iconify icon="solar:lock-linear" width={14} /></ListItemIcon>Protection</MenuItem>
       </Menu>
       <LabelProtectionDialog open={protectionOpen} onClose={() => setProtectionOpen(false)} skill={skill} />
       <MoveLabelDialog

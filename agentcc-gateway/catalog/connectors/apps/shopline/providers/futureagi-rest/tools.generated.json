@@ -1,0 +1,737 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.shopline.com/docs/admin-rest-api/",
+    "sha256": "25befb7bdbfa10a7a3cd08a632ae5d6a6870496b7abee1fc7503e64665c85da8"
+  },
+  "tools": [
+    {
+      "name": "list_sl_products",
+      "title": "List SHOPLINE sl products",
+      "description": "Retrieve a paginated list of sl products from SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/openapi/v20240601/products/products.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl products per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_product",
+      "title": "Get SHOPLINE sl product",
+      "description": "Fetch full details for one SHOPLINE sl product by product_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/openapi/v20240601/products/products.json/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "SHOPLINE sl product identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_product",
+      "title": "Create SHOPLINE sl product",
+      "description": "Create a new sl product record in SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/openapi/v20240601/products/products.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "variants": {
+            "type": "array",
+            "description": "SKU price/stock variants",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "title",
+          "variants"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_product",
+      "title": "Update SHOPLINE sl product",
+      "description": "Update fields on an existing SHOPLINE sl product.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/admin/openapi/v20240601/products/products.json/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "SHOPLINE sl product identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Product title"
+          },
+          "variants": {
+            "type": "array",
+            "description": "SKU price/stock variants",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_product",
+      "title": "Delete SHOPLINE sl product",
+      "description": "Permanently delete a sl product from SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/admin/openapi/v20240601/products/products.json/{product_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "description": "SHOPLINE sl product identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "product_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_orders",
+      "title": "List SHOPLINE sl orders",
+      "description": "Retrieve a paginated list of sl orders from SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/openapi/v20240601/orders.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_order",
+      "title": "Get SHOPLINE sl order",
+      "description": "Fetch full details for one SHOPLINE sl order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/openapi/v20240601/orders.json/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "SHOPLINE sl order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_order",
+      "title": "Create SHOPLINE sl order",
+      "description": "Create a new sl order record in SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/openapi/v20240601/orders.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "line_items": {
+            "type": "array",
+            "description": "Ordered variants",
+            "items": {
+              "type": "string"
+            }
+          },
+          "email": {
+            "type": "string",
+            "description": "Buyer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "line_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_order",
+      "title": "Update SHOPLINE sl order",
+      "description": "Update fields on an existing SHOPLINE sl order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/admin/openapi/v20240601/orders.json/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "SHOPLINE sl order identifier"
+          },
+          "line_items": {
+            "type": "array",
+            "description": "Ordered variants",
+            "items": {
+              "type": "string"
+            }
+          },
+          "email": {
+            "type": "string",
+            "description": "Buyer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_customers",
+      "title": "List SHOPLINE sl customers",
+      "description": "Retrieve a paginated list of sl customers from SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/openapi/v20240601/customers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_customer",
+      "title": "Get SHOPLINE sl customer",
+      "description": "Fetch full details for one SHOPLINE sl customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/openapi/v20240601/customers.json/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "SHOPLINE sl customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_customer",
+      "title": "Create SHOPLINE sl customer",
+      "description": "Create a new sl customer record in SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/openapi/v20240601/customers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sl_customer",
+      "title": "Update SHOPLINE sl customer",
+      "description": "Update fields on an existing SHOPLINE sl customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/admin/openapi/v20240601/customers.json/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "SHOPLINE sl customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_customer",
+      "title": "Delete SHOPLINE sl customer",
+      "description": "Permanently delete a sl customer from SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/admin/openapi/v20240601/customers.json/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "SHOPLINE sl customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sl_discounts",
+      "title": "List SHOPLINE sl discounts",
+      "description": "Retrieve a paginated list of sl discounts from SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/openapi/v20240601/discounts/price_rules.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sl discounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sl_discount",
+      "title": "Get SHOPLINE sl discount",
+      "description": "Fetch full details for one SHOPLINE sl discount by rule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/openapi/v20240601/discounts/price_rules.json/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "SHOPLINE sl discount identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sl_discount",
+      "title": "Create SHOPLINE sl discount",
+      "description": "Create a new sl discount record in SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/openapi/v20240601/discounts/price_rules.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Promotion rule name"
+          },
+          "value": {
+            "type": "string",
+            "description": "Discount value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "title",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sl_discount",
+      "title": "Delete SHOPLINE sl discount",
+      "description": "Permanently delete a sl discount from SHOPLINE.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/admin/openapi/v20240601/discounts/price_rules.json/{rule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "description": "SHOPLINE sl discount identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "rule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fulfill_shopline_order",
+      "title": "Create SHOPLINE order fulfillment",
+      "description": "Attach carrier tracking and mark SHOPLINE order line items fulfilled.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/openapi/v20240601/orders/{order_id}/fulfillments.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "tracking_info_list": {
+            "type": "array",
+            "description": "Carrier and tracking objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "order_id",
+          "tracking_info_list"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_shopline_inventory",
+      "title": "Set SHOPLINE inventory level",
+      "description": "Update available stock quantity for a SHOPLINE inventory item at a location.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/admin/openapi/v20240601/inventory_levels/set.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "inventory_item_id": {
+            "type": "string",
+            "description": "Inventory item ID"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Warehouse location ID"
+          },
+          "available": {
+            "type": "integer",
+            "description": "Stock units"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.shopline.com",
+        "required": [
+          "inventory_item_id",
+          "location_id",
+          "available"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -126,7 +126,7 @@ export default function AgentTracingProjectNote({
             onError: (err) => {
               setObsOverride(null);
               setErrorText(
-                errorMessage(err) || "Couldn't turn observability on.",
+                errorMessage(err, "Couldn't turn observability on."),
               );
             },
           },
@@ -149,7 +149,7 @@ export default function AgentTracingProjectNote({
           >
             <Iconify
               icon="solar:graph-new-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -195,7 +195,7 @@ export default function AgentTracingProjectNote({
       >
         <Iconify
           icon="solar:check-circle-linear"
-          width={16}
+          width={14}
           sx={{ color: "status.success.fg", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -263,9 +263,7 @@ export default function AgentTracingProjectNote({
           onLinked?.(next);
         },
         onError: (err) => {
-          setErrorText(
-            errorMessage(err) || "Couldn't create a tracing project.",
-          );
+          setErrorText(errorMessage(err, "Couldn't create a tracing project."));
         },
       },
     );
@@ -295,7 +293,7 @@ export default function AgentTracingProjectNote({
             return;
           }
           setErrorText(
-            errorMessage(err) || "Couldn't link that tracing project.",
+            errorMessage(err, "Couldn't link that tracing project."),
           );
         },
       },
@@ -320,7 +318,7 @@ export default function AgentTracingProjectNote({
       >
         <Iconify
           icon="solar:graph-new-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary", flexShrink: 0, mt: 0.25 }}
         />
         <Box sx={{ flex: 1, minWidth: 0 }}>

@@ -58,6 +58,7 @@ def _run_span(observation_span, custom_eval_config, **_):
         eval_task_id=None,
         type=OBSERVE,
         run_params=dict(RUN_PARAMS),
+        project_id=observation_span.project_id,
     )
 
 
@@ -254,4 +255,4 @@ def test_a_run_is_logged_by_the_model_it_is_configured_with(
         trace=trace,
         trace_session=trace_session,
     )
-    assert seen == ["turing_large_evaluator"]
+    assert seen == ["code_evaluator"]

@@ -482,6 +482,29 @@ export default function NudgeCard({ turn }) {
   }
   const title = heading(nudge);
   const pending = nudge.state === "pending";
+  if (pending && nudge.facts.firstBuild) {
+    return (
+      <Box
+        data-testid={`nudge-card-${nudge.id}`}
+        component="section"
+        aria-label={title}
+        sx={{
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: "8px",
+          p: 1.5,
+        }}
+      >
+        <Stack spacing={1}>
+          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+            {title}
+          </Typography>
+          <NudgeFacts nudge={nudge} />
+          <Line>{COPY.firstBuild(named(nudge.triggerAgentVersion))}</Line>
+        </Stack>
+      </Box>
+    );
+  }
   const actions = (
     <NudgeActions
       nudge={nudge}

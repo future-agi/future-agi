@@ -1,6 +1,7 @@
 import PropTypes from "prop-types";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  Alert,
   Autocomplete,
   Box,
   Divider,
@@ -282,7 +283,10 @@ export default function ScenarioEditor({
     const sent = draft.faults || [];
     const answer = await onSave({ changes, rework });
     setSaving(false);
-    if (answer.failed) return;
+    if (answer.failed) {
+      if (answer.error) setSaveError(answer.error);
+      return;
+    }
     if (answer.refused.length) {
       const faults = answer.refused.find((one) => one.field === "faults");
       if (faults?.problems?.length)
@@ -373,7 +377,7 @@ export default function ScenarioEditor({
             onClick={onClose}
             sx={{ color: "text.tertiary" }}
           >
-            <Iconify icon="solar:close-circle-linear" width={20} />
+            <Iconify icon="solar:close-circle-linear" width={18} />
           </IconButton>
         </Stack>
 
@@ -503,7 +507,7 @@ export default function ScenarioEditor({
                 >
                   <Iconify
                     icon="solar:user-rounded-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.tertiary", flexShrink: 0 }}
                   />
                   <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -590,7 +594,6 @@ export default function ScenarioEditor({
                 onChange={(next) => set("faults")(next)}
                 env={env}
                 disabled={!canEdit("faults")}
-                error={saveError}
                 problems={faultProblems}
               />
             </>
@@ -688,6 +691,12 @@ export default function ScenarioEditor({
             }}
           />
         </Stack>
+
+        {saveError && (
+          <Box sx={{ px: 3, pb: 1.5, flexShrink: 0 }}>
+            <Alert severity="error">{saveError}</Alert>
+          </Box>
+        )}
 
         <Stack
           direction="row"
@@ -889,7 +898,7 @@ function SectionHeader({ title, hint, tag, tagHint, tagIcon }) {
                 flexShrink: 0,
               }}
             >
-              {tagIcon && <Iconify icon={tagIcon} width={12} />}
+              {tagIcon && <Iconify icon={tagIcon} width={11} />}
               {tag}
             </Box>
           </Tooltip>

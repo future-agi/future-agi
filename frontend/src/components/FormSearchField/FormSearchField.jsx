@@ -3,6 +3,16 @@ import React from "react";
 import Iconify from "../iconify";
 import PropTypes from "prop-types";
 
+/**
+ * Other props go to the MUI TextField.
+ * @param {{
+ *   searchQuery?: string,
+ *   onChange?: import("react").ChangeEventHandler<HTMLInputElement>,
+ *   sx?: object,
+ *   InputProps?: object,
+ *   [key: string]: any,
+ * }} props
+ */
 const FormSearchField = ({
   searchQuery,
   onChange,
@@ -15,7 +25,7 @@ const FormSearchField = ({
       <InputAdornment position="start">
         <Iconify
           icon="solar:magnifer-linear"
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
       </InputAdornment>

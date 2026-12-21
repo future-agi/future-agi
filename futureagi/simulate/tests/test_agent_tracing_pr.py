@@ -32,8 +32,10 @@ from simulate.services.agent_tracing_pr import (
     _add_node_dependency,
     _add_python_requirement,
     _branch_name,
+    _entry_language,
     _env_example_content,
     _format_dotenv_value,
+    _run_instructions_markdown,
     resolve_agent_for_tracing_pr,
 )
 from tfc.middleware.workspace_context import (
@@ -490,14 +492,26 @@ class TestPureHelpers:
     def test_branch_name_is_deterministic_and_git_safe(self):
         assert (
             _branch_name("Invoice Copies #2!", "12345678-0000-0000-0000-000000000000")
-            == "futureagi/enable-tracing-invoice-copies-2"
+            == "futureagi/enable-tracing-invoice-copies-2-12345678"
         )
         assert (
             _branch_name("!!!", "abcdef12-0000-0000-0000-000000000000")
             == "futureagi/enable-tracing-project-abcdef12"
         )
 
-    def test_dotenv_formatting_escapes_special_characters_and_newlines(self):
+    def test_branch_name_differs_for_colliding_project_names_and_subfolders(self):
+        id1 = "11111111-0000-0000-0000-000000000000"
+        id2 = "22222222-0000-0000-0000-000000000000"
+        assert _branch_name("Support Bot", id1) != _branch_name("support-bot", id2)
+        long_a = "a" * 59 + "x"
+        long_b = "a" * 59 + "y"
+        assert _branch_name(long_a, id1) != _branch_name(long_b, id2)
+        in_a = _branch_name("Support Bot", id1, "svc/a")
+        assert in_a != _branch_name("Support Bot", id1, "svc/b")
+        assert in_a.startswith("futureagi/enable-tracing-support-bot-11111111-")
+
+    def test_dotenv_formatting_escapes_special_characters_and_newlines(self, settings):
+        settings.CLOUD_DEPLOYMENT = "US"
         assert _format_dotenv_value("invoice-copies") == "invoice-copies"
         assert _format_dotenv_value("Customer Support #1") == '"Customer Support #1"'
         formatted = _format_dotenv_value('bot\nEVIL="1"$HOME`id`')
@@ -515,10 +529,56 @@ class TestPureHelpers:
             'FI_PROJECT_NAME="bot EVIL=1"',
         ]
 
+    def test_self_hosted_env_example_points_traceai_at_the_install(self, settings):
+        """traceAI defaults to Future AGI Cloud: off it, the env file names this
+        install's API and collector instead of a commented cloud default."""
+        settings.CLOUD_DEPLOYMENT = ""
+        settings.FI_API_PUBLIC_URL = "http://localhost:8001/"
+        settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4319"
+
+        env_file = _env_example_content("bot")
+
+        assignments = [
+            line
+            for line in env_file.splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        assert assignments[-2:] == [
+            "FI_BASE_URL=http://localhost:8001",
+            "FI_TRACES_URL=http://localhost:4319",
+        ]
+        assert "api.futureagi.com" not in env_file
+
+    def test_dev_cloud_env_and_instructions_omit_blank_traces_url(self, settings):
+        settings.CLOUD_DEPLOYMENT = "DEV"
+        settings.FI_API_PUBLIC_URL = "https://dev.api.futureagi.com"
+        settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
+
+        env_file = _env_example_content("bot")
+        instructions = _run_instructions_markdown(
+            language="python",
+            project_name="bot",
+            entry="agent.py",
+            node_pm="npm",
+            python_pm="pip",
+            python_sdks=["traceai-anthropic"],
+            manifest_edited=None,
+        )
+
+        assert "FI_BASE_URL=https://dev.api.futureagi.com" in env_file
+        assert "FI_TRACES_URL" not in env_file
+        assert "export FI_BASE_URL=https://dev.api.futureagi.com" in instructions
+        assert "FI_TRACES_URL" not in instructions
+        assert "fi-instrument python agent.py" in instructions
+
+    def test_entry_language_handles_module_colon_callable(self):
+        assert _entry_language("src/main.py:app") == "python"
+        assert _entry_language("src/server.ts:handler") == "node"
+
     def test_add_python_requirement_skips_hashed_continuation_or_duplicate_files(self):
         assert (
             _add_python_requirement("openai==1.50.0\n")
-            == "openai==1.50.0\nfi-instrumentation-otel\n"
+            == "openai==1.50.0\nfi-instrumentation-otel>=1.5.0\n"
         )
         assert _add_python_requirement("fi-instrumentation-otel>=1.5\n") is None
         assert _add_python_requirement("fi_instrumentation_otel\n") is None
@@ -572,7 +632,7 @@ class TestAgentTracingPullRequestHappyPaths:
         assert data == {
             "pr_url": "https://github.com/acme/support-agent/pull/1",
             "pr_number": 1,
-            "branch": "futureagi/enable-tracing-invoice-copies",
+            "branch": _branch_name(project.name, str(project.id)),
             "created": True,
             "language": "python",
             "files_changed": [".env.futureagi.example", "requirements.txt"],
@@ -594,7 +654,9 @@ class TestAgentTracingPullRequestHappyPaths:
         assert "ghs_test_secret_token_do_not_leak" not in pr["body"]
 
         req_text = committed["requirements.txt"].decode("utf-8")
-        assert req_text == "openai==1.50.0\nfastapi==0.115.0\nfi-instrumentation-otel\n"
+        assert req_text == (
+            "openai==1.50.0\nfastapi==0.115.0\nfi-instrumentation-otel>=1.5.0\n"
+        )
 
     def test_python_pyproject_only_repo_never_mutates_toml_and_adds_setup_guide(
         self, auth_client, organization, workspace, user
@@ -618,8 +680,39 @@ class TestAgentTracingPullRequestHappyPaths:
         committed = repo.committed_files_for_branch(data["branch"])
         assert "pyproject.toml" not in committed
         guide = committed["TRACING_SETUP.md"].decode("utf-8")
-        assert "uv add fi-instrumentation-otel" in guide
+        assert 'uv add "fi-instrumentation-otel>=1.5.0"' in guide
         assert "fi-instrument python app.py" in guide
+
+    def test_python_pyproject_listing_an_old_sdk_gets_the_minimum_version(
+        self, auth_client, organization, workspace, user
+    ):
+        """An SDK older than 1.5.0 ignores FI_TRACES_URL and sends spans to the
+        API, where they are dropped: the pull request names the minimum and its
+        install command raises an existing pin to it."""
+        project = _create_project(organization, workspace, user, name="ledger-bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(organization, workspace, production_project=project)
+        repo = _FakeGitHubRepo(
+            files={
+                "pyproject.toml": (
+                    b'[project]\nname = "ledger"\n'
+                    b'dependencies = ["openai", "fi-instrumentation-otel==1.2.0"]\n'
+                ),
+                "uv.lock": b"version = 1\n",
+            }
+        )
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 201, response.content
+        data = response.json()
+        assert data["files_changed"] == [".env.futureagi.example"]
+        committed = repo.committed_files_for_branch(data["branch"])
+        assert "pyproject.toml" not in committed
+        body = repo.pulls[0]["body"]
+        assert "already listed in `pyproject.toml`" in body
+        assert "version 1.5.0 or later" in body
+        assert 'uv add "fi-instrumentation-otel>=1.5.0"' in body
 
     def test_node_package_json_without_lockfile_adds_traceai_auto_dependency(
         self, auth_client, organization, workspace, user
@@ -939,7 +1032,7 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         _connect_github_installation(organization, workspace, user)
         agent = _create_code_agent(organization, workspace, production_project=project)
         repo = _FakeGitHubRepo(files={"requirements.txt": b"openai\n"})
-        branch = "futureagi/enable-tracing-invoice-copies"
+        branch = _branch_name(project.name, str(project.id))
         repo.add_open_pr(
             branch, number=42, files=[".env.futureagi.example", "requirements.txt"]
         )
@@ -983,7 +1076,7 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         _connect_github_installation(organization, workspace, user)
         agent = _create_code_agent(organization, workspace, production_project=project)
         repo = _FakeGitHubRepo(files={"requirements.txt": b"openai\n"})
-        branch = "futureagi/enable-tracing-support-bot"
+        branch = _branch_name(project.name, str(project.id))
         other_sha = repo._sha("commit:human")
         repo.commits[other_sha] = {
             "sha": other_sha,
@@ -1018,6 +1111,176 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         assert response.status_code == 409, response.content
         assert response.json()["code"] == "tracing_pr_already_configured"
         assert repo.write_calls == []
+
+    @pytest.mark.parametrize(
+        "pyproject",
+        [
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n'
+                b'fi-instrumentation-otel = "^0.1"\n'
+            ),
+            (
+                b"[tool.poetry.group.tracing.dependencies]\n"
+                b'fi_instrumentation_otel = { version = "^0.1" }\n'
+            ),
+            (
+                b'[tool.poetry]\nname = "bot"\n\n[tool.poetry.dependencies]\n'
+                b'  "fi-instrumentation-otel" = "^0.1"\n'
+            ),
+            (
+                b'[project]\nname = "bot"\n'
+                b'dependencies = ["openai", "fi-instrumentation-otel>=0.1"]\n'
+            ),
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n'
+                b'fi-instrumentation-otel.version = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n'
+                b'fi-instrumentation-otel . extras = ["all"]\n'
+            ),
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n'
+                b'"fi-instrumentation-otel".version = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry]\nname = "bot"\n'
+                b'dependencies.fi-instrumentation-otel = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry.dependencies]\npython = "^3.11"\n\n'
+                b"[tool.poetry.dependencies.fi-instrumentation-otel]\n"
+                b'version = "^0.1"\n'
+            ),
+            (
+                b"[tool.poetry.group.tracing.dependencies.fi_instrumentation_otel]\n"
+                b'version = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry.group."my grp".dependencies.fi-instrumentation-otel]\n'
+                b'version = "^0.1"\n'
+            ),
+            (
+                b'[tool.poetry.dependencies."fi-instrumentation-otel"]\n'
+                b'version = "^0.1"\noptional = false\n'
+            ),
+            (
+                b"[tool.poetry.dev-dependencies.fi-instrumentation-otel]\n"
+                b'version = "^0.1"\n'
+            ),
+        ],
+        ids=[
+            "bare-key",
+            "group-underscore-key",
+            "quoted-key",
+            "pep621-string",
+            "dotted-version-key",
+            "dotted-extras-key-spaced",
+            "quoted-dotted-key",
+            "parent-dotted-key",
+            "sub-table",
+            "group-sub-table",
+            "quoted-group-sub-table",
+            "quoted-name-sub-table",
+            "dev-dependencies-sub-table",
+        ],
+    )
+    def test_post_merge_poetry_table_retry_returns_409_already_configured(
+        self, auth_client, organization, workspace, user, pyproject
+    ):
+        project = _create_project(organization, workspace, user, name="poetry-bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(organization, workspace, production_project=project)
+        repo = _FakeGitHubRepo(
+            files={
+                "pyproject.toml": pyproject,
+                "poetry.lock": b"# poetry lock\n",
+                ".env.futureagi.example": _env_example_content("poetry-bot").encode(
+                    "utf-8"
+                ),
+            }
+        )
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 409, response.content
+        assert response.json()["code"] == "tracing_pr_already_configured"
+        assert repo.write_calls == []
+
+    def test_poetry_repo_with_similarly_named_key_still_gets_setup_guide(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _create_project(organization, workspace, user, name="poetry-bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(organization, workspace, production_project=project)
+        pyproject = (
+            b"[tool.poetry.dependencies]\n"
+            b'fi-instrumentation-otel-extra = "^1.0"\n'
+            b'# fi-instrumentation-otel = "^0.1"\n'
+        )
+        repo = _FakeGitHubRepo(
+            files={"pyproject.toml": pyproject, "poetry.lock": b"# poetry lock\n"}
+        )
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 201, response.content
+        data = response.json()
+        assert data["files_changed"] == [".env.futureagi.example", "TRACING_SETUP.md"]
+        committed = repo.committed_files_for_branch(data["branch"])
+        guide = committed["TRACING_SETUP.md"].decode("utf-8")
+        assert 'poetry add "fi-instrumentation-otel' in guide
+
+    @pytest.mark.parametrize(
+        "pyproject",
+        [
+            (
+                b"[tool.poetry.dependencies]\n"
+                b'fi-instrumentation-otel-extra.version = "^1.0"\n'
+            ),
+            (
+                b"[tool.poetry.dependencies]\n"
+                b'"fi-instrumentation-otel-extra".version = "^1.0"\n'
+            ),
+            (
+                b"[tool.poetry.dependencies.fi-instrumentation-otel-extra]\n"
+                b'version = "^1.0"\n'
+            ),
+            (
+                b"[tool.poetry.group.tracing.dependencies.fi-instrumentation-otel-x]\n"
+                b'version = "^1.0"\n'
+            ),
+            (
+                b'[project]\nname = "bot"\n'
+                b'dependencies = ["fi-instrumentation-otel-extra>=1.0"]\n'
+            ),
+        ],
+        ids=[
+            "dotted-key",
+            "quoted-dotted-key",
+            "sub-table",
+            "group-sub-table",
+            "pep621-string",
+        ],
+    )
+    def test_poetry_repo_with_similarly_named_package_forms_still_gets_setup_guide(
+        self, auth_client, organization, workspace, user, pyproject
+    ):
+        project = _create_project(organization, workspace, user, name="poetry-bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(organization, workspace, production_project=project)
+        repo = _FakeGitHubRepo(
+            files={"pyproject.toml": pyproject, "poetry.lock": b"# poetry lock\n"}
+        )
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 201, response.content
+        data = response.json()
+        assert data["files_changed"] == [".env.futureagi.example", "TRACING_SETUP.md"]
+        committed = repo.committed_files_for_branch(data["branch"])
+        guide = committed["TRACING_SETUP.md"].decode("utf-8")
+        assert 'poetry add "fi-instrumentation-otel' in guide
 
     def test_post_merge_node_retry_returns_409_already_configured_no_redundant_guide(
         self, auth_client, organization, workspace, user
@@ -1106,7 +1369,7 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         _connect_github_installation(organization, workspace, user)
         agent = _create_code_agent(organization, workspace, production_project=project)
         repo = _FakeGitHubRepo(files={"requirements.txt": b"openai\n"})
-        branch = "futureagi/enable-tracing-race-bot"
+        branch = _branch_name(project.name, str(project.id))
 
         orig_call = repo.__call__
 
@@ -1138,6 +1401,56 @@ class TestAgentTracingPullRequestIdempotencyAndConflicts:
         assert response.status_code == 200, response.content
         assert response.json()["created"] is False
         assert response.json()["pr_number"] == 99
+
+    def test_colliding_project_name_in_other_subfolder_gets_its_own_pr(
+        self, auth_client, organization, workspace, user
+    ):
+        _connect_github_installation(organization, workspace, user)
+        project_a = _create_project(organization, workspace, user, name="Support Bot")
+        project_b = _create_project(organization, workspace, user, name="support-bot")
+        agent_a = _create_code_agent(
+            organization, workspace, production_project=project_a, subfolder="svc/a"
+        )
+        agent_b = _create_code_agent(
+            organization, workspace, production_project=project_b, subfolder="svc/b"
+        )
+        repo = _FakeGitHubRepo(
+            files={
+                "svc/a/requirements.txt": b"openai\n",
+                "svc/b/requirements.txt": b"openai\n",
+            }
+        )
+
+        first = _post_tracing_pr(auth_client, agent_a.id, repo)
+        assert first.status_code == 201, first.content
+
+        second = _post_tracing_pr(auth_client, agent_b.id, repo)
+
+        assert second.status_code == 201, second.content
+        data = second.json()
+        assert data["created"] is True
+        assert data["pr_number"] != first.json()["pr_number"]
+        assert data["branch"] != first.json()["branch"]
+        assert data["files_changed"]
+        assert all(path.startswith("svc/b/") for path in data["files_changed"])
+
+    def test_open_pr_for_other_subfolder_on_branch_returns_409(
+        self, auth_client, organization, workspace, user
+    ):
+        project = _create_project(organization, workspace, user, name="Support Bot")
+        _connect_github_installation(organization, workspace, user)
+        agent = _create_code_agent(
+            organization, workspace, production_project=project, subfolder="svc/b"
+        )
+        repo = _FakeGitHubRepo(files={"svc/b/requirements.txt": b"openai\n"})
+        branch = _branch_name(project.name, str(project.id), "svc/b")
+        repo.add_open_pr(branch, number=7, files=["svc/a/.env.futureagi.example"])
+
+        response = _post_tracing_pr(auth_client, agent.id, repo)
+
+        assert response.status_code == 409, response.content
+        assert response.json()["code"] == "tracing_pr_branch_exists"
+        assert repo.write_calls == []
 
 
 class TestAgentTracingPullRequestValidationAndErrors:

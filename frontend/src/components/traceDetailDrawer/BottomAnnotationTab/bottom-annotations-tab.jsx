@@ -1,5 +1,5 @@
 import { Box, Button, Typography } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useMemo, useRef } from "react";
 import Iconify from "src/components/iconify";
@@ -117,7 +117,7 @@ const BottomAnnotationsTab = ({
           variant="outlined"
           color="primary"
           size="small"
-          startIcon={<Iconify icon="solar:add-linear" width={16} height={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} height={14} />}
           onClick={() => setAddLabelDrawerOpen(true)}
         >
           Add Label

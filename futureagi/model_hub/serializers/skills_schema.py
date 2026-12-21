@@ -3,8 +3,38 @@
 from copy import copy
 
 from drf_yasg import openapi
-from drf_yasg.inspectors import NotHandled, ReferencingSerializerInspector
+from drf_yasg.inspectors import (
+    FieldInspector,
+    NotHandled,
+    ReferencingSerializerInspector,
+)
 from rest_framework import serializers
+
+
+class UnionVariantsInspector(FieldInspector):
+    """Register the definitions that a Swagger 2 union names only in x-anyOf.
+
+    drf-yasg does not read vendor extensions, so a variant serializer that no
+    other field uses would leave a dangling x-anyOf reference. A serializer opts
+    in with swagger_variants; each variant is inspected once so its definition
+    exists, and the union itself is then inspected as usual.
+    """
+
+    def field_to_swagger_object(
+        self, field, swagger_object_type, use_references, **kwargs
+    ):
+        variants = getattr(field, "swagger_variants", ())
+        if (
+            variants
+            and use_references
+            and swagger_object_type is openapi.Schema
+            and isinstance(field, serializers.Serializer)
+        ):
+            for variant in variants:
+                self.probe_field_inspectors(
+                    variant(), openapi.Schema, use_references=True
+                )
+        return NotHandled
 
 
 class NullableResultRefInspector(ReferencingSerializerInspector):

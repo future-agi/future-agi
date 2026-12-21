@@ -1,0 +1,742 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.crusoecloud.com/reference/api",
+    "sha256": "a4efb61e3d0a52fa4673bba7009ef954caa5e3a5cd236b50342495041fa2d619"
+  },
+  "tools": [
+    {
+      "name": "list_crusoe_vms",
+      "title": "List Crusoe Cloud crusoe vms",
+      "description": "Retrieve a paginated list of crusoe vms from Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha5/projects/{project_id}/compute/vms/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crusoe vms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crusoe_vm",
+      "title": "Get Crusoe Cloud crusoe vm",
+      "description": "Fetch full details for one Crusoe Cloud crusoe vm by vm_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha5/projects/{project_id}/compute/vms/instances/{vm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "vm_id": {
+            "type": "string",
+            "description": "Crusoe Cloud crusoe vm identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "vm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crusoe_vm",
+      "title": "Create Crusoe Cloud crusoe vm",
+      "description": "Create a new crusoe vm record in Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha5/projects/{project_id}/compute/vms/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "VM name"
+          },
+          "type": {
+            "type": "string",
+            "description": "GPU flavor (e.g. h100-80gb-sxm-ib.8x)"
+          },
+          "location": {
+            "type": "string",
+            "description": "Datacenter region"
+          },
+          "ssh_public_key": {
+            "type": "string",
+            "description": "SSH key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "name",
+          "type",
+          "location",
+          "ssh_public_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crusoe_vm",
+      "title": "Delete Crusoe Cloud crusoe vm",
+      "description": "Permanently delete a crusoe vm from Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1alpha5/projects/{project_id}/compute/vms/instances/{vm_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "vm_id": {
+            "type": "string",
+            "description": "Crusoe Cloud crusoe vm identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "vm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crusoe_disks",
+      "title": "List Crusoe Cloud crusoe disks",
+      "description": "Retrieve a paginated list of crusoe disks from Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha5/projects/{project_id}/storage/disks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crusoe disks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crusoe_disk",
+      "title": "Get Crusoe Cloud crusoe disk",
+      "description": "Fetch full details for one Crusoe Cloud crusoe disk by disk_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha5/projects/{project_id}/storage/disks/{disk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "disk_id": {
+            "type": "string",
+            "description": "Crusoe Cloud crusoe disk identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "disk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crusoe_disk",
+      "title": "Create Crusoe Cloud crusoe disk",
+      "description": "Create a new crusoe disk record in Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha5/projects/{project_id}/storage/disks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Disk name"
+          },
+          "size": {
+            "type": "string",
+            "description": "Capacity (e.g. 1TiB)"
+          },
+          "location": {
+            "type": "string",
+            "description": "Datacenter region"
+          },
+          "type": {
+            "type": "string",
+            "description": "persistent-ssd or shared-volume"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "name",
+          "size",
+          "location",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crusoe_disk",
+      "title": "Delete Crusoe Cloud crusoe disk",
+      "description": "Permanently delete a crusoe disk from Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1alpha5/projects/{project_id}/storage/disks/{disk_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "disk_id": {
+            "type": "string",
+            "description": "Crusoe Cloud crusoe disk identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "disk_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crusoe_ib_partitions",
+      "title": "List Crusoe Cloud crusoe ib partitions",
+      "description": "Retrieve a paginated list of crusoe ib partitions from Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha5/projects/{project_id}/networking/ib/partitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crusoe ib partitions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crusoe_ib_partition",
+      "title": "Get Crusoe Cloud crusoe ib partition",
+      "description": "Fetch full details for one Crusoe Cloud crusoe ib partition by partition_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha5/projects/{project_id}/networking/ib/partitions/{partition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "partition_id": {
+            "type": "string",
+            "description": "Crusoe Cloud crusoe ib partition identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "partition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crusoe_ib_partition",
+      "title": "Create Crusoe Cloud crusoe ib partition",
+      "description": "Create a new crusoe ib partition record in Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha5/projects/{project_id}/networking/ib/partitions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "InfiniBand partition name"
+          },
+          "ib_network_id": {
+            "type": "string",
+            "description": "IB fabric network UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "name",
+          "ib_network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crusoe_ib_partition",
+      "title": "Delete Crusoe Cloud crusoe ib partition",
+      "description": "Permanently delete a crusoe ib partition from Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1alpha5/projects/{project_id}/networking/ib/partitions/{partition_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "partition_id": {
+            "type": "string",
+            "description": "Crusoe Cloud crusoe ib partition identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "partition_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_crusoe_vpc_subnets",
+      "title": "List Crusoe Cloud crusoe vpc subnets",
+      "description": "Retrieve a paginated list of crusoe vpc subnets from Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha5/projects/{project_id}/networking/vpc-subnets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum crusoe vpc subnets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_crusoe_vpc_subnet",
+      "title": "Get Crusoe Cloud crusoe vpc subnet",
+      "description": "Fetch full details for one Crusoe Cloud crusoe vpc subnet by subnet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1alpha5/projects/{project_id}/networking/vpc-subnets/{subnet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "subnet_id": {
+            "type": "string",
+            "description": "Crusoe Cloud crusoe vpc subnet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_crusoe_vpc_subnet",
+      "title": "Create Crusoe Cloud crusoe vpc subnet",
+      "description": "Create a new crusoe vpc subnet record in Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha5/projects/{project_id}/networking/vpc-subnets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "VPC subnet name"
+          },
+          "cidr": {
+            "type": "string",
+            "description": "IPv4 CIDR block"
+          },
+          "location": {
+            "type": "string",
+            "description": "Region code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "name",
+          "cidr",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_crusoe_vpc_subnet",
+      "title": "Delete Crusoe Cloud crusoe vpc subnet",
+      "description": "Permanently delete a crusoe vpc subnet from Crusoe Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1alpha5/projects/{project_id}/networking/vpc-subnets/{subnet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Crusoe project UUID"
+          },
+          "subnet_id": {
+            "type": "string",
+            "description": "Crusoe Cloud crusoe vpc subnet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "subnet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_crusoe_vm",
+      "title": "Start Crusoe GPU VM",
+      "description": "Power on a stopped Crusoe Cloud GPU virtual machine.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha5/projects/{project_id}/compute/vms/instances/{vm_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "vm_id": {
+            "type": "string",
+            "description": "VM UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "vm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "stop_crusoe_vm",
+      "title": "Stop Crusoe GPU VM",
+      "description": "Gracefully power off a running Crusoe Cloud GPU VM.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1alpha5/projects/{project_id}/compute/vms/instances/{vm_id}/stop"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "vm_id": {
+            "type": "string",
+            "description": "VM UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.crusoecloud.com",
+        "required": [
+          "project_id",
+          "vm_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

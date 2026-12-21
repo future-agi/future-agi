@@ -108,6 +108,8 @@ class SQLCatalogSerializer(serializers.Serializer):
     max_rows = serializers.IntegerField()
     max_window_days = serializers.IntegerField()
     can_save = serializers.BooleanField()
+    query_execution_available = serializers.BooleanField(default=True)
+    query_unavailable_reason = serializers.CharField(required=False, allow_null=True)
 
 
 class SQLResultSerializer(serializers.Serializer):

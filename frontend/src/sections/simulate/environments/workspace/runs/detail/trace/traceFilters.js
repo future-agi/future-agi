@@ -1,4 +1,5 @@
 import { OUTCOME_LABELS } from "./traceTable.constants";
+import { SCENARIO_RESULT_META } from "../../runs.constants";
 
 // The Scenarios tab's filters, shared by the run's calls table and the run
 // compare table so both ask the server the same question.
@@ -27,6 +28,8 @@ export function toServerFilters(filters = {}) {
   if (filters.status?.length) next.status = filters.status;
   if (filters.status_not?.length) next.status_not = filters.status_not;
   if (filters.goal_outcome?.length) next.goal_outcome = filters.goal_outcome;
+  if (filters.scenario_result?.length)
+    next.scenario_result = filters.scenario_result;
   [...TEXT_KEYS, ...ENUM_KEYS, ...ENUM_KEYS.map((k) => `${k}_not`)].forEach(
     (key) => {
       if (filters[key]?.length) next[key] = filters[key];
@@ -55,6 +58,14 @@ const callActorChoiceLabel = (item) => {
 // Fields whose values the server names in `level_labels`, as the Scenarios tab does.
 const LABELLED_KEYS = new Set(["attack", "task", "subGoal"]);
 
+const SCENARIO_RESULT_CHOICES = [
+  "running",
+  "failed",
+  "flaky",
+  "passed",
+  "not_scored",
+];
+
 /**
  * The Filter panel's fields, in the Scenarios tab's order and with its labels,
  * with choices from the server's facets. An enum field shows only when its
@@ -64,8 +75,13 @@ const LABELLED_KEYS = new Set(["attack", "task", "subGoal"]);
  *   attack?: Array<{value: string}>, task?: Array<{value: string}>,
  *   actor?: Array<{value: string, label: string, count?: number}> }} facets
  * @param {Object<string, string>} levelLabels  the server's `level_labels`
+ * @param {{ scenarioResult?: boolean }} options  scenarioResult: the table has scenario result chips
  */
-export function buildTraceFilterFields(facets = {}, levelLabels = {}) {
+export function buildTraceFilterFields(
+  facets = {},
+  levelLabels = {},
+  { scenarioResult = false } = {},
+) {
   const enumFields = (entries) =>
     entries
       .filter(([, facet]) => facet?.length)
@@ -98,6 +114,25 @@ export function buildTraceFilterFields(facets = {}, levelLabels = {}) {
               facets.actor.map((item) => [
                 item.value,
                 callActorChoiceLabel(item),
+              ]),
+            ),
+          },
+        ]
+      : []),
+    // The result chips' own field, so a chip and the panel show one filter.
+    // The server has no "is not" for it.
+    ...(scenarioResult
+      ? [
+          {
+            value: "scenario_result",
+            label: "Scenario result",
+            type: "enum",
+            operators: ["is"],
+            choices: SCENARIO_RESULT_CHOICES,
+            choiceLabels: Object.fromEntries(
+              SCENARIO_RESULT_CHOICES.map((id) => [
+                id,
+                SCENARIO_RESULT_META[id].label,
               ]),
             ),
           },
@@ -139,14 +174,15 @@ export const countFilterValues = (filters) =>
   Object.values(filters).reduce((a, v) => a + (v?.length || 0), 0);
 
 // The status chip the filters select: one only when it alone describes them.
-export const statusChipOf = (filters) => {
-  if (filters.status_not?.length) return "";
-  if (filters.status?.length === 1) return filters.status[0];
-  return filters.status?.length ? "" : "all";
+// `key` is the filter the chips edit: `status` (calls) or `scenario_result`.
+export const statusChipOf = (filters, key = "status") => {
+  if (filters[`${key}_not`]?.length) return "";
+  if (filters[key]?.length === 1) return filters[key][0];
+  return filters[key]?.length ? "" : "all";
 };
 
-// The filters with a status chip picked: it replaces any status filter.
-export const withStatusChip = (filters, chip) => {
-  const { status: _status, status_not: _statusNot, ...rest } = filters;
-  return chip === "all" ? rest : { ...rest, status: [chip] };
+// The filters with a status chip picked: it replaces any filter on that key.
+export const withStatusChip = (filters, chip, key = "status") => {
+  const { [key]: _value, [`${key}_not`]: _not, ...rest } = filters;
+  return chip === "all" ? rest : { ...rest, [key]: [chip] };
 };

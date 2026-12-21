@@ -1,0 +1,732 @@
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Chip,
+  Collapse,
+  IconButton,
+  Link,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
+import TopicExamples from "./TopicExamples";
+import { formatValue, unitOf } from "./whyApi";
+
+const dimensions = {
+  code_sha: "Code revision",
+  service_version: "Service release",
+  project_version: "Project version",
+  agent_version: "Agent version",
+  prompt_version: "Prompt",
+  model: "Model",
+  provider: "Provider",
+  tool_name: "Tool called",
+  tool_version: "Tool version",
+  kb_version: "Knowledge base",
+  gateway_route: "Gateway route",
+  evaluator_version: "Evaluator",
+  config_version: "Configuration",
+  environment: "Environment",
+};
+const symptomNames = {
+  span_error: "Recorded errors",
+  evaluation_failed: "Failed evaluations",
+  no_tool: "No tool call",
+  silent_failure: "Silent failures",
+  escalated: "Escalated",
+  unresolved: "Unresolved",
+  abandoned: "Abandoned",
+  partially_resolved: "Partly resolved",
+};
+const missing = {
+  too_large:
+    "Too many records for a full version comparison. Choose a narrower time window.",
+  population_changed:
+    "The source records changed or are incomplete. Version comparisons are unavailable.",
+  no_versions: "No version identifiers were recorded in this selection.",
+  no_exposure: "This Ask result contains no version assignments.",
+  unavailable: "Could not read version evidence for this selection.",
+};
+const dateFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  month: "short",
+  day: "numeric",
+});
+const hourFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  month: "short",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const date = (v, hour = false) => {
+  const ms = Date.parse(v);
+  return Number.isFinite(ms)
+    ? (hour ? hourFormat : dateFormat).format(ms)
+    : "–";
+};
+const num = (v) => (Number.isFinite(v) ? v.toLocaleString("en-US") : "–");
+const pct = (v) =>
+  Number.isFinite(v)
+    ? v.toLocaleString("en-US", { maximumFractionDigits: 1 }) + "%"
+    : "–";
+const label = (v, k) =>
+  k === "code_sha" && /^[\da-f]{7,64}$/i.test(v) ? v.slice(0, 8) : v;
+const inline = {
+  direction: "row",
+  alignItems: "center",
+  gap: 1,
+  flexWrap: "wrap",
+};
+const small = { typography: "s1", color: "text.secondary" };
+// Dates, counts and record shares under a value.
+const fine = { typography: "s3", color: "text.secondary" };
+const bold = { fontWeight: 600 };
+function safeURL(raw) {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" &&
+      !url.hostname.endsWith(".invalid") &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+      ? url.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+// A deployment recorded in the report can differ even when the project has
+// no event integration for its lane. Keep the two kinds of evidence separate.
+export function observedHeadline(steps) {
+  const changes = steps[0]?.changes || [];
+  const row =
+    ["tool_name", "prompt_version", "model", "code_sha"]
+      .map((key) => changes.find((r) => r.key === key))
+      .find(Boolean) || changes[0];
+  if (!row) return "Version changes observed";
+  const name = dimensions[row.key] || row.key;
+  const next = label(row.after.label, row.key);
+  if (row.before.n !== row.before.total || row.after.n !== row.after.total) {
+    return (
+      name +
+      " · " +
+      next +
+      " rose from " +
+      pct(100 * row.from_share) +
+      " to " +
+      pct(100 * row.to_share) +
+      " of known values"
+    );
+  }
+  const returning = steps[1]?.changes?.find(
+    (r) =>
+      r.key === row.key &&
+      r.before.label === row.after.label &&
+      r.before.n === r.before.total &&
+      r.after.n === r.after.total,
+  );
+  const sequence =
+    name + " · " + label(row.before.label, row.key) + " → " + next;
+  if (!returning) return sequence;
+  return (
+    sequence +
+    " → " +
+    label(returning.after.label, row.key) +
+    (steps[1].kind === "recovery" ? " at recovery" : " on return")
+  );
+}
+
+export function ChangeSignals({ step, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Stack gap={1}>
+      <Stack {...inline}>
+        {[
+          ["Changed", step.changes || []],
+          ["Unchanged", step.stable || []],
+        ].map(
+          ([group, fields]) =>
+            fields.length > 0 && (
+              <Stack {...inline} key={group} sx={{ gap: 0.5 }}>
+                <Box sx={{ ...small, mr: 0.25 }}>{group}</Box>
+                {fields.map((r) => (
+                  <Tooltip
+                    key={r.key}
+                    title={r.label || r.before.label + " → " + r.after.label}
+                    describeChild
+                  >
+                    <Chip
+                      size="medium"
+                      tabIndex={0}
+                      label={dimensions[r.key] || r.key}
+                      sx={{
+                        bgcolor: "background.muted",
+                        color: r.label ? "text.secondary" : "text.primary",
+                      }}
+                    />
+                  </Tooltip>
+                ))}
+              </Stack>
+            ),
+        )}
+        <Button
+          size="small"
+          color="inherit"
+          aria-expanded={open}
+          endIcon={
+            <Iconify
+              icon={
+                open
+                  ? "solar:alt-arrow-up-linear"
+                  : "solar:alt-arrow-down-linear"
+              }
+              width={13}
+            />
+          }
+          onClick={() => setOpen(!open)}
+        >
+          Attribution checks
+        </Button>
+      </Stack>
+      {open && children}
+    </Stack>
+  );
+}
+ChangeSignals.propTypes = {
+  step: PropTypes.object.isRequired,
+  children: PropTypes.node,
+};
+
+function Phase({ name, period, unit, tone, hour }) {
+  const last = Date.parse(period.end) - (hour ? 3600000 : 86400000);
+  const showRange = Number.isFinite(last) && last > Date.parse(period.start);
+  const count = period.n;
+
+  return (
+    <Box sx={{ minWidth: 0, flex: 1, px: { xs: 0.5, sm: 1.5 }, py: 0.25 }}>
+      <Typography component="div" variant="s1" color="text.secondary">
+        {name}
+      </Typography>
+      <Typography
+        component="div"
+        variant="m1"
+        sx={{
+          fontWeight: 600,
+          color: tone,
+          fontVariantNumeric: "tabular-nums",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {formatValue(period.value, unit, unit === "%" ? 1 : null)}
+      </Typography>
+      <Box sx={fine}>
+        {date(period.start, hour)}
+        {showRange && " – " + date(new Date(last).toISOString(), hour)} · n=
+        {num(count)}
+      </Box>
+    </Box>
+  );
+}
+Phase.propTypes = {
+  name: PropTypes.string,
+  period: PropTypes.object.isRequired,
+  unit: PropTypes.string,
+  tone: PropTypes.string,
+  hour: PropTypes.bool,
+};
+function Revision({ value, field }) {
+  return (
+    <Box
+      title={value}
+      component="span"
+      sx={{
+        fontFamily: field === "code_sha" ? "monospace" : "inherit",
+        fontWeight: 500,
+        overflowWrap: "anywhere",
+      }}
+    >
+      {label(value, field)}
+    </Box>
+  );
+}
+Revision.propTypes = {
+  value: PropTypes.string.isRequired,
+  field: PropTypes.string,
+};
+// A close timestamp alone does not establish that the release touched this traffic.
+function matchesRelease(note, changes) {
+  const key = {
+    code: "code_sha",
+    model: "model",
+    prompt: "prompt_version",
+    config: "config_version",
+    agent: "agent_version",
+    tool: "tool_version",
+    release: "service_version",
+    gateway: "gateway_route",
+    kb: "kb_version",
+    eval: "evaluator_version",
+  }[note.component];
+  return (
+    !note.after_boundary &&
+    note.previous &&
+    note.current &&
+    changes.some(
+      (r) =>
+        r.key === key &&
+        r.before.label === note.previous &&
+        r.after.label === note.current,
+    )
+  );
+}
+function Release({ note }) {
+  const href = safeURL(note.url);
+  const key = note.component === "code" ? "code_sha" : note.component;
+  return (
+    <Stack
+      gap={0.4}
+      sx={{
+        borderLeft: 2,
+        borderColor: "divider",
+        pl: 1.5,
+        overflowWrap: "anywhere",
+      }}
+    >
+      <Stack {...inline}>
+        <Typography variant="s1" sx={bold}>
+          {note.name}
+        </Typography>
+        <Box sx={small}>
+          {note.kind_note === "rollback" ? "Rollback · " : ""}
+          {date(note.at, true)} UTC
+          {note.after_boundary ? " · After the change" : ""}
+        </Box>
+        {href && (
+          <Link
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            variant="s1"
+            underline="hover"
+          >
+            View change ↗
+          </Link>
+        )}
+      </Stack>
+      {note.summary && (
+        <Typography variant="s1" sx={{ overflowWrap: "anywhere" }}>
+          {note.summary}
+        </Typography>
+      )}
+      {(note.previous || note.current) && (
+        <Box sx={small}>
+          {dimensions[key] || note.component || "Revision"} ·{" "}
+          <Revision value={note.previous || "Unknown"} field={key} /> →{" "}
+          <Revision value={note.current || "Unknown"} field={key} />
+        </Box>
+      )}
+    </Stack>
+  );
+}
+Release.propTypes = { note: PropTypes.object.isRequired };
+function Observation({ side, field }) {
+  return (
+    <Stack gap={0.3} sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
+      <Revision field={field} value={side.label} />
+      {side.n !== side.total && (
+        <Box sx={fine}>
+          {num(side.n)} / {num(side.total)} records
+        </Box>
+      )}
+    </Stack>
+  );
+}
+Observation.propTypes = {
+  side: PropTypes.object.isRequired,
+  field: PropTypes.string,
+};
+const columns = {
+  display: "grid",
+  gridTemplateColumns: "minmax(70px,0.74fr) repeat(2,minmax(0,1fr))",
+  columnGap: 1.5,
+  alignItems: "center",
+  typography: "s1",
+  py: 1,
+};
+function Changes({ items, quality }) {
+  if (!items.length)
+    return (
+      <Typography variant="s1" color="text.secondary">
+        {missing[quality] || "No version shift met the evidence threshold."}
+      </Typography>
+    );
+  return (
+    <Box>
+      <Box
+        sx={{
+          ...columns,
+          color: "text.secondary",
+          borderBottom: 1,
+          borderColor: "divider",
+          pt: 0,
+        }}
+      >
+        <span>Observed</span>
+        <span>Before</span>
+        <span>After</span>
+      </Box>
+      {items.map((row) => (
+        <Box
+          key={row.key}
+          sx={{
+            borderBottom: 1,
+            borderColor: "divider",
+            "&:last-child": { borderBottom: 0 },
+          }}
+        >
+          <Box sx={columns}>
+            <Box sx={{ fontWeight: 500 }}>{dimensions[row.key] || row.key}</Box>
+            <Observation side={row.before} field={row.key} />
+            <Observation side={row.after} field={row.key} />
+          </Box>
+          {row.overlap && (
+            <Box sx={{ ...small, pb: 1 }}>
+              Concurrent miss rate · {pct(row.overlap.old_rate)} vs{" "}
+              {pct(row.overlap.new_rate)} · {num(row.overlap.overlap)} matched
+              per version
+            </Box>
+          )}
+        </Box>
+      ))}
+    </Box>
+  );
+}
+Changes.propTypes = {
+  items: PropTypes.array.isRequired,
+  quality: PropTypes.string,
+};
+
+export default function ChangeJourney({
+  explanation,
+  transition,
+  onTransition,
+}) {
+  const [localChoice, setChoice] = useState(0);
+  const choice = transition ?? localChoice;
+  const [expandedAt, setExpandedAt] = useState(null);
+  const more = expandedAt === choice;
+  const setMore = (expanded) => setExpandedAt(expanded ? choice : null);
+  const saved = explanation.result?.change_journey;
+  const first = saved?.transitions?.[0];
+  const updated = explanation.recovery_evidence?.transitions?.[0];
+  const second = updated || saved?.transitions?.[1];
+  const steps = [first, second].filter((s) => s?.before && s?.after);
+  if (!steps.length) return null;
+  const selected = steps[choice] ? choice : 0;
+  const step = steps[selected];
+  const changes = Array.isArray(step.changes) ? step.changes : [];
+  const stable = Array.isArray(step.stable) ? step.stable : [];
+  const notes = (
+    Array.isArray(explanation.change_context) ? explanation.change_context : []
+  )
+    .filter((m) => m.transition === selected)
+    .sort(
+      (a, b) =>
+        Number(Boolean(matchesRelease(b, changes))) -
+        Number(Boolean(matchesRelease(a, changes))),
+    );
+  const bad = steps[0].kind === "regression";
+  const improved = steps[0].kind === "improvement";
+  const last = steps.length > 1 ? steps[1] : null;
+  const unit = unitOf(explanation.result),
+    hour = explanation.request?.window?.bucket === "hour";
+  const titles = [
+    bad ? "What failed" : improved ? "What improved" : "What changed",
+    bad ? "What changed at recovery" : "What changed on return",
+  ];
+  const reverted =
+    last && !updated && explanation.truth_status === "still_true";
+  const tool = changes.find((c) => c.key === "tool_name");
+  const concurrent = changes.find((c) => c.overlap);
+  const title =
+    tool &&
+    tool.after.n === tool.after.total &&
+    tool.before.n === tool.before.total
+      ? (step.kind === "recovery"
+          ? "Tool at recovery"
+          : "Tool during the change") +
+        " · " +
+        tool.after.label
+      : changes.length
+        ? changes.length === 1
+          ? dimensions[changes[0].key] + " changed"
+          : changes.length + " changes observed together"
+        : notes.length
+          ? "Recorded near the change"
+          : "No verified version difference";
+  const note =
+    changes.length > 1 && !concurrent
+      ? "These changes coincided. Their individual effects are unresolved."
+      : concurrent
+        ? "Matched on time and other recorded versions. Unmeasured differences may remain."
+        : "Timing and release notes alone cannot establish cause.";
+  const firstTone = bad
+    ? "status.danger.fg"
+    : improved
+      ? "status.success.fg"
+      : "text.primary";
+  return (
+    <Stack
+      component="section"
+      aria-label="Failure and recovery"
+      spacing={1.5}
+      sx={{
+        py: 2.5,
+        fontVariantNumeric: "tabular-nums",
+      }}
+    >
+      <Stack {...inline}>
+        <Typography component="h3" variant="m3" sx={{ ...bold, flexGrow: 1 }}>
+          {bad ? "Failure and recovery" : "Change history"}
+        </Typography>
+        <Box sx={small}>
+          {explanation.request?.metric?.run_id
+            ? "Saved sample"
+            : updated
+              ? "Rechecked on later data"
+              : "Observed window"}{" "}
+          · UTC
+        </Box>
+        <Tooltip title="Averages of closed time buckets; n counts readings. Recovered: three readings back past the change's midpoint.">
+          <IconButton
+            size="small"
+            aria-label="How recovery is measured"
+            sx={{ color: "text.disabled" }}
+          >
+            <Iconify icon="solar:info-circle-linear" width={13} />
+          </IconButton>
+        </Tooltip>
+      </Stack>
+      <Stack
+        direction="row"
+        sx={{
+          "& > div:first-of-type": { pl: 0 },
+          "& > div + div": { borderLeft: 1, borderColor: "divider" },
+        }}
+      >
+        <Phase
+          period={steps[0].before}
+          unit={unit}
+          name="Baseline"
+          hour={hour}
+        />
+        <Phase
+          period={steps[0].after}
+          unit={unit}
+          name={bad ? "Regression" : improved ? "Improved" : "After"}
+          tone={firstTone}
+          hour={hour}
+        />
+        {last && (
+          <Phase
+            period={last.after}
+            unit={unit}
+            name={bad ? "Recovery" : "Return"}
+            tone={bad ? "status.success.fg" : "text.primary"}
+            hour={hour}
+          />
+        )}
+      </Stack>
+      {reverted && (
+        <Typography variant="s1" sx={{ color: "status.warning.fg" }}>
+          The original change returned after this snapshot.
+        </Typography>
+      )}
+      <Stack {...inline} sx={{ gap: 0.75 }}>
+        {/* Toggles on the theme's tokens: the one picked sits on the
+            selected tint, the others are plain outlined. */}
+        {steps.map((s, i) => (
+          <ButtonBase
+            key={s.at}
+            aria-pressed={i === selected}
+            onClick={() => {
+              if (onTransition) onTransition(i);
+              else setChoice(i);
+              setMore(false);
+            }}
+            sx={{
+              typography: "s1",
+              fontWeight: 500,
+              height: 28,
+              px: 1.25,
+              border: "1px solid",
+              borderRadius: "4px",
+              borderColor: "divider",
+              bgcolor: i === selected ? "action.selected" : "transparent",
+              color: i === selected ? "text.primary" : "text.secondary",
+              "&:hover": {
+                bgcolor: i === selected ? "action.selected" : "action.hover",
+              },
+              "&:focus-visible": {
+                outline: (theme) => `2px solid ${theme.palette.border.focus}`,
+                outlineOffset: 1,
+              },
+            }}
+          >
+            {titles[i]}
+          </ButtonBase>
+        ))}
+        <Box sx={{ ...small, ml: "auto" }}>
+          {date(step.at, hour)} ·{" "}
+          {selected ? "Return detected" : "Change detected"}
+        </Box>
+      </Stack>
+      <Box
+        sx={{
+          display: "grid",
+          gap: { xs: 1.5, md: 3 },
+          gridTemplateColumns: {
+            xs: "minmax(0,1fr)",
+            md: "minmax(0,1fr) minmax(0,1.35fr)",
+          },
+        }}
+      >
+        <Stack gap={1.25} sx={{ minWidth: 0 }}>
+          <Typography
+            variant="m3"
+            component="h4"
+            sx={{ ...bold, overflowWrap: "anywhere" }}
+          >
+            {title}
+          </Typography>
+          {step.symptoms?.length > 0 && (
+            <Stack gap={0.5}>
+              {step.symptoms.slice(0, 2).map((r) => (
+                <Stack
+                  {...inline}
+                  justifyContent="space-between"
+                  key={r.key}
+                  sx={{ ...small, pr: 1 }}
+                >
+                  <Box component="span">{symptomNames[r.key] || r.key}</Box>
+                  <Box
+                    component="span"
+                    sx={{ color: "text.primary", fontWeight: 500 }}
+                  >
+                    {num(r.before)} / {num(step.before.n)} → {num(r.after)} /{" "}
+                    {num(step.after.n)}
+                  </Box>
+                </Stack>
+              ))}
+            </Stack>
+          )}
+          {notes.length > 0 && (
+            <Stack gap={1}>
+              <Typography variant="s1" color="text.secondary">
+                {matchesRelease(notes[0], changes)
+                  ? "Release note · revisions match"
+                  : "Project release notes"}
+              </Typography>
+              <Release note={notes[0]} />
+            </Stack>
+          )}
+          <Box sx={small}>{note}</Box>
+        </Stack>
+        <Changes items={changes} quality={step.quality} />
+      </Box>
+      <Stack {...inline}>
+        <Box
+          sx={{ ...small, flex: 1, minWidth: 140, overflowWrap: "anywhere" }}
+        >
+          {stable.length
+            ? "Unchanged · " +
+              stable
+                .slice(0, 3)
+                .map(
+                  (x) =>
+                    (dimensions[x.key] || x.key) + " " + label(x.label, x.key),
+                )
+                .join(" · ")
+            : ""}
+        </Box>
+        <Button
+          size="small"
+          color="inherit"
+          aria-expanded={more}
+          onClick={() => setMore(!more)}
+        >
+          {more ? "Hide details" : "Evidence details"}
+        </Button>
+      </Stack>
+      <Collapse in={more} unmountOnExit>
+        <Stack gap={1}>
+          {notes.slice(1).map((m, i) => (
+            <Release note={m} key={i} />
+          ))}
+          {changes.map((r) => (
+            <Typography
+              key={r.key}
+              variant="s1"
+              sx={{ overflowWrap: "anywhere" }}
+            >
+              {dimensions[r.key]} · {r.after.label} · share of known values{" "}
+              {pct(100 * r.from_share)} → {pct(100 * r.to_share)} · recorded{" "}
+              {r.coverage?.[0]} / {r.before.total} before and {r.coverage?.[1]}{" "}
+              / {r.after.total} after
+              {Number.isFinite(r.before.misses) &&
+                Number.isFinite(r.after.misses) &&
+                ` · Misses by version ${num(r.before.misses)}/${num(r.before.measured)} → ${num(r.after.misses)}/${num(r.after.measured)}`}
+            </Typography>
+          ))}
+          {stable.slice(3).map((r) => (
+            <Typography
+              variant="s1"
+              key={r.key}
+              sx={{ overflowWrap: "anywhere" }}
+            >
+              {dimensions[r.key]} unchanged · {r.label}
+            </Typography>
+          ))}
+          <Box sx={small}>
+            Each row compares the versions that lost and gained the most share.
+            We require five observations per side and a gain of at least ten
+            percentage points. A record can appear in several rows.
+          </Box>
+          {concurrent && (
+            <Box sx={small}>
+              Each shared time and deployment group is weighted by its smaller
+              sample. Tool choice may be a consequence of the change and is
+              excluded from matching.
+            </Box>
+          )}
+          <Box sx={small}>
+            Release notes are project context within the preceding 24 hours and
+            the change bucket. Observations come from the selected metric. A
+            return to baseline does not establish which edit worked.
+          </Box>
+        </Stack>
+      </Collapse>
+      {explanation.request?.metric?.type === "topic_measure" &&
+        explanation.request.metric.id === "resolution_rate" &&
+        explanation.request.metric.run_id &&
+        explanation.project_id &&
+        !explanation.request.scope?.filter_count &&
+        changes.length > 0 &&
+        step.quality === "observed" && (
+          <TopicExamples key={step.at} explanation={explanation} step={step} />
+        )}
+    </Stack>
+  );
+}
+ChangeJourney.propTypes = {
+  explanation: PropTypes.object.isRequired,
+  transition: PropTypes.number,
+  onTransition: PropTypes.func,
+};

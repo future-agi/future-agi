@@ -1,3 +1,6 @@
+from typing import Any
+
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from agent_playground.models.choices import (
@@ -11,8 +14,25 @@ from agent_playground.serializers.port import (
     PortCreateSerializer,
     PortReadSerializer,
     PortWriteSerializer,
+    reference_checks,
+)
+from agent_playground.utils.reference_locks import (
+    node_reference_unusable,
+    port_reference_unusable,
 )
 from tfc.utils.serializer_fields import StringOrObjectField
+
+
+def _validate_node_position(value: Any) -> Any:
+    """Validate node position via Node._validate_position so write serializers
+    enforce the same rule and error messages as model clean()."""
+    node = Node()
+    node.position = value
+    try:
+        node._validate_position()
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(exc.messages) from exc
+    return value
 
 
 class NodeReadSerializer(serializers.ModelSerializer):
@@ -21,6 +41,9 @@ class NodeReadSerializer(serializers.ModelSerializer):
     ports = PortReadSerializer(many=True, read_only=True)
     node_template_id = serializers.UUIDField(
         source="node_template.id", read_only=True, allow_null=True
+    )
+    node_template_name = serializers.CharField(
+        source="node_template.name", read_only=True, allow_null=True, default=None
     )
     ref_graph_version_id = serializers.UUIDField(
         source="ref_graph_version.id", read_only=True, allow_null=True
@@ -50,6 +73,7 @@ class NodeReadSerializer(serializers.ModelSerializer):
             "config",
             "position",
             "node_template_id",
+            "node_template_name",
             "ref_graph_version_id",
             "ref_graph_name",
             "ref_graph_id",
@@ -59,6 +83,18 @@ class NodeReadSerializer(serializers.ModelSerializer):
             "ports",
         ]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if node_reference_unusable(instance, reference_checks(self)):
+            # Describe a referenced graph only when this node's graph may use
+            # it and every link nested inside it. The node keeps its own id,
+            # name and port ids; PortReadSerializer blanks the ports.
+            data["ref_graph_version_id"] = None
+            data["ref_graph_name"] = None
+            data["ref_graph_id"] = None
+            data["input_mappings"] = None
+        return data
 
     def get_prompt_template(self, obj):
         """Read from obj.prompt_template_node → PTV.prompt_config_snapshot."""
@@ -120,7 +156,9 @@ class NodeReadSerializer(serializers.ModelSerializer):
         Returns a list like [
             {"key": "context", "value": "DataLoader.output"},
             {"key": "question", "value": None}
-        ] for subgraph nodes, or None for atomic nodes.
+        ] for subgraph nodes, or None for atomic nodes. An input fed by a
+        port that mirrors a graph its node's graph may not use has value
+        None, and an input port that itself mirrors one has key "".
 
         Uses prefetched ``ports`` and ``incoming_edges`` when available
         (see ``prefetch_version_detail``) to avoid N+1 queries.
@@ -131,12 +169,22 @@ class NodeReadSerializer(serializers.ModelSerializer):
         input_ports = [p for p in obj.ports.all() if p.direction == PortDirection.INPUT]
         if not input_ports:
             return None
+        checks = reference_checks(self)
         mappings = []
         for port in input_ports:
+            if port_reference_unusable(port, checks):
+                # The port's name comes from a graph this node's graph may
+                # not use, through its current or an earlier link.
+                mappings.append({"key": "", "value": None})
+                continue
             # Use prefetched incoming_edges reverse relation
             edges = list(port.incoming_edges.all())
             edge = edges[0] if edges else None
-            if edge:
+            if edge and port_reference_unusable(edge.source_port, checks):
+                # The source port mirrors a graph its node's graph may not
+                # use, so its name is not shown.
+                value = None
+            elif edge:
                 source_node_name = edge.source_port.node.name
                 source_port_name = edge.source_port.display_name
                 value = f"{source_node_name}.{source_port_name}"
@@ -410,6 +458,35 @@ class PromptTemplateDataSerializer(serializers.Serializer):
         )
 
 
+class TestNodeRequestSerializer(serializers.Serializer):
+    """Serializer for POST /nodes/{node_id}/test/ — test a node before saving.
+
+    ``prompt_template`` carries the (possibly unsaved) prompt form values for
+    llm_prompt nodes, using the same shape accepted when creating/updating a
+    node. It is optional — omitting it tests the node's last-saved config.
+    """
+
+    prompt_template = PromptTemplateDataSerializer(
+        required=False, allow_null=True, default=None
+    )
+    inputs = serializers.JSONField(
+        required=False,
+        default=dict,
+        help_text=(
+            "Sample input port values (routing key -> value) used to fill the "
+            "node's variables for this test run."
+        ),
+    )
+
+
+class TestNodeResponseSerializer(serializers.Serializer):
+    """Serializer for the response of a node test run."""
+
+    status = serializers.ChoiceField(choices=["SUCCESS", "FAILED"])
+    outputs = serializers.JSONField()
+    error = serializers.CharField(allow_null=True)
+
+
 class NodeWriteSerializer(serializers.Serializer):
     """Serializer for writing node data in requests."""
 
@@ -443,6 +520,14 @@ class NodeWriteSerializer(serializers.Serializer):
                 "Node name cannot contain reserved characters: . [ ] { }"
             )
         return value
+
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
+        return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)
 
     def validate(self, attrs):
         version_status = self.context.get("version_status")
@@ -504,6 +589,7 @@ class CreateNodeSerializer(serializers.Serializer):
     prompt_template = PromptTemplateDataSerializer(
         required=False, allow_null=True, default=None
     )
+    config = serializers.JSONField(required=False, default=dict)
     ports = PortCreateSerializer(many=True, required=False, default=list)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -519,6 +605,13 @@ class CreateNodeSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
+        return value
+
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
         if not value:
@@ -529,6 +622,9 @@ class CreateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate keys found in input_mappings")
 
         return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)
 
     def validate(self, attrs):
         node_type = attrs.get("type")
@@ -553,6 +649,7 @@ class UpdateNodeSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, max_length=255)
     position = serializers.JSONField(required=False)
     prompt_template = PromptTemplateDataSerializer(required=False, allow_null=True)
+    config = serializers.JSONField(required=False, allow_null=True)
     ref_graph_version_id = serializers.UUIDField(required=False, allow_null=True)
     input_mappings = InputMappingSerializer(
         many=True,
@@ -572,6 +669,13 @@ class UpdateNodeSerializer(serializers.Serializer):
             )
         return value
 
+    def validate_config(self, value: Any) -> dict[str, Any]:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("config must be an object")
+        return value
+
     def validate_input_mappings(self, value):
         """Ensure all keys are unique in the list."""
         if not value:
@@ -582,3 +686,6 @@ class UpdateNodeSerializer(serializers.Serializer):
             raise serializers.ValidationError("Duplicate keys found in input_mappings")
 
         return value
+
+    def validate_position(self, value: Any) -> Any:
+        return _validate_node_position(value)

@@ -20,7 +20,6 @@ from __future__ import annotations
 
 from typing import Any
 
-
 # Agent DSL operator → canonical filter_op
 _OP_MAP: dict[str, str] = {
     "gt": "greater_than",

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "prisma-mcp"
+version: "1.0.0"
+name: "Prisma Postgres MCP"
+description: "Official Prisma remote MCP server for provisioning Prisma Postgres instances and schema backups."
+vendor:
+  name: "Prisma"
+  domains:
+    - "prisma.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "postgresql"
+  - "orm"
+  - "mcp"
+tags:
+  - "prisma"
+  - "postgres"
+  - "migrations"
+  - "mcp"
+docsUrl: "https://www.prisma.io/docs/postgres/integrations/mcp-server"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.prisma.io/docs/postgres/integrations/mcp-server"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

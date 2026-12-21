@@ -29,12 +29,19 @@ describe("Unit: evaluation save contract", () => {
       name: "ApiContractValidationError",
     });
     expect(adapter).not.toHaveBeenCalled();
-    await client.put(url, toEvalUpdatePayload(payload));
+    await client.put(url, toEvalUpdatePayload({ ...payload, is_draft: false }));
     expect(adapter).toHaveBeenCalledTimes(1);
     expect(JSON.parse(adapter.mock.calls[0][0].data)).toEqual({
       eval_type: "code",
       tags: ["client-demo"],
       publish: true,
+      is_draft: false,
     });
+    await expect(
+      client.put(url, { eval_type: "code", is_draft: null }),
+    ).rejects.toMatchObject({
+      name: "ApiContractValidationError",
+    });
+    expect(adapter).toHaveBeenCalledTimes(1);
   });
 });

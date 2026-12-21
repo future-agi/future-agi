@@ -99,11 +99,11 @@ cd future-agi
 <b>2. SDK를 설치하고 키를 설정합니다.</b>
 
 ```bash
-pip install -U fi-instrumentation-otel traceai-openai openai
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
 # 자체 호스팅 전용: 설치한 인스턴스의 수집기로 트레이스 전송
-export FI_BASE_URL="http://localhost:4318"
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
 ```
 
 <b>3. 자동 추적을 켜고 앱을 실행합니다.</b> 코드에서 추적 모듈을 가져올 필요가 없습니다. `fi-instrument`로 앱을 시작하면 해당 traceAI 패키지가 설치된 라이브러리를 자동으로 추적합니다.
@@ -351,7 +351,7 @@ Future AGI는 개방형 인터페이스를 사용하므로 기존 프레임워�
 
 ### 텔레메트리
 
-자체 호스팅 인스턴스에서는 배포 텔레메트리 전송이 <b>기본적으로 켜져 있습니다</b>. 처음 한 번은 <b>인스턴스 소유자, 관리자, 스태프 계정의 이메일 주소와 이메일 도메인</b>을 포함한 등록 정보를 보내고, 이후에는 정해진 주기로 사용 횟수를 보냅니다. <b>트레이스, 프롬프트, 모델 응답, 데이터셋, API 키는 절대 보내지 않습니다.</b> 전송을 끄려면 `./bin/install --no-telemetry`로 설치하거나 `.env`에 `FUTURE_AGI_TELEMETRY_DISABLED=true`를 설정하세요(Helm에서는 `config.telemetry=false`). 전송을 꺼도 이메일 주소를 제외한 등록 정보는 한 번 보냅니다. 아무것도 보내지 않으려면 `api.futureagi.com`을 차단하세요. 정확한 전송 내용과 모든 아웃바운드 연결은 [텔레메트리와 아웃바운드 연결](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)에 나와 있습니다.
+배포 텔레메트리는 <b>기본적으로 꺼져 있습니다</b>. 자체 호스팅 인스턴스는 아무것도 보내지 않으며 등록 정보도 보내지 않습니다. 켜려면 `.env`에 `FUTURE_AGI_ANALYTICS=true`와 `FUTURE_AGI_TELEMETRY_DISABLED=false`를 설정하세요(Helm에서는 `config.telemetry=true`). 켜면 인스턴스 ID, 버전, 배포 유형을 담은 등록 정보를 한 번 보내고, 이후 정해진 주기로 사용 횟수와 내용이 없는 사용 이벤트(로그인, API 키 생성, 경로·메서드·상태 코드·소요 시간이 담긴 API 요청 등)를 가명 처리된 ID로 보냅니다. <b>소유자, 관리자, 스태프 계정의 이메일 주소와 이메일 도메인</b>은 별도로 `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true`(Helm에서는 `config.telemetryShareAdminEmails=true`)를 설정할 때만 추가됩니다. <b>트레이스, 프롬프트, 모델 응답, 데이터셋, API 키는 절대 보내지 않습니다.</b> 끄려면 `./bin/install --no-telemetry`로 설치하거나 `.env`에 `FUTURE_AGI_TELEMETRY_DISABLED=true` 또는 `DO_NOT_TRACK=1`을 설정하세요(Helm에서는 `config.telemetry=false`). 그러면 아무것도 보내지 않습니다. 라이선스는 이 설정과 별개입니다. 관리형 모델(Turing, Falcon AI, Protect)을 사용하면 라이선스 활성화를 위해 인스턴스 ID와 버전을 보내고, Enterprise 라이선스 키가 있는 설치는 `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`가 아니면 매일 라이선스 하트비트를 보냅니다. 정확한 전송 내용과 모든 아웃바운드 연결은 [텔레메트리와 아웃바운드 연결](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)에 나와 있습니다.
 
 ## 지원
 

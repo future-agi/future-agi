@@ -317,3 +317,42 @@ class TestExecutionDataProtectDelete:
 
         with pytest.raises((IntegrityError, models.ProtectedError)):
             Port.all_objects.filter(id=port.id).delete()
+
+
+@pytest.mark.unit
+class TestExecutionDataNullPayload:
+    """A null value (a code node returning None, an empty dataset cell) is JSON null."""
+
+    def test_none_payload_is_stored_as_json_null(self, db, node_execution):
+        port = Port.no_workspace_objects.create(
+            node=node_execution.node,
+            key="output1",
+            display_name="output1",
+            direction=PortDirection.OUTPUT,
+        )
+        data = ExecutionData.no_workspace_objects.create(
+            node_execution=node_execution, port=port, payload=None
+        )
+        assert data.payload is None
+        data.refresh_from_db()
+        assert data.payload is None
+        assert ExecutionData.no_workspace_objects.filter(
+            id=data.id, payload__isnull=False
+        ).exists()
+
+    def test_update_or_create_to_none(self, db, node_execution):
+        port = Port.no_workspace_objects.create(
+            node=node_execution.node,
+            key="output1",
+            display_name="output1",
+            direction=PortDirection.OUTPUT,
+        )
+        ExecutionData.no_workspace_objects.create(
+            node_execution=node_execution, port=port, payload={"a": 1}
+        )
+        data, created = ExecutionData.no_workspace_objects.update_or_create(
+            node_execution=node_execution, port=port, defaults={"payload": None}
+        )
+        assert created is False
+        data.refresh_from_db()
+        assert data.payload is None

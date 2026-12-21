@@ -298,7 +298,7 @@ class TimingWorkflowTest(unittest.TestCase):
             "if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/dev' }}",
             job,
         )
-        self.assertIn("needs: [plan, test]", job)
+        self.assertIn("needs: [changes, plan, test]", job)
         self.assertIn("futureagi/.ci/merge_test_durations.py", job)
         self.assertIn("uses: actions/cache/save@", job)
         self.assertIn("path: futureagi/.test_durations", job)

@@ -47,7 +47,8 @@ class ReadFault:
         if self.table == "model_hub_column":
             # Do not fault later full-model reads made by cell persistence.
             is_metadata = is_metadata and sql.startswith(
-                'SELECT "model_hub_column"."id", "model_hub_column"."data_type"'
+                'SELECT "model_hub_column"."id" AS "id", '
+                '"model_hub_column"."data_type" AS "data_type" FROM '
             )
         if is_metadata:
             self.calls += 1
@@ -149,6 +150,7 @@ def evaluation_case(organization, workspace, user, monkeypatch):
         PROCESSING=SimpleNamespace(value="processing"),
         SUCCESS=SimpleNamespace(value="success"),
         ERROR=SimpleNamespace(value="error"),
+        RATE_LIMITED=SimpleNamespace(value="rate_limited"),
     )
     monkeypatch.setattr("model_hub.views.eval_runner.APICallStatusChoices", statuses)
     monkeypatch.setattr("model_hub.views.utils.evals.APICallStatusChoices", statuses)

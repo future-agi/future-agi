@@ -21,8 +21,12 @@ from pathlib import PurePosixPath
 from minio.error import S3Error
 
 from simulate.services.hosted_harness import HostedHarnessError
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    stat_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 Files = Mapping[str, bytes]
 
@@ -58,6 +62,8 @@ SEALED_FILES = frozenset(
         "generic-harness/action-certification.json",
         "generic-harness/repair-history.json",
         "generic-harness/setup-checks-passed.json",
+        "generic-harness/excluded-scenarios.json",
+        "rl-serve.json",
     }
 )
 SEALED_PREFIXES = (
@@ -77,6 +83,9 @@ DROPPED_FILES = frozenset(
         "written.jsonl",
         "provider-import-profile.json",
         "generic-harness/source-data-review-early-error.txt",
+        # Written by a certify for its own pairing; a copy in the environment would
+        # reach another pairing's sandbox as stale routing.
+        "generic-harness/tool-routing-observations.json",
     }
 )
 
@@ -123,19 +132,30 @@ def _member_path(name: str) -> str:
     return "/".join(parts)
 
 
-def read_archive(body: bytes) -> dict[str, bytes]:
+def read_archive(
+    body: bytes,
+    *,
+    max_inflated_bytes: int | None = None,
+    forbidden_roots: tuple[str, ...] = (),
+) -> dict[str, bytes]:
     """Every regular file in a tar.gz, after the workspace member rules and size caps."""
+    # Read the cap at call time so settings and tests that change it apply.
+    cap = (
+        MAX_ARCHIVE_INFLATED_BYTES if max_inflated_bytes is None else max_inflated_bytes
+    )
     files: dict[str, bytes] = {}
     inflated = 0
     try:
         with tarfile.open(fileobj=io.BytesIO(body), mode="r:gz") as archive:
-            for path, member in _regular_members(archive):
+            for path, member in _regular_members(
+                archive, forbidden_roots=forbidden_roots
+            ):
                 if not path or path in files:
                     raise _invalid(member.name)
                 if len(files) >= MAX_ARCHIVE_FILES:
                     raise _too_large()
                 inflated += member.size
-                if inflated > MAX_ARCHIVE_INFLATED_BYTES:
+                if inflated > cap:
                     raise _too_large()
                 source = archive.extractfile(member)
                 files[path] = source.read() if source is not None else b""
@@ -169,20 +189,20 @@ def archive_stats(body: bytes) -> dict[str, int | bool]:
 
 def pack_archive(files: Files) -> bytes:
     """A deterministic tar.gz: sorted members, fixed modes, owners and timestamps."""
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as archive:
-        for path in sorted(files, key=PurePosixPath):
-            data = files[path]
-            info = tarfile.TarInfo(path)
-            info.size = len(data)
-            info.mode = 0o644
-            info.mtime = 0
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            archive.addfile(info, io.BytesIO(data))
     out = io.BytesIO()
     with gzip.GzipFile(fileobj=out, mode="wb", mtime=0, filename="") as zipped:
-        zipped.write(raw.getvalue())
+        with tarfile.open(
+            fileobj=zipped, mode="w|", format=tarfile.PAX_FORMAT
+        ) as archive:
+            for path in sorted(files, key=PurePosixPath):
+                data = files[path]
+                info = tarfile.TarInfo(path)
+                info.size = len(data)
+                info.mode = 0o644
+                info.mtime = 0
+                info.uid = info.gid = 0
+                info.uname = info.gname = ""
+                archive.addfile(info, io.BytesIO(data))
     return out.getvalue()
 
 
@@ -311,14 +331,12 @@ def own_sealed_key(job: object, metadata: Mapping[str, object]) -> str:
 
 def put_archive(key: str, body: bytes) -> None:
     """Store an archive under its content-addressed key; identical bytes rewrite nothing new."""
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        key,
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
+        client=get_storage_client(),
     )
 
 
@@ -329,7 +347,7 @@ def archive_exists(key: str) -> bool:
 def archive_size(key: str) -> int | None:
     """A stored archive's compressed size; ``None`` when it is gone."""
     try:
-        stat = get_storage_client().stat_object(UPLOAD_BUCKET_NAME, key)
+        stat = stat_private_object(key, client=get_storage_client())
     except S3Error as exc:
         if exc.code in {"NoSuchKey", "NoSuchBucket"}:
             return None
@@ -337,13 +355,21 @@ def archive_size(key: str) -> int | None:
     return int(getattr(stat, "size", 0) or 0)
 
 
-def _regular_members(archive: tarfile.TarFile):
+def _regular_members(
+    archive: tarfile.TarFile, *, forbidden_roots: tuple[str, ...] = ()
+):
     for count, member in enumerate(archive, start=1):
         if count > MAX_ARCHIVE_ENTRIES:
             raise _too_large()
         if member.issym() or member.islnk() or member.isdev():
             raise _invalid(member.name)
         path = _member_path(member.name)
+        if path.split("/", 1)[0] in forbidden_roots:
+            raise HostedHarnessError(
+                "archive_unexpected_path",
+                "the archive holds a runtime directory",
+                status_code=422,
+            )
         if member.isfile():
             yield path, member
 
@@ -383,7 +409,7 @@ def stream_members(key: str, paths: set[str], max_size: int) -> dict[str, bytes]
     found: dict[str, bytes] = {}
     passed: set[str] = set()
     last = max((PurePosixPath(path) for path in paths), default=None)
-    response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+    response = get_private_object(key, client=get_storage_client())
     try:
         with tarfile.open(fileobj=response, mode="r|gz") as archive:
             for path, member in _regular_members(archive):
@@ -404,7 +430,7 @@ def stream_members(key: str, paths: set[str], max_size: int) -> dict[str, bytes]
 
 
 def get_archive(key: str) -> bytes:
-    response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+    response = get_private_object(key, client=get_storage_client())
     try:
         return response.read()
     finally:

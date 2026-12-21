@@ -4,6 +4,11 @@ import math
 
 from rest_framework import serializers
 
+from simulate.constants.hosted_harness import (
+    EGRESS_BLOCKED,
+    HARNESS_SUB_GOAL_REASON_MAX_LENGTH,
+    blocked_hosts_from,
+)
 from simulate.serializers.harness_benchmark import (
     HarnessBenchmarkTrialArtifactsSerializer,
     HarnessBenchmarkVerdictSerializer,
@@ -45,9 +50,14 @@ class HarnessGitHubInstallationRefSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
 
 
+class HarnessGitHubRequesterSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+
+
 class HarnessGitHubInstallationSerializer(serializers.Serializer):
     action = serializers.CharField(max_length=64)
     installation = HarnessGitHubInstallationRefSerializer()
+    requester = HarnessGitHubRequesterSerializer(required=False, allow_null=True)
 
 
 def _reject_non_finite(value: float) -> None:
@@ -89,10 +99,16 @@ class HarnessSubGoalSerializer(serializers.Serializer):
     evidence = serializers.ListField(
         child=serializers.CharField(max_length=64), max_length=16, required=False
     )
+    cited_turn = serializers.IntegerField(required=False, allow_null=True)
     # Whose result this is: the task, or one of the agent's workers; reported beside the task verdict.
     subject = serializers.RegexField(
         rf"^(task|{WORKER_SUBJECT_PREFIX}.*\S.*)$", required=False, max_length=255
     )
+
+    def validate_reason(self, value: str | None) -> str | None:
+        if value is None or len(value) <= HARNESS_SUB_GOAL_REASON_MAX_LENGTH:
+            return value
+        return value[:HARNESS_SUB_GOAL_REASON_MAX_LENGTH].rstrip()
 
 
 class HarnessMetricEvaluationSerializer(serializers.Serializer):
@@ -147,6 +163,28 @@ class HarnessTargetMetricsSerializer(serializers.Serializer):
     )
 
 
+class HarnessCliHarnessSerializer(serializers.Serializer):
+    """Typed Path B CLI harness summary attached to a call receipt."""
+
+    harness = serializers.CharField(max_length=64)
+    version = serializers.CharField(
+        max_length=128, required=False, allow_blank=True, allow_null=True
+    )
+    stop_reason = serializers.ChoiceField(
+        choices=("completed", "call_limit", "timeout", "exited_nonzero"),
+        required=False,
+        allow_null=True,
+    )
+    exit_code = serializers.IntegerField(required=False, allow_null=True)
+    tool_calls = serializers.IntegerField(min_value=0, required=False, allow_null=True)
+    dropped_tools = serializers.ListField(
+        child=serializers.CharField(max_length=128), required=False, default=list
+    )
+    transcript_artifact = serializers.RegexField(
+        _SHA256, required=False, allow_null=True
+    )
+
+
 class HarnessCallSerializer(serializers.Serializer):
     started_at = serializers.DateTimeField()
     ended_at = serializers.DateTimeField()
@@ -165,6 +203,20 @@ class HarnessCallSerializer(serializers.Serializer):
     target_metrics = HarnessTargetMetricsSerializer(required=False, allow_null=True)
     # Writes the world applied twice after the agent's answer was lost: the agent's failure, whatever the checks say.
     duplicate_commits = serializers.IntegerField(min_value=0, required=False)
+    # RL path B: the agent's model calls the trainer's relay forwarded in this episode.
+    policy_calls = serializers.IntegerField(min_value=0, required=False)
+    # RL path B: total model calls the relay attempted to forward (including failed attempts).
+    policy_attempted_calls = serializers.IntegerField(
+        required=False, min_value=0, allow_null=True
+    )
+    # RL path B: canonical attempt identifier minted by the platform/relay for trainer join.
+    attempt_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    # The reward definition ALK scored the episode under, e.g. "futureagi.reward.v2".
+    reward_definition = serializers.CharField(max_length=128, required=False)
+    # Multi-harness Path B CLI summary (additive, omitted for non-harness runs).
+    cli_harness = HarnessCliHarnessSerializer(required=False, allow_null=True)
 
 
 HARNESS_FAILURE_DOMAINS = (
@@ -176,6 +228,8 @@ HARNESS_FAILURE_DOMAINS = (
     "grading",
     "platform_sync",
     "artifact",
+    "policy",
+    "trainer",
 )
 
 
@@ -184,6 +238,19 @@ class HarnessFailureSerializer(serializers.Serializer):
     stage = serializers.CharField(max_length=64)
     code = serializers.CharField(max_length=128)
     message = serializers.CharField(max_length=2000)
+    cause = serializers.CharField(
+        max_length=128, required=False, allow_null=True, allow_blank=False
+    )
+
+    def to_internal_value(self, data):
+        failure = super().to_internal_value(data)
+        if "cause" in failure and failure["cause"] is None:
+            failure.pop("cause")
+        if failure["code"] == EGRESS_BLOCKED:
+            hosts = blocked_hosts_from(data)
+            if hosts:
+                failure["details"] = {"blocked_hosts": hosts}
+        return failure
 
 
 class HarnessResultReceiptSerializer(serializers.Serializer):

@@ -25,6 +25,7 @@ export default function BuildFilesField({
   accept = BUILD_FILES_ACCEPT,
   flagged = false,
   disabled = false,
+  hint = null,
 }) {
   const input = useRef(null);
   const [over, setOver] = useState(false);
@@ -49,6 +50,7 @@ export default function BuildFilesField({
       </Stack>
       <Typography sx={{ ...T12, color: "text.secondary", mb: 0.75 }}>
         Add policies, reference documents or records for review.
+        {hint && ` ${hint}`}
       </Typography>
       <Box
         onDragOver={(e) => {
@@ -77,7 +79,7 @@ export default function BuildFilesField({
       >
         <Iconify
           icon="solar:cloud-upload-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Box flex={1} minWidth={0}>
@@ -109,7 +111,7 @@ export default function BuildFilesField({
           onClick={() => input.current?.click()}
           disabled={disabled}
           startIcon={
-            <Iconify icon="solar:upload-minimalistic-linear" width={14} />
+            <Iconify icon="solar:upload-minimalistic-linear" width={13} />
           }
           sx={{ ...OUTLINED_BTN_SX, flexShrink: 0 }}
         >
@@ -143,4 +145,6 @@ BuildFilesField.propTypes = {
   onChange: PropTypes.func,
   accept: PropTypes.string,
   disabled: PropTypes.bool,
+  // A sentence added to the description, e.g. which files can be a policy.
+  hint: PropTypes.string,
 };

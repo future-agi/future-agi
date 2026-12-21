@@ -5,6 +5,12 @@ from openai import OpenAI
 from retrying import retry
 
 import structlog
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    is_blank,
+    require_choice,
+)
+from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_utils.fi_model import Model
@@ -13,6 +19,11 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_
 from agentic_eval.core_evals.llm_services.abstract_llm import AbstractLlmService
 
 DEFAULT_TEMPERATURE = 0.0
+retry_chat = retry(
+    stop_max_attempt_number=3,
+    wait_fixed=2000,
+    retry_on_exception=lambda exc: not isinstance(exc, ValueError),
+)
 
 
 class OpenAiService(AbstractLlmService):
@@ -42,7 +53,7 @@ class OpenAiService(AbstractLlmService):
             logger.error(f"Error in Embeddings: {e}")
             raise e
 
-    @retry(stop_max_attempt_number=3, wait_fixed=2000)
+    @retry_chat
     def chat_completion(self, messages, model, **kwargs) -> str:
         """
         Fetches response from OpenAI's ChatCompletion API.
@@ -52,17 +63,23 @@ class OpenAiService(AbstractLlmService):
         try:
             start_time = time.time()
             response = self.openai.chat.completions.create(
-                model=model, messages=messages, **kwargs
+                model=model,
+                messages=sanitize_judge_messages(messages),
+                **kwargs,
             )
+            require_choice(response, allow_tools=bool(kwargs.get("tools")))
             end_time = time.time()
             completion_time = (end_time - start_time) * 1000
+            usage = getattr(response, "usage", None)
+            if usage is None:
+                raise ValueError("OpenAI chat_completion returned no usage")
             metadata = {
                 "usage": {
-                    "completion_tokens": response.usage.completion_tokens,
-                    "prompt_tokens": response.usage.prompt_tokens,
-                    "total_tokens": response.usage.total_tokens,
+                    "completion_tokens": usage.completion_tokens,
+                    "prompt_tokens": usage.prompt_tokens,
+                    "total_tokens": usage.total_tokens,
                 },
-                "cost": calculate_total_cost(model, dict(response.usage)),
+                "cost": calculate_total_cost(model, dict(usage)),
                 "response_time": completion_time,
             }
             if response.choices[0].finish_reason == "tool_calls":
@@ -80,7 +97,7 @@ class OpenAiService(AbstractLlmService):
             else:
                 prompt_response = response.choices[0].message.content
 
-                if not prompt_response:
+                if is_blank(prompt_response):
                     if response.choices[0].message.tool_calls:
                         tool_calls = [
                             call.model_dump()
@@ -97,11 +114,7 @@ class OpenAiService(AbstractLlmService):
                             "value": json.dumps(tool_calls_data),
                             "metadata": metadata,
                         }
-                    else:
-                        return {
-                            "value": json.dumps(response.choices[0].message.__dict__),
-                            "metadata": metadata,
-                        }
+                    raise EmptyCompletionError()
                 return {"value": prompt_response, "metadata": metadata}
         except Exception as e:
             logger.error(f"Error in ChatCompletion: {e}")
@@ -122,7 +135,7 @@ class OpenAiService(AbstractLlmService):
     ) -> str:
         params = {
             "model": model,
-            "messages": messages,
+            "messages": sanitize_judge_messages(messages),
             "max_tokens": max_tokens,
             "temperature": temperature,
             "stop": stop,
@@ -135,13 +148,17 @@ class OpenAiService(AbstractLlmService):
 
         response = self.openai.chat.completions.create(**params)
 
-        top_1_raw_logprobs = [
-            token.logprob for token in response.choices[0].logprobs.content
-        ]
+        choice = require_choice(response)
+        choice_logprobs = getattr(choice, "logprobs", None)
+        content = getattr(choice_logprobs, "content", None)
+        if content is None:
+            raise ValueError("OpenAI log_probs returned no logprobs content")
+
+        top_1_raw_logprobs = [token.logprob for token in content]
 
         return top_1_raw_logprobs
 
-    @retry(stop_max_attempt_number=3, wait_fixed=2000)
+    @retry_chat
     def chat_completion_json(self, messages, model, **kwargs) -> str:
         """
         Fetches response from OpenAI's ChatCompletion API using JSON mode.
@@ -151,11 +168,11 @@ class OpenAiService(AbstractLlmService):
         try:
             response = self.openai.chat.completions.create(
                 model=model,
-                messages=messages,
+                messages=sanitize_judge_messages(messages),
                 response_format={"type": "json_object"},
                 **kwargs,
             )
-            return response.choices[0].message.content
+            return require_choice(response).message.content
         except Exception as e:
             logger.error(f"Error in ChatCompletion: {e}")
             raise e
@@ -187,6 +204,8 @@ class OpenAiService(AbstractLlmService):
             response["metadata"] = chat_completion_response.get("metadata")
             return response
 
+        except EmptyCompletionError:
+            raise
         except Exception as e:
             logger.error(f"Error in ChatCompletion: {e}")
             raise ValueError(

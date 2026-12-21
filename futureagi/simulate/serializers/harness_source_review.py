@@ -99,23 +99,23 @@ class HarnessSourceReviewReprepareSerializer(StrictInputSerializer):
         max_length=100,
     )
 
+    TEXT_CHOICES = (
+        "redact_text_sources",
+        "synthetic_text_sources",
+        "keep_text_sources",
+    )
+
     def validate(self, attrs):
-        if (
-            sum(
-                key in attrs
-                for key in (
-                    "target_table",
-                    "schema_repairs",
-                    "redact_text_sources",
-                    "synthetic_text_sources",
-                    "keep_text_sources",
-                )
-            )
-            != 1
-        ):
+        repairs = [
+            key for key in ("schema_repairs", *self.TEXT_CHOICES) if key in attrs
+        ]
+        if ("target_table" in attrs) == bool(repairs):
             raise serializers.ValidationError(
-                "Choose one repair: destination table, field mapping, or text redaction."
+                "Choose a destination table, or field mapping and text choices."
             )
+        chosen = [source for key in self.TEXT_CHOICES for source in attrs.get(key, ())]
+        if len(chosen) != len(set(chosen)):
+            raise serializers.ValidationError("Choose one text choice for each source.")
         return attrs
 
 

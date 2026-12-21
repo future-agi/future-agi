@@ -1,0 +1,689 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.deskpro.com/developers/api-v2",
+    "sha256": "c06dfc60a60c8cdf0c113e1a82e0adacf653b8c4a3237441ef1044c8b557f99f"
+  },
+  "tools": [
+    {
+      "name": "list_deskpro_tickets",
+      "title": "List Deskpro deskpro tickets",
+      "description": "Retrieve a paginated list of deskpro tickets from Deskpro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deskpro tickets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deskpro_ticket",
+      "title": "Get Deskpro deskpro ticket",
+      "description": "Fetch full details for one Deskpro deskpro ticket by ticket_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Deskpro deskpro ticket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deskpro_ticket",
+      "title": "Create Deskpro deskpro ticket",
+      "description": "Create a new deskpro ticket record in Deskpro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tickets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "person": {
+            "type": "string",
+            "description": "Customer email or ID"
+          },
+          "department": {
+            "type": "integer",
+            "description": "Department ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "subject",
+          "person"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deskpro_ticket",
+      "title": "Update Deskpro deskpro ticket",
+      "description": "Update fields on an existing Deskpro deskpro ticket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Deskpro deskpro ticket identifier"
+          },
+          "subject": {
+            "type": "string",
+            "description": "Ticket subject"
+          },
+          "person": {
+            "type": "string",
+            "description": "Customer email or ID"
+          },
+          "department": {
+            "type": "integer",
+            "description": "Department ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_deskpro_ticket",
+      "title": "Delete Deskpro deskpro ticket",
+      "description": "Permanently delete a deskpro ticket from Deskpro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/tickets/{ticket_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string",
+            "description": "Deskpro deskpro ticket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "ticket_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deskpro_people",
+      "title": "List Deskpro deskpro people",
+      "description": "Retrieve a paginated list of deskpro people from Deskpro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deskpro people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deskpro_person",
+      "title": "Get Deskpro deskpro person",
+      "description": "Fetch full details for one Deskpro deskpro person by person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Deskpro deskpro person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deskpro_person",
+      "title": "Create Deskpro deskpro person",
+      "description": "Create a new deskpro person record in Deskpro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          },
+          "primary_email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "name",
+          "primary_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deskpro_person",
+      "title": "Update Deskpro deskpro person",
+      "description": "Update fields on an existing Deskpro deskpro person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/people/{person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "description": "Deskpro deskpro person identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          },
+          "primary_email": {
+            "type": "string",
+            "description": "Email address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_agent_snippets",
+      "title": "List Deskpro agent snippets",
+      "description": "Retrieve a paginated list of agent snippets from Deskpro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/snippets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum agent snippets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_agent_snippet",
+      "title": "Get Deskpro agent snippet",
+      "description": "Fetch full details for one Deskpro agent snippet by snippet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/snippets/{snippet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_id": {
+            "type": "string",
+            "description": "Deskpro agent snippet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "snippet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_agent_snippet",
+      "title": "Create Deskpro agent snippet",
+      "description": "Create a new agent snippet record in Deskpro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/snippets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Snippet title"
+          },
+          "shortcut_code": {
+            "type": "string",
+            "description": "Shortcut code"
+          },
+          "content": {
+            "type": "string",
+            "description": "Snippet content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "title",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_agent_snippet",
+      "title": "Delete Deskpro agent snippet",
+      "description": "Permanently delete a agent snippet from Deskpro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/snippets/{snippet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "snippet_id": {
+            "type": "string",
+            "description": "Deskpro agent snippet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "snippet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deskpro_brands",
+      "title": "List Deskpro deskpro brands",
+      "description": "Retrieve a paginated list of deskpro brands from Deskpro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/brands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum deskpro brands per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_deskpro_brand",
+      "title": "Get Deskpro deskpro brand",
+      "description": "Fetch full details for one Deskpro deskpro brand by brand_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/brands/{brand_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Deskpro deskpro brand identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_deskpro_brand",
+      "title": "Create Deskpro deskpro brand",
+      "description": "Create a new deskpro brand record in Deskpro.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/brands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Help center brand name"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Brand slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "name",
+          "slug"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_deskpro_brand",
+      "title": "Update Deskpro deskpro brand",
+      "description": "Update fields on an existing Deskpro deskpro brand.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/brands/{brand_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "brand_id": {
+            "type": "string",
+            "description": "Deskpro deskpro brand identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Help center brand name"
+          },
+          "slug": {
+            "type": "string",
+            "description": "Brand slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "post_deskpro_ticket_msg",
+      "title": "Post Deskpro ticket reply",
+      "description": "Send an agent reply or internal note inside a Deskpro ticket thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/tickets/{ticket_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "integer",
+            "description": "Ticket ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "HTML message body"
+          },
+          "is_note": {
+            "type": "boolean",
+            "description": "Internal note flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com",
+        "required": [
+          "ticket_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_deskpro_slas",
+      "title": "List Deskpro SLA rules",
+      "description": "Fetch configured SLA response and resolution policies in Deskpro.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/slas"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.deskpro.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

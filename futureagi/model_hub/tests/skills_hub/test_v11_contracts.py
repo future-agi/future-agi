@@ -53,6 +53,7 @@ from model_hub.services.skills_hub.v11.suites import (
     validate_json_schema,
 )
 from model_hub.services.skills_hub.v11.types import SkillPrincipal, SkillScope
+from tfc.tests.app_rollback import migrate_from_state, unapply_app_from
 
 pytestmark = pytest.mark.django_db
 DIGEST = "sha256:" + "a" * 64
@@ -760,14 +761,15 @@ def test_migration_state_matches_registered_new_models():
 def test_migration_reverses_and_preserves_legacy_policy(organization, workspace):
     executor = MigrationExecutor(connection)
     current_targets = executor.loader.graph.leaf_nodes()
+    state = None
     try:
-        executor.migrate([("model_hub", "0123_skills_hub")])
+        # model_hub from v11 on. The simulate migrations that depend on it stay
+        # applied: none points at a model_hub table it creates.
+        state = unapply_app_from(executor, ("model_hub", "0124_skills_hub_v11"))
         tables = connection.introspection.table_names()
         assert "model_hub_hubskilljob" not in tables
         assert "model_hub_hubskill" in tables
-        old = executor.loader.project_state(
-            [("model_hub", "0123_skills_hub")]
-        ).apps.get_model("model_hub", "HubSkill")
+        old = state.apps.get_model("model_hub", "HubSkill")
         legacy = old.objects.create(
             name="legacy-migration",
             description="Legacy policy is retained.",
@@ -775,7 +777,8 @@ def test_migration_reverses_and_preserves_legacy_policy(organization, workspace)
             workspace_id=workspace.pk,
         )
     finally:
-        MigrationExecutor(connection).migrate(current_targets)
+        executor.loader.build_graph()
+        migrate_from_state(executor, current_targets, state)
     assert "model_hub_hubskilljob" in connection.introspection.table_names()
     assert HubSkill.no_workspace_objects.get(pk=legacy.pk).protected_label_names == []
     fresh = HubSkill.no_workspace_objects.create(

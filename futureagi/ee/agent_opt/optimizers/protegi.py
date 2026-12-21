@@ -82,7 +82,10 @@ class ProTeGi(BaseOptimizer):
         self.prompts_per_gradient = prompts_per_gradient
         self.beam_size = beam_size
         logging.info("--- ProTeGi Optimizer Initialized ---")
-        self.api_key = None
+        # Saved credentials and the provider they were saved for; the teacher
+        # generator maps them by that provider.
+        self.api_key: str | dict[str, Any] | None = None
+        self.api_key_provider: str | None = None
 
     def optimize(
         self,
@@ -101,6 +104,8 @@ class ProTeGi(BaseOptimizer):
 
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
 
         run_steps = kwargs.get("agent_optimiser_run_steps")
         self._task_description = task_description
@@ -299,9 +304,10 @@ class ProTeGi(BaseOptimizer):
             task_description_section=task_desc_section,
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         for attempt in range(3):
             try:
@@ -336,9 +342,10 @@ class ProTeGi(BaseOptimizer):
             task_description_section=task_desc_section,
         )
 
-        generate_kwargs = {"response_format": {"type": "json_object"}}
+        generate_kwargs: dict[str, Any] = {"response_format": {"type": "json_object"}}
         if self.api_key:
             generate_kwargs["api_key"] = self.api_key
+            generate_kwargs["api_key_provider"] = self.api_key_provider
 
         for attempt in range(3):
             try:
