@@ -22,11 +22,7 @@ import model_hub.services as _model_hub_services
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
-# A direct import, not getattr with a pass-through fallback: a missing helper
-# must fail loudly rather than silently drop the cross-tenant project filter.
-from model_hub.utils.annotation_queue_helpers import (
-    scores_in_their_own_organization,
-)
+from model_hub.utils.annotation_queue_helpers import scores_in_their_own_organization
 
 _eval_agreement_stats: Any
 try:
