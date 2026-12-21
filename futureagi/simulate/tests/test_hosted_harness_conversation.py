@@ -28,6 +28,7 @@ from simulate.services.hosted_harness import (
     canonical_digest,
     create_hosted_job,
     create_selected_harness_run,
+    execution_manifest_for_job,
     hash_secret,
     register_attempt,
 )
@@ -1659,7 +1660,7 @@ def test_completed_chat_turn_publishes_its_checkpoint_to_the_environment(
     assert created
     assert [
         (entry["scenario_key"], entry["trial_index"])
-        for entry in run.payload["metadata"]["execution_manifest"]
+        for entry in execution_manifest_for_job(run)
     ] == [(_key(NAMES[2]), 1), (_key(NAMES[2]), 2)]
 
     # A redelivered promotion neither registers the new scenario twice nor rebinds it.
