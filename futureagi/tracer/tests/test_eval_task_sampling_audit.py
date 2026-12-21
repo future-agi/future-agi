@@ -1,5 +1,6 @@
 """Unit tests verifying AuditLog entries on eval-task sampling config changes."""
 
+import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -7,21 +8,12 @@ import pytest
 
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from tracer.models.eval_task import EvalTask
-from tracer.models.project import Project
 from tracer.views.eval_task import EvalTaskView
 
 pytestmark = pytest.mark.django_db
 
 
-def _make_task(
-    organization, workspace, user, *, sampling_rate=0.5, sampling_policy=None
-):
-    project = Project.objects.create(
-        name="Sampling Audit Project",
-        organization=organization,
-        workspace=workspace,
-        user=user,
-    )
+def _make_task(project, *, sampling_rate=0.5, sampling_policy=None):
     return EvalTask.objects.create(
         name="Sampling Audit Task",
         project=project,
@@ -30,8 +22,8 @@ def _make_task(
     )
 
 
-def test_eval_task_sampling_update_records_audit_log(organization, workspace, user):
-    task = _make_task(organization, workspace, user, sampling_rate=0.25)
+def test_eval_task_sampling_update_records_audit_log(organization, project, user):
+    task = _make_task(project, sampling_rate=0.25)
     view = EvalTaskView()
     view.request = SimpleNamespace(user=user)
 
@@ -58,9 +50,9 @@ def test_eval_task_sampling_update_records_audit_log(organization, workspace, us
 
 
 def test_eval_task_unchanged_sampling_does_not_write_audit_log(
-    organization, workspace, user
+    organization, project, user
 ):
-    task = _make_task(organization, workspace, user, sampling_rate=0.5)
+    task = _make_task(project, sampling_rate=0.5)
     view = EvalTaskView()
     view.request = SimpleNamespace(user=user)
 
@@ -74,13 +66,11 @@ def test_eval_task_unchanged_sampling_does_not_write_audit_log(
 
 
 def test_eval_task_sampling_policy_change_records_audit_log(
-    organization, workspace, user
+    organization, project, user
 ):
     old_policy = {"mode": "percentage", "percentage": 10}
     new_policy = {"mode": "percentage", "percentage": 50}
-    task = _make_task(
-        organization, workspace, user, sampling_rate=0.1, sampling_policy=old_policy
-    )
+    task = _make_task(project, sampling_rate=0.1, sampling_policy=old_policy)
     view = EvalTaskView()
     view.request = SimpleNamespace(user=user)
 
@@ -100,16 +90,10 @@ def test_eval_task_sampling_policy_change_records_audit_log(
 
 
 def test_error_analysis_sampling_rate_update_records_audit_log(
-    organization, workspace, user, monkeypatch
+    organization, project, user, monkeypatch
 ):
     from tracer.views import error_analysis
 
-    project = Project.objects.create(
-        name="Error Task Audit Project",
-        organization=organization,
-        workspace=workspace,
-        user=user,
-    )
     fake_task = MagicMock()
     fake_task.id = project.id
     fake_task.sampling_rate = 0.2
@@ -127,7 +111,7 @@ def test_error_analysis_sampling_rate_update_records_audit_log(
         user=user,
         validated_data={"sampling_rate": 0.6, "status": "waiting"},
     )
-    response = view.post.__wrapped__(view, request, project_id=project.id)
+    response = inspect.unwrap(view.post)(view, request, project_id=project.id)
     assert response.status_code == 200
 
     entry = AuditLog.objects.get(
