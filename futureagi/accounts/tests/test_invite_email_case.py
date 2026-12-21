@@ -175,17 +175,13 @@ class TestWorkspaceInviteEmailCase:
                 is_active=True,
             )
 
-        response = _create(
-            auth_client, "Case Space Exact", ["exact.twin@example.test"]
-        )
+        response = _create(auth_client, "Case Space Exact", ["exact.twin@example.test"])
 
         assert response.status_code == status.HTTP_201_CREATED
         result = response.json()["result"]
         assert result["added_users"] == ["exact.twin@example.test"]
         assert result["failed_users"] == []
-        assert WorkspaceMembership.no_workspace_objects.filter(
-            user=exact_user
-        ).exists()
+        assert WorkspaceMembership.no_workspace_objects.filter(user=exact_user).exists()
         assert not WorkspaceMembership.no_workspace_objects.filter(
             user=sibling_user
         ).exists()
