@@ -29346,6 +29346,7 @@ export const ModelHubDatasetColumnsReadResponse = zod.object({
         id: zod.guid(),
         name: zod.string().min(1),
         data_type: zod.string().optional(),
+        source: zod.string().optional(),
       }),
     ),
   }),
@@ -57514,9 +57515,16 @@ DELETE /model-hub/scores/<id>/
 
 export const modelHubScoresListQueryLimitMax = 1000;
 
+export const modelHubScoresListQueryPageSizeMax = 1000;
+
 export const ModelHubScoresListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).max(modelHubScoresListQueryLimitMax).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubScoresListQueryPageSizeMax)
+    .optional(),
   source_type: zod
     .enum([
       "dataset_row",
@@ -143873,6 +143881,12 @@ export const SimulateScenariosCreateCreateBody = zod.object({
   name: zod.string().min(1).max(simulateScenariosCreateCreateBodyNameMax),
   description: zod.string().optional(),
   dataset_id: zod.guid().optional(),
+  selected_column_ids: zod
+    .array(zod.guid())
+    .optional()
+    .describe(
+      "Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported.",
+    ),
   kind: zod
     .enum(["graph", "script", "dataset"])
     .default(simulateScenariosCreateCreateBodyKindDefault),
