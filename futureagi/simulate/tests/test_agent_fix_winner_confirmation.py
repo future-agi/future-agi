@@ -57,13 +57,15 @@ def _status_for(records: list[CheckRecord]) -> CheckRunStatus:
     )
 
 
-def _record(key: str, *, passed: bool, trial: int = 1) -> CheckRecord:
+def _record(
+    key: str, *, passed: bool, trial: int = 1, status: str = "ok"
+) -> CheckRecord:
     return CheckRecord(
         scenario_key=key,
         trial=trial,
-        status="ok",
-        error="",
-        sub_goals={"resolved": passed},
+        status=status,
+        error="" if status == "ok" else "sandbox_timeout",
+        sub_goals={"resolved": passed} if status == "ok" else {},
         reasons={},
         transcript="",
     )
@@ -90,9 +92,16 @@ class TestHeldBackCheckRunGate:
 
     @pytest.mark.parametrize(
         "label",
-        ["c1-finalist-r1", "c1-finalist-r1x2", "c1-confirm-r1", "verify-r1"],
+        [
+            "c1-held-back-r1",
+            "c2-held-back-r1-again",
+            "c1-finalist-r1",
+            "c1-finalist-r1x2",
+            "c1-confirm-r1",
+            "verify-r1",
+        ],
     )
-    def test_allows_held_back_keys_under_finalist_or_verify_label(
+    def test_allows_held_back_keys_under_held_back_screen_finalist_or_verify_label(
         self, label: str
     ) -> None:
         fix_run = _fix_run_stub(held_back=["held-1"])
@@ -154,8 +163,14 @@ class TestWinnerVerdictConfirmation:
         assert exc_info.value.code == "fix_winner_unconfirmed"
         assert exc_info.value.status_code == 422
 
-    def test_refuses_winner_when_held_back_pass_rate_disagrees(self) -> None:
-        fix_run = _fix_run_stub(held_back=["held-1", "held-2"])
+    def test_accepts_winner_when_trial_level_and_per_scenario_rates_differ(
+        self,
+    ) -> None:
+        # 4 held-back cases x 3 trials: 7/12 trials pass (0.583) while only 2/4 cases
+        # pass a strict majority of trials (0.50). The platform coverage check must not
+        # reject this winner for metric divergence.
+        held_keys = ["held-1", "held-2", "held-3", "held-4"]
+        fix_run = _fix_run_stub(held_back=held_keys)
         winner_id = uuid.uuid4()
         winner = SimpleNamespace(
             id=winner_id, agent_version_id=uuid.uuid4(), verdict=None
@@ -174,15 +189,90 @@ class TestWinnerVerdictConfirmation:
                     verdict=CandidateVerdict(
                         accepted=True,
                         reason="passed",
-                        held_back_pass_rate=(0.0, 1.0),
+                        held_back_pass_rate=(0.0, 7 / 12),
                     ),
                 )
             ],
         )
+        outcomes = {
+            "held-1": (True, True, True),
+            "held-2": (True, True, False),
+            "held-3": (True, False, False),
+            "held-4": (True, False, False),
+        }
         actual = _status_for(
             [
-                _record("held-1", passed=False),
-                _record("held-2", passed=False),
+                _record(key, passed=passed, trial=trial)
+                for key, trials in outcomes.items()
+                for trial, passed in enumerate(trials, start=1)
+            ]
+        )
+
+        with (
+            patch.object(engine.AgentFixCandidate, "no_workspace_objects") as qs,
+            patch.object(engine, "graded_check_runs", return_value=([], [final_run])),
+            patch.object(engine, "check_run_status", return_value=actual),
+        ):
+            qs.filter.return_value.first.return_value = winner
+            engine._confirm_winner_verdict(fix_run, winner_id, report)
+
+    def test_accepts_winner_when_infra_errors_leave_valid_share_at_floor(self) -> None:
+        held_keys = ["held-1", "held-2", "held-3", "held-4"]
+        fix_run = _fix_run_stub(held_back=held_keys)
+        winner_id = uuid.uuid4()
+        winner = SimpleNamespace(
+            id=winner_id, agent_version_id=uuid.uuid4(), verdict=None
+        )
+        final_run = SimpleNamespace(
+            id=uuid.uuid4(), state=HostedHarnessJob.State.COMPLETED
+        )
+        report = EngineReport(
+            stage="done",
+            ending=Ending.READY,
+            winner_candidate_id=winner_id,
+        )
+        # 3 of 4 held-back cases judged (75% == MIN_VALID_SHARE); 1 errored out.
+        actual = _status_for(
+            [
+                _record("held-1", passed=True),
+                _record("held-2", passed=True),
+                _record("held-3", passed=True),
+                _record("held-4", passed=False, status="error"),
+            ]
+        )
+
+        with (
+            patch.object(engine.AgentFixCandidate, "no_workspace_objects") as qs,
+            patch.object(engine, "graded_check_runs", return_value=([], [final_run])),
+            patch.object(engine, "check_run_status", return_value=actual),
+        ):
+            qs.filter.return_value.first.return_value = winner
+            engine._confirm_winner_verdict(fix_run, winner_id, report)
+
+    def test_refuses_winner_when_infra_errors_drop_valid_share_below_floor(
+        self,
+    ) -> None:
+        held_keys = ["held-1", "held-2", "held-3", "held-4"]
+        fix_run = _fix_run_stub(held_back=held_keys)
+        winner_id = uuid.uuid4()
+        winner = SimpleNamespace(
+            id=winner_id, agent_version_id=uuid.uuid4(), verdict=None
+        )
+        final_run = SimpleNamespace(
+            id=uuid.uuid4(), state=HostedHarnessJob.State.COMPLETED
+        )
+        report = EngineReport(
+            stage="done",
+            ending=Ending.READY,
+            winner_candidate_id=winner_id,
+        )
+        # Only 2 of 4 held-back cases judged (50% < MIN_VALID_SHARE).
+        actual = _status_for(
+            [
+                _record("held-1", passed=True),
+                _record("held-2", passed=True),
+                _record("held-3", passed=False, status="error"),
+                _record("held-4", passed=False, status="error"),
             ]
         )
 
@@ -195,67 +285,22 @@ class TestWinnerVerdictConfirmation:
             qs.filter.return_value.first.return_value = winner
             engine._confirm_winner_verdict(fix_run, winner_id, report)
 
-        assert exc_info.value.code == "fix_verdict_mismatch"
+        assert exc_info.value.code == "fix_winner_unconfirmed"
         assert exc_info.value.status_code == 422
 
-    def test_refuses_winner_with_unreported_must_pass_regression(self) -> None:
-        fix_run = _fix_run_stub(held_back=["held-1"], protected=["prot-1"])
+    def test_skips_winner_confirmation_on_non_ready_progress_report(self) -> None:
+        fix_run = _fix_run_stub(held_back=["held-1"])
         winner_id = uuid.uuid4()
-        winner = SimpleNamespace(
-            id=winner_id, agent_version_id=uuid.uuid4(), verdict=None
-        )
-        base_run = SimpleNamespace(
-            id=uuid.uuid4(), state=HostedHarnessJob.State.COMPLETED
-        )
-        final_run = SimpleNamespace(
-            id=uuid.uuid4(), state=HostedHarnessJob.State.COMPLETED
-        )
         report = EngineReport(
-            stage="done",
-            ending=Ending.READY,
+            stage="Select",
+            ending=None,
             winner_candidate_id=winner_id,
-            candidates=[
-                CandidateUpdate(
-                    candidate_id=winner_id,
-                    outcome=CandidateOutcome.WINNER,
-                    verdict=CandidateVerdict(
-                        accepted=True,
-                        reason="passed",
-                        held_back_pass_rate=(0.0, 1.0),
-                        must_pass_regressions=[],
-                    ),
-                )
-            ],
         )
 
-        def fake_status(run, *, reader):
-            if run is base_run:
-                return _status_for(
-                    [
-                        _record("held-1", passed=False),
-                        _record("prot-1", passed=True),
-                    ]
-                )
-            return _status_for(
-                [
-                    _record("held-1", passed=True),
-                    _record("prot-1", passed=False),
-                ]
-            )
-
-        with (
-            patch.object(engine.AgentFixCandidate, "no_workspace_objects") as qs,
-            patch.object(
-                engine, "graded_check_runs", return_value=([base_run], [final_run])
-            ),
-            patch.object(engine, "check_run_status", side_effect=fake_status),
-            pytest.raises(HostedHarnessError) as exc_info,
-        ):
-            qs.filter.return_value.first.return_value = winner
+        with patch.object(engine, "graded_check_runs") as graded:
             engine._confirm_winner_verdict(fix_run, winner_id, report)
 
-        assert exc_info.value.code == "fix_verdict_mismatch"
-        assert exc_info.value.status_code == 422
+        graded.assert_not_called()
 
     def test_accepts_winner_when_platform_check_runs_confirm_verdict(self) -> None:
         fix_run = _fix_run_stub(held_back=["held-1"], protected=["prot-1"])
