@@ -138,7 +138,7 @@ const ManageExperimentEvalsDrawer = ({
         onClose?.();
       },
       onError: (error) => {
-        enqueueSnackbar(error?.message || "Failed to run evaluations", {
+        enqueueSnackbar(getEvalRunErrorMessage(error, "Failed to run evaluations"), {
           variant: "error",
         });
       },

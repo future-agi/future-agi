@@ -94,7 +94,7 @@ const SimulationEvaluationPage = ({
     },
     onError: (error) => {
       enqueueSnackbar(
-        error?.response?.data?.error || "Failed to run evaluations",
+        getEvalRunErrorMessage(error, "Failed to run evaluations"),
         { variant: "error" },
       );
     },

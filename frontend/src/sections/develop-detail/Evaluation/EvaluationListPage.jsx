@@ -66,7 +66,7 @@ const EvaluationListPage = ({
       },
       onError: (error) => {
         setErrorMessage(
-          error?.response?.data?.message || "Failed to run evaluations",
+          getEvalRunErrorMessage(error, "Failed to run evaluations"),
         );
       },
     });
@@ -89,7 +89,7 @@ const EvaluationListPage = ({
       },
       onError: (error) => {
         setErrorMessage(
-          error?.response?.data?.message || "Failed to run evaluations",
+          getEvalRunErrorMessage(error, "Failed to run evaluations"),
         );
       },
     });
