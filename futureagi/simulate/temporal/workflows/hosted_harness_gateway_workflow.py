@@ -405,6 +405,9 @@ class HostedHarnessGatewayWorkflow:
                                         message=str(cause.get("message") or ""),
                                         domain=str(cause.get("domain") or ""),
                                         retryable=False,
+                                        source_ref_kind=str(
+                                            cause.get("source_ref_kind") or ""
+                                        ),
                                         slot_id=acquired.slot_id,
                                         cycle_start=input.cycle_start,
                                     ),
