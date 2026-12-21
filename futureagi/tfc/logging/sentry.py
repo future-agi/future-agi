@@ -258,6 +258,7 @@ AGENTCC_SECRET_NAMES = frozenset(
 )
 _AGENTCC_MODULE_PREFIX = "agentcc."
 
+
 def _default_sample_rate(
     env_var: str,
     *,
@@ -268,7 +269,7 @@ def _default_sample_rate(
     local_default: str = "1.0",
 ) -> float:
     raw = os.getenv(env_var)
-    if raw not in (None, ""):
+    if raw is not None and raw != "":
         return float(raw)
     if is_production:
         return float(prod_default)
