@@ -199,6 +199,8 @@ def test_reconnect_with_malformed_conversation_id_returns_not_found(
     assert REPLAY_TEXT_MARKER not in str(frames)
     assert REPLAY_TOOL_MARKER not in str(frames)
     assert reads == []
+
+
 @pytest.mark.parametrize("status", ["running", "done"])
 def test_owner_reconnecting_from_default_workspace_cannot_replay_private_conversation(
     stream_buffers, user, workspace, status
