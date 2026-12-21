@@ -657,3 +657,15 @@ def test_legacy_sse_allows_explicit_default_port_and_rejects_other_ports(
     legacy_server.endpoint = "https://mcp.example.com:8443/messages?session_id=s1"
     rejected = async_to_sync(proxy.execute_tool)(_connector(), "lookup", {"q": "x"})
     assert rejected["is_error"] is True
+
+
+def test_legacy_sse_tool_call_allows_large_reply_over_256kib(
+    legacy_server, monkeypatch
+):
+    large_reply = "x" * 300_000
+    monkeypatch.setattr(f"{__name__}.REPLY", large_reply)
+    proxy = MCPConnectorProxy()
+
+    result = async_to_sync(proxy.execute_tool)(_connector(), "lookup", {"q": "x"})
+
+    assert result == {"content": large_reply, "is_error": False}

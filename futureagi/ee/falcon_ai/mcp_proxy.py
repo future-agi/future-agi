@@ -919,7 +919,7 @@ class MCPConnectorProxy:
             elif line.startswith("data:"):
                 data.append(line[5:].removeprefix(" "))
 
-    MAX_SSE_LINE_BYTES = 262_144  # 256 KiB per SSE line
+    MAX_SSE_LINE_BYTES = outbound.MAX_RESPONSE_BYTES  # align with Streamable HTTP cap
 
     @staticmethod
     def _normalized_origin(url: str) -> tuple[str, str, int | None]:
