@@ -1170,10 +1170,14 @@ def _append_persona_dataset_rows(dataset, personas, *, columns=None):
                 )
                 if value
             }
+        scenario_key = str(persona.get("scenario_key") or "").strip()
+        row_metadata = {"scenario_name": persona.get("scenario_name") or ""}
+        if scenario_key:
+            row_metadata["scenario_key"] = scenario_key
         row = Row(
             dataset=dataset,
             order=start_order + offset,
-            metadata={"scenario_name": persona.get("scenario_name") or ""},
+            metadata=row_metadata,
         )
         rows.append(row)
     Row.objects.bulk_create(rows)
@@ -1307,7 +1311,10 @@ def _grouped_selector_metadata(
     dataset_id = scenario.dataset_id
     rows = (
         {
-            str(row.id): (row.metadata or {}).get("scenario_name")
+            str(row.id): (
+                (row.metadata or {}).get("scenario_key")
+                or (row.metadata or {}).get("scenario_name")
+            )
             for row in Row.objects.filter(
                 dataset_id=dataset_id, dataset__deleted=False, deleted=False
             ).order_by("order", "id")
@@ -1317,8 +1324,10 @@ def _grouped_selector_metadata(
     )
     keys = [str(selector.get("scenario_key") or "").strip() for selector in selectors]
     saved = (
-        run_test.executions.filter(
-            scenario_ids=[scenario_id], execution_metadata__alk_grouped_binding=True
+        TestExecution._base_manager.filter(
+            run_test_id=run_test.id,
+            scenario_ids=[scenario_id],
+            execution_metadata__alk_grouped_binding=True,
         )
         .order_by("created_at", "id")
         .values_list("execution_metadata__harness_executions", flat=True)
@@ -3792,11 +3801,44 @@ def _dispatch_evaluations_once(
     if call_metadata is None:
         return False
     call_execution.call_metadata = call_metadata
+    run_test = getattr(
+        getattr(call_execution, "test_execution", None), "run_test", None
+    )
+    org_id = getattr(run_test, "organization_id", None)
+    if not org_id:
+        try:
+            org_id = (
+                CallExecution.objects.filter(id=call_execution.id)
+                .values_list("test_execution__run_test__organization_id", flat=True)
+                .first()
+            )
+        except Exception:  # noqa: BLE001 - best-effort lookup for synthetic test objects
+            org_id = None
     try:
-        _run_simulate_evaluations_task.apply_async(
-            args=(str(call_execution.id), eval_config_ids),
-            kwargs={"expected_reset": claimed_reset},
+        from simulate.services.eval_grading_fairness import (
+            dispatch_eval_grading_with_fairness,
         )
+
+        outcome = dispatch_eval_grading_with_fairness(
+            str(call_execution.id),
+            org_id=str(org_id) if org_id else None,
+            eval_config_ids=eval_config_ids,
+            skip_existing=False,
+            expected_reset=claimed_reset,
+            dispatch_fn=lambda cid, eval_config_ids=None, skip_existing=False, expected_reset=None: (
+                _run_simulate_evaluations_task.apply_async(
+                    args=(str(cid), eval_config_ids),
+                    kwargs={"expected_reset": expected_reset},
+                )
+            ),
+        )
+        if not outcome["admitted"]:
+            logger.info(
+                "livekit_eval_dispatch_deferred",
+                call_execution_id=str(call_execution.id),
+                organization_id=str(org_id) if org_id else None,
+                reason=outcome["reason"],
+            )
         return True
     except Exception as dispatch_error:
         logger.exception(
