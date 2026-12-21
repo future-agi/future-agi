@@ -15,7 +15,11 @@ import { useEditSyntheticDataStore } from "./state";
 import SvgColor from "../../../../components/svg-color";
 import PropTypes from "prop-types";
 import EachColumnSummary from "../CreateSyntheticData/Summary/EachColumnSummary";
-import { transformColumnPayload } from "../CreateSyntheticData/common";
+import {
+  sanitizeSyntheticConfigPayload,
+  transformColumnPayload,
+} from "../CreateSyntheticData/common";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
@@ -299,11 +303,23 @@ export default function SyntheticSummaryDrawer() {
         });
       }, 0);
     },
+    meta: { errorHandled: true },
+    onError: (error) => {
+      enqueueSnackbar(
+        getSafeActionErrorMessage(
+          error,
+          "Could not regenerate synthetic dataset. Please try again.",
+        ),
+        { variant: "error" },
+      );
+    },
   });
 
   const handleRegenerate = useCallback(() => {
     if (!dataset || !data) return;
-    updateSyntheticData({ ...data, regenerate: true });
+    updateSyntheticData(
+      sanitizeSyntheticConfigPayload(data, { regenerate: true }),
+    );
   }, [data, dataset, updateSyntheticData]);
 
   const _onEditSuccessCallback = useCallback(() => {
