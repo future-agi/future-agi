@@ -713,8 +713,8 @@ def test_cross_tenant_metadata_build_does_not_affect_delete_guard_or_owned_by(
         environment_jobs,
         owned_by,
         owned_by_any,
-        testing_environment_counts,
     )
+    from simulate.services.agent_overview import testing_environment_counts
 
     target = _agent(organization, workspace, "Northwind")
     other_org = Organization.objects.create(name="Other Tenant Org")
