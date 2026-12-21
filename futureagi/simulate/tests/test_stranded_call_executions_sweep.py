@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -12,7 +12,7 @@ from simulate.models.scenarios import Scenarios
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.services import stranded_runs_sweep as sweep
 
-NOW = datetime(2026, 12, 21, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 12, 21, 12, 0, 0, tzinfo=UTC)
 
 
 def _make_scenario(organization, workspace, name: str) -> Scenarios:
