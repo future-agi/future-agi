@@ -128749,6 +128749,54 @@
             },
             "parameters": []
         },
+        "/tracer/dashboard/import/": {
+            "post": {
+                "operationId": "tracer_dashboard_import_dashboard",
+                "description": "Import a versioned dashboard JSON definition into the active workspace.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DashboardExportPayload"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DashboardDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/dashboard/metrics/": {
             "get": {
                 "operationId": "tracer_dashboard_metrics",
@@ -129651,6 +129699,51 @@
                 "tags": [
                     "tracer"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/dashboard/{id}/export/": {
+            "get": {
+                "operationId": "tracer_dashboard_export",
+                "description": "Export a workspace dashboard and its widgets as versioned JSON.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DashboardExportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -353269,6 +353362,175 @@
                 }
             }
         },
+        "DashboardWidgetExport": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "width": {
+                    "title": "Width",
+                    "type": "integer",
+                    "default": 12,
+                    "maximum": 12,
+                    "minimum": 1
+                },
+                "height": {
+                    "title": "Height",
+                    "type": "integer",
+                    "default": 4,
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "query_config": {
+                    "title": "Query config",
+                    "type": "object",
+                    "default": {}
+                },
+                "chart_config": {
+                    "title": "Chart config",
+                    "type": "object",
+                    "default": {}
+                }
+            },
+            "additionalProperties": false
+        },
+        "DashboardExportDashboard": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "widgets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DashboardWidgetExport"
+                    },
+                    "default": []
+                }
+            },
+            "additionalProperties": false
+        },
+        "DashboardExportPayload": {
+            "required": [
+                "schema_version",
+                "dashboard"
+            ],
+            "type": "object",
+            "properties": {
+                "schema_version": {
+                    "title": "Schema version",
+                    "type": "integer"
+                },
+                "exported_at": {
+                    "title": "Exported at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "dashboard": {
+                    "$ref": "#/definitions/DashboardExportDashboard"
+                }
+            },
+            "additionalProperties": false
+        },
+        "DashboardDetail": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "created_by": {
+                    "$ref": "#/definitions/User"
+                },
+                "updated_by": {
+                    "$ref": "#/definitions/User"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "widgets": {
+                    "title": "Widgets",
+                    "type": "string",
+                    "readOnly": true
+                }
+            }
+        },
+        "DashboardDetailResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DashboardDetail"
+                }
+            }
+        },
         "DashboardMetricCatalogItem": {
             "required": [
                 "name",
@@ -355148,56 +355410,19 @@
             },
             "additionalProperties": false
         },
-        "DashboardDetail": {
+        "DashboardExportResponse": {
             "required": [
-                "name"
+                "result"
             ],
             "type": "object",
             "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
                 },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string"
-                },
-                "workspace": {
-                    "title": "Workspace",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
-                },
-                "created_by": {
-                    "$ref": "#/definitions/User"
-                },
-                "updated_by": {
-                    "$ref": "#/definitions/User"
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time",
-                    "readOnly": true
-                },
-                "updated_at": {
-                    "title": "Updated at",
-                    "type": "string",
-                    "format": "date-time",
-                    "readOnly": true
-                },
-                "widgets": {
-                    "title": "Widgets",
-                    "type": "string",
-                    "readOnly": true
+                "result": {
+                    "$ref": "#/definitions/DashboardExportPayload"
                 }
             }
         },

@@ -590,6 +590,9 @@ import type {
   DashboardApi,
   DashboardCreateUpdateApi,
   DashboardDetailApi,
+  DashboardDetailResponseApi,
+  DashboardExportPayloadApi,
+  DashboardExportResponseApi,
   DashboardFilterValuesQueryApi,
   DashboardFilterValuesResponseApi,
   DashboardMetricsCatalogQueryApi,
@@ -143018,6 +143021,64 @@ export const tracerDashboardFilterValuesCreate = async (
   );
 };
 
+export type tracerDashboardImportDashboardResponse201 = {
+  data: DashboardDetailResponseApi;
+  status: 201;
+};
+
+export type tracerDashboardImportDashboardResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerDashboardImportDashboardResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerDashboardImportDashboardResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403>;
+};
+
+export type tracerDashboardImportDashboardResponseSuccess =
+  tracerDashboardImportDashboardResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerDashboardImportDashboardResponseError = (
+  | tracerDashboardImportDashboardResponse400
+  | tracerDashboardImportDashboardResponse403
+  | tracerDashboardImportDashboardResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerDashboardImportDashboardResponse =
+  | tracerDashboardImportDashboardResponseSuccess
+  | tracerDashboardImportDashboardResponseError;
+
+export const getTracerDashboardImportDashboardUrl = () => {
+  return `/tracer/dashboard/import/`;
+};
+
+/**
+ * Import a versioned dashboard JSON definition into the active workspace.
+ */
+export const tracerDashboardImportDashboard = async (
+  dashboardExportPayloadApi: DashboardExportPayloadApi,
+  options?: RequestInit,
+): Promise<tracerDashboardImportDashboardResponse> => {
+  return apiMutator<tracerDashboardImportDashboardResponse>(
+    getTracerDashboardImportDashboardUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(dashboardExportPayloadApi),
+    },
+  );
+};
+
 export type tracerDashboardMetricsResponse200 = {
   data: DashboardMetricsCatalogResponseApi;
   status: 200;
@@ -144012,6 +144073,62 @@ export const tracerDashboardDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type tracerDashboardExportResponse200 = {
+  data: DashboardExportResponseApi;
+  status: 200;
+};
+
+export type tracerDashboardExportResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerDashboardExportResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerDashboardExportResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
+};
+
+export type tracerDashboardExportResponseSuccess =
+  tracerDashboardExportResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerDashboardExportResponseError = (
+  | tracerDashboardExportResponse400
+  | tracerDashboardExportResponse404
+  | tracerDashboardExportResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerDashboardExportResponse =
+  | tracerDashboardExportResponseSuccess
+  | tracerDashboardExportResponseError;
+
+export const getTracerDashboardExportUrl = (id: string) => {
+  return `/tracer/dashboard/${id}/export/`;
+};
+
+/**
+ * Export a workspace dashboard and its widgets as versioned JSON.
+ */
+export const tracerDashboardExport = async (
+  id: string,
+  options?: RequestInit,
+): Promise<tracerDashboardExportResponse> => {
+  return apiMutator<tracerDashboardExportResponse>(
+    getTracerDashboardExportUrl(id),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
