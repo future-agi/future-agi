@@ -503,6 +503,23 @@ def _validate_provider_check_map(
                     continue
 
         old = previous_map.get(name)
+        if (
+            old is not None
+            and old.policy_backed
+            and old.provider == check.provider
+            and all(
+                (
+                    check.config.get(key) == ENCRYPTED_SENTINEL
+                    and old.config.get(key) == ENCRYPTED_SENTINEL
+                )
+                or (
+                    check.row.get(key) == ENCRYPTED_SENTINEL
+                    and old.row.get(key) == ENCRYPTED_SENTINEL
+                )
+                for key, _ in missing
+            )
+        ):
+            continue
         if old is not None and old.enabled and old.provider == check.provider:
             old_missing = {
                 key for key, _ in required if not _check_credential_value(old, key)

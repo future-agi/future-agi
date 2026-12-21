@@ -8,7 +8,7 @@ from rest_framework.test import APIClient
 from accounts.models import Organization
 from accounts.models.user import OrgApiKey
 from agentcc.models import AgentccOrgConfig
-from agentcc.services.masking import ENCRYPTED_SENTINEL
+from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL
 
 pytestmark = [pytest.mark.django_db, pytest.mark.api]
 
