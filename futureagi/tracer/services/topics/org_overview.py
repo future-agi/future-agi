@@ -191,6 +191,18 @@ def _totals_outcomes(totals: dict | None, units: int) -> dict | None:
     return found if sum(found.values()) == units else None
 
 
+def _totals_days(totals: dict | None) -> list[int] | None:
+    """The row's bars off the window's totals: the units in each of the DAYS
+    whole days ending at the window's end, which ``analytics.window_totals``
+    counts in its one pass (``"days"``) as ``_daily`` would. None when the
+    totals don't carry them (a copy kept before they did): ``_daily`` reads
+    them then."""
+    days = (totals or {}).get("days")
+    if not isinstance(days, list) or len(days) != DAYS:
+        return None
+    return [int(day or 0) for day in days]
+
+
 def _row_outcomes(row: dict) -> dict:
     raw = row.get("outcomes") or {}
     return {bucket: int(raw.get(bucket) or 0) for bucket in OUTCOME_BUCKETS}
@@ -834,6 +846,7 @@ def _live_row(
         totals = totals_of() if totals_of is not None else None
         sessions = int(totals["matched"]) if totals is not None else facts.count()
         outcomes = _totals_outcomes(totals, sessions)
+        days = _totals_days(totals)
         found = {
             "sessions": sessions,
             "sessions_all": (
@@ -842,7 +855,7 @@ def _live_row(
                 else store.facts(project, unit=unit, window=window).count()
             ),
             "outcomes": outcomes if outcomes is not None else _outcomes(facts),
-            "daily": _daily(facts, window[1]),
+            "daily": days if days is not None else _daily(facts, window[1]),
             "value": None,
         }
         if mods is not None and sessions:
