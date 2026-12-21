@@ -79,7 +79,7 @@ def test_maybe_start_reproduce_runs_for_stopped_import_with_pending_cases(
     monkeypatch.setattr(
         evidence_reproduce.transaction,
         "on_commit",
-        lambda fn: fn(),
+        lambda fn, **_kw: fn(),
     )
 
     imp = _make_import(lock, stopped=True)
@@ -118,7 +118,7 @@ def test_maybe_start_reproduce_waits_while_cases_are_queued(lock, monkeypatch):
     monkeypatch.setattr(
         evidence_reproduce.transaction,
         "on_commit",
-        lambda fn: fn(),
+        lambda fn, **_kw: fn(),
     )
 
     imp = _make_import(lock, stopped=False)
@@ -217,7 +217,7 @@ def test_production_disabled_refused_by_maybe_start_reproduce_and_sweep(
     monkeypatch.setattr(
         evidence_reproduce.transaction,
         "on_commit",
-        lambda fn: fn(),
+        lambda fn, **_kw: fn(),
     )
 
     stopped_imp = _make_import(
@@ -297,7 +297,7 @@ def test_second_reproduce_round_rebuilds_private_suite_for_newly_drafted_cases(
     monkeypatch.setattr(
         evidence_reproduce.transaction,
         "on_commit",
-        lambda fn: fn(),
+        lambda fn, **_kw: fn(),
     )
     monkeypatch.setattr(
         evidence_reproduce,
