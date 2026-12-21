@@ -22,6 +22,7 @@ import ConfirmRunEvaluations from "src/sections/common/EvaluationDrawer/ConfirmR
 import { getVersionedEvalName } from "src/components/run-tests/common";
 import { EvalPickerDrawer } from "src/sections/common/EvalPicker";
 import SideDrawer from "src/components/side-drawer";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const isUUID = (str) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(str);
@@ -138,7 +139,7 @@ const ManageExperimentEvalsDrawer = ({
         onClose?.();
       },
       onError: (error) => {
-        enqueueSnackbar(error?.message || "Failed to run evaluations", {
+        enqueueSnackbar(getEvalRunErrorMessage(error, "Failed to run evaluations"), {
           variant: "error",
         });
       },
