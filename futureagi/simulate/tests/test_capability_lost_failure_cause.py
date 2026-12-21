@@ -99,6 +99,5 @@ def test_harness_serializers_forward_capability_lost_cause():
     )
     assert receipt_ser.is_valid(), receipt_ser.errors
     assert (
-        receipt_ser.validated_data["failure"]["cause"]
-        == FailureCause.CAPABILITY_LOST
+        receipt_ser.validated_data["failure"]["cause"] == FailureCause.CAPABILITY_LOST
     )
