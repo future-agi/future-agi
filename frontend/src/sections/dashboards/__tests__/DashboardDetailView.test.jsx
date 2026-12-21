@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   widgetChartProps: null,
   shareDialogProps: null,
   dashboardId: "dash-1",
+  navigate: vi.fn(),
   refetch: vi.fn(),
   // Permission state the useCanEditDashboard mock returns; per-test controllable
   // so we can drive both the writer and viewer (read-only) paths.
@@ -61,7 +62,7 @@ vi.mock("src/hooks/useDashboards", () => ({
 vi.mock("react-router-dom", async (orig) => ({
   ...(await orig()),
   useParams: () => ({ dashboardId: h.dashboardId }),
-  useNavigate: () => vi.fn(),
+  useNavigate: () => h.navigate,
 }));
 
 vi.mock("../hooks/useCanEditDashboard", () => ({
@@ -182,6 +183,34 @@ describe("DashboardDetailView — time filter bar visibility", () => {
     render(<DashboardDetailView />);
     expect(screen.getByText(presetLabel)).toBeInTheDocument();
     expect(screen.queryByText(/no widgets yet/i)).not.toBeInTheDocument();
+  });
+
+  it("shows two side-by-side cards on an empty dashboard and navigates to widget/new on Add custom chart", () => {
+    h.widgets = [];
+    render(<DashboardDetailView />);
+
+    const customCard = screen.getByTestId("empty-dashboard-custom-chart-card");
+    const templateCard = screen.getByTestId("empty-dashboard-template-card");
+    expect(customCard).toHaveTextContent("Add custom chart");
+    expect(templateCard).toHaveTextContent("Use a template");
+    expect(templateCard).toHaveTextContent(/not available in this release/i);
+
+    fireEvent.click(templateCard);
+    expect(h.navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(customCard);
+    expect(h.navigate).toHaveBeenCalledWith(
+      "/dashboard/dashboards/dash-1/widget/new?timePreset=7D",
+    );
+  });
+
+  it("disables Add custom chart navigation for read-only viewers", () => {
+    h.widgets = [];
+    h.canEdit = { ...VIEWER };
+    render(<DashboardDetailView />);
+
+    fireEvent.click(screen.getByTestId("empty-dashboard-custom-chart-card"));
+    expect(h.navigate).not.toHaveBeenCalled();
   });
 });
 
