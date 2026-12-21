@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -35,11 +35,11 @@ def test_escape_csv_cell(raw, expected):
 def test_csv_export_view_escapes_formula_headers_and_cells():
     call_exec = SimpleNamespace(
         id="call-1",
-        created_at=datetime(2026, 12, 21, 12, 0, tzinfo=timezone.utc),
+        created_at=datetime(2026, 12, 21, 12, 0, tzinfo=UTC),
         call_type="outbound",
         status="completed",
         duration_seconds=12,
-        scenario=SimpleNamespace(name="=HYPERLINK(\"https://example.com\")"),
+        scenario=SimpleNamespace(name='=HYPERLINK("https://example.com")'),
         overall_score=0.9,
         response_time_ms=500,
         recording_url="",
@@ -106,7 +106,7 @@ def test_csv_export_view_escapes_formula_headers_and_cells():
     assert "'+ToolHeader_reason" in header
 
     row_by_col = dict(zip(header, data_row, strict=True))
-    assert row_by_col["Scenario"] == "'=HYPERLINK(\"https://example.com\")"
+    assert row_by_col["Scenario"] == '\'=HYPERLINK("https://example.com")'
     assert row_by_col["Provider call ID"] == "'+1234567890"
     assert row_by_col["'=EvalHeader"] == "'@eval_value"
     assert row_by_col["'=EvalHeader_reason"] == "'-bad reason"
