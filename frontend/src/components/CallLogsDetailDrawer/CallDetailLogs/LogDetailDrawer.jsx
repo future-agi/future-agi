@@ -280,8 +280,8 @@ const LogDetailDrawerContent = ({
                     <SvgColor
                       src={`/assets/icons/custom/search.svg`}
                       sx={{
-                        width: "20px",
-                        height: "20px",
+                        width: "18px",
+                        height: "18px",
                         color: "text.disabled",
                       }}
                     />

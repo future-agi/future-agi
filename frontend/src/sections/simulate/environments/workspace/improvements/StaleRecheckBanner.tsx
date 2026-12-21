@@ -116,7 +116,7 @@ export default function StaleRecheckBanner({
           >
             <Iconify
               icon="solar:danger-triangle-linear"
-              width={18}
+              width={16}
               sx={{ color: "status.warning.fg", flexShrink: 0, mt: 0.25 }}
             />
             <Box minWidth={0}>
@@ -147,7 +147,7 @@ export default function StaleRecheckBanner({
               variant="contained"
               color="primary"
               disabled={!canRun || recheck.isPending}
-              startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
               onClick={() => setConfirming(true)}
               sx={{ flexShrink: 0 }}
             >

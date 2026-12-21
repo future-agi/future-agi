@@ -35,7 +35,7 @@ const RunDetails = ({ traceData }) => {
       >
         <Typography
           color="text.primary"
-          lineHeight={"22px"}
+          lineHeight={"20px"}
           fontWeight={600}
           marginBottom={theme.spacing(1.75)}
         >
@@ -85,7 +85,7 @@ const RunDetails = ({ traceData }) => {
               icon={
                 <Iconify
                   icon="solar:clock-circle-linear"
-                  width={16}
+                  width={14}
                   color="text.disabled"
                 />
               }

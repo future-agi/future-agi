@@ -47,7 +47,7 @@ export const FieldTag = ({ children, tone = "neutral" }) => (
       borderRadius: 0.5,
       typography: "s3",
       fontWeight: 500,
-      lineHeight: "18px",
+      lineHeight: "16px",
       flexShrink: 0,
       ...(tone === "amber"
         ? {
@@ -77,7 +77,7 @@ const IconAction = ({ title, icon, onClick, label }) => (
       onClick={onClick}
       sx={{ p: 0.5, color: "text.secondary" }}
     >
-      <Iconify icon={icon} width={16} />
+      <Iconify icon={icon} width={14} />
     </IconButton>
   </CustomTooltip>
 );
@@ -200,7 +200,7 @@ const ClampBox = ({ lines, fieldKey, children }) => {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={16}
+              width={14}
             />
           }
           sx={{ mt: 0.5, ml: -0.75, px: 0.75, minWidth: 0, typography: "s2" }}
@@ -473,7 +473,7 @@ const FieldCard = ({
               aria-label="Locked"
               sx={{ display: "inline-flex", p: 0.5, color: "text.disabled" }}
             >
-              <Iconify icon="solar:lock-linear" width={16} />
+              <Iconify icon="solar:lock-linear" width={14} />
             </Box>
           </CustomTooltip>
         )}

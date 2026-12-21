@@ -73,7 +73,7 @@ const AnnotatorsPopover = ({
               <InputAdornment position="start">
                 <SvgColor
                   src="/assets/icons/app/ic_search.svg"
-                  sx={{ width: 16, height: 16 }}
+                  sx={{ width: 14, height: 14 }}
                 />
               </InputAdornment>
             ),
@@ -101,7 +101,7 @@ const AnnotatorsPopover = ({
             </Typography>
             <SvgColor
               src="/assets/icons/custom/lucide--chevron-down.svg"
-              sx={{ color: "text.secondary", width: 16, height: 16 }}
+              sx={{ color: "text.secondary", width: 14, height: 14 }}
             />
           </Box>
           <Menu
@@ -179,7 +179,7 @@ const AnnotatorsPopover = ({
 
 
                     padding: 1,
-                    fontSize: "12px",
+                    fontSize: "11px",
                   }}
                 />
                 <Typography variant="s2" sx={{ userSelect: "none" }}>
@@ -227,8 +227,8 @@ const AnnotatorsDropdown = ({
               src="/assets/icons/custom/people.svg"
               sx={{
                 color: "text.secondary",
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 flexShrink: 0,
               }}
             />

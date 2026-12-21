@@ -43,7 +43,7 @@ const CreateTagInput = ({
         sx={{
           "& .MuiOutlinedInput-root": {
             height: FIELD_HEIGHT,
-            fontSize: "12px",
+            fontSize: "11px",
           },
         }}
       />
@@ -59,7 +59,7 @@ const CreateTagInput = ({
         ) : (
           <SvgColor
             src="/assets/icons/ic_check.svg"
-            sx={{ width: 18, height: 18 }}
+            sx={{ width: 16, height: 16 }}
           />
         )}
       </IconButton>
@@ -71,7 +71,7 @@ const CreateTagInput = ({
       >
         <SvgColor
           src="/assets/icons/ic_close.svg"
-          sx={{ width: 18, height: 18 }}
+          sx={{ width: 16, height: 16 }}
         />
       </IconButton>
     </Box>

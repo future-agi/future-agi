@@ -16,7 +16,7 @@ export function InviteLinkCell({ data }) {
       <Typography
         variant="s2"
         color="text.disabled"
-        sx={{ lineHeight: "40px" }}
+        sx={{ lineHeight: "36px" }}
       >
         —
       </Typography>
@@ -48,7 +48,7 @@ export function InviteLinkCell({ data }) {
         <IconButton size="small" onClick={copy} sx={{ color: "primary.main" }}>
           <Iconify
             icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-            width={16}
+            width={14}
           />
         </IconButton>
       </CustomTooltip>

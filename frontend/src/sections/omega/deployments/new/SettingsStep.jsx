@@ -119,7 +119,7 @@ function EnvRows({ rows, problems, onChange }) {
                         )
                       }
                     >
-                      <Typography component="span" sx={{ fontSize: 12 }}>
+                      <Typography component="span" sx={{ fontSize: 11 }}>
                         {visibleIndex === index ? "Hide" : "Show"}
                       </Typography>
                     </IconButton>

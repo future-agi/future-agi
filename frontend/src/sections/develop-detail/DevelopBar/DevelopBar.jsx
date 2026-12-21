@@ -225,8 +225,8 @@ const DevelopBar = ({
                 marginRight: theme.spacing(1.5),
                 fontFamily: "IBM Plex Sans",
                 fontWeight: 500,
-                fontSize: "12px",
-                lineHeight: "22px",
+                fontSize: "11px",
+                lineHeight: "20px",
                 paddingRight: theme.spacing(3),
                 borderRight: "2px solid var(--border-default)",
               }}
@@ -244,7 +244,7 @@ const DevelopBar = ({
                   },
                   padding: `${theme.spacing(0.75)} ${theme.spacing(1.25)}`,
                   fontFamily: "IBM Plex Sans",
-                  lineHeight: "22px",
+                  lineHeight: "20px",
                 }}
                 disabled={action.disabled}
                 onClick={() => handleButtonClick(action.name)}

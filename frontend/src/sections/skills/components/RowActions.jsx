@@ -52,7 +52,7 @@ export default function RowActions({ name, primary, actions = [], inline, phoneM
   if (phone && tappable && !phoneMenu) {
     return (
       <Box aria-hidden data-row-chevron="true" sx={{ display: 'flex', color: 'text.secondary' }}>
-        <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+        <Iconify icon="solar:alt-arrow-right-linear" width={14} />
       </Box>
     );
   }
@@ -77,7 +77,7 @@ export default function RowActions({ name, primary, actions = [], inline, phoneM
           <IconButton size="small" color="inherit" aria-label={ROW_ACTIONS_LABEL(name)} aria-haspopup="menu"
             aria-controls={anchor ? menuId : undefined} aria-expanded={anchor ? 'true' : 'false'}
             onClick={(event) => setAnchor(event.currentTarget)}>
-            <Iconify icon="solar:menu-dots-bold" width={16} sx={{ pointerEvents: 'none' }} />
+            <Iconify icon="solar:menu-dots-bold" width={14} sx={{ pointerEvents: 'none' }} />
           </IconButton>
           <Menu id={menuId} anchorEl={anchor} open={Boolean(anchor)} onClose={close} onClick={stop}
             anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }} transformOrigin={{ vertical: 'top', horizontal: 'right' }}>

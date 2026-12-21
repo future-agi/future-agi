@@ -355,7 +355,7 @@ export const AddColumnApiCallChild = ({
           />
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontWeight={600} fontSize="12px">
+              <Typography fontWeight={600} fontSize="11px">
                 Params
               </Typography>
             </AccordionSummary>
@@ -370,7 +370,7 @@ export const AddColumnApiCallChild = ({
           </Accordion>
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontWeight={600} fontSize="12px">
+              <Typography fontWeight={600} fontSize="11px">
                 Headers
               </Typography>
             </AccordionSummary>
@@ -385,7 +385,7 @@ export const AddColumnApiCallChild = ({
           </Accordion>
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontWeight={600} fontSize="12px">
+              <Typography fontWeight={600} fontSize="11px">
                 Request Body
               </Typography>
             </AccordionSummary>
