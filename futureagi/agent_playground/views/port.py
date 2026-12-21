@@ -18,6 +18,10 @@ from agent_playground.services.node_crud import (
     lock_owner_for_granular_write,
 )
 from agent_playground.utils.graph import get_graph_and_version, require_draft
+from agent_playground.utils.reference_locks import (
+    node_reference_unusable,
+    port_reference_unusable,
+)
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -37,7 +41,11 @@ class PortCrudViewSet(ModelViewSet):
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        return Port.no_workspace_objects.select_related("ref_port")
+        return Port.no_workspace_objects.select_related(
+            "node__graph_version__graph",
+            "node__ref_graph_version__graph",
+            "ref_port__node__graph_version__graph",
+        )
 
     def get_serializer_class(self):
         if self.action == "partial_update":
@@ -54,11 +62,21 @@ class PortCrudViewSet(ModelViewSet):
                 )
 
             port = Port.no_workspace_objects.select_related(
-                "node", "node__node_template", "ref_port", "ref_port__node"
+                "node",
+                "node__graph_version__graph",
+                "node__node_template",
+                "node__ref_graph_version__graph",
+                "ref_port",
+                "ref_port__node__graph_version__graph",
             ).get(id=port_id, node__graph_version=version)
 
             if _get_node_handler(port.node).derives_ports:
                 return self._gm.bad_request(DERIVED_PORTS_MESSAGE)
+
+            if node_reference_unusable(port.node) or port_reference_unusable(port):
+                return self._gm.bad_request(
+                    get_error_message("FAILED_TO_UPDATE_PORT")
+                )
 
             serializer = UpdatePortSerializer(data=request.data)
             if not serializer.is_valid():
@@ -75,12 +93,18 @@ class PortCrudViewSet(ModelViewSet):
                     Port.no_workspace_objects.using("default")
                     .select_related(
                         "node",
+                        "node__graph_version__graph",
                         "node__node_template",
+                        "node__ref_graph_version__graph",
                         "ref_port",
-                        "ref_port__node",
+                        "ref_port__node__graph_version__graph",
                     )
                     .get(id=port_id, node__graph_version=locked_version)
                 )
+                if node_reference_unusable(port.node) or port_reference_unusable(port):
+                    return self._gm.bad_request(
+                        get_error_message("FAILED_TO_UPDATE_PORT")
+                    )
                 port.display_name = serializer.validated_data["display_name"]
                 port.save()
 
