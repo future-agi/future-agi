@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { defineDataType } from "@textea/json-viewer";
+import * as TexteaJsonViewer from "@textea/json-viewer";
 import { Chip, DialogContent } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { InlineAudio } from "src/components/inline-audio/inline-row-audio";
@@ -102,12 +102,19 @@ JsonAudioPreview.propTypes = {
   value: PropTypes.string,
 };
 
-export const jsonImageType = defineDataType({
+const defineType = (config) => {
+  const fn = Object.keys(TexteaJsonViewer).includes("defineDataType")
+    ? TexteaJsonViewer.defineDataType
+    : undefined;
+  return typeof fn === "function" ? fn(config) : config;
+};
+
+export const jsonImageType = defineType({
   is: (value) => isImageValue(value),
   Component: JsonImagePreview,
 });
 
-export const jsonAudioType = defineDataType({
+export const jsonAudioType = defineType({
   is: (value) => isAudioValue(value),
   Component: JsonAudioPreview,
 });

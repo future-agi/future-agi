@@ -12,7 +12,12 @@ import { Box, Button, Stack, TextField, useTheme } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { JSON_MEDIA_VALUE_TYPES } from "src/components/custom-json-viewer/jsonMediaValueTypes";
 
-const { defineDataType, JsonViewer, stringType } = TexteaJsonViewer;
+const optionalExport = (mod, key) =>
+  Object.keys(mod).includes(key) ? mod[key] : undefined;
+
+const { JsonViewer } = TexteaJsonViewer;
+const defineDataType = optionalExport(TexteaJsonViewer, "defineDataType");
+const stringType = optionalExport(TexteaJsonViewer, "stringType");
 
 const EDITABLE_JSON_MEDIA_VALUE_TYPES =
   typeof defineDataType === "function"
