@@ -27,7 +27,9 @@ def test_prompt_simulation_list_annotates_last_run_at():
         patch.object(ps, "get_request_organization", return_value=request.organization),
         patch.object(ps, "get_object_or_404", return_value=SimpleNamespace(id="pt-1")),
         patch.object(ps, "run_test_workspace_filter", return_value={}),
-        patch.object(ps, "limit_to_readable_workspace", side_effect=lambda q, *a, **kw: q),
+        patch.object(
+            ps, "limit_to_readable_workspace", side_effect=lambda q, *a, **kw: q
+        ),
         patch.object(ps.RunTest.objects, "filter", return_value=qs),
         patch.object(ps, "_run_test_read_queryset", return_value=qs),
         patch.object(ps, "harness_run_tests_context", return_value={}),
