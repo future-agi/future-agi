@@ -213,6 +213,20 @@ describe("TrialAnswersView", () => {
     expect(onOpenCall).toHaveBeenCalledWith("c2");
   });
 
+  it("shows a No transcript for this trial notice when clicking a Not read row", async () => {
+    const user = userEvent.setup();
+    const { onOpenCall } = renderView();
+
+    await user.click(legendChip("Not read"));
+    const unreadRows = screen.getAllByText("Not read");
+    await user.click(unreadRows[unreadRows.length - 1]);
+
+    expect(onOpenCall).not.toHaveBeenCalled();
+    expect(screen.getByTestId("not-read-trial-notice")).toHaveTextContent(
+      /No transcript for this trial/,
+    );
+  });
+
   it("offers Stop while answering, behind a confirm that stops", async () => {
     const user = userEvent.setup();
     const onStop = vi.fn().mockResolvedValue(undefined);

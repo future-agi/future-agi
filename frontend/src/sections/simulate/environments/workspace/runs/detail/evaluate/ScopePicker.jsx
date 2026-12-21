@@ -163,7 +163,20 @@ export function ScopeReview({ requested, checked, checking }) {
                     >
                       {m.part}
                     </TableCell>
-                    <TableCell sx={cellSx}>{m.why}</TableCell>
+                    <TableCell sx={cellSx}>
+                      {m.why}
+                      {m.trials?.length > 0 && (
+                        <Typography
+                          sx={{
+                            typography: "s3",
+                            color: "text.tertiary",
+                            mt: 0.25,
+                          }}
+                        >
+                          {m.trials.join(", ")}
+                        </Typography>
+                      )}
+                    </TableCell>
                     <TableCell
                       align="right"
                       sx={{ ...cellSx, fontVariantNumeric: "tabular-nums" }}

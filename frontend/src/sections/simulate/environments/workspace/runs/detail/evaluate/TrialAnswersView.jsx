@@ -153,9 +153,18 @@ export default function TrialAnswersView({
   const [focus, setFocus] = useState(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [rowsShown, setRowsShown] = useState(ROWS_STEP);
+  const [unreadNotice, setUnreadNotice] = useState(null);
   const questions = ask.questions || [];
   const q = questions[Math.min(qi, questions.length - 1)];
   const toggle = (mark) => setFocus((f) => (f === mark ? null : mark));
+  const handleOpenTrial = (one) => {
+    if (one.mark === SKIPPED_ANSWER) {
+      setUnreadNotice(one);
+      return;
+    }
+    setUnreadNotice(null);
+    onOpenCall?.(one.id);
+  };
 
   const trials = useMemo(
     () => (q ? trialsOf(ask, q, calls) : []),
@@ -404,7 +413,7 @@ export default function TrialAnswersView({
                     <Box
                       component="button"
                       type="button"
-                      onClick={() => onOpenCall?.(one.id)}
+                      onClick={() => handleOpenTrial(one)}
                       aria-label={`${g.name}, ${label || "waiting"}`}
                       data-failed={one.failed ? "true" : undefined}
                       sx={{
@@ -576,6 +585,23 @@ export default function TrialAnswersView({
             )
           }
         />
+        {unreadNotice && (
+          <Alert
+            severity="info"
+            onClose={() => setUnreadNotice(null)}
+            data-testid="not-read-trial-notice"
+            sx={{ mb: 1.5 }}
+          >
+            {`No transcript for this trial (${[
+              unreadNotice.scenario,
+              unreadNotice.trial,
+            ]
+              .filter(Boolean)
+              .join(" · ")})${
+              unreadNotice.row?.reason ? ` — ${unreadNotice.row.reason}` : "."
+            }`}
+          </Alert>
+        )}
         {!rows.length ? (
           <EmptyState
             variant="no-results"
@@ -607,12 +633,16 @@ export default function TrialAnswersView({
               <TableBody>
                 {rows.slice(0, rowsShown).map((one) => {
                   const label = one.mark ? labelOfMark(one.mark) : null;
-                  const why = one.row.reason || "";
+                  const why =
+                    one.row.reason ||
+                    (one.mark === SKIPPED_ANSWER
+                      ? "No transcript for this trial"
+                      : "");
                   return (
                     <TableRow
                       key={one.id}
                       hover
-                      onClick={() => onOpenCall?.(one.id)}
+                      onClick={() => handleOpenTrial(one)}
                       sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
                     >
                       <TableCell sx={cellSx}>

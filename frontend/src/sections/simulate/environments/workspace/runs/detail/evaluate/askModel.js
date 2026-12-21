@@ -277,6 +277,9 @@ export function missingPartsOf(checked) {
         part: KIND_LABEL[kind] || words(kind),
         why: CAUSE_LABEL[cause] || words(cause),
         n,
+        trials: Array.isArray(row?.trials_by_cause?.[cause])
+          ? row.trials_by_cause[cause]
+          : [],
       })),
     ...(row?.not_applicable > 0
       ? [
@@ -285,6 +288,9 @@ export function missingPartsOf(checked) {
             part: KIND_LABEL[kind] || words(kind),
             why: "not part of this kind of call",
             n: row.not_applicable,
+            trials: Array.isArray(row?.not_applicable_trials)
+              ? row.not_applicable_trials
+              : [],
           },
         ]
       : []),
