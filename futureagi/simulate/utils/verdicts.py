@@ -131,15 +131,21 @@ def eval_config_revision(eval_config: Any) -> str:
     """Deterministic digest of the evaluator definition that produced a verdict.
 
     Captures the attachment's grading configuration and its template's grading
-    fields (never ``status`` or ``updated_at``, which change when a grading
-    completes). Pure attribute reads so this module stays free of model imports.
+    fields (never ``status``, ``updated_at``, or the live ``config["required"]``
+    gate flag). Pure attribute reads so this module stays free of model imports.
     """
     template = getattr(eval_config, "eval_template", None)
+    raw_config = getattr(eval_config, "config", None)
+    grading_config = (
+        {k: v for k, v in raw_config.items() if k != "required"}
+        if isinstance(raw_config, Mapping)
+        else {}
+    )
     payload: dict[str, Any] = {
         "eval_template_id": _str_or_none(
             getattr(eval_config, "eval_template_id", None)
         ),
-        "config": getattr(eval_config, "config", None),
+        "config": grading_config,
         "mapping": getattr(eval_config, "mapping", None),
         "model": getattr(eval_config, "model", None),
         "kb_id": _str_or_none(getattr(eval_config, "kb_id_id", None)),

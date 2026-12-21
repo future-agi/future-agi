@@ -68,6 +68,31 @@ def test_eval_config_revision_tracks_grading_definition_not_status_or_name():
     assert eval_config_revision(cfg) != rev_edited
 
 
+def test_eval_config_revision_ignores_required_flag_toggle_but_tracks_criteria():
+    cfg = _make_config(
+        criteria="Be polite",
+        config={"threshold": 0.8, "required": True},
+    )
+    rev_required = eval_config_revision(cfg)
+
+    cfg.config = {"threshold": 0.8, "required": False}
+    assert eval_config_revision(cfg) == rev_required
+
+    cfg.config = {"threshold": 0.8}
+    assert eval_config_revision(cfg) == rev_required
+
+    cfg_none = _make_config(criteria="Be polite")
+    cfg_none.config = None
+    rev_none = eval_config_revision(cfg_none)
+    cfg_none.config = {"required": True}
+    assert eval_config_revision(cfg_none) == rev_none
+    cfg_none.config = {"required": False}
+    assert eval_config_revision(cfg_none) == rev_none
+
+    cfg.eval_template.criteria = "Be concise and polite"
+    assert eval_config_revision(cfg) != rev_required
+
+
 def test_is_current_verdict_distinguishes_stale_current_and_legacy_rows():
     assert stored_eval_revision({"output": True, "eval_revision": "rev-1"}) == "rev-1"
     assert stored_eval_revision({"output": True}) is None
