@@ -4898,6 +4898,10 @@ def test_code_column_workers_fail_closed_before_db_or_executor(enabled, paused):
             "_call_executor_service",
             return_value={"status": "success", "data": "RAN"},
         ) as executor_call,
+        # The temporal_activity wrapper closes stale connections; without a DB
+        # fixture that reaches the database whenever an earlier test on the
+        # same worker left a connection open.
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
     ):
         with pytest.raises(expected_exc):
             execute_python_code_async(code, fake_id, 2, fake_id, is_rerun=True)
