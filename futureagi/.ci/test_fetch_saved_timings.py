@@ -6,13 +6,15 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest import mock
 
-import fetch_saved_timings as timings
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fetch_saved_timings as timings  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 API = "repos/owner/repo/actions"
@@ -234,7 +236,6 @@ class WorkflowTest(unittest.TestCase):
                 self.assertIn("::warning title=Timings::", result.stdout)
                 self.assertEqual(path.read_bytes(), FALLBACK)
         for name in (
-            "-m unittest discover",
             "duration_floors.py apply",
             "name: test-durations-plan",
         ):
@@ -242,6 +243,14 @@ class WorkflowTest(unittest.TestCase):
                 required = self.step(name)
                 for guard in ("continue-on-error:", "\n        if:", "||"):
                     self.assertNotIn(guard, required)
+        policy = self.workflow.split("\n  policy-self-test:\n")[1].split(
+            "\n  changes:\n"
+        )[0]
+        unittest_step = next(
+            s for s in policy.split("\n      - ") if "-m unittest discover" in s
+        )
+        for guard in ("continue-on-error:", "\n        if:", "||"):
+            self.assertNotIn(guard, unittest_step)
 
 
 if __name__ == "__main__":

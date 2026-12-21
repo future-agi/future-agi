@@ -1,7 +1,9 @@
 """
 Store a sealed environment release and a suite proved against it.
 
-Build and seal both with ALK first (the suite with a PostgreSQL proof), for example:
+Build and seal both with ALK first (standard suites with a PostgreSQL proof, bench
+releases declaring ``world_runtime`` with a ``parity_proof`` from an allowlisted engine in
+``BENCHMARK_PROOF_ENGINES``), for example:
     python -m fi.alk.environments.appointment_booking.build --out DIR --postgres-dsn DSN
 
 Usage:
@@ -25,8 +27,13 @@ from django.core.management.base import BaseCommand, CommandError
 from accounts.models import Organization
 from simulate.models import HostedHarnessJob
 from simulate.services.harness_designs import publish_design
-from simulate.services.harness_releases import register_release
+from simulate.services.harness_releases import (
+    BENCHMARK_PROOF_ENGINES,
+    register_release,
+)
 from simulate.services.hosted_harness import HostedHarnessError
+
+__all__ = ["BENCHMARK_PROOF_ENGINES", "Command"]
 
 
 class Command(BaseCommand):
@@ -37,6 +44,11 @@ class Command(BaseCommand):
         parser.add_argument("--suite", type=Path)
         parser.add_argument("--organization")
         parser.add_argument("--from-design")
+        parser.add_argument(
+            "--lock",
+            action="store_true",
+            help="Verify and publish this system release with immutable train/test splits.",
+        )
 
     def handle(self, *args, **options):
         if options["from_design"]:
@@ -50,6 +62,8 @@ class Command(BaseCommand):
             else None
         )
         try:
+            if options["lock"] and organization is not None:
+                raise CommandError("--lock publishes system releases only")
             if options["from_design"]:
                 environment, suite = publish_design(
                     HostedHarnessJob.no_workspace_objects.get(id=options["from_design"])
@@ -58,6 +72,10 @@ class Command(BaseCommand):
                 environment, suite = register_release(
                     options["environment"], options["suite"], organization=organization
                 )
+            if options["lock"]:
+                from simulate.services.harness_release_locks import lock_release
+
+                lock_release(suite, require_declared=True)
         except HostedHarnessError as exc:
             raise CommandError(f"{exc.code}: {exc.message}") from exc
         self.stdout.write(

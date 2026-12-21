@@ -44,6 +44,10 @@ worker = _worker_cap.worker
 
 pytestmark = pytest.mark.integration
 
+# The view passes the request's workspace with its organization; the worker
+# fixture skips the tenant re-check, so no workspace row is needed.
+WORKSPACE_ID = "7c3a2b11-0000-4000-8000-00000000d0b1"
+
 
 def _system(column, filter_type, op, value):
     return {
@@ -139,6 +143,7 @@ def _fetch(analytics, filters):
         interval="hour",
         req_data_config={"type": "SYSTEM_METRIC", "id": "latency"},
         organization_id=ORGANIZATION_ID,
+        workspace_id=WORKSPACE_ID,
     )
 
 

@@ -1,12 +1,10 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  IconButton,
   Radio,
   RadioGroup,
   Stack,
@@ -14,8 +12,8 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import React, { useState } from "react";
-import SvgColor from "../../../../components/svg-color/svg-color";
 import PropTypes from "prop-types";
 import { ShowComponent } from "../../../../components/show/ShowComponent";
 import { LoadingButton } from "@mui/lab";
@@ -26,6 +24,7 @@ export default function CreateSyntheticDatasetOptionModal({
   onAction,
   isLoading,
   editMode,
+  onStop,
 }) {
   const [optionState, setOptionState] = useState({
     option: "replace_dataset",
@@ -42,7 +41,7 @@ export default function CreateSyntheticDatasetOptionModal({
   const theme = useTheme();
 
   return (
-    <Dialog
+    <ClosableDialog
       PaperProps={{
         sx: {
           p: 2,
@@ -70,14 +69,6 @@ export default function CreateSyntheticDatasetOptionModal({
         >
           Create Synthetic Dataset
         </Typography>
-        <IconButton disabled={isLoading} size="small" onClick={handleClose}>
-          <SvgColor
-            sx={{
-              bgcolor: "text.primary",
-            }}
-            src="/assets/icons/ic_close.svg"
-          />
-        </IconButton>
       </DialogTitle>
       <DialogContent
         sx={{
@@ -244,14 +235,25 @@ export default function CreateSyntheticDatasetOptionModal({
         }}
       >
         <Stack direction={"row"} gap={1.5} justifyContent={"flex-end"}>
-          <Button
-            disabled={isLoading}
-            variant="outlined"
-            onClick={handleClose}
-            size="small"
-          >
-            Cancel
-          </Button>
+          {isLoading && onStop ? (
+            <Button
+              variant="outlined"
+              color="error"
+              onClick={onStop}
+              size="small"
+            >
+              Cancel request
+            </Button>
+          ) : (
+            <Button
+              disabled={isLoading}
+              variant="outlined"
+              onClick={handleClose}
+              size="small"
+            >
+              Cancel
+            </Button>
+          )}
           <LoadingButton
             disabled={
               isLoading ||
@@ -273,7 +275,7 @@ export default function CreateSyntheticDatasetOptionModal({
           </LoadingButton>
         </Stack>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 
@@ -283,4 +285,5 @@ CreateSyntheticDatasetOptionModal.propTypes = {
   onAction: PropTypes.func,
   isLoading: PropTypes.bool,
   editMode: PropTypes.bool,
+  onStop: PropTypes.func,
 };

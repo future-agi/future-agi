@@ -10,7 +10,7 @@ import { MONO } from "../formBits";
 const COPIED_RESET_MS = 1600;
 
 /** A few lines of code to copy: the command or the wrapper the person pastes. */
-export default function CodeSnippet({ code }) {
+export default function CodeSnippet({ code, copyLabel = "Copy" }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -21,7 +21,7 @@ export default function CodeSnippet({ code }) {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
   };
-  const label = copied ? "Copied" : "Copy";
+  const label = copied ? "Copied" : copyLabel;
 
   return (
     <Box
@@ -58,7 +58,7 @@ export default function CodeSnippet({ code }) {
         >
           <Iconify
             icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-            width={16}
+            width={14}
             sx={{ color: copied ? "text.primary" : "text.secondary" }}
           />
         </IconButton>
@@ -66,4 +66,7 @@ export default function CodeSnippet({ code }) {
     </Box>
   );
 }
-CodeSnippet.propTypes = { code: PropTypes.string.isRequired };
+CodeSnippet.propTypes = {
+  code: PropTypes.string.isRequired,
+  copyLabel: PropTypes.string,
+};

@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -7,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SourcesSection from "../SourcesSection";
 import WorkspaceDraftBar from "../../drafts/WorkspaceDraftBar";
 import { validateContractedResponse } from "src/api/contracts/openapi-contract";
@@ -41,7 +42,12 @@ vi.mock("../KnowledgeBasePicker", () => ({
   ),
 }));
 
-function mount(state, withDraft = false, inline = false) {
+function mount(
+  state,
+  withDraft = false,
+  inline = false,
+  env = { id: "env-1" },
+) {
   return render(
     <MemoryRouter
       initialEntries={[{ pathname: "/env", search: "?tab=world", state }]}
@@ -60,7 +66,7 @@ function mount(state, withDraft = false, inline = false) {
             env={{ id: "env-1", versioning: { enabled: true } }}
           />
         )}
-        <SourcesSection env={{ id: "env-1" }} />
+        <SourcesSection env={env} />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -146,6 +152,8 @@ const reading = {
 let serverReview;
 let currentBasis;
 let sources;
+
+afterEach(() => vi.useRealTimers());
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -368,6 +376,7 @@ describe("SourcesSection", () => {
   });
 
   it("polls a reading review after reload and cancels with the server revision", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     sessionStorage.setItem(storageKey, reading.id);
     serverReview = reading;
     api.post.mockImplementation(async () => {
@@ -377,6 +386,9 @@ describe("SourcesSection", () => {
     mount();
     expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
     serverReview = needsTable;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
     expect(
       await screen.findByRole(
         "combobox",
@@ -455,6 +467,15 @@ describe("SourcesSection", () => {
     mount();
     expect(await screen.findByText("R")).toBeVisible();
     expect(screen.getByRole("button", { name: "Add source" })).toBeDisabled();
+  });
+
+  it("upload off after a failed build: says the build didn't finish, not the backend reason", async () => {
+    currentBasis = { ...basis, upload: { enabled: false, reason: "R" } };
+    mount(undefined, false, false, { id: "env-1", buildStatus: "failed" });
+    expect(
+      await screen.findByText(/The build didn't finish/),
+    ).toBeVisible();
+    expect(screen.queryByText("R")).toBeNull();
   });
 
   it("upload off: a Knowledge base selection from the KB page sends no review", async () => {
@@ -671,6 +692,7 @@ describe("SourcesSection", () => {
   });
 
   it("shows accepted sources immediately and surfaces generation failure while the drawer is closed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     sessionStorage.setItem(storageKey, ready.id);
     let generation = { id: "gen", state: "queued" };
     serverReview = {
@@ -701,6 +723,9 @@ describe("SourcesSection", () => {
       state: "failed",
       error: "source_writer_failed",
     };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
     expect(
       await screen.findByText(
         "Scenario generation failed. Open the source review to retry.",
@@ -959,6 +984,7 @@ describe("SourcesSection", () => {
   });
 
   it("holds Save through generation and shows grounded scenarios with source citations", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     sessionStorage.setItem(storageKey, ready.id);
     let generation = { id: "generation-1", state: "queued" };
     serverReview = {
@@ -1008,6 +1034,9 @@ describe("SourcesSection", () => {
         },
       ],
     };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
     expect(
       await within(
         screen.getByRole("dialog", { name: /review changes/i }),

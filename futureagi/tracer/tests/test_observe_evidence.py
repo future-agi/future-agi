@@ -25,6 +25,12 @@ from tracer.selectors.observe_evidence import (
     TOOL_FIELD_CHARS,
     TURN_CHARS,
     observe_evidence,
+    traces_in_sessions,
+)
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_INLINE,
+    CONTENT_MISSING,
+    TrajectoryHydrationUnavailable,
 )
 from tracer.utils.pii_scrubber import STRADDLE_CHARS
 
@@ -176,6 +182,122 @@ class TestSessions:
         assert [t.text for t in found[session].turns] == ["kept", "y"]
 
 
+def _unread(root, *sides):
+    """``root`` as the reader hands back a compacted span whose ``sides``
+    could not be read in full: each holds only its stored preview."""
+    root.content_state = tuple(
+        CONTENT_MISSING if side in sides else CONTENT_INLINE
+        for side in ("input", "output")
+    )
+    return root
+
+
+@pytest.mark.django_db
+class TestContentUnavailable:
+    def test_a_preview_side_makes_the_transcript_unreadable(self, project):
+        session = _id()
+        roots = [
+            _root(_id(), session=session, input="Refund order 42", output="Done."),
+            _unread(
+                _root(
+                    _id(),
+                    session=session,
+                    at=T0 + timedelta(minutes=1),
+                    input="Where is my refund?",
+                    output="stored preview",
+                ),
+                "output",
+            ),
+        ]
+
+        found, _ = _read(project, "session", [session], roots)
+
+        # No turn is read from a preview, nor from the rest of the session.
+        evidence = found[session]
+        assert evidence.transcript_unreadable is True
+        assert evidence.turns == ()
+
+    def test_an_exact_attribute_stands_in_for_a_preview_side(self, project):
+        trace = _id()
+        roots = [
+            _unread(
+                _root(
+                    trace,
+                    input="stored preview",
+                    output="Done.",
+                    attrs={"input.value": "Refund order 42"},
+                ),
+                "input",
+            )
+        ]
+
+        found, _ = _read(project, "trace", [trace], roots)
+
+        evidence = found[trace]
+        assert evidence.transcript_unreadable is False
+        assert [(t.role, t.text) for t in evidence.turns] == [
+            ("user", "Refund order 42"),
+            ("agent", "Done."),
+        ]
+
+    @staticmethod
+    def _read_with_children(project, trace, roots, children):
+        """``observe_evidence`` over one trace whose wrapper root has no text,
+        so its turns come from ``children`` (the child fallback read)."""
+        reader = MagicMock()
+        reader.__enter__ = MagicMock(return_value=reader)
+        reader.__exit__ = MagicMock(return_value=False)
+        reader.roots_by_trace_ids.return_value = roots
+        reader.trace_ids_for_span_ids.return_value = {}
+        reader.activity_by_trace_ids.return_value = []
+        reader.list_by_trace_ids.return_value = children
+        with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+            return observe_evidence(project, "trace", [trace])
+
+    @staticmethod
+    def _child(trace, **fields):
+        child = _root(trace, kind="llm", **fields)
+        child.parent_span_id = _id()
+        return child
+
+    def test_a_child_turn_is_read_when_its_content_is_full(self, project):
+        trace = _id()
+        child = self._child(trace, input="Where is my refund?", output="Refunded.")
+
+        found = self._read_with_children(project, trace, [_root(trace)], [child])
+
+        assert [(t.role, t.text) for t in found[trace].turns] == [
+            ("user", "Where is my refund?"),
+            ("agent", "Refunded."),
+        ]
+
+    def test_a_child_turn_is_not_read_from_a_preview(self, project):
+        trace = _id()
+        child = _unread(
+            self._child(trace, input="Where is my refund?", output="stored preview"),
+            "output",
+        )
+
+        found = self._read_with_children(project, trace, [_root(trace)], [child])
+
+        # The child's output is only its stored preview: no turn is kept.
+        assert found[trace].turns == ()
+
+    def test_items_not_readable_yet_are_raised_not_read_as_previews(self, project):
+        reader = MagicMock()
+        reader.__enter__ = MagicMock(return_value=reader)
+        reader.__exit__ = MagicMock(return_value=False)
+        reader.roots_by_session_ids.side_effect = TrajectoryHydrationUnavailable(
+            "items_not_yet_visible"
+        )
+
+        with (
+            patch("tracer.services.clickhouse.v2.get_reader", return_value=reader),
+            pytest.raises(TrajectoryHydrationUnavailable),
+        ):
+            observe_evidence(project, "session", [_id()])
+
+
 @pytest.mark.django_db
 class TestCalls:
     def test_a_call_reads_its_transcript_without_tool_messages(self, project):
@@ -283,13 +405,31 @@ class TestTraces:
         [call] = found[trace].tool_calls
         assert (call.name, call.failed) == ("issue_refund", True)
 
-    def test_a_call_is_never_read_as_a_trace(self, project):
+    def test_conversation_root_is_reread_heavy_when_read_as_trace(self, project):
         call = _id()
-        roots = [_root(call, kind="conversation", input="hi", output="hello")]
+        transcript = json.dumps(
+            [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "hello"},
+            ]
+        )
+        roots = [
+            _root(
+                call,
+                kind="conversation",
+                attrs={"provider_transcript": transcript},
+            )
+        ]
 
-        found, _ = _read(project, "trace", [call], roots)
+        found, reader = _read(project, "trace", [call], roots)
 
-        assert found == {}
+        assert call in found
+        assert [(t.role, t.text) for t in found[call].turns] == [
+            ("user", "hi"),
+            ("agent", "hello"),
+        ]
+        assert reader.roots_by_trace_ids.call_count == 2
+        assert reader.roots_by_trace_ids.call_args.kwargs["include_heavy"] is True
 
     def test_a_deleted_trace_stays_out(self, observe_project, project):
         deleted = Trace.objects.create(project=observe_project, name="gone")
@@ -390,6 +530,8 @@ def test_a_cut_never_keeps_part_of_a_personal_value(project):
     # A tool field is read past its cut, so a value the cut splits is seen whole.
     read = reader.activity_by_trace_ids.call_args.kwargs
     assert read["field_chars"] == TOOL_FIELD_CHARS + STRADDLE_CHARS
+    # Evidence counts no media, so no compacted step is read for it.
+    assert read["count_media"] is False
 
 
 @pytest.mark.django_db
@@ -939,3 +1081,64 @@ def test_a_late_failed_tool_call_survives_the_cap(project):
     assert (calls[-1].name, calls[-1].failed) == ("refund", True)
     assert [c.at for c in calls] == sorted(c.at for c in calls)
     assert found[session].tool_calls_truncated is True
+
+
+def _unit(session):
+    """A trace's root as ``trace_units`` reads it, in ``session`` or in none."""
+    return SimpleNamespace(observation_type="chain", session_id=session, start_time=T0)
+
+
+class TestTracesInSessions:
+    """Which of an environment's imported traces are in which of its imported
+    sessions: read from each trace's root and the sessions' consolidation, and
+    matched by id however each id is written."""
+
+    def _ask(self, units, survivors, trace_ids, session_ids):
+        reader = MagicMock()
+        reader.__enter__ = MagicMock(return_value=reader)
+        reader.__exit__ = MagicMock(return_value=False)
+        reader.trace_units.return_value = units
+        reader.remap_groups.return_value = survivors
+        with patch("tracer.services.clickhouse.v2.get_reader", return_value=reader):
+            return traces_in_sessions("p", trace_ids, session_ids), reader
+
+    def test_a_trace_is_paired_only_with_its_own_session(self):
+        session, other = _id(), _id()
+        inside, elsewhere, alone = _id(), _id(), _id()
+        units = {inside: _unit(session), elsewhere: _unit(other), alone: _unit(None)}
+
+        pairs, reader = self._ask(units, {}, [inside, elsewhere, alone], [session])
+
+        assert pairs == {(inside, session)}
+        reader.trace_units.assert_called_once_with(
+            [inside, elsewhere, alone], project_id="p"
+        )
+
+    def test_ids_match_however_they_are_written(self):
+        session, trace = _id(), _id()
+
+        pairs, _ = self._ask(
+            {trace: _unit(session)}, {}, [trace.upper()], [session.upper()]
+        )
+
+        assert pairs == {(trace.upper(), session.upper())}
+
+    def test_a_session_stored_under_its_old_id_matches_its_survivor(self):
+        old, survivor, trace = _id(), _id(), _id()
+
+        pairs, reader = self._ask(
+            {trace: _unit(survivor)}, {old: survivor}, [trace], [old]
+        )
+
+        assert pairs == {(trace, old)}
+        reader.remap_groups.assert_called_once_with("trace_session_id_remap", [old])
+
+    @pytest.mark.parametrize("empty", ["traces", "sessions"])
+    def test_nothing_is_read_without_both(self, empty):
+        trace_ids = [] if empty == "traces" else [_id()]
+        session_ids = [] if empty == "sessions" else [_id()]
+
+        pairs, reader = self._ask({}, {}, trace_ids, session_ids)
+
+        assert pairs == set()
+        reader.trace_units.assert_not_called()

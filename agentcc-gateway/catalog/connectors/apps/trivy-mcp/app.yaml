@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "trivy-mcp"
+version: "1.0.0"
+name: "Aqua Trivy MCP"
+description: "Local stdio MCP server wrapping Aqua Trivy for container, filesystem, IaC, and SBOM scanning."
+vendor:
+  name: "Aqua Security"
+  domains:
+    - "trivy.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "appsec"
+  - "vulnerability-mgmt"
+  - "security"
+tags:
+  - "trivy"
+  - "sbom"
+  - "iac"
+  - "containers"
+docsUrl: "https://trivy.dev/latest/docs/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://trivy.dev/latest/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

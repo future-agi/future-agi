@@ -2,6 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import MigrationPlanPanel from './MigrationPlanPanel';
 
+vi.mock('src/api/skills', () => ({ useSkillsLimits: () => ({ data: undefined }) }));
+
 const digest = `sha256:${'a'.repeat(64)}`;
 const item = { key: 'one', name: 'policy', sourceHubChanges: [], basisPayloadAvailable: false, expectedHeadVersion: null, expectedHeadDigest: null };
 const plan = { id: 'plan', fingerprint: digest, expiresAt: '2099-01-01T00:00:00Z', items: [item] };

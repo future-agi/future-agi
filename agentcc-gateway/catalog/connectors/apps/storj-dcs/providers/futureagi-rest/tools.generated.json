@@ -1,0 +1,638 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.storj.io/dcs/api",
+    "sha256": "d0efdcd3160b38f7cfed07933f1d74edd13ce8cf177fdc2d112140ccb5de4ecb"
+  },
+  "tools": [
+    {
+      "name": "list_storj_buckets",
+      "title": "List Storj storj buckets",
+      "description": "Retrieve a paginated list of storj buckets from Storj.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum storj buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_storj_bucket",
+      "title": "Get Storj storj bucket",
+      "description": "Fetch full details for one Storj storj bucket by bucket_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Storj storj bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_storj_bucket",
+      "title": "Create Storj storj bucket",
+      "description": "Create a new storj bucket record in Storj.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Storj bucket name"
+          },
+          "placement": {
+            "type": "string",
+            "description": "Geographic placement constraint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_storj_bucket",
+      "title": "Delete Storj storj bucket",
+      "description": "Permanently delete a storj bucket from Storj.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Storj storj bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_storj_objects",
+      "title": "List Storj storj objects",
+      "description": "Retrieve a paginated list of storj objects from Storj.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/objects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum storj objects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_storj_object",
+      "title": "Get Storj storj object",
+      "description": "Fetch full details for one Storj storj object by object_key.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/objects/{object_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "object_key": {
+            "type": "string",
+            "description": "Storj storj object identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "bucket_name",
+          "object_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_storj_object",
+      "title": "Delete Storj storj object",
+      "description": "Permanently delete a storj object from Storj.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/buckets/{bucket_name}/objects/{object_key}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "object_key": {
+            "type": "string",
+            "description": "Storj storj object identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "bucket_name",
+          "object_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_storj_access_grants",
+      "title": "List Storj storj access grants",
+      "description": "Retrieve a paginated list of storj access grants from Storj.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum storj access grants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_storj_access_grant",
+      "title": "Get Storj storj access grant",
+      "description": "Fetch full details for one Storj storj access grant by grant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-grants/{grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Storj storj access grant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_storj_access_grant",
+      "title": "Create Storj storj access grant",
+      "description": "Create a new storj access grant record in Storj.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/access-grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Access grant label"
+          },
+          "permissions": {
+            "type": "object",
+            "description": "Read/write/list bucket restrictions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "name",
+          "permissions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_storj_access_grant",
+      "title": "Delete Storj storj access grant",
+      "description": "Permanently delete a storj access grant from Storj.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/access-grants/{grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Storj storj access grant identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_storj_s3_creds",
+      "title": "List Storj storj s3 creds",
+      "description": "Retrieve a paginated list of storj s3 creds from Storj.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/s3-credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum storj s3 creds per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_storj_s3_cred",
+      "title": "Get Storj storj s3 cred",
+      "description": "Fetch full details for one Storj storj s3 cred by cred_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/s3-credentials/{cred_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cred_id": {
+            "type": "string",
+            "description": "Storj storj s3 cred identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "cred_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_storj_s3_cred",
+      "title": "Create Storj storj s3 cred",
+      "description": "Create a new storj s3 cred record in Storj.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/s3-credentials"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Credential name"
+          },
+          "buckets": {
+            "type": "array",
+            "description": "Permitted buckets",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "name",
+          "buckets"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_storj_s3_cred",
+      "title": "Delete Storj storj s3 cred",
+      "description": "Permanently delete a storj s3 cred from Storj.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/s3-credentials/{cred_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cred_id": {
+            "type": "string",
+            "description": "Storj storj s3 cred identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "cred_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_storj_linkshare",
+      "title": "Create Storj Linksharing URL",
+      "description": "Generate a signed public HTTPS or CDN URL for a Storj object prefix.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/linksharing/register"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "accessGrant": {
+            "type": "string",
+            "description": "Serialized access grant"
+          },
+          "public": {
+            "type": "boolean",
+            "description": "Allow public linkshare reads"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "accessGrant",
+          "public"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_storj_usage",
+      "title": "Fetch Storj storage & egress usage",
+      "description": "Retrieve storage GB-hours and bandwidth metrics for a Storj project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project_id}/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Storj project UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_storj_grant",
+      "title": "Revoke Storj macaroon grant",
+      "description": "Permanently revoke an active Storj access grant and derived keys.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/access-grants/{grant_id}/revoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "type": "string",
+            "description": "Access grant ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://gateway.storjshare.io",
+        "required": [
+          "grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

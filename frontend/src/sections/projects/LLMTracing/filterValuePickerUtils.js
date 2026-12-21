@@ -1,5 +1,30 @@
 export const OBSERVE_FILTER_SOURCES = ["traces", "sessions", "users"];
 
+// Sources accepted by DashboardFilterValuesQuerySerializer (plus "dataset",
+// which TraceFilterPanel maps to "dataset_column" before calling the API).
+export const REMOTE_FILTER_VALUE_SOURCES = new Set([
+  "traces",
+  "spans",
+  "sessions",
+  "users",
+  "voice_calls",
+  "prompts",
+  "datasets",
+  "dataset",
+  "dataset_column",
+  "simulation",
+  "both",
+  "all",
+]);
+
+// Schema-driven panels (components/filter, Observe project list) carry their
+// own options; the dashboard filter_values API only accepts the sources above
+// and defaults an omitted source to "traces".
+export function readsRemoteFilterValues(source) {
+  if (source === undefined) return true;
+  return REMOTE_FILTER_VALUE_SOURCES.has(source);
+}
+
 export function usesFreeTextValue(fieldType, source) {
   if (fieldType === "text") return true;
   return fieldType === "string" && !OBSERVE_FILTER_SOURCES.includes(source);

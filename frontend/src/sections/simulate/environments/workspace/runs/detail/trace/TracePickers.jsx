@@ -25,13 +25,18 @@ import {
 } from "./traceTable.constants";
 
 // Group-by axis picker.
-export function TraceGroupByPicker({ value, onChange }) {
+export function TraceGroupByPicker({
+  value,
+  onChange,
+  options = GROUPINGS,
+  disabled = false,
+}) {
   const [anchor, setAnchor] = useState(null);
-  const current = GROUPINGS.find((g) => g.id === value) || GROUPINGS[0];
+  const current = options.find((g) => g.id === value) || options[0];
   return (
     <>
       <CustomTooltip
-        show
+        show={!disabled}
         size="small"
         arrow
         title={`Group by · ${current.label}`}
@@ -39,18 +44,19 @@ export function TraceGroupByPicker({ value, onChange }) {
         <Button
           size="small"
           variant="outlined"
+          disabled={disabled}
           onClick={(e) => setAnchor(e.currentTarget)}
           startIcon={
             <Iconify
               icon={current.icon}
-              width={15}
+              width={14}
               sx={{ color: "text.subtitle" }}
             />
           }
           endIcon={
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.subtitle" }}
             />
           }
@@ -76,7 +82,7 @@ export function TraceGroupByPicker({ value, onChange }) {
         </Button>
       </CustomTooltip>
       <Menu anchorEl={anchor} open={!!anchor} onClose={() => setAnchor(null)}>
-        {GROUPINGS.map((g) => (
+        {options.map((g) => (
           <MenuItem
             key={g.id}
             selected={g.id === value}
@@ -86,7 +92,7 @@ export function TraceGroupByPicker({ value, onChange }) {
             }}
             sx={{ py: 0.75, gap: 0.75 }}
           >
-            <Iconify icon={g.icon} width={16} />
+            <Iconify icon={g.icon} width={14} />
             <Typography sx={{ typography: "s2", flex: 1 }}>
               {g.label}
             </Typography>
@@ -99,6 +105,9 @@ export function TraceGroupByPicker({ value, onChange }) {
 TraceGroupByPicker.propTypes = {
   value: PropTypes.string.isRequired,
   onChange: PropTypes.func.isRequired,
+  options: PropTypes.array,
+  // While the data behind it loads.
+  disabled: PropTypes.bool,
 };
 
 // The theme's icon slot (36px wide plus a 16px margin) leaves each label far
@@ -145,6 +154,7 @@ export function TraceColumnsPicker({
   onHiddenEvalsChange,
   columns = TRACE_COLUMNS,
   defaults = defaultTraceColumns,
+  disabled = false,
 }) {
   const offered = hidden ? columns.filter((c) => !hidden.has(c.key)) : columns;
   const [anchor, setAnchor] = useState(null);
@@ -177,7 +187,7 @@ export function TraceColumnsPicker({
   return (
     <>
       <CustomTooltip
-        show
+        show={!disabled}
         size="small"
         arrow
         title={`Columns · ${shownCount}/${offered.length + evals.length}`}
@@ -185,18 +195,19 @@ export function TraceColumnsPicker({
         <Button
           size="small"
           variant="outlined"
+          disabled={disabled}
           onClick={(e) => setAnchor(e.currentTarget)}
           startIcon={
             <Iconify
               icon="solar:widget-4-linear"
-              width={15}
+              width={14}
               sx={{ color: "text.subtitle" }}
             />
           }
           endIcon={
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.subtitle" }}
             />
           }
@@ -269,7 +280,7 @@ export function TraceColumnsPicker({
           sx={columnItemSx}
         >
           <ListItemIcon>
-            <Iconify icon="solar:restart-linear" width={16} />
+            <Iconify icon="solar:restart-linear" width={14} />
           </ListItemIcon>
           <ListItemText
             primary="Reset to defaults"
@@ -297,4 +308,5 @@ TraceColumnsPicker.propTypes = {
     }),
   ),
   defaults: PropTypes.func,
+  disabled: PropTypes.bool,
 };

@@ -29,7 +29,7 @@ func TestKeyPolicyRuntimeResolvesOnceForAdmission(t *testing.T) {
 		t.Run(resolution, func(t *testing.T) {
 			policy := keyTestPolicy("one", "enforce", "block", false)
 			policy.Checks["secret"].Config = map[string]interface{}{"credential": "synthetic-private-config"}
-			cfg := &tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}
+			cfg := &tenant.GuardrailConfig{FailOpen: kpBoolPtr(true), KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}
 			g := &runtimeAdmissionCheck{name: "secret", stage: StagePost}
 			var registry map[string]Guardrail
 			if resolution == "static" {
@@ -84,7 +84,7 @@ func TestKeyPolicyRuntimeUnavailableModesAndInvalidStage(t *testing.T) {
 						if badStage {
 							registry = map[string]Guardrail{"secret": &runtimeAdmissionCheck{name: "secret", stage: Stage(55)}}
 						}
-						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: failOpen, PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, registry)
+						p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: kpBoolPtr(failOpen), PipelineMode: pipelineMode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, registry)
 						rc := keyTestContext("key-a")
 						defer rc.Release()
 						rc.IsStream = true
@@ -183,12 +183,20 @@ func TestKeyPolicyRuntimeAdmissionKeepsResolvedSnapshot(t *testing.T) {
 	rc.IsStream = true
 	ctx := p.withResolvedKeyPolicies(context.Background(), rc)
 	p.tenantStore.Set("org", &tenant.OrgConfig{})
+	p.InvalidateDynamicCache("org") // the change callback every store writer fires
 	if res := p.checkKeyPolicyStreamAdmission(ctx, rc); res.Error == nil || res.Error.Code != "stream_guardrail_unsupported" {
 		t.Fatalf("admission discarded resolved snapshot: %+v", res)
 	}
-	// The subsequent invocation sees the corrected configuration.
-	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {
-		t.Fatalf("new invocation kept stale policy: %+v", res)
+	// One request sees one revision: another invocation for the same request
+	// keeps it. The next request sees the corrected configuration.
+	if res := p.checkKeyPolicyStreamAdmission(context.Background(), rc); res.Error == nil || res.Error.Code != "stream_guardrail_unsupported" {
+		t.Fatalf("request changed revision mid-request: %+v", res)
+	}
+	next := keyTestContext("key-a")
+	defer next.Release()
+	next.IsStream = true
+	if res := p.ProcessRequest(context.Background(), next); res.Action != pipeline.Continue {
+		t.Fatalf("new request kept stale policy: %+v", res)
 	}
 }
 

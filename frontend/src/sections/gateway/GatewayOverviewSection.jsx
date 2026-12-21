@@ -17,7 +17,11 @@ import { useGatewayHealthCheck } from "./hooks/useGatewayHealthCheck";
 import { useNavigate } from "react-router-dom";
 import { enqueueSnackbar } from "notistack";
 import { useGatewayContext } from "./context/useGatewayContext";
-import { useProviderHealth } from "./providers/hooks/useGatewayConfig";
+import {
+  useGatewayConfig,
+  useProviderHealth,
+} from "./providers/hooks/useGatewayConfig";
+import { providerDisplayName } from "./providers/providerDisplayName";
 import { useAnalyticsOverview } from "./analytics/hooks/useAnalyticsOverview";
 
 import { val } from "./utils/analyticsHelpers";
@@ -27,10 +31,14 @@ import PageHeader from "src/components/page-header";
 import MetricStrip from "src/components/metric-strip";
 import Section from "src/components/section";
 import PageErrorState from "./components/PageErrorState";
+import RequestLoggingOffBanner from "./components/RequestLoggingOffBanner";
 import GettingStartedCard from "./components/GettingStartedCard";
 import { useApiKeys } from "./keys/hooks/useApiKeys";
 import SvgColor from "src/components/svg-color";
 import StatusBadge from "src/components/status-badge/StatusBadge";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { resolveGatewayQuickstartUrl } from "./utils/gatewayUrl";
+import { GATEWAY_MONO } from "./utils/fonts";
 
 const QUICK_LINKS = [
   {
@@ -77,11 +85,15 @@ const QUICK_LINKS = [
 
 const GatewayOverviewSection = () => {
   const navigate = useNavigate();
+  const { isCloud } = useDeploymentMode();
   const { gateway, gatewayId, isLoading, error, refreshGateways } =
     useGatewayContext();
   const [copied, setCopied] = useState(false);
 
   const { data: providerHealth } = useProviderHealth(gatewayId);
+  const gatewayConfig = useGatewayConfig(gatewayId, {
+    meta: { errorHandled: true },
+  });
   const now = useMemo(() => new Date().toISOString(), []);
   const dayAgo = useMemo(() => {
     const d = new Date();
@@ -184,7 +196,7 @@ const GatewayOverviewSection = () => {
   const errorRate = Number(val(overview?.error_rate) ?? 0);
 
   return (
-    <Box p={3}>
+    <Box sx={{ p: 3, pb: 9 }}>
       <PageHeader
         description="Route every LLM call through one endpoint, with fallbacks, caching, guardrails and budgets."
         title={gateway.name}
@@ -194,7 +206,7 @@ const GatewayOverviewSection = () => {
             variant="outlined"
             size="small"
             startIcon={
-              <SvgColor width={16} src="/assets/icons/agent/docs.svg" />
+              <SvgColor width={14} src="/assets/icons/agent/docs.svg" />
             }
             onClick={() => {
               window.open(
@@ -208,6 +220,12 @@ const GatewayOverviewSection = () => {
         }
       />
 
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ mb: 3 }}
+      />
+
       <Section title="Gateway endpoint" variant="panel" sx={{ mb: 3 }}>
         <Stack
           direction="row"
@@ -217,15 +235,15 @@ const GatewayOverviewSection = () => {
           <Box sx={{ minWidth: 0 }}>
             <Typography
               sx={{
-                fontFamily: "monospace",
-                fontSize: 12,
+                fontFamily: GATEWAY_MONO,
+                fontSize: 11,
                 color: "text.primary",
                 wordBreak: "break-all",
               }}
             >
               {gateway.baseUrl}
             </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary", mt: 0.5 }}>
+            <Typography sx={{ fontSize: 11, color: "text.tertiary", mt: 0.5 }}>
               Send OpenAI-compatible requests to this URL. Use your API key for
               authentication.
             </Typography>
@@ -234,7 +252,7 @@ const GatewayOverviewSection = () => {
             <IconButton onClick={handleCopyUrl} size="small">
               <Iconify
                 icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -253,13 +271,13 @@ const GatewayOverviewSection = () => {
           <CodeBlock
             code={QUICKSTART_GATEWAY.snippets[0].code.replace(
               "https://gateway.futureagi.com/v1",
-              gateway.baseUrl || "https://gateway.futureagi.com/v1",
+              resolveGatewayQuickstartUrl(gateway.baseUrl, { isCloud }),
             )}
           />
           <Typography
             sx={{
-              fontSize: 12,
-              lineHeight: "16px",
+              fontSize: 11,
+              lineHeight: "14px",
               color: "text.secondary",
               mt: 1,
             }}
@@ -330,7 +348,7 @@ const GatewayOverviewSection = () => {
                   <Iconify
                     icon={
                       healthCheckMutation.isPending
-                        ? "mdi:loading"
+                        ? "solar:refresh-linear"
                         : "solar:heart-pulse-linear"
                     }
                     width={16}
@@ -361,7 +379,7 @@ const GatewayOverviewSection = () => {
               return (
                 <Chip
                   key={p.name || idx}
-                  label={p.name || `Provider ${idx + 1}`}
+                  label={providerDisplayName(p, idx)}
                   variant="outlined"
                   size="small"
                   sx={
@@ -378,24 +396,24 @@ const GatewayOverviewSection = () => {
             })}
           </Stack>
         ) : (
-          <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
             No provider data. Run a health check to see provider status.
           </Typography>
         )}
         <Stack direction="row" spacing={4} mt={2}>
           <Box>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
               Models
             </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.primary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.primary" }}>
               {gateway.modelCount ?? 0}
             </Typography>
           </Box>
           <Box>
-            <Typography sx={{ fontSize: 12, color: "text.tertiary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.tertiary" }}>
               Last check
             </Typography>
-            <Typography sx={{ fontSize: 12, color: "text.primary" }}>
+            <Typography sx={{ fontSize: 11, color: "text.primary" }}>
               {gateway.lastHealthCheck
                 ? new Date(gateway.lastHealthCheck).toLocaleString()
                 : "Never"}
@@ -433,7 +451,7 @@ const GatewayOverviewSection = () => {
                 bgcolor: "transparent",
                 color: "text.primary",
                 font: "inherit",
-                fontSize: 12,
+                fontSize: 11,
                 textAlign: "left",
                 cursor: "pointer",
                 "&:hover": { bgcolor: "action.hover" },
@@ -441,7 +459,7 @@ const GatewayOverviewSection = () => {
             >
               <Iconify
                 icon={link.icon}
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               {link.label}

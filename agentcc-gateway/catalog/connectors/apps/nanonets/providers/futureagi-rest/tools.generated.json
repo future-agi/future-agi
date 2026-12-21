@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://nanonets.com/documentation",
+    "sha256": "67d8d337c152d6124736c124935933926494c439bee8c0966ada9306c4596733"
+  },
+  "tools": [
+    {
+      "name": "list_ocr_models",
+      "title": "List Nanonets ocr models",
+      "description": "Retrieve a paginated list of ocr models from Nanonets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OCR/Model"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ocr models per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ocr_model",
+      "title": "Get Nanonets ocr model",
+      "description": "Fetch full details for one Nanonets ocr model by ocr_model_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/OCR/Model/{ocr_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ocr_model_id": {
+            "type": "string",
+            "description": "Nanonets ocr model identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "ocr_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ocr_model",
+      "title": "Create Nanonets ocr model",
+      "description": "Create a new ocr model record in Nanonets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/OCR/Model"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "categories": {
+            "type": "array",
+            "description": "Extraction field labels",
+            "items": {
+              "type": "string"
+            }
+          },
+          "model_type": {
+            "type": "string",
+            "description": "ocr or tables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "categories",
+          "model_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ocr_model",
+      "title": "Update Nanonets ocr model",
+      "description": "Update fields on an existing Nanonets ocr model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/OCR/Model/{ocr_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ocr_model_id": {
+            "type": "string",
+            "description": "Nanonets ocr model identifier"
+          },
+          "categories": {
+            "type": "array",
+            "description": "Extraction field labels",
+            "items": {
+              "type": "string"
+            }
+          },
+          "model_type": {
+            "type": "string",
+            "description": "ocr or tables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "ocr_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ocr_model",
+      "title": "Delete Nanonets ocr model",
+      "description": "Permanently delete a ocr model from Nanonets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/OCR/Model/{ocr_model_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ocr_model_id": {
+            "type": "string",
+            "description": "Nanonets ocr model identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "ocr_model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_inferred_files",
+      "title": "List Nanonets inferred files",
+      "description": "Retrieve a paginated list of inferred files from Nanonets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Inferences/Model/{model_id}/ImageLevelInferences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "OCR model ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum inferred files per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_inferred_file",
+      "title": "Get Nanonets inferred file",
+      "description": "Fetch full details for one Nanonets inferred file by inferred_file_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Inferences/Model/{model_id}/ImageLevelInferences/{inferred_file_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "OCR model ID"
+          },
+          "inferred_file_id": {
+            "type": "string",
+            "description": "Nanonets inferred file identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id",
+          "inferred_file_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_inferred_files",
+      "title": "Search Nanonets inferred files",
+      "description": "Search and filter Nanonets inferred files by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Inferences/Model/{model_id}/ImageLevelInferences/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "OCR model ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for inferred files"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_approval_stages",
+      "title": "List Nanonets approval stages",
+      "description": "Retrieve a paginated list of approval stages from Nanonets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Workflows/{model_id}/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum approval stages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_approval_stage",
+      "title": "Get Nanonets approval stage",
+      "description": "Fetch full details for one Nanonets approval stage by approval_stage_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/Workflows/{model_id}/stages/{approval_stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "approval_stage_id": {
+            "type": "string",
+            "description": "Nanonets approval stage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id",
+          "approval_stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_approval_stage",
+      "title": "Create Nanonets approval stage",
+      "description": "Create a new approval stage record in Nanonets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/Workflows/{model_id}/stages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Review stage name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Confidence threshold rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id",
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_approval_stage",
+      "title": "Update Nanonets approval stage",
+      "description": "Update fields on an existing Nanonets approval stage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/Workflows/{model_id}/stages/{approval_stage_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "approval_stage_id": {
+            "type": "string",
+            "description": "Nanonets approval stage identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Review stage name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Confidence threshold rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id",
+          "approval_stage_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lookup_tables",
+      "title": "List Nanonets lookup tables",
+      "description": "Retrieve a paginated list of lookup tables from Nanonets.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/LookupTables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lookup tables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lookup_table",
+      "title": "Get Nanonets lookup table",
+      "description": "Fetch full details for one Nanonets lookup table by lookup_table_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/LookupTables/{lookup_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lookup_table_id": {
+            "type": "string",
+            "description": "Nanonets lookup table identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "lookup_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lookup_table",
+      "title": "Create Nanonets lookup table",
+      "description": "Create a new lookup table record in Nanonets.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/LookupTables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Master data lookup table name"
+          },
+          "columns": {
+            "type": "array",
+            "description": "Column names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "name",
+          "columns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lookup_table",
+      "title": "Update Nanonets lookup table",
+      "description": "Update fields on an existing Nanonets lookup table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/LookupTables/{lookup_table_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lookup_table_id": {
+            "type": "string",
+            "description": "Nanonets lookup table identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Master data lookup table name"
+          },
+          "columns": {
+            "type": "array",
+            "description": "Column names",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "lookup_table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "predict_nanonets_url",
+      "title": "Extract fields via Nanonets OCR",
+      "description": "Run synchronous OCR extraction on a document URL with a model.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/OCR/Model/{model_id}/LabelUrls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "OCR model ID"
+          },
+          "urls": {
+            "type": "array",
+            "description": "Document URLs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id",
+          "urls"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "train_nanonets_model",
+      "title": "Retrain Nanonets OCR model",
+      "description": "Kick off incremental model retraining using newly verified documents.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/OCR/Model/{model_id}/Train"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "description": "OCR model ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.nanonets.com",
+        "required": [
+          "model_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

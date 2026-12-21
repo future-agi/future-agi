@@ -13,6 +13,9 @@ name: Update real boot smoke
 on:
   workflow_dispatch:
   pull_request:
+    # The default activity types plus ready_for_review: a draft's runs skip
+    # the boot, and marking it ready starts the full run.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/update-real-boot-smoke.yml
 
@@ -31,6 +34,7 @@ concurrency:
 jobs:
   boot:
     name: Real v1.53.0 Standalone boot timing on amd64
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:

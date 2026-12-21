@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { getJob } from '../../benchmarks/context-hub/jobs.mjs';
 import { PRE_CHECKPOINT_P, compareActionRuns, runJourney } from '../../benchmarks/context-hub/runner.mjs';
 import { sha256 } from '../../lib/skills-r3/canonical.mjs';
+// Synthetic project id: the runner approves only the GCP project set in CTXHUB_GCP_PROJECT.
+const gcpProject = 'synthetic-gcp-project';
+process.env.CTXHUB_GCP_PROJECT = gcpProject;
 
 // The J5 pre-Checkpoint-P measurement-only mode measures counts but never
 // produces a supported claim, a Checkpoint P receipt or a GitHub observation.
@@ -14,7 +17,7 @@ const commit = 'b'.repeat(40);
 const decision = { packet_sha256: hash, preconditions_sha256: hash };
 const provenance = { product_base: commit, product_head: commit, product_tree: commit, sdk_commit: commit,
   fixture_hash: hash, runtime_digest: hash, package_hashes: [hash], lockfile_hashes: [hash], dirty: false,
-  environment: 'gcp', project: 'fagi-omega-staging' };
+  environment: 'gcp', project: gcpProject };
 function sample(check) {
   if (check.kind === 'manifest') return { expected: [{ path: 'AGENTS.md', sha256: sha256('synthetic'), size_bytes: 9 }], value: [{ path: 'AGENTS.md', content: 'synthetic' }] };
   if (check.kind === 'exact_set') return { expected: ['one', 'two'], value: ['two', 'one'] };
@@ -119,5 +122,5 @@ test('compare refuses any pre-Checkpoint-P report, including a relabelled one', 
 
 test('J5 documents its own bounded journey deadline; other jobs keep the default', () => {
   assert.equal(getJob('J5').integration.journey_deadline_ms, 3_600_000);
-  for (const id of ['J1', 'J2', 'J3', 'J4', 'J6']) assert.equal(getJob(id).integration.journey_deadline_ms, undefined);
+  for (const id of ['J1', 'J2', 'J3', 'J4', 'J6', 'J7']) assert.equal(getJob(id).integration.journey_deadline_ms, undefined);
 });

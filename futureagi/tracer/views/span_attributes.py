@@ -59,6 +59,7 @@ from tracer.services.clickhouse.v2.property_catalog.cursor import (
 )
 from tracer.services.exact_aggregation_cache import read_or_schedule_exact_snapshot
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.simulation_recordings import request_organization
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 logger = structlog.get_logger(__name__)
@@ -721,8 +722,11 @@ class SpanAttributeValuesView(APIView):
             key = query_params["key"]
             q = query_params.get("q")
             limit = query_params.get("limit", 50)
+            # Values are read in the request's organization: one that holds a
+            # URL is served only where its trace's recording verdict keeps it.
             selector = AttributeReadSelector(
                 typed_only=True,
+                organization=request_organization(request),
                 json_attribute_mode="arrays",
             )
             if not _project_is_in_request_scope(request, project_id):
@@ -766,9 +770,16 @@ class SpanAttributeValuesView(APIView):
                     "Span attribute values are temporarily unavailable. Please retry.",
                     code="service_unavailable",
                 )
+            # No attachment reference is served as an attribute value.
+            from simulate.utils.recording_visibility import is_attachment_reference
+
             return Response(
                 {
-                    "result": [asdict(row) for row in read.rows],
+                    "result": [
+                        asdict(row)
+                        for row in read.rows
+                        if not is_attachment_reference(getattr(row, "value", None))
+                    ],
                     **read.metadata.public_payload(),
                 },
                 status=200,
@@ -861,6 +872,24 @@ class SpanAttributeDetailView(APIView):
                     "query_sampled": False,
                 },
             )
+            # No attachment reference is served as an attribute value.
+            from simulate.utils.recording_visibility import is_attachment_reference
+
+            top_values = (
+                payload.get("top_values") if isinstance(payload, dict) else None
+            )
+            if isinstance(top_values, list):
+                payload = {
+                    **payload,
+                    "top_values": [
+                        item
+                        for item in top_values
+                        if not (
+                            isinstance(item, dict)
+                            and is_attachment_reference(item.get("value"))
+                        )
+                    ],
+                }
             return Response(payload, status=200)
         except Exception as exc:
             logger.exception(

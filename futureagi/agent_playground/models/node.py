@@ -1,8 +1,11 @@
+import copy
+import math
 import uuid
+from typing import Any
 
 import jsonschema
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 
 from agent_playground.models.choices import (
     RESERVED_NAME_CHARS,
@@ -12,6 +15,54 @@ from agent_playground.models.choices import (
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node_template import NodeTemplate
 from tfc.utils.base_model import BaseModel
+
+# Keywords whose dict value maps names to subschemas (keep the names).
+_SCHEMA_NAME_MAPS = frozenset(
+    {
+        "properties",
+        "patternProperties",
+        "definitions",
+        "$defs",
+        "dependencies",
+        "dependentSchemas",
+    }
+)
+# Keywords whose value is literal data or combinator/conditional logic
+# (stripping `required` inside combinators changes their semantics).
+_SCHEMA_OPAQUE = frozenset(
+    {
+        "const",
+        "enum",
+        "default",
+        "examples",
+        "oneOf",
+        "anyOf",
+        "allOf",
+        "not",
+        "if",
+        "then",
+        "else",
+    }
+)
+
+
+def _strip_required(schema: Any) -> Any:
+    """Copy of a JSON Schema with `required` stripped outside combinators."""
+    if isinstance(schema, list):
+        return [_strip_required(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    stripped: dict[str, Any] = {}
+    for key, value in schema.items():
+        if key == "required":
+            continue
+        if key in _SCHEMA_OPAQUE:
+            stripped[key] = copy.deepcopy(value)
+        elif key in _SCHEMA_NAME_MAPS and isinstance(value, dict):
+            stripped[key] = {name: _strip_required(sub) for name, sub in value.items()}
+        else:
+            stripped[key] = _strip_required(value)
+    return stripped
 
 
 class Node(BaseModel):
@@ -58,7 +109,6 @@ class Node(BaseModel):
         help_text="Node-specific configuration (validated against node_template.config_schema for atomic nodes)",
     )
 
-    # TODO: Need to add a Validation for this structure
     position = models.JSONField(
         default=dict, help_text='UI coordinates {"x": 0, "y": 0}'
     )
@@ -107,12 +157,14 @@ class Node(BaseModel):
         if self.ref_graph_version:
             raise ValidationError("Atomic nodes cannot have ref_graph_version")
 
-    def _validate_config_schema(self) -> None:
+    def _validate_config_schema(self, partial: bool = False) -> None:
         """
         Validate config against node_template's config_schema for atomic nodes.
 
         Atomic nodes must have a valid config schema.
         Skipped when a PromptTemplateNode exists (config lives in PTV snapshot).
+        partial=True (draft writes) checks shape only: `required` is ignored
+        outside combinator/conditional keywords.
         """
         if self.type != NodeType.ATOMIC or not self.node_template:
             return
@@ -122,12 +174,63 @@ class Node(BaseModel):
 
             if PromptTemplateNode.no_workspace_objects.filter(node_id=self.pk).exists():
                 return
+        schema = self.node_template.config_schema
+        if partial:
+            schema = _strip_required(schema)
         try:
-            jsonschema.validate(
-                instance=self.config, schema=self.node_template.config_schema
-            )
+            jsonschema.validate(instance=self.config, schema=schema)
         except jsonschema.ValidationError as e:
-            raise ValidationError(f"Invalid config: {e.message}")
+            raise ValidationError(f"Invalid config: {e.message}") from e
+
+    def _validate_position(self) -> None:
+        """
+        Validate position is UI coordinates: {"x": <number>, "y": <number>}.
+
+        Deliberately narrow, so no row the system already writes can be
+        rejected:
+
+        - ``{}`` is valid. The field defaults to it and several write paths omit
+          position entirely (``node_crud.create_node``, ``version_content``), so
+          an empty dict means "not positioned yet", not "malformed".
+        - Extra keys are allowed. Positions carrying a ``z`` are already
+          persisted and round-tripped (see
+          tests/serializers/test_node_serializers.py), so this checks that x and
+          y are present and numeric rather than pinning the whole object.
+
+        What it does reject is the shape that reaches the UI as a broken node:
+        a non-object, a missing axis, or an axis that is not a finite number.
+        """
+        if self.position is None or self.position == {}:
+            return
+
+        if not isinstance(self.position, dict):
+            raise ValidationError(
+                f"Node position must be an object like "
+                f'{{"x": 0, "y": 0}}, got {type(self.position).__name__}'
+            )
+
+        missing = [axis for axis in ("x", "y") if axis not in self.position]
+        if missing:
+            raise ValidationError(
+                f"Node position is missing required {'key' if len(missing) == 1 else 'keys'}: "
+                f"{', '.join(missing)}"
+            )
+
+        for axis in ("x", "y"):
+            value = self.position[axis]
+            # bool is a subclass of int; True as a coordinate is a bug, not a 1.
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValidationError(
+                    f"Node position '{axis}' must be a number, "
+                    f"got {type(value).__name__}"
+                )
+            try:
+                finite = math.isfinite(value)
+            except OverflowError:
+                # An integer too large for a float is no usable coordinate either.
+                finite = False
+            if not finite:
+                raise ValidationError(f"Node position '{axis}' must be finite")
 
     def _validate_subgraph_node_config(self) -> None:
         """
@@ -237,6 +340,7 @@ class Node(BaseModel):
         self._validate_atomic_node_fields()
         self._validate_config_schema()
         self._validate_subgraph_node_config()
+        self._validate_position()
         self._validate_no_self_reference()
         self._validate_ref_is_validated_version()
         self._validate_single_version_per_graph()
@@ -244,6 +348,24 @@ class Node(BaseModel):
 
     def save(self, *args, **kwargs):
         skip_validation = kwargs.pop("skip_validation", False)
+        if self.ref_graph_version_id and not self.deleted:
+            from agent_playground.utils.reference_locks import lock_reference_graphs
+
+            # Draft saves skip content validation, not referential integrity.
+            with transaction.atomic():
+                owner = (
+                    GraphVersion.no_workspace_objects.using("default")
+                    .select_related("graph")
+                    .get(pk=self.graph_version_id)
+                )
+                lock_reference_graphs(
+                    owner.graph,
+                    [self.ref_graph_version_id],
+                    owner_version_id=owner.pk,
+                )
+                if not skip_validation:
+                    self.clean()
+                return super().save(*args, **kwargs)
         if not skip_validation:
             self.clean()
-        super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)

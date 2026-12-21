@@ -1,5 +1,6 @@
 eval_id: 106
 name: levenshtein_similarity
+display_name: "Levenshtein Similarity"
 description: Measures the number of edits (insertions, deletions, or substitutions) to transform generated text to reference
   text. It is case-insensitive, punctuation-insensitive, and returns a normalized similarity.
 criteria: Measures the edit distance between the generated and reference text.

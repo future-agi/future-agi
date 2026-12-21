@@ -9,12 +9,11 @@ To run:
 """
 
 import json
+from unittest.mock import patch
 
 import pytest
-from unittest.mock import patch, MagicMock
 
 from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
-
 
 EVAL_FAILED_MSG = (
     "Evaluation failed. Please try again. If the problem persists, contact support."

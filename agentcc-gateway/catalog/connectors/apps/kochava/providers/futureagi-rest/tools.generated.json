@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://support.kochava.com",
+    "sha256": "eb52e9d3175c155147fa3674229ac73745891fc71ca236b3239e6ba5475ca613"
+  },
+  "tools": [
+    {
+      "name": "list_kochava_apps",
+      "title": "List Kochava kochava apps",
+      "description": "Retrieve a paginated list of kochava apps from Kochava.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.4/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kochava apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kochava_app",
+      "title": "Get Kochava kochava app",
+      "description": "Fetch full details for one Kochava kochava app by kochava_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.4/apps/{kochava_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kochava_app_id": {
+            "type": "string",
+            "description": "Kochava kochava app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "kochava_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kochava_app",
+      "title": "Create Kochava kochava app",
+      "description": "Create a new kochava app record in Kochava.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.4/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_name": {
+            "type": "string",
+            "description": "App display name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "ios, android, or ctv"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "app_name",
+          "platform"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kochava_app",
+      "title": "Update Kochava kochava app",
+      "description": "Update fields on an existing Kochava kochava app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.4/apps/{kochava_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kochava_app_id": {
+            "type": "string",
+            "description": "Kochava kochava app identifier"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "App display name"
+          },
+          "platform": {
+            "type": "string",
+            "description": "ios, android, or ctv"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "kochava_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kochava_trackers",
+      "title": "List Kochava kochava trackers",
+      "description": "Retrieve a paginated list of kochava trackers from Kochava.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.4/trackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kochava trackers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kochava_tracker",
+      "title": "Get Kochava kochava tracker",
+      "description": "Fetch full details for one Kochava kochava tracker by kochava_tracker_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.4/trackers/{kochava_tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kochava_tracker_id": {
+            "type": "string",
+            "description": "Kochava kochava tracker identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "kochava_tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kochava_tracker",
+      "title": "Create Kochava kochava tracker",
+      "description": "Create a new kochava tracker record in Kochava.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.4/trackers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tracker name"
+          },
+          "app_guid": {
+            "type": "string",
+            "description": "App GUID"
+          },
+          "network_id": {
+            "type": "integer",
+            "description": "Media partner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "name",
+          "app_guid",
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kochava_tracker",
+      "title": "Update Kochava kochava tracker",
+      "description": "Update fields on an existing Kochava kochava tracker.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.4/trackers/{kochava_tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kochava_tracker_id": {
+            "type": "string",
+            "description": "Kochava kochava tracker identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tracker name"
+          },
+          "app_guid": {
+            "type": "string",
+            "description": "App GUID"
+          },
+          "network_id": {
+            "type": "integer",
+            "description": "Media partner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "kochava_tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kochava_tracker",
+      "title": "Delete Kochava kochava tracker",
+      "description": "Permanently delete a kochava tracker from Kochava.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1.4/trackers/{kochava_tracker_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kochava_tracker_id": {
+            "type": "string",
+            "description": "Kochava kochava tracker identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "kochava_tracker_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kochava_reports",
+      "title": "List Kochava kochava reports",
+      "description": "Retrieve a paginated list of kochava reports from Kochava.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.4/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kochava reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kochava_report",
+      "title": "Get Kochava kochava report",
+      "description": "Fetch full details for one Kochava kochava report by kochava_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.4/reports/{kochava_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kochava_report_id": {
+            "type": "string",
+            "description": "Kochava kochava report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "kochava_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kochava_report",
+      "title": "Create Kochava kochava report",
+      "description": "Create a new kochava report record in Kochava.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.4/reports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_guid": {
+            "type": "string",
+            "description": "App GUID"
+          },
+          "report_type": {
+            "type": "string",
+            "description": "summary or detail"
+          },
+          "time_start": {
+            "type": "string",
+            "description": "Unix start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "app_guid",
+          "report_type",
+          "time_start"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_postback_configs",
+      "title": "List Kochava postback configs",
+      "description": "Retrieve a paginated list of postback configs from Kochava.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.4/postbacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum postback configs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_postback_config",
+      "title": "Get Kochava postback config",
+      "description": "Fetch full details for one Kochava postback config by postback_config_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1.4/postbacks/{postback_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "postback_config_id": {
+            "type": "string",
+            "description": "Kochava postback config identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "postback_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_postback_config",
+      "title": "Create Kochava postback config",
+      "description": "Create a new postback config record in Kochava.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.4/postbacks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_guid": {
+            "type": "string",
+            "description": "App GUID"
+          },
+          "event_name": {
+            "type": "string",
+            "description": "Event name"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Postback endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "app_guid",
+          "event_name",
+          "destination_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_postback_config",
+      "title": "Update Kochava postback config",
+      "description": "Update fields on an existing Kochava postback config.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1.4/postbacks/{postback_config_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "postback_config_id": {
+            "type": "string",
+            "description": "Kochava postback config identifier"
+          },
+          "app_guid": {
+            "type": "string",
+            "description": "App GUID"
+          },
+          "event_name": {
+            "type": "string",
+            "description": "Event name"
+          },
+          "destination_url": {
+            "type": "string",
+            "description": "Postback endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "postback_config_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "request_summary_report",
+      "title": "Request Kochava summary report",
+      "description": "Generate an aggregated install, click, and cost summary report.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.4/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_guid": {
+            "type": "string",
+            "description": "App GUID"
+          },
+          "time_start": {
+            "type": "string",
+            "description": "Start timestamp"
+          },
+          "time_end": {
+            "type": "string",
+            "description": "End timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "app_guid",
+          "time_start",
+          "time_end"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_kochava_report",
+      "title": "Check Kochava report status",
+      "description": "Poll progress and retrieve download URL for a Kochava report.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1.4/progress"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_token": {
+            "type": "string",
+            "description": "Report token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://reporting.api.kochava.com",
+        "required": [
+          "report_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 
 from temporalio import workflow
@@ -20,6 +21,8 @@ _LOOK_RETRY = RetryPolicy(
 )
 _OUTAGE_PAUSE = timedelta(seconds=30)
 _MAX_OUTAGE_ERRORS = 10
+_MAX_POLL_TURNS = 500
+_BOUNDED_HISTORY_PATCH = "agent-fix-verify-bounded-history-v1"
 
 
 @workflow.defn
@@ -43,8 +46,49 @@ class AgentFixVerifyWorkflow:
 
     @workflow.run
     async def run(self, input: AgentFixVerifyInput) -> None:
+        if input.needs_recheck_prepare and not self.cancel_requested:
+            try:
+                prep = await workflow.execute_activity(
+                    "prepare_agent_fix_recheck",
+                    input,
+                    task_queue=QUEUE_RUNNER,
+                    start_to_close_timeout=timedelta(minutes=5),
+                    retry_policy=_LOOK_RETRY,
+                    result_type=AgentFixVerifyLook,
+                )
+            except ActivityError as exc:
+                if isinstance(exc.cause, CancelledError):
+                    raise
+                await workflow.execute_activity(
+                    "close_agent_fix_run",
+                    AgentFixCloseInput(
+                        fix_run_id=input.fix_run_id,
+                        state="failed",
+                        code="fix_recheck_prepare_failed",
+                        message="Could not prepare the saved change on the current agent version.",
+                    ),
+                    task_queue=QUEUE_RUNNER,
+                    start_to_close_timeout=timedelta(minutes=1),
+                    schedule_to_close_timeout=timedelta(hours=1),
+                    retry_policy=RetryPolicy(maximum_interval=timedelta(minutes=1)),
+                )
+                return
+            if prep.done:
+                return
+        use_bounded_history = workflow.patched(_BOUNDED_HISTORY_PATCH)
         consecutive_errors = 0
+        poll_turns = 0
         while not self.cancel_requested:
+            if (
+                use_bounded_history
+                and poll_turns > 0
+                and consecutive_errors == 0
+                and (
+                    poll_turns >= _MAX_POLL_TURNS
+                    or workflow.info().is_continue_as_new_suggested()
+                )
+            ):
+                workflow.continue_as_new(replace(input, needs_recheck_prepare=False))
             try:
                 look = await workflow.execute_activity(
                     "advance_agent_fix_verify",
@@ -85,6 +129,7 @@ class AgentFixVerifyWorkflow:
             consecutive_errors = 0
             if look.done:
                 return
+            poll_turns += 1
             await self._wait(timedelta(seconds=AGENT_FIX_VERIFY_TICK_SECONDS))
         await workflow.execute_activity(
             "close_agent_fix_run",

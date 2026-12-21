@@ -415,7 +415,13 @@ def test_swagger_list_rows_are_recursive_json_values(response_definition, config
     definitions = _swagger()["definitions"]
     result_ref = definitions[response_definition]["properties"]["result"]["$ref"]
     result = definitions[result_ref.rsplit("/", 1)[-1]]
-    cell = result["properties"]["table"]["items"]["additionalProperties"]
+    table_items = result["properties"]["table"]["items"]
+    row_schema = (
+        definitions[table_items["$ref"].rsplit("/", 1)[-1]]
+        if "$ref" in table_items
+        else table_items
+    )
+    cell = row_schema["additionalProperties"]
 
     assert cell["x-json-value"] is True
     assert cell["x-nullable"] is True

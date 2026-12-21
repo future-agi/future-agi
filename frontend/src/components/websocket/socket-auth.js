@@ -1,7 +1,7 @@
 import {
   getAccessToken,
-  getRefreshToken,
   getRememberMe,
+  hasRefreshCredential,
 } from "src/auth/context/jwt/utils";
 import axiosInstance, { endpoints } from "src/utils/axios";
 import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
@@ -10,12 +10,21 @@ import { isTransientRefreshError } from "src/auth/context/jwt/refresh-error";
 // rejects the token, so "open" alone does not mean the socket is usable.
 export const AUTH_REJECTED_CLOSE_CODE = 4003;
 
+// The token is valid but belongs to another account than this tab shows
+// (another account signed in from a different tab). The server sends 4001
+// with this reason; refreshing would not help, so nothing reconnects.
+export const ACCOUNT_SWITCHED_CLOSE_CODE = 4001;
+export const ACCOUNT_SWITCHED_CLOSE_REASON = "account_switched";
+
 // Stop after this many consecutive token rejections; a new token or a page
 // reload starts over.
 export const MAX_AUTH_FAILURES = 3;
 
 // The REST client refreshes the access token in storage without updating the
-// auth context, so the stored token is the current one.
+// auth context, so the stored token is the current one. Every tab shares that
+// storage, so after a sign-in in another tab it can hold another account's
+// token: each offer also names the account this tab shows (authProtocols),
+// and the server closes with ACCOUNT_SWITCHED_CLOSE_CODE for such a token.
 export const getCurrentAccessToken = (fallback) => getAccessToken() || fallback;
 
 /**
@@ -35,7 +44,7 @@ export const refreshRejectedSocketToken = async (
   let delay = 1000;
   while (isCurrent()) {
     if (getCurrentAccessToken(fallback) !== rejectedToken) return true;
-    if (!getRememberMe() || !getRefreshToken()) return false;
+    if (!getRememberMe() || !hasRefreshCredential()) return false;
     try {
       await axiosInstance.get(endpoints.auth.me);
     } catch (error) {

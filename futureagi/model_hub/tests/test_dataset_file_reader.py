@@ -309,3 +309,34 @@ class TestReadCsvDelimiterSelection:
         df, err = FileProcessor.process_file(self._make_file(csv))
         assert df is None
         assert "inconsistent column counts" in err
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "header,expected",
+    [
+        ("id,name,id", ["id", "name", "id_1"]),
+        ("a,a,a_1", ["a", "a_2", "a_1"]),
+        ("a,a_1,a", ["a", "a_1", "a_2"]),
+        ("a, a", ["a", " a_1"]),
+        ("a,a,a", ["a", "a_1", "a_2"]),
+        ("a_1,a,a", ["a_1", "a", "a_2"]),
+    ],
+    ids=[
+        "simple_repeat",
+        "generated_name_collides_with_later_header",
+        "generated_name_collides_with_earlier_header",
+        "whitespace_variant",
+        "triple_repeat",
+        "reserved_name_before_repeat",
+    ],
+)
+def test_duplicate_csv_headers_get_unique_names(header, expected):
+    """Repeated CSV headers get names that stay unique after stripping."""
+    width = len(expected)
+    row = ",".join(f"v{i}" for i in range(width))
+    df, err = FileProcessor.process_file(_make_csv_file(f"{header}\n{row}\n"))
+    assert err is None
+    assert list(df.columns) == expected
+    assert df.columns.str.strip().is_unique
+    assert list(df.iloc[0]) == [f"v{i}" for i in range(width)]

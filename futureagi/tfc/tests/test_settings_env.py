@@ -62,6 +62,67 @@ def test_any_other_usage_stream_cap_refuses_to_load(value):
     assert "ImproperlyConfigured: USAGE_EVENTS_MAX_LEN must be" in loaded.stderr
 
 
+# SKILLS_MAX_*: the Skills content bounds a self-hosted deployment may tune.
+# Blank keeps today's bound; a value outside its range refuses to start, as
+# does a file bound above the version bound or a version bound above the ZIP
+# bound. env_int's parsing of text and negatives is tested in test_env.py.
+_SKILLS_LIMITS = {
+    "SKILLS_MAX_FILES": (1, 1000),
+    "SKILLS_MAX_FILE_BYTES": (1024, 8 * 1024 * 1024),
+    "SKILLS_MAX_VERSION_BYTES": (64 * 1024, 8 * 1024 * 1024),
+    "SKILLS_MAX_ZIP_BYTES": (1024 * 1024, 25 * 1024 * 1024),
+    "SKILLS_MAX_IMPORT_SKILLS": (1, 100),
+    "SKILLS_MAX_TAGS": (1, 100),
+}
+
+
+@pytest.mark.parametrize("value", ["", " "])
+def test_blank_skills_limits_are_the_defaults(value):
+    loaded = _load_settings(
+        list(_SKILLS_LIMITS), **dict.fromkeys(_SKILLS_LIMITS, value)
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == "200 524288 2097152 10485760 50 20"
+
+
+def test_skills_limits_at_the_top_of_their_range_are_used():
+    env = {name: str(maximum) for name, (_, maximum) in _SKILLS_LIMITS.items()}
+    loaded = _load_settings(list(env), **env)
+    assert loaded.returncode == 0, loaded.stderr
+    assert loaded.stdout.splitlines()[-1] == " ".join(env.values())
+
+
+# One interpreter per name; the message pins both ends of the range.
+@pytest.mark.parametrize("name", list(_SKILLS_LIMITS))
+def test_a_skills_limit_above_its_range_refuses_to_load(name):
+    minimum, maximum = _SKILLS_LIMITS[name]
+    loaded = _load_settings([name], **{name: str(maximum + 1)})
+    assert loaded.returncode != 0
+    assert (
+        f"ImproperlyConfigured: {name} must be between {minimum} and {maximum}"
+        in loaded.stderr
+    )
+
+
+@pytest.mark.parametrize(
+    "env, name",
+    [
+        (
+            {"SKILLS_MAX_FILE_BYTES": "1048576", "SKILLS_MAX_VERSION_BYTES": "524288"},
+            "SKILLS_MAX_FILE_BYTES",
+        ),
+        (
+            {"SKILLS_MAX_VERSION_BYTES": "2097152", "SKILLS_MAX_ZIP_BYTES": "1048576"},
+            "SKILLS_MAX_VERSION_BYTES",
+        ),
+    ],
+)
+def test_skills_limits_that_cannot_hold_each_other_refuse_to_load(env, name):
+    loaded = _load_settings([name], **env)
+    assert loaded.returncode != 0
+    assert f"ImproperlyConfigured: {name} must be at most" in loaded.stderr
+
+
 # FRONTEND_BASE_URL: the UI that links leaving the app point at (annotation
 # digests and discussions, rule-run emails, the MCP OAuth consent page).
 
@@ -111,9 +172,35 @@ def test_only_a_cloud_region_turns_on_cloud_defaults(
         RECAPTCHA_ENABLED="",
         RECAPTCHA_SECRET_KEY="",
         CHANNEL_LAYER_BACKEND="",
+        REDIS_URL="",
+        CHANNEL_REDIS_URL="",
     )
     assert loaded.returncode == 0, loaded.stderr
     assert loaded.stdout.splitlines()[-1] == f"{recaptcha} {channel_layer}"
+
+
+def test_auto_channel_layer_picks_redis_when_redis_url_configured():
+    loaded_redis = _load_settings(
+        ["CHANNEL_LAYER_BACKEND"],
+        CLOUD_DEPLOYMENT="",
+        ENV_TYPE="production",
+        SECRET_KEY="settings-env-test-" + "k" * 40,
+        CHANNEL_LAYER_BACKEND="",
+        REDIS_URL="redis://localhost:6379/0",
+    )
+    assert loaded_redis.returncode == 0, loaded_redis.stderr
+    assert loaded_redis.stdout.splitlines()[-1] == "redis"
+
+    loaded_memory = _load_settings(
+        ["CHANNEL_LAYER_BACKEND"],
+        CLOUD_DEPLOYMENT="",
+        ENV_TYPE="production",
+        SECRET_KEY="settings-env-test-" + "k" * 40,
+        CHANNEL_LAYER_BACKEND="memory",
+        REDIS_URL="redis://localhost:6379/0",
+    )
+    assert loaded_memory.returncode == 0, loaded_memory.stderr
+    assert loaded_memory.stdout.splitlines()[-1] == "memory"
 
 
 # Celery beat schedules a daily celery.backend_cleanup task while results expire
@@ -251,6 +338,56 @@ def test_an_unreadable_saml_switch_refuses_to_load(value):
     loaded = _load_production_saml_switch(SAML_LOGIN_ENABLED=value)
     assert loaded.returncode != 0
     assert "SAML_LOGIN_ENABLED" in loaded.stderr
+
+
+_ATTACHMENT_NUMBERS = {
+    "FI_ATTACHMENTS_TRANSFER_SECONDS": (120, 30),
+    "FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND": (8388608, 4096),
+    "FI_ATTACHMENTS_IMPORT_GLOBAL_PERCENT": (50, 75),
+    "FI_ATTACHMENTS_BIND_LOOKBACK_HOURS": (48, 96),
+    "FI_ATTACHMENTS_AUDIT_RETENTION_DAYS": (400, 420),
+    "FI_ATTACHMENTS_ORPHAN_GRACE_HOURS": (24, 72),
+}
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_attachment_numbers_from_production_settings(enabled):
+    values = {
+        name: str(configured) if enabled else "invalid"
+        for name, (_, configured) in _ATTACHMENT_NUMBERS.items()
+    }
+    loaded = _load_settings(
+        _ATTACHMENT_NUMBERS,
+        DJANGO_SETTINGS_MODULE="tfc.settings.settings",
+        FI_ATTACHMENTS_ENABLED=str(enabled).lower(),
+        FI_ATTACHMENTS_BINDING_ACCESS="not-json",
+        **values,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+    expected = [pair[int(enabled)] for pair in _ATTACHMENT_NUMBERS.values()]
+    assert list(map(int, loaded.stdout.splitlines()[-1].split())) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "invalid"),
+    [
+        ("FI_ATTACHMENTS_TRANSFER_SECONDS", "invalid"),
+        ("FI_ATTACHMENTS_IMPORT_BYTES_PER_SECOND", "0"),
+        ("FI_ATTACHMENTS_IMPORT_GLOBAL_PERCENT", "101"),
+        ("FI_ATTACHMENTS_BIND_LOOKBACK_HOURS", "876001"),
+        ("FI_ATTACHMENTS_AUDIT_RETENTION_DAYS", "36501"),
+        ("FI_ATTACHMENTS_ORPHAN_GRACE_HOURS", "0"),
+    ],
+)
+def test_invalid_enabled_attachment_number_refuses_startup(name, invalid):
+    loaded = _load_settings(
+        [name],
+        DJANGO_SETTINGS_MODULE="tfc.settings.settings",
+        FI_ATTACHMENTS_ENABLED="true",
+        **{name: invalid},
+    )
+    assert loaded.returncode != 0
+    assert f"{name} must be" in loaded.stderr
 
 
 # SKILLS_LOAD_VIA_DENYLIST is the B7 kill switch for skill loads: "*" or a

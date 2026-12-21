@@ -8,6 +8,7 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import LLMTracingView from "../LLMTracingView";
@@ -321,11 +322,15 @@ async function mountView() {
     defaultOptions: { queries: { retry: false } },
   });
   await act(async () => {
+    // The app always renders under a theme; the toolbar's search reads its
+    // breakpoints.
     render(
       <QueryClientProvider client={queryClient}>
-        <React.Suspense fallback={<div>Loading</div>}>
-          <LLMTracingView />
-        </React.Suspense>
+        <ThemeProvider theme={createTheme()}>
+          <React.Suspense fallback={<div>Loading</div>}>
+            <LLMTracingView />
+          </React.Suspense>
+        </ThemeProvider>
       </QueryClientProvider>,
     );
   });
@@ -438,7 +443,20 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
       { colId: "trace_id", hide: true },
     ];
     expect(viewConfig().display.columnState).toEqual(expected);
-    await editCustomRange();
+    fireEvent.click(screen.getByRole("button", { name: "More view actions" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Custom range" }),
+    );
+    fireEvent.change(screen.getByLabelText("Start Date"), {
+      target: { value: "2026-09-02" },
+    });
+    fireEvent.change(screen.getByLabelText("End Date"), {
+      target: { value: "2026-09-12" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() =>
+      expect(viewConfig().display.dateFilter.dateFilter).toEqual(newRange),
+    );
     fireEvent.click(await screen.findByRole("button", { name: "Save view" }));
     expect(
       harness.updateSavedView.mock.calls.at(-1)[0].config.display.columnState,
@@ -636,6 +654,80 @@ describe("LLMTracingView saved-view dirty state (TH-4883)", () => {
     );
     expect(harness.observeHeader.setActiveViewConfig).toHaveBeenCalledWith(
       payload.config,
+    );
+  });
+});
+
+describe("LLMTracingView filter chip removal localStorage sync", () => {
+  const storageKey = "observe-filters-project-1";
+
+  it("clears persisted localStorage entry when removing the last active chip via onRemoveFilter", async () => {
+    const oneFilter = canonicalFilter("only");
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: oneFilter,
+    });
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({ extra_filters: oneFilter }),
+    );
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(0),
+    );
+  });
+
+  it("keeps persisted localStorage entry when removing 1 of 2 active chips via onRemoveFilter", async () => {
+    const twoFilters = [
+      ...canonicalFilter("first"),
+      ...canonicalFilter("second"),
+    ];
+    const seededPayload = JSON.stringify({ extra_filters: twoFilters });
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: twoFilters,
+    });
+    window.localStorage.setItem(storageKey, seededPayload);
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(2),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+
+    expect(window.localStorage.getItem(storageKey)).toBe(seededPayload);
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+    );
+  });
+
+  it("clears persisted localStorage entry when removing all chips via onRemoveFilters([0, 1])", async () => {
+    const twoFilters = [
+      ...canonicalFilter("first"),
+      ...canonicalFilter("second"),
+    ];
+    harness.observeHeader.activeViewConfig = savedView({
+      extra_filters: twoFilters,
+    });
+    window.localStorage.setItem(
+      storageKey,
+      JSON.stringify({ extra_filters: twoFilters }),
+    );
+    await mountView();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(2),
+    );
+
+    await act(async () => harness.filterChipsProps.onRemoveFilters([0, 1]));
+
+    expect(window.localStorage.getItem(storageKey)).toBeNull();
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(0),
     );
   });
 });

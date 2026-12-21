@@ -1,9 +1,14 @@
-import { ROW_HEIGHT } from "src/theme/sizes";
+import {
+  CLASSIC_ROW_HEIGHT,
+  withClassicDensity,
+} from "src/theme/classic-density";
 import { Alert, Box, Button, Chip, Typography, useTheme } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
 import React, {
+  useContext,
   useEffect,
+  useRef,
   forwardRef,
   useCallback,
   useImperativeHandle,
@@ -11,8 +16,11 @@ import React, {
   useState,
 } from "react";
 import { useNavigate } from "react-router";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import PropTypes from "prop-types";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import EmptyState from "src/components/empty-state";
@@ -83,6 +91,13 @@ const ObserveListView = forwardRef(
   ) => {
     const navigate = useNavigate();
     const theme = useTheme();
+    const sdkUrls = useSdkUrls();
+    const role = useContext(AuthContext)?.role;
+    const canEditProject = role
+      ? Boolean(
+          RolePermission.OBSERVABILITY[PERMISSIONS.CREATE_EDIT_PROJECT][role],
+        )
+      : true;
 
     const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
     const [pageSize, setPageSize] = useState(
@@ -96,6 +111,13 @@ const ObserveListView = forwardRef(
     }));
 
     const debouncedSearch = useDebounce(searchQuery.trim(), 500);
+    const prevSearchRef = useRef(debouncedSearch);
+    useEffect(() => {
+      if (prevSearchRef.current !== debouncedSearch) {
+        prevSearchRef.current = debouncedSearch;
+        setPage(0);
+      }
+    }, [debouncedSearch]);
 
     const sortBy = sorting[0]
       ? SORT_FIELD_MAP[sorting[0].id] || "updated_at"
@@ -134,14 +156,11 @@ const ObserveListView = forwardRef(
       (sel) => {
         setRowSelection(sel);
         if (setSelectedRowsData) {
-          const ids = Object.keys(sel)
-            .filter((k) => sel[k])
-            .map((k) => items[parseInt(k, 10)]?.id)
-            .filter(Boolean);
+          const ids = Object.keys(sel).filter((k) => sel[k]);
           setSelectedRowsData(ids);
         }
       },
-      [items, setSelectedRowsData],
+      [setSelectedRowsData],
     );
 
     const columns = useMemo(
@@ -222,10 +241,17 @@ const ObserveListView = forwardRef(
           enableSorting: false,
           // The list row already carries the project's tags; passing them
           // stops each row from reading /tracer/project/:id/ on its own.
+          // A failed list refresh keeps the last rows, so their tags may be
+          // out of date: the cell says so and pauses edits.
           cell: ({ row }) => (
             <TagEditor
               projectId={row.original.id}
+              projectName={row.original.name}
               tags={Array.isArray(row.original.tags) ? row.original.tags : []}
+              variant="list"
+              listRefreshFailed={isError}
+              onRetryList={() => refetch()}
+              readOnly={!canEditProject}
             />
           ),
         },
@@ -274,7 +300,7 @@ const ObserveListView = forwardRef(
           },
         },
       ],
-      [theme],
+      [canEditProject, theme, isError, refetch],
     );
 
     /* Nothing traced yet — not a search or filter that matched nothing. */
@@ -300,7 +326,7 @@ const ObserveListView = forwardRef(
           title="No traces yet"
           description="Instrument your app once and every LLM call, tool call and agent step shows up here as a trace, grouped by project."
           docsHref="https://docs.futureagi.com/docs/observe"
-          quickstart={quickstartTracing("my-project")}
+          quickstart={quickstartTracing("my-project", sdkUrls)}
         />
       );
     }
@@ -342,7 +368,7 @@ const ObserveListView = forwardRef(
           }
           getRowId={(row) => row.id}
           enableSelection
-          rowHeight={ROW_HEIGHT.default}
+          rowHeight={CLASSIC_ROW_HEIGHT.default}
           emptyMessage={isError ? "" : EMPTY_MESSAGE}
         />
         <DataTablePagination
@@ -371,4 +397,5 @@ ObserveListView.propTypes = {
   filters: PropTypes.array,
 };
 
-export default ObserveListView;
+// The projects list keeps its pre-density look (8px spacing, original sizes).
+export default withClassicDensity(ObserveListView);

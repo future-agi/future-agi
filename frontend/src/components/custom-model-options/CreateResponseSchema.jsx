@@ -49,6 +49,32 @@ additionalProperties: false
   `,
 };
 
+export function validateJsonSchemaText(raw) {
+  if (!raw || !raw.trim()) {
+    return "JSON schema is required";
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    const msg = err?.message || "Invalid JSON";
+    const posMatch = /position\s+(\d+)/i.exec(msg);
+    if (posMatch && !/line\s+\d+/i.test(msg)) {
+      const offset = Number(posMatch[1]);
+      const prefix = raw.slice(0, offset);
+      const lines = prefix.split("\n");
+      const line = lines.length;
+      const col = lines[lines.length - 1].length + 1;
+      return `Invalid JSON (line ${line}, column ${col}): ${msg}`;
+    }
+    return `Invalid JSON: ${msg}`;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return "JSON schema must be a JSON object";
+  }
+  return null;
+}
+
 const baseSchema = z
   .object({
     name: z.string().min(1, "Name is required"),
@@ -65,12 +91,24 @@ const baseSchema = z
     const yamlValue = data.schema.yaml?.trim();
 
     // JSON validation
-    if (isJson && !jsonValue) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "JSON schema is required",
-        path: ["schema", "json"],
-      });
+    if (isJson) {
+      if (!jsonValue) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "JSON schema is required",
+          path: ["schema", "json"],
+        });
+      } else {
+        // Parse the untrimmed text so the reported line matches the editor.
+        const jsonErr = validateJsonSchemaText(data.schema.json);
+        if (jsonErr) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: jsonErr,
+            path: ["schema", "json"],
+          });
+        }
+      }
     }
 
     // YAML validation
@@ -145,11 +183,11 @@ export default function CreateResponseSchema({ open, onClose, setValue }) {
       if (!data.schema.json || data.schema.json.trim() === "") {
         return; // Validation will handle this
       }
-      try {
-        data["schema"] = JSON.parse(data.schema.json);
-      } catch (error) {
+      const jsonErr = validateJsonSchemaText(data.schema.json);
+      if (jsonErr) {
         return;
       }
+      data["schema"] = JSON.parse(data.schema.json);
     } else {
       if (!data.schema.yaml || data.schema.yaml.trim() === "") {
         return; // Validation will handle this
@@ -266,7 +304,6 @@ export default function CreateResponseSchema({ open, onClose, setValue }) {
                 }}
               >
                 <FormCodeEditor
-                  helperText={""}
                   height="200px"
                   defaultLanguage={"json"}
                   lannguage={schemaType}
@@ -278,7 +315,7 @@ export default function CreateResponseSchema({ open, onClose, setValue }) {
                     <SvgColor
                       src="/assets/icons/ic_copy.svg"
                       alt="Copy"
-                      sx={{ width: "12px", height: "12px" }}
+                      sx={{ width: "11px", height: "11px" }}
                     />
                   }
                 />
@@ -305,7 +342,7 @@ export default function CreateResponseSchema({ open, onClose, setValue }) {
                     <SvgColor
                       src="/assets/icons/ic_copy.svg"
                       alt="Copy"
-                      sx={{ width: "12px", height: "12px" }}
+                      sx={{ width: "11px", height: "11px" }}
                     />
                   }
                 />

@@ -37,13 +37,13 @@ from agent_playground.models import (
     NodeTemplate,
     Port,
 )
-from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.choices import (
     GraphVersionStatus,
     NodeType,
     PortDirection,
     PortMode,
 )
+from agent_playground.models.node_connection import NodeConnection
 from agent_playground.services.engine.node_runner import (
     BaseNodeRunner,
     clear_runners,
@@ -118,47 +118,6 @@ def _mock_process_row_sync(
 
 
 # =============================================================================
-# TransactionTestCase CASCADE fix (same as agent_playground tests)
-# =============================================================================
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _patch_flush_to_cascade():
-    """Patch TransactionTestCase to use TRUNCATE ... CASCADE."""
-    from django.core.management import call_command
-    from django.db import connections
-    from django.test.testcases import TransactionTestCase
-
-    original = TransactionTestCase._fixture_teardown
-
-    def _fixture_teardown_with_cascade(self):
-        for db_name in self._databases_names(include_mirrors=False):
-            inhibit_post_migrate = self.available_apps is not None or (
-                self.serialized_rollback
-                and hasattr(connections[db_name], "_test_serialized_contents")
-            )
-            call_command(
-                "flush",
-                verbosity=0,
-                interactive=False,
-                database=db_name,
-                reset_sequences=False,
-                allow_cascade=True,
-                inhibit_post_migrate=inhibit_post_migrate,
-            )
-            if self.serialized_rollback and hasattr(
-                connections[db_name], "_test_serialized_contents"
-            ):
-                connections[db_name].creation.deserialize_db_from_string(
-                    connections[db_name]._test_serialized_contents
-                )
-
-    TransactionTestCase._fixture_teardown = _fixture_teardown_with_cascade
-    yield
-    TransactionTestCase._fixture_teardown = original
-
-
-# =============================================================================
 # Temporal Environment
 # =============================================================================
 
@@ -204,11 +163,32 @@ def mock_process_row():
         yield
 
 
+# Fixtures that give a test database access; any fixture that depends on one
+# (organization, workspace, ...) brings it into the test's fixture closure.
+_DB_ACCESS_FIXTURES = frozenset({"db", "transactional_db"})
+
+
+def _has_db_access(request) -> bool:
+    return request.node.get_closest_marker("django_db") is not None or bool(
+        _DB_ACCESS_FIXTURES.intersection(request.fixturenames)
+    )
+
+
 @pytest.fixture(autouse=True)
-def cleanup_db_connections():
-    """Close stale DB connections after each test."""
+def cleanup_db_connections(request, django_db_blocker):
+    """Close stale DB connections after each test that may use the database.
+
+    A test without database access cannot open a connection, and calling
+    close_old_connections() there checks the connection an earlier database
+    test on the same worker left open, which pytest-django's blocker refuses
+    ("Database access not allowed"). A test that takes the db fixture has it
+    torn down, and the blocker back on, before this fixture's teardown, so
+    the close is allowed explicitly.
+    """
     yield
-    close_old_connections()
+    if _has_db_access(request):
+        with django_db_blocker.unblock():
+            close_old_connections()
 
 
 # =============================================================================
@@ -691,9 +671,9 @@ def llm_prompt_template(db):
             "description": "Test LLM prompt template",
             "categories": ["testing"],
             "input_definition": [],
-            "output_definition": [],
+            "output_definition": [{"key": "response", "data_schema": {}}],
             "input_mode": PortMode.DYNAMIC,
-            "output_mode": PortMode.DYNAMIC,
+            "output_mode": PortMode.STRICT,
             "config_schema": {},
         },
     )
@@ -725,9 +705,10 @@ def single_node_graph(db, organization, workspace, user, llm_prompt_template):
         name="LLM Node",
         config={},
     )
-    # llm_prompt template is DYNAMIC mode: port `key` must be "custom", and
-    # the user-facing name goes in `display_name` (per agent_playground Port
-    # validator — see agent_playground/models/port.py).
+    # The llm_prompt template has dynamic inputs and one strict output: input
+    # ports use key "custom" with the user-facing name in `display_name`, and the
+    # output port uses the template's own key, "response" (see
+    # agent_playground/templates/llm_prompt.py and agent_playground/models/port.py).
     Port.no_workspace_objects.create(
         node=node,
         key="custom",
@@ -737,7 +718,7 @@ def single_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     Port.no_workspace_objects.create(
         node=node,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},
@@ -775,8 +756,8 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
         name="Summarizer",
         config={},
     )
-    # llm_prompt template is DYNAMIC mode: port `key` must be "custom".
-    p1_in = Port.no_workspace_objects.create(
+    # llm_prompt: dynamic inputs (key "custom"), one strict output (key "response").
+    Port.no_workspace_objects.create(
         node=node1,
         key="custom",
         display_name="query",
@@ -785,7 +766,7 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
     )
     p1_out = Port.no_workspace_objects.create(
         node=node1,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},
@@ -806,9 +787,9 @@ def two_node_graph(db, organization, workspace, user, llm_prompt_template):
         direction=PortDirection.INPUT,
         data_schema={"type": "string"},
     )
-    p2_out = Port.no_workspace_objects.create(
+    Port.no_workspace_objects.create(
         node=node2,
-        key="custom",
+        key="response",
         display_name="response",
         direction=PortDirection.OUTPUT,
         data_schema={"type": "string"},

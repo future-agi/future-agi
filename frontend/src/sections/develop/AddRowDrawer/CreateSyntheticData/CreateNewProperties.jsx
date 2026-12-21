@@ -1,18 +1,16 @@
 import { LoadingButton } from "@mui/lab";
 import {
   Box,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 
@@ -32,16 +30,18 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
   };
 
   const handleAdd = () => {
+    const name = label.trim();
+    if (!name) return;
     trackEvent(Events.syntheticDatasetNewPropertyCreated, {
       has_description: Boolean(description?.trim()),
     });
-    setOptions({ label, description, value: label });
-    update(Number(data), { type: label, value: "", category: "" });
+    setOptions({ label: name, description, value: name });
+    update(Number(data), { type: name, value: "", category: "" });
     handleClose();
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       aria-labelledby="confirm-dialog-title"
@@ -72,9 +72,6 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
           >
             Add New Property
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" color="text.primary" />
-          </IconButton>
         </Box>
       </DialogTitle>
       <Box>
@@ -131,6 +128,7 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
         </LoadingButton>
         <LoadingButton
           onClick={handleAdd}
+          disabled={!label.trim()}
           autoFocus
           variant="contained"
           color="primary"
@@ -140,7 +138,7 @@ const CreateNewProperties = ({ open, onClose, data, setOptions, update }) => {
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

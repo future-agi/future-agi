@@ -72,9 +72,16 @@ export default function useCallListNavigation({
     [groups, tasks],
   );
   const page = tableQuery?.page ?? 1;
-  const index = enabled
-    ? onScreen.findIndex((task) => task.id === openCall.task.id)
-    : -1;
+  const openId = openCall?.task?.id;
+  const exact = enabled ? onScreen.findIndex((task) => task.id === openId) : -1;
+  // A trial opened from its scenario row steps from that row: prev/next move
+  // between rows, the trial picker between trials.
+  const index =
+    exact >= 0 || !enabled
+      ? exact
+      : onScreen.findIndex((task) =>
+          task.trials?.some((trial) => trial.callId === openId),
+        );
   const onFirstRow = index === 0;
   const onLastRow = index >= 0 && index === onScreen.length - 1;
 
@@ -137,7 +144,7 @@ export default function useCallListNavigation({
     // The rows on screen, in table order.
     rows: onScreen,
     // The open call's row as the table last read it; the task it opened with is a snapshot.
-    openRow: index >= 0 ? onScreen[index] : null,
+    openRow: exact >= 0 ? onScreen[exact] : null,
     hasPrev: !crossing && index >= 0 && (index > 0 || page > 1),
     hasNext:
       !crossing &&

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
+from structlog.testing import capture_logs
 
 from accounts.models import Workspace
 from simulate.models import (
@@ -20,7 +21,7 @@ from simulate.models import (
 )
 from simulate.services import harness_scenarios
 from simulate.services.harness_provider import serialize_job
-from simulate.services.harness_versioning import archives, assembly
+from simulate.services.harness_versioning import archives, assembly, rebuild
 from simulate.services.harness_versioning.backfill import backfill_environment
 from simulate.services.harness_versioning.run_warnings import preview_run
 from simulate.services.harness_versioning.versions import (
@@ -350,13 +351,25 @@ class TestApi:
         s1 = _suite(environment, 1)
         HarnessSuiteVersion._base_manager.filter(id=s1.id).update(status="discarded")
 
-        response = _move(
-            auth_client, environment, "suite", s1.id, environment.suite_version_id
-        )
+        with capture_logs() as logs:
+            response = _move(
+                auth_client, environment, "suite", s1.id, environment.suite_version_id
+            )
 
         assert response.status_code == 422
         assert response.json()["error"] == "version_not_pickable"
         assert response.json()["piece"] == "suite"
+        # One server-side reason line, naming no version.
+        refusals = [one for one in logs if one["event"] == "harness_pick_refused"]
+        assert refusals == [
+            {
+                "event": "harness_pick_refused",
+                "log_level": "info",
+                "job_id": str(environment.id),
+                "piece": "suite",
+                "reason": "out_of_lineage",
+            }
+        ]
 
     def test_another_environments_version_is_not_pickable(
         self, auth_client, user, workspace, storage
@@ -677,6 +690,64 @@ class TestSuiteRollBack:
             )
 
         assert _snapshot(environment) == before
+
+
+def _without_documents(suite, counted):
+    """``suite`` with no scenario documents, counting ``counted`` scenarios."""
+    HarnessSuiteVersion._base_manager.filter(id=suite.id).update(
+        documents={**(suite.documents or {}), "scenarios": []}, scenario_count=counted
+    )
+    suite.refresh_from_db()
+    return suite
+
+
+class TestAVersionWithoutScenarioDocuments:
+    """A backfill that lost its archive counts its rows but keeps no documents for
+    them; an emptied save counts none."""
+
+    @pytest.mark.parametrize("counted", [2, 0], ids=["backfilled", "emptied"])
+    def test_moving_the_default_to_it_removes_rows_only_when_it_counts_none(
+        self, user, workspace, storage, counted
+    ):
+        environment = _built(user, workspace, f"rb-no-documents-{counted}")
+        s1 = environment.suite_version
+        record_authoring(
+            environment,
+            _authoring(NAMES, **{"coverage.json": json.dumps(COVERAGE)}),
+            origin="extend",
+        )
+        environment.refresh_from_db()
+        s2 = environment.suite_version
+        harness_scenarios.index_scenarios(
+            environment, s2.documents["scenarios"], prune=True
+        )
+        live = _live_keys(environment)
+        assert len(live) == 3
+        _without_documents(s1, counted)
+
+        move_default(environment, "suite", s1.id, expected_default_id=s2.id)
+
+        environment.refresh_from_db()
+        assert environment.suite_version_id == s1.id
+        assert _live_keys(environment) == (live if counted else [])
+
+    @pytest.mark.parametrize("counted", [2, 0], ids=["backfilled", "emptied"])
+    def test_a_rebuild_check_of_it_removes_rows_only_when_it_counts_none(
+        self, user, workspace, storage, counted
+    ):
+        environment = _built(user, workspace, f"rb-check-no-documents-{counted}")
+        live = _live_keys(environment)
+        assert live
+        suite = _without_documents(environment.suite_version, counted)
+        # A suite rebuild that changed nothing checks the default it kept.
+        nudge = SimpleNamespace(
+            base_environment_version=None,
+            draft_snapshot={"taken_at": "2026-01-01T00:00:00+00:00"},
+        )
+
+        rebuild._validate(environment, nudge, suite, None)
+
+        assert _live_keys(environment) == (live if counted else [])
 
 
 class TestEnvironmentRollBack:

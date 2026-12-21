@@ -7,9 +7,11 @@ Per-tab endpoints for the Error Feed detail view.
 - GET  /tracer/feed/issues/{cluster_id}/sidebar/       → FeedSidebarView
 - GET  /tracer/feed/issues/{cluster_id}/root-cause/    → FeedRootCauseView
 - POST /tracer/feed/issues/{cluster_id}/deep-analysis/ → FeedDeepAnalysisView
+- GET  /tracer/feed/issues/{cluster_id}/rca-trace/     → FeedRcaTraceView
 """
 
 import structlog
+from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -29,12 +31,20 @@ from tracer.serializers.feed import (
     OverviewApiResponseSerializer,
     OverviewQuerySerializer,
     OverviewResponseSerializer,
+    RcaTraceApiResponseSerializer,
+    RcaTraceResponseSerializer,
     TracesTabApiResponseSerializer,
     TracesTabQuerySerializer,
     TracesTabResponseSerializer,
     TrendsTabApiResponseSerializer,
     TrendsTabQuerySerializer,
     TrendsTabResponseSerializer,
+)
+from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
+    TraceEvidenceUnavailable,
+    request_organization,
+    request_recording_memo,
 )
 from tracer.utils import feed as feed_service
 from tracer.views.feed._permissions import (
@@ -61,6 +71,24 @@ def _accessible_project_ids_or_response(request, gm):
     return project_ids, None
 
 
+def _recordings_unavailable_response(gm, tab: str, cluster_id: str, exc: Exception):
+    """The answer of a tab whose traces' recording gate reached no verdict
+    (a read of its traces or a recording lookup failed): nothing of it is
+    served, with the status, code and wording the trace detail answers its
+    own with."""
+    logger.warning(
+        "feed_tab_recordings_unavailable",
+        tab=tab,
+        cluster_id=cluster_id,
+        error_type=type(exc.__cause__ or exc).__name__,
+    )
+    return gm.custom_error_response(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Issue data is temporarily unavailable. Please retry.",
+        code="service_unavailable",
+    )
+
+
 class FeedOverviewView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/issues/{cluster_id}/overview/"""
 
@@ -82,6 +110,11 @@ class FeedOverviewView(ErrorFeedLicenseRequired, APIView):
                 cluster_id,
                 project_ids,
                 rep_limit=params.get("rep_limit", 20),
+                organization=request_organization(request),
+            )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            return _recordings_unavailable_response(
+                self._gm, "overview", cluster_id, exc
             )
         except Exception:
             logger.exception("feed_overview_failed", cluster_id=cluster_id)
@@ -115,7 +148,10 @@ class FeedTracesView(ErrorFeedLicenseRequired, APIView):
                 project_ids,
                 limit=params.get("limit", 50),
                 offset=params.get("offset", 0),
+                organization=request_organization(request),
             )
+        except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
+            return _recordings_unavailable_response(self._gm, "traces", cluster_id, exc)
         except Exception:
             logger.exception("feed_traces_failed", cluster_id=cluster_id)
             return self._gm.bad_request("Failed to fetch traces")
@@ -178,7 +214,23 @@ class FeedSidebarView(ErrorFeedLicenseRequired, APIView):
 
         try:
             result = feed_service.get_sidebar(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=request_organization(request),
+                memo=request_recording_memo(request),
+            )
+        except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
+            logger.warning(
+                "feed_sidebar_recordings_unavailable",
+                cluster_id=cluster_id,
+                trace_id=trace_id,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Sidebar is temporarily unavailable. Please retry.",
+                code="service_unavailable",
             )
         except Exception:
             logger.exception("feed_sidebar_failed", cluster_id=cluster_id)
@@ -214,7 +266,23 @@ class FeedRootCauseView(ErrorFeedLicenseRequired, APIView):
 
         try:
             result = feed_service.get_deep_analysis(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=request_organization(request),
+                memo=request_recording_memo(request),
+            )
+        except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
+            logger.warning(
+                "feed_root_cause_recordings_unavailable",
+                cluster_id=cluster_id,
+                trace_id=trace_id,
+                error_type=type(exc.__cause__ or exc).__name__,
+            )
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Root cause analysis is temporarily unavailable. Please retry.",
+                code="service_unavailable",
             )
         except Exception:
             logger.exception(
@@ -275,4 +343,32 @@ class FeedDeepAnalysisView(ErrorFeedLicenseRequired, APIView):
 
         return self._gm.success_response(
             DeepAnalysisDispatchResponseSerializer(result).data
+        )
+
+
+class FeedRcaTraceView(ErrorFeedLicenseRequired, APIView):
+    """GET /tracer/feed/issues/{cluster_id}/rca-trace/"""
+
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @validated_request(
+        responses={200: RcaTraceApiResponseSerializer, **ERROR_RESPONSES},
+    )
+    def get(self, request, cluster_id: str):
+        project_ids, response = _accessible_project_ids_or_response(request, self._gm)
+        if response is not None:
+            return response
+
+        try:
+            trace = feed_service.get_rca_trace(cluster_id, project_ids)
+        except Exception:
+            logger.exception("feed_rca_trace_failed", cluster_id=cluster_id)
+            return self._gm.bad_request("Failed to fetch RCA trace")
+
+        if trace is None:
+            return self._gm.not_found(f"Cluster {cluster_id} not found")
+
+        return self._gm.success_response(
+            RcaTraceResponseSerializer({"trace": trace}).data
         )

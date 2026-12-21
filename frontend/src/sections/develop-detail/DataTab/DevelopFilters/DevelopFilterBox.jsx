@@ -16,29 +16,64 @@ import {
   Button,
   Checkbox,
   Chip,
+  GlobalStyles,
   InputAdornment,
   TextField,
   Typography,
 } from "@mui/material";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
+import { endpoints } from "src/utils/axios";
 import { isEqual } from "lodash";
 import PropTypes from "prop-types";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import usePhone from "src/sections/common/ux/usePhone";
 import Iconify from "src/components/iconify";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
 import FilterChips from "src/sections/projects/LLMTracing/FilterChips";
 import { useParams } from "src/routes/hooks";
-import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
+import { useSearchParams } from "react-router-dom";
+import {
+  useDatasetColumnConfig,
+  useGetJsonColumnSchema,
+} from "src/api/develop/develop-detail";
+import { schemaPathOptions } from "src/sections/common/Values/PathInput";
+import { dominantKind } from "src/sections/common/Values/inferSchema";
 import { useDatasetColumnValues } from "src/hooks/useDashboards";
 import { getRandomId } from "src/utils/utils";
+import { isPrototypeMode } from "src/utils/prototype";
 import { useDevelopFilterStore } from "../../states";
 import { useDevelopDetailContext } from "../../Context/DevelopDetailContext";
-import { transformFilter, validateFilter } from "./common";
+import { useAssignments, useTranslateInfo } from "src/api/develop/row-collab";
+import CollabValueSelect from "./CollabValueSelect";
+import ExpressionFilterTab from "./ExpressionFilterTab";
+import { useGridExpressionDialog } from "src/sections/common/filters/ExpressionFilterButton";
+import { isSurfaceShown } from "src/launch/launchSwitch";
+import { useAsOfVersion } from "src/api/develop/dataset-versions";
+import {
+  COLLAB_CATEGORY,
+  collabChipValue,
+  collabFieldProperties,
+  collabFieldsServed,
+} from "./collabFilterFields";
+import {
+  PATH_FIELD_SEPARATOR,
+  transformFilter,
+  validateFilter,
+} from "./common";
+
 import {
   DATA_TYPE_TO_PANEL_TYPE,
   panelFilterToStore,
-  storeFilterToPanel,
+  storeFilterToPanel as sharedStoreFilterToPanel,
   unwrapScalarValue,
 } from "src/components/filter/storeFilterAdapter";
+
+// W5 grid seam G4: the AI box posts /model-hub/ai-filter/, which no
+// prototype handler answers, so prototype builds (and tests) leave it out.
+// The one prototype flag is utils/prototype.
+const PROTOTYPE_BUILD = isPrototypeMode() || import.meta.env.MODE === "test";
+// HO D3: the live collaboration keys (assigned to, comments, language) are
+// answered by the table read; they show with the assignments surface.
 
 // Column data types the backend can filter on.
 // Audio and other media are excluded intentionally.
@@ -51,10 +86,114 @@ const ALLOWED_DATA_TYPES = new Set([
   "array",
 ]);
 
-// Re-exported so existing callers and tests keep their import path.
-export { panelFilterToStore, storeFilterToPanel, unwrapScalarValue };
+// Preserve dataset-specific categories while sharing the canonical conversions.
+export const storeFilterToPanel = (storeFilter, columnLookup) => {
+  const panel = sharedStoreFilterToPanel(storeFilter, columnLookup);
+  return {
+    ...panel,
+    fieldCategory:
+      columnLookup[storeFilter.columnId]?.category ?? panel.fieldCategory,
+  };
+};
+export { panelFilterToStore, unwrapScalarValue };
 
-const FREE_TEXT_NO_OPTIONS_TEXT = "No suggestions yet — type a value to add it";
+export const removeStoreFilterAt = (
+  prev,
+  storeIdx,
+  createId = getRandomId,
+) => {
+  const next = (prev || []).filter((_, i) => i !== storeIdx);
+  return next.length
+    ? next
+    : [
+        {
+          id: createId(),
+          columnId: "",
+          filterConfig: {
+            filterType: "text",
+            filterOp: "equals",
+            filterValue: "",
+          },
+          _meta: { parentProperty: "" },
+        },
+      ];
+};
+
+const FREE_TEXT_NO_OPTIONS_TEXT = "No matching values. Type one to add it";
+
+// The AI box's example: a plain sentence that fits a 390 px panel whole
+// (a dotted JSON path ran past the box's edge on a phone). It names one of
+// this dataset's own columns; this is the wording when none fits.
+export const DATASET_FILTER_AI_PLACEHOLDER = "e.g. rows with an empty column";
+
+const MAX_EXAMPLE_COLUMN = 28;
+
+/**
+ * The AI box's example built from this dataset's columns: "e.g. question is
+ * empty" for its first own column whose name fits a phone's panel.
+ */
+export const datasetFilterAiPlaceholder = (properties) => {
+  const column = (properties ?? []).find(
+    (p) =>
+      p?.category === "dataset" &&
+      typeof p?.name === "string" &&
+      p.name.trim() &&
+      p.name.trim().length <= MAX_EXAMPLE_COLUMN,
+  );
+  return column
+    ? `e.g. ${column.name.trim()} is empty`
+    : DATASET_FILTER_AI_PLACEHOLDER;
+};
+
+// A value picker's width in a filter row: on a phone it takes the row's
+// width (less the remove button), not a desktop column's fixed cap.
+export const valuePickerSx = (phone, { minWidth, maxWidth }) =>
+  phone
+    ? { flex: "1 1 calc(100% - 32px)", minWidth: 0, maxWidth: "100%" }
+    : { flex: 1, minWidth, maxWidth };
+
+// At phone width the shared filter panel's condition rows stack: Column
+// (with its remove button), then operator, then value, each the panel's full
+// width, in a panel centred as a sheet. Mounted while the dataset grid is on
+// a phone (not only while the panel is open, so the closing panel does not
+// re-flow as it fades); the selectors reach only filter panels in a popover.
+// The rows' layout belongs to TraceFilterPanel; this keeps it in the dataset
+// panel.
+const FILTER_PAPER =
+  '.MuiPopover-paper:has([data-filter-panel-action="clear"])';
+const FILTER_ROW = `${FILTER_PAPER} .MuiStack-root:has(> button[aria-label^="Remove condition"])`;
+const PHONE_FILTER_PAPER_SX = {
+  left: "12px !important",
+  width: "calc(100vw - 24px)",
+  maxWidth: "calc(100vw - 24px)",
+};
+export const PHONE_FILTER_ROW_STYLES = {
+  // Basic, Query and Expression all use the same centred sheet.
+  [FILTER_PAPER]: PHONE_FILTER_PAPER_SX,
+  '.MuiPopover-paper:has([data-testid="filter-expression-tab"])':
+    PHONE_FILTER_PAPER_SX,
+  [FILTER_ROW]: { rowGap: "8px", columnGap: "4px", flexWrap: "wrap" },
+  [`${FILTER_ROW} > *`]: {
+    flex: "1 1 100%",
+    minWidth: 0,
+    maxWidth: "100%",
+    order: 2,
+  },
+  [`${FILTER_ROW} > :first-child`]: {
+    flexBasis: "calc(100% - 40px)",
+    minHeight: 36,
+    order: 0,
+  },
+  [`${FILTER_ROW} > button[aria-label^="Remove condition"]`]: {
+    flex: "0 0 auto",
+    width: 32,
+    height: 32,
+    marginLeft: 0,
+    order: 1,
+  },
+  [`${FILTER_ROW} .MuiInputBase-root`]: { height: "auto", minHeight: 36 },
+  [`${FILTER_ROW} > .MuiBox-root:empty`]: { display: "none" },
+};
 
 function normalizePickerValues(values) {
   const rawValues = Array.isArray(values) ? values : values ? [values] : [];
@@ -63,6 +202,27 @@ function normalizePickerValues(values) {
     .filter(Boolean);
   return Array.from(new Set(cleanValues));
 }
+
+// IT-R5 G5 P1: the panel stores a typed string as the list operator `in`
+// (its picker can collect several values), so one value used to read
+// `is one of e`. For the chip only, one value reads as `is` / `is not`;
+// the stored predicate and the request keep the canonical list shape.
+export const singleValueChip = (apiFilter) => {
+  const op = apiFilter?.filter_config?.filter_op;
+  const value = apiFilter?.filter_config?.filter_value;
+  if ((op !== "in" && op !== "not_in") || !Array.isArray(value)) {
+    return apiFilter;
+  }
+  if (value.length !== 1) return apiFilter;
+  return {
+    ...apiFilter,
+    filter_config: {
+      ...apiFilter.filter_config,
+      filter_op: op === "in" ? "equals" : "not_equals",
+      filter_value: value[0],
+    },
+  };
+};
 
 // Value picker for text & array columns — free-text entry with chips for array.
 // For text: one string value. For array: multi-chip list (press Enter to add).
@@ -83,9 +243,12 @@ export const DatasetColumnValuePicker = ({
   // datasets it's the dataset UUID (see DevelopFilterBox).
   freeSoloValues = false,
 }) => {
-  const columnId = property?.id;
+  const phone = usePhone();
+  // FA Path properties (R2 P6) suggest their enum values; no fetch. HO D3:
+  // a Collaboration field picks one of the server's values by its label.
+  const columnId = property?.path || property?.enumLabels ? null : property?.id;
   const {
-    data: suggestions = [],
+    data: fetchedSuggestions = [],
     isLoading,
     isError,
     hasNextPage,
@@ -96,7 +259,31 @@ export const DatasetColumnValuePicker = ({
     columnId,
     enabled: Boolean(projectId && columnId),
   });
+  const suggestions = property?.path
+    ? property.enumValues ?? []
+    : fetchedSuggestions;
   const [inputValue, setInputValue] = useState("");
+  const stringValue = Array.isArray(value) ? value[0] || "" : value || "";
+  const [stringInputValue, setStringInputValue] = useState(stringValue);
+  useEffect(() => {
+    setStringInputValue(stringValue);
+  }, [stringValue]);
+  if (property?.enumLabels)
+    return (
+      <Box
+        data-dataset-filter-value=""
+        sx={{
+          ...valuePickerSx(phone, { minWidth: 160, maxWidth: 260 }),
+          "& > .MuiBox-root": { minWidth: 0, maxWidth: "100%" },
+        }}
+      >
+        <CollabValueSelect
+          value={value}
+          onChange={onChange}
+          property={property}
+        />
+      </Box>
+    );
   const loadMoreControl = hasNextPage ? (
     <Button
       size="small"
@@ -136,7 +323,10 @@ export const DatasetColumnValuePicker = ({
     };
 
     return (
-      <Box sx={{ flex: 1, minWidth: 160, maxWidth: 320 }}>
+      <Box
+        data-dataset-filter-value=""
+        sx={valuePickerSx(phone, { minWidth: 160, maxWidth: 320 })}
+      >
         <Autocomplete
           multiple
           freeSolo
@@ -188,11 +378,11 @@ export const DatasetColumnValuePicker = ({
               >
                 <Checkbox size="small" checked={selected} sx={{ p: 0 }} />
                 {isCustomOption ? (
-                  <Typography sx={{ fontSize: 12 }}>
+                  <Typography sx={{ fontSize: 11 }}>
                     + Specify: <strong>{customInputValue}</strong>
                   </Typography>
                 ) : (
-                  <Typography noWrap sx={{ fontSize: 12 }}>
+                  <Typography noWrap sx={{ fontSize: 11 }}>
                     {optionValue}
                   </Typography>
                 )}
@@ -206,7 +396,7 @@ export const DatasetColumnValuePicker = ({
                 label={option}
                 {...getTagProps({ index })}
                 key={option}
-                deleteIcon={<Iconify icon="solar:close-linear" width={12} />}
+                deleteIcon={<Iconify icon="solar:close-linear" width={11} />}
                 sx={{
                   maxWidth: 100,
                   "& .MuiChip-label": { px: 0.5 },
@@ -239,7 +429,7 @@ export const DatasetColumnValuePicker = ({
               onBlur={() => commitInputValue(inputValue)}
               InputProps={{
                 ...params.InputProps,
-                sx: { fontSize: 12, minHeight: 28, py: 0 },
+                sx: { fontSize: 11, minHeight: 28, py: 0 },
               }}
             />
           )}
@@ -249,18 +439,37 @@ export const DatasetColumnValuePicker = ({
     );
   }
 
-  // string / fallback — single text value with suggestion dropdown.
-  const strVal = Array.isArray(value) ? value[0] || "" : value || "";
+  // string / fallback — single text value with suggestion dropdown. Keep the
+  // text field's draft separate from the selected Autocomplete value: updating
+  // the row on every keystroke makes MUI replay the controlled value and can
+  // leave only the last character in the filter. Enter and blur are the commit
+  // points for an exact value; choosing a suggestion still commits immediately.
+  const strVal = stringValue;
+  const commitTypedValue = () => {
+    if (stringInputValue !== strVal) onChange(stringInputValue);
+  };
   return (
-    <Box sx={{ flex: 1, minWidth: 140, maxWidth: 240 }}>
+    <Box
+      data-dataset-filter-value=""
+      sx={valuePickerSx(phone, { minWidth: 140, maxWidth: 240 })}
+    >
       <Autocomplete
         freeSolo
         size="small"
         options={suggestions}
         value={strVal}
-        // onInputChange fires for both typing and option-pick so a user who
-        // types a novel substring still gets it flushed to the store.
-        onInputChange={(_, newVal) => onChange(newVal || "")}
+        inputValue={stringInputValue}
+        onInputChange={(_, newVal) => setStringInputValue(newVal || "")}
+        onChange={(_, newVal) => {
+          const nextValue =
+            typeof newVal === "string"
+              ? newVal
+              : newVal == null
+                ? ""
+                : String(newVal);
+          setStringInputValue(nextValue);
+          onChange(nextValue);
+        }}
         loading={isLoading}
         noOptionsText={
           isError ? "Suggestions unavailable. Enter an exact value." : undefined
@@ -274,14 +483,22 @@ export const DatasetColumnValuePicker = ({
             helperText={
               isError ? "Suggestions unavailable; typed values still work." : ""
             }
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                event.stopPropagation();
+                commitTypedValue();
+              }
+            }}
+            onBlur={commitTypedValue}
             InputProps={{
               ...params.InputProps,
-              sx: { fontSize: 12, height: 28 },
+              sx: { fontSize: 11, height: 28 },
               startAdornment: (
                 <InputAdornment position="start" sx={{ mr: 0.5 }}>
                   <Iconify
                     icon="solar:pen-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>
@@ -324,13 +541,127 @@ export const buildProperties = (allColumns) => {
     .filter(Boolean);
 };
 
+const PATH_PANEL_TYPE = { number: "number", boolean: "boolean" };
+const MAX_PATHS_PER_COLUMN = 40;
+
+/**
+ * Filter fields for typed JSON paths (R2-SPEC P6 §3.3), from the
+ * json-schema's `paths[]`: `metadata.customer.tier` (string),
+ * `expected.citations[0].page` (number), `conversation[*].tool_calls[*]
+ * .function.name` (any of a list → `contains`). Field id
+ * `<columnId>::<path>`; the API filter carries `filter_config.path`.
+ */
+export const buildPathProperties = (schemas) => {
+  const out = [];
+  const perColumn = new Map();
+  Object.entries(schemas ?? {}).forEach(([columnId, entry]) => {
+    schemaPathOptions({ [columnId]: entry }).forEach((p) => {
+      const kind = dominantKind(p.kinds);
+      if (kind === "object" || kind === "null") return;
+      const n = perColumn.get(columnId) ?? 0;
+      if (n >= MAX_PATHS_PER_COLUMN) return;
+      perColumn.set(columnId, n + 1);
+      const multi = p.rel.includes("[*]") || kind === "array";
+      const panelType = multi ? "array" : PATH_PANEL_TYPE[kind] ?? "string";
+      out.push({
+        id: `${columnId}${PATH_FIELD_SEPARATOR}${p.rel}`,
+        name: p.path,
+        type: panelType,
+        category: "dataset",
+        originType: "OTHERS",
+        panelType,
+        path: p.rel,
+        enumValues: p.enum_values ?? [],
+      });
+    });
+  });
+  return out;
+};
+
 export const DEVELOP_FILTER_CATEGORIES = [
   { key: "all", label: "All", icon: "solar:widget-4-linear" },
   { key: "dataset", label: "Dataset", icon: "solar:table-linear" },
   { key: "evaluation", label: "Evals", icon: "solar:check-circle-linear" },
 ];
 
+const RESERVED_CATEGORIES = new Set(["all", "evaluation", "system"]);
+
+/** The panel's category for a dataset column: its own name (IT-R1 G5 P9). */
+const columnCategory = (name) => {
+  const key = String(name ?? "").trim();
+  if (!key) return "dataset";
+  return RESERVED_CATEGORIES.has(key.toLowerCase()) ? `${key} column` : key;
+};
+
+/**
+ * IT-R1 G5 P9: properties grouped by column. Each dataset column and its
+ * typed paths share one category named after the column (`conversation`,
+ * `expected`, `metadata` …), so the sidebar lists columns and the item tag
+ * names the column instead of repeating `Dataset` 70 times. Each column is
+ * followed by its own paths. Evals stay `evaluation`. Pure.
+ */
+export function groupPropertiesByColumn(
+  columnProps,
+  pathProps,
+  columnNames = {},
+) {
+  const byColumn = new Map();
+  (pathProps ?? []).forEach((p) => {
+    const colId = String(p.id).split(PATH_FIELD_SEPARATOR)[0];
+    if (!byColumn.has(colId)) byColumn.set(colId, []);
+    byColumn.get(colId).push(p);
+  });
+  const out = [];
+  const used = new Set();
+  // Plain columns (no nested paths) share one `columns` group; a column with
+  // paths is its own group, the column first, then its paths.
+  (columnProps ?? []).forEach((c) => {
+    const paths = byColumn.get(c.id) ?? [];
+    const cat =
+      c.category === "evaluation"
+        ? "evaluation"
+        : paths.length
+          ? columnCategory(c.name)
+          : "columns";
+    out.push({ ...c, category: cat });
+    paths.forEach((p) => {
+      out.push({ ...p, category: cat });
+      used.add(p.id);
+    });
+  });
+  // Paths of json / conversation columns (not filterable as a whole).
+  byColumn.forEach((paths, colId) => {
+    const left = paths.filter((p) => !used.has(p.id));
+    if (!left.length) return;
+    const cat = columnCategory(
+      columnNames[colId] ?? left[0].name.split(".")[0],
+    );
+    left.forEach((p) => out.push({ ...p, category: cat }));
+  });
+  return out;
+}
+
+/** Sidebar: All, one entry per column (grid order), Evals. Pure. */
+export function columnCategories(properties) {
+  const keys = [];
+  (properties ?? []).forEach((p) => {
+    if (p.category && p.category !== "evaluation" && !keys.includes(p.category))
+      keys.push(p.category);
+  });
+  const hasEvals = (properties ?? []).some((p) => p.category === "evaluation");
+  return [
+    DEVELOP_FILTER_CATEGORIES[0],
+    ...keys.map((k) =>
+      k === "columns"
+        ? { key: k, label: "Columns", icon: "solar:table-linear" }
+        : { key: k, label: k, icon: "solar:braces-linear" },
+    ),
+    ...(hasEvals ? [DEVELOP_FILTER_CATEGORIES[2]] : []),
+  ];
+}
+
 const DevelopFilterBox = () => {
+  const phone = usePhone();
   const {
     isDevelopFilterOpen,
     setDevelopFilterOpen,
@@ -340,10 +671,74 @@ const DevelopFilterBox = () => {
   } = useDevelopFilterStore();
   const { dataset } = useParams();
   const { gridApi } = useDevelopDetailContext();
+  // One way in to filtering: the expression filter is the Filter panel's
+  // Expression mode (no separate toolbar button); its dialog sits outside
+  // the panel so the panel can close while it is open.
+  const expression = useGridExpressionDialog(dataset);
+  // No live row read while a `?version=` link resolves or is unavailable
+  // (N1 is read only for a version link).
+  const [searchParams] = useSearchParams();
+  const { liveRowsHeld } = useAsOfVersion(dataset, {
+    enabled:
+      Boolean(dataset) &&
+      searchParams.has("version") &&
+      isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
+  });
 
-  const allColumns = useDatasetColumnConfig(dataset, false, true);
+  const expressionShown =
+    !liveRowsHeld &&
+    isSurfaceShown("dataset.filtersSystem.expressions") &&
+    expression.available;
+  const allColumns = useDatasetColumnConfig(dataset, false, !liveRowsHeld);
 
-  const properties = useMemo(() => buildProperties(allColumns), [allColumns]);
+  const { data: jsonSchemas } = useGetJsonColumnSchema(dataset);
+  const collabOpts = { enabled: collabFieldsServed() && Boolean(dataset) };
+  const { data: assignmentsRead } = useAssignments(dataset, {}, collabOpts);
+  const { data: translateRead } = useTranslateInfo(
+    dataset,
+    undefined,
+    collabOpts,
+  );
+  const collabProps = useMemo(
+    () =>
+      collabFieldsServed()
+        ? collabFieldProperties({
+            assignments: assignmentsRead,
+            translate: translateRead,
+          })
+        : [],
+    [assignmentsRead, translateRead],
+  );
+  const datasetProperties = useMemo(
+    () => buildProperties(allColumns),
+    [allColumns],
+  );
+  const properties = useMemo(() => {
+    // A column made from a path (`Column from path…`) wins over the path.
+    const names = new Set(datasetProperties.map((p) => p.name));
+    const columnNames = Object.fromEntries(
+      (allColumns ?? []).map((c) => [
+        c?.col?.id ?? c?.field,
+        c?.col?.name ?? c?.headerName,
+      ]),
+    );
+    return [
+      ...groupPropertiesByColumn(
+        datasetProperties,
+        buildPathProperties(jsonSchemas).filter((p) => !names.has(p.name)),
+        columnNames,
+      ),
+      ...collabProps,
+    ];
+  }, [allColumns, datasetProperties, jsonSchemas, collabProps]);
+  const aiPlaceholder = datasetFilterAiPlaceholder(datasetProperties);
+  const categories = useMemo(
+    () =>
+      columnCategories(properties).map((c) =>
+        c.key === COLLAB_CATEGORY.key ? COLLAB_CATEGORY : c,
+      ),
+    [properties],
+  );
 
   const columnLookup = useMemo(() => {
     const m = {};
@@ -377,7 +772,7 @@ const DevelopFilterBox = () => {
     } else {
       setAnchorEl(null);
     }
-  }, [isDevelopFilterOpen]);
+  }, [isDevelopFilterOpen, phone]);
 
   const panelCurrentFilters = useMemo(
     () =>
@@ -401,17 +796,21 @@ const DevelopFilterBox = () => {
   // or a column hidden after save doesn't flash the fallback label.
   const chipFilters = useMemo(
     () =>
-      filters
-        .filter(validateFilter)
-        .map(transformFilter)
-        .map((f) => ({
+      filters.filter(validateFilter).map((storeFilter) => {
+        const f = collabChipValue(
+          singleValueChip(transformFilter(storeFilter)),
+          collabProps,
+        );
+        return {
           ...f,
-          display_name:
-            labelLookup?.[f?.column_id] ??
-            columnLookup?.[f?.column_id]?.name ??
-            f.display_name,
-        })),
-    [filters, columnLookup, labelLookup],
+          display_name: f.filter_config?.path
+            ? columnLookup?.[storeFilter.columnId]?.name ?? f.display_name
+            : labelLookup?.[f?.column_id] ??
+              columnLookup?.[f?.column_id]?.name ??
+              f.display_name,
+        };
+      }),
+    [filters, columnLookup, labelLookup, collabProps],
   );
 
   // Map a chip-list index back to the corresponding index in the store's
@@ -428,7 +827,7 @@ const DevelopFilterBox = () => {
     (chipIdx) => {
       const storeIdx = validFilterIndices[chipIdx];
       if (storeIdx === undefined) return;
-      setFilters((prev) => prev.filter((_, i) => i !== storeIdx));
+      setFilters((prev) => removeStoreFilterAt(prev, storeIdx));
       if (gridApi?.current?.onFilterChanged) {
         gridApi.current.onFilterChanged();
       }
@@ -473,6 +872,7 @@ const DevelopFilterBox = () => {
 
   return (
     <>
+      {phone && <GlobalStyles styles={PHONE_FILTER_ROW_STYLES} />}
       <FilterChips
         extraFilters={chipFilters}
         onRemoveFilter={handleRemoveChip}
@@ -482,7 +882,7 @@ const DevelopFilterBox = () => {
       />
       <TraceFilterPanel
         anchorEl={anchorEl}
-        open={isDevelopFilterOpen}
+        open={isDevelopFilterOpen && Boolean(anchorEl)}
         onClose={handleClose}
         currentFilters={panelCurrentFilters}
         onApply={handleApply}
@@ -495,11 +895,28 @@ const DevelopFilterBox = () => {
         //       the backend runs the agent with per-column value grounding.
         projectId={dataset}
         source="dataset"
-        showAi
+        // W5 grid seam G4: absent in prototype builds (see PROTOTYPE_BUILD).
+        showAi={!PROTOTYPE_BUILD}
         showQueryTab
-        categories={DEVELOP_FILTER_CATEGORIES}
+        expressionTab={
+          expressionShown ? (
+            <ExpressionFilterTab
+              expr={expression.expr}
+              onEdit={() => {
+                setDevelopFilterOpen(false);
+                expression.openDialog();
+              }}
+              onRemove={() => expression.setExpression(null)}
+            />
+          ) : null
+        }
+        initialTab={expressionShown && expression.expr ? "expression" : null}
+        aiPlaceholder={aiPlaceholder}
+        closeOnApply
+        categories={categories}
         panelWidth={560}
       />
+      {expressionShown && expression.dialog}
     </>
   );
 };
@@ -513,6 +930,9 @@ DatasetColumnValuePicker.propTypes = {
   property: PropTypes.shape({
     id: PropTypes.string,
     name: PropTypes.string,
+    path: PropTypes.string,
+    enumValues: PropTypes.array,
+    enumLabels: PropTypes.object,
   }),
   projectId: PropTypes.string,
   freeSoloValues: PropTypes.bool,

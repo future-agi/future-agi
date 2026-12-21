@@ -13,6 +13,7 @@ import {
 } from "src/api/simulate-environments/runDetail";
 import DiagnosisPane from "./DiagnosisPane";
 import ImaginePane from "./ImaginePane";
+import ToolCheckWarningNote from "./ToolCheckWarningNote";
 import {
   DEBUG_FAILURES_REFUSALS,
   debugFailuresRefusalReason,
@@ -40,7 +41,9 @@ function refusalMessage(error) {
 export default function FixMyAgentDrawer({
   open,
   onClose,
+  envId,
   executionId,
+  canRegrade = false,
   stats,
   blockedReason,
   diagnosisOnly = false,
@@ -48,8 +51,15 @@ export default function FixMyAgentDrawer({
   onViewCalls,
 }) {
   const [tab, setTab] = useState("diagnosis");
-  const { analysis, isLoading, request, isRequesting, requestError } =
-    useDebugAnalysis(open ? executionId : null);
+  const {
+    analysis,
+    isLoading,
+    loadError,
+    refetch,
+    request,
+    isRequesting,
+    requestError,
+  } = useDebugAnalysis(open ? executionId : null, { poll: open });
 
   // Every open starts from the run as it is now. The drawer stays mounted while
   // closed, so without this a reopen would send no request and keep showing the
@@ -61,17 +71,41 @@ export default function FixMyAgentDrawer({
   }, [open, executionId]);
 
   // An open of an unanalyzed run queues its diagnosis; an analyzed one is read.
+  // Never auto-POST when reading the existing diagnosis failed or when the
+  // client-side rule blocks a new diagnosis (e.g. unknown call counts).
   useEffect(() => {
-    if (!open || isLoading || analysis.status !== "not_requested") return;
+    if (
+      !open ||
+      isLoading ||
+      loadError ||
+      blockedReason ||
+      analysis.status !== "not_requested"
+    )
+      return;
     if (requested.current === executionId) return;
     requested.current = executionId;
     request();
-  }, [open, isLoading, analysis.status, executionId, request]);
+  }, [
+    open,
+    isLoading,
+    loadError,
+    blockedReason,
+    analysis.status,
+    executionId,
+    request,
+  ]);
 
-  // One-offs carry Omega's own prose; their calls give its call ids readable labels.
+  // One-offs and eval disagreements carry Omega's own prose; their calls give
+  // its call ids readable labels.
   const citedIds = useMemo(
-    () => [...new Set(analysis.oneOffs.flatMap((way) => way.callIds))],
-    [analysis.oneOffs],
+    () => [
+      ...new Set(
+        [...analysis.oneOffs, ...(analysis.evalDisagreements ?? [])].flatMap(
+          (way) => way.callIds,
+        ),
+      ),
+    ],
+    [analysis.oneOffs, analysis.evalDisagreements],
   );
   const { tasks: citedCalls } = useRunCalls(
     citedIds.length ? executionId : null,
@@ -81,27 +115,48 @@ export default function FixMyAgentDrawer({
     },
   );
 
+  const isReadFailure = Boolean(
+    loadError && analysis.status === "not_requested",
+  );
+
   // A refused request (e.g. calls still running) must read as an error, never an
   // endless loader. The rule's refusals hold until the run changes, so they read
   // as a reason with no retry. A retry of a failed diagnosis can fail too: its
   // error replaces the old failure, or Try again would look like it did nothing.
   const view = useMemo(() => {
-    const base =
-      requestError &&
-      (analysis.status === "not_requested" || analysis.status === "failed")
+    const base = isReadFailure
+      ? {
+          ...analysis,
+          status: "failed",
+          errorMessage: "Couldn't read this run. Try again.",
+          refused: false,
+        }
+      : blockedReason && analysis.status === "not_requested"
         ? {
             ...analysis,
             status: "failed",
-            errorMessage: refusalMessage(requestError),
-            refused: !!DEBUG_FAILURES_REFUSALS[requestError.code],
+            errorMessage: blockedReason,
+            refused: true,
           }
-        : analysis;
+        : requestError &&
+            (analysis.status === "not_requested" ||
+              analysis.status === "failed")
+          ? {
+              ...analysis,
+              status: "failed",
+              errorMessage: refusalMessage(requestError),
+              refused: !!DEBUG_FAILURES_REFUSALS[requestError.code],
+            }
+          : analysis;
     // A failed diagnosis of a run the rule blocks is not read again, so a retry
-    // would do nothing: the rule's reason is the next step instead.
+    // would do nothing: the rule's reason is the next step instead. A failed
+    // GET of an existing diagnosis is always retryable.
     const retryBlockedBy =
-      base.status === "failed" && !base.refused ? blockedReason || null : null;
+      base.status === "failed" && !base.refused && !isReadFailure
+        ? blockedReason || null
+        : null;
     return withCallContext({ ...base, retryBlockedBy }, citedCalls);
-  }, [analysis, requestError, citedCalls, blockedReason]);
+  }, [analysis, isReadFailure, requestError, citedCalls, blockedReason]);
 
   // Once diagnosed, the header counts what the diagnosis counts, so they agree.
   // Before that only the run's failing count shows: it holds errored calls, which
@@ -124,6 +179,10 @@ export default function FixMyAgentDrawer({
     tab === "diagnosis" &&
     view.status === "completed" &&
     view.goals.length + view.oneOffs.length > 0;
+  const showScoringWarning =
+    tab === "diagnosis" &&
+    view.status === "completed" &&
+    Boolean(view.scoringWarning);
   const showDiagnosisOnlyNote =
     diagnosisOnly && tab === "diagnosis" && view.status === "completed";
 
@@ -156,7 +215,7 @@ export default function FixMyAgentDrawer({
               bgcolor: "status.discovery.bg",
             }}
           >
-            <Iconify icon="solar:magic-stick-3-linear" width={16} />
+            <Iconify icon="solar:magic-stick-3-linear" width={14} />
           </Box>
           <Box flex={1} minWidth={0}>
             <Typography sx={{ typography: "m2", fontWeight: 500 }}>
@@ -182,13 +241,13 @@ export default function FixMyAgentDrawer({
           <Tab
             value="diagnosis"
             label="Diagnosis"
-            icon={<Iconify icon="solar:document-medicine-linear" width={14} />}
+            icon={<Iconify icon="solar:document-medicine-linear" width={13} />}
             iconPosition="start"
           />
           <Tab
             value="imagine"
             label="Imagine"
-            icon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+            icon={<Iconify icon="solar:magic-stick-3-linear" width={13} />}
             iconPosition="start"
           />
         </CustomTabs>
@@ -198,15 +257,16 @@ export default function FixMyAgentDrawer({
             analysis={view}
             isLoading={isLoading}
             isRequesting={isRequesting}
-            onRetry={() => request()}
+            onRetry={() => (isReadFailure ? refetch() : request())}
             onViewCalls={onViewCalls}
           />
         ) : (
           <ImaginePane />
         )}
 
-        {(canLaunch || showDiagnosisOnlyNote) && (
-          <Box
+        {(showScoringWarning || canLaunch || showDiagnosisOnlyNote) && (
+          <Stack
+            spacing={1.25}
             sx={{
               px: 2.5,
               py: 2,
@@ -215,6 +275,16 @@ export default function FixMyAgentDrawer({
               flexShrink: 0,
             }}
           >
+            {showScoringWarning && (
+              <ToolCheckWarningNote
+                envId={envId}
+                executionId={executionId}
+                warning={view.scoringWarning}
+                canRegrade={canRegrade}
+                onViewCalls={onViewCalls}
+                onRegraded={onClose}
+              />
+            )}
             {showDiagnosisOnlyNote ? (
               <Stack
                 direction="row"
@@ -224,7 +294,7 @@ export default function FixMyAgentDrawer({
               >
                 <Iconify
                   icon="solar:info-circle-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary", flexShrink: 0 }}
                 />
                 <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -232,7 +302,7 @@ export default function FixMyAgentDrawer({
                   changes where it is hosted.
                 </Typography>
               </Stack>
-            ) : (
+            ) : canLaunch ? (
               /* Fix my agent: opens the launch form for this run. */
               <Button
                 fullWidth
@@ -240,13 +310,13 @@ export default function FixMyAgentDrawer({
                 color="primary"
                 onClick={onLaunch}
                 startIcon={
-                  <Iconify icon="solar:magic-stick-3-bold" width={16} />
+                  <Iconify icon="solar:magic-stick-3-bold" width={14} />
                 }
               >
                 Run Epoch
               </Button>
-            )}
-          </Box>
+            ) : null}
+          </Stack>
         )}
       </Stack>
     </SideDrawer>
@@ -256,7 +326,9 @@ export default function FixMyAgentDrawer({
 FixMyAgentDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  envId: PropTypes.string,
   executionId: PropTypes.string,
+  canRegrade: PropTypes.bool,
   stats: PropTypes.shape({
     failed: PropTypes.number,
     failingCalls: PropTypes.number,

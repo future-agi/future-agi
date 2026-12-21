@@ -1,0 +1,851 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://cloud.google.com/sql/docs/postgres/admin-api/rest",
+    "sha256": "9def230538aafc3cd0b3140597f61341e12e2131ec29e99f874030e87c20b944"
+  },
+  "tools": [
+    {
+      "name": "list_cloudsql_instances",
+      "title": "List Google Cloud SQL cloudsql instances",
+      "description": "Retrieve a paginated list of cloudsql instances from Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudsql instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudsql_instance",
+      "title": "Get Google Cloud SQL cloudsql instance",
+      "description": "Fetch full details for one Google Cloud SQL cloudsql instance by instance.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudsql_instance",
+      "title": "Create Google Cloud SQL cloudsql instance",
+      "description": "Create a new cloudsql instance record in Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cloud SQL instance name"
+          },
+          "databaseVersion": {
+            "type": "string",
+            "description": "POSTGRES_16 or MYSQL_8_0"
+          },
+          "region": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Machine tier and flags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "name",
+          "databaseVersion",
+          "region",
+          "settings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloudsql_instance",
+      "title": "Update Google Cloud SQL cloudsql instance",
+      "description": "Update fields on an existing Google Cloud SQL cloudsql instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql instance identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Cloud SQL instance name"
+          },
+          "databaseVersion": {
+            "type": "string",
+            "description": "POSTGRES_16 or MYSQL_8_0"
+          },
+          "region": {
+            "type": "string",
+            "description": "GCP region"
+          },
+          "settings": {
+            "type": "object",
+            "description": "Machine tier and flags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudsql_instance",
+      "title": "Delete Google Cloud SQL cloudsql instance",
+      "description": "Permanently delete a cloudsql instance from Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/instances/{instance}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudsql_databases",
+      "title": "List Google Cloud SQL cloudsql databases",
+      "description": "Retrieve a paginated list of cloudsql databases from Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudsql databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudsql_database",
+      "title": "Get Google Cloud SQL cloudsql database",
+      "description": "Fetch full details for one Google Cloud SQL cloudsql database by database.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "database": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudsql_database",
+      "title": "Create Google Cloud SQL cloudsql database",
+      "description": "Create a new cloudsql database record in Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Logical database name"
+          },
+          "charset": {
+            "type": "string",
+            "description": "Character set"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudsql_database",
+      "title": "Delete Google Cloud SQL cloudsql database",
+      "description": "Permanently delete a cloudsql database from Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/instances/{instance}/databases/{database}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "database": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudsql_backups",
+      "title": "List Google Cloud SQL cloudsql backups",
+      "description": "Retrieve a paginated list of cloudsql backups from Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/backupRuns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudsql backups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cloudsql_backup",
+      "title": "Get Google Cloud SQL cloudsql backup",
+      "description": "Fetch full details for one Google Cloud SQL cloudsql backup by backup_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/backupRuns/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql backup identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudsql_backup",
+      "title": "Create Google Cloud SQL cloudsql backup",
+      "description": "Create a new cloudsql backup record in Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/backupRuns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "description": {
+            "type": "string",
+            "description": "On-demand backup note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudsql_backup",
+      "title": "Delete Google Cloud SQL cloudsql backup",
+      "description": "Permanently delete a cloudsql backup from Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/instances/{instance}/backupRuns/{backup_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "backup_id": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql backup identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "backup_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cloudsql_users",
+      "title": "List Google Cloud SQL cloudsql users",
+      "description": "Retrieve a paginated list of cloudsql users from Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/projects/{project}/instances/{instance}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cloudsql users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cloudsql_user",
+      "title": "Create Google Cloud SQL cloudsql user",
+      "description": "Create a new cloudsql user record in Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "name": {
+            "type": "string",
+            "description": "DB username"
+          },
+          "password": {
+            "type": "string",
+            "description": "User password"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cloudsql_user",
+      "title": "Update Google Cloud SQL cloudsql user",
+      "description": "Update fields on an existing Google Cloud SQL cloudsql user.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/projects/{project}/instances/{instance}/users/{username}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "username": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql user identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "DB username"
+          },
+          "password": {
+            "type": "string",
+            "description": "User password"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cloudsql_user",
+      "title": "Delete Google Cloud SQL cloudsql user",
+      "description": "Permanently delete a cloudsql user from Google Cloud SQL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/projects/{project}/instances/{instance}/users/{username}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "username": {
+            "type": "string",
+            "description": "Google Cloud SQL cloudsql user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "username"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "failover_cloudsql_instance",
+      "title": "Failover Cloud SQL instance",
+      "description": "Force an HA standby failover on a Google Cloud SQL instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/failover"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_cloudsql_to_gcs",
+      "title": "Export Cloud SQL dump to GCS",
+      "description": "Export a SQL or CSV dump from Cloud SQL into a Google Cloud Storage bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/projects/{project}/instances/{instance}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "description": "GCP project ID"
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "uri": {
+            "type": "string",
+            "description": "Destination gs:// URI"
+          },
+          "fileType": {
+            "type": "string",
+            "description": "SQL or CSV"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sqladmin.googleapis.com",
+        "required": [
+          "project",
+          "instance",
+          "uri",
+          "fileType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

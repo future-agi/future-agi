@@ -31,6 +31,7 @@ from typing import Any
 
 import structlog
 from django.db import transaction
+from django.db.models.constants import OnConflict
 
 logger = structlog.get_logger(__name__)
 
@@ -150,11 +151,14 @@ def window_problem(filters: list[dict]) -> str | None:
 _USER_OPS = {"in", "equals", "not_in", "not_equals", "is_null", "is_not_null"}
 
 
-def _session_user_filters(project_id: str, filters: list[dict]) -> list[dict]:
+def _session_user_filters(
+    project_id: str, filters: list[dict], *, lookup=None
+) -> list[dict]:
     """A User ID filter as the Sessions grid reads it: its view resolves each
     label to the users' ids first (the session builder can't read the label),
     a positive set of no one matching nothing and a negative one restricting
-    nothing."""
+    nothing. ``lookup`` maps a label to its user ids; by default each label
+    is read on its own."""
     from tracer.services.clickhouse.query_builders.base import NIL_UUID
     from tracer.services.clickhouse.v2.end_user_dict_reader import (
         resolve_end_user_ids_by_user_id,
@@ -184,8 +188,12 @@ def _session_user_filters(project_id: str, filters: list[dict]) -> list[dict]:
             ids: list[str] = []
             for value in dict.fromkeys(values):
                 if value not in resolved:
-                    resolved[value] = resolve_end_user_ids_by_user_id(
-                        value, project_id=str(project_id)
+                    resolved[value] = (
+                        lookup(value)
+                        if lookup is not None
+                        else resolve_end_user_ids_by_user_id(
+                            value, project_id=str(project_id)
+                        )
                     )
                 ids.extend(resolved[value])
             negated = op in ("not_in", "not_equals")
@@ -314,17 +322,24 @@ def pick_rows(
     return picked
 
 
+# Hand-over ids hashed in one statement. The ids go inline, about 40 bytes
+# each, and ClickHouse parses at most max_query_size (256 KiB) of a statement;
+# a topic's run holds up to max_rows() ids, so they are hashed a part at a time.
+ROW_HASH_BATCH = 5000
+_ROW_HASH_SQL = (
+    "SELECT x AS rid, cityHash64(x) AS h FROM (SELECT arrayJoin(%(ids)s) AS x)"
+)
+
+
 def row_hashes(ids: Iterable[str]) -> dict[str, int]:
     """cityHash64 of hand-over ids, so they are read in the same order a sample
-    would read them."""
+    would read them. ``ROW_HASH_BATCH`` ids are hashed per statement."""
     ids = [str(i) for i in ids if i]
-    if not ids:
-        return {}
-    rows = _ch(
-        "SELECT x AS rid, cityHash64(x) AS h FROM (SELECT arrayJoin(%(ids)s) AS x)",
-        {"ids": ids},
-    )
-    return {str(r["rid"]): int(r["h"]) for r in rows}
+    hashes: dict[str, int] = {}
+    for chunk in _chunks(ids, ROW_HASH_BATCH):
+        rows = _ch(_ROW_HASH_SQL, {"ids": chunk})
+        hashes.update((str(r["rid"]), int(r["h"])) for r in rows)
+    return hashes
 
 
 # Rows written at once past which the planner is told about them straight
@@ -426,6 +441,10 @@ _QUESTION_KEYS = ("input", "query")
 # The roles, matched exactly, that make an object one message; any other
 # ``role`` is data the object holds.
 _MESSAGE_ROLES = {*_AGENT_ROLES, *_LANGCHAIN_TYPES, "user"}
+# The fields that hold a message's text: its ``parts`` or one of
+# ``_AGENT_TEXT_KEYS``. An object with a user ``role`` and none of them is a
+# record (an account, a member), not a message.
+_MESSAGE_TEXT_KEYS = ("parts", *_AGENT_TEXT_KEYS)
 
 
 def agent_text(value) -> str:
@@ -434,10 +453,11 @@ def agent_text(value) -> str:
 
     The output is parsed once and read by ``_agent_reply``. When nothing in it
     reads as a reply, an output holding ``input`` or ``query`` at any depth
-    gives its JSON without them (``_raw_reply``), so the user's question is
-    never the reply. Anything else, including text that is not JSON or nests
-    too deep to parse, is its raw text; an output that nests too deep to read
-    is its raw text too, or nothing when it holds the user's question."""
+    gives its JSON without them or messages from the user (``_raw_reply``),
+    so the user's question is never the reply. Anything else, including text
+    that is not JSON or nests too deep to parse, is its raw text; an output
+    that nests too deep to read is its raw text too, or nothing when it holds
+    the user's question."""
     if value is None:
         return ""
     text = value if isinstance(value, str) else json.dumps(value)
@@ -568,8 +588,9 @@ def _raw_reply(node) -> str:
     or an array is followed down while it is the only field outside ``input``
     and ``query`` that holds a value (``_inner_field``), so no sibling is
     dropped; an array that is not a chat gives its items' reply first
-    (``_items_reply``). The JSON leaves out ``input`` and ``query`` at every
-    depth (``_without_question``); nothing when no value is left."""
+    (``_items_reply``). The JSON leaves out ``input``, ``query`` and messages
+    from the user at every depth (``_without_question``); nothing when no
+    value is left."""
     # Which parts hold a value is worked out once for the whole output, so
     # following the fields down costs one pass, not one walk per level.
     holding = _holding(node)
@@ -606,7 +627,8 @@ def _inner_field(node, holding: dict[int, bool]):
 
 def _held(value, holding: dict[int, bool]) -> bool:
     """Whether a value holds something other than null or an empty string
-    outside ``input`` and ``query``: an object or an array as ``holding``
+    outside ``input``, ``query`` and messages from the user (``_from_user``),
+    which ``_holding`` never records: an object or an array as ``holding``
     (``_holding``) records it, without walking it again."""
     if isinstance(value, (dict, list)):
         return holding.get(id(value), False)
@@ -615,8 +637,8 @@ def _held(value, holding: dict[int, bool]) -> bool:
 
 def _holding(root) -> dict[int, bool]:
     """Whether every object and array in an output holds a value outside its
-    ``input`` and ``query`` (``_held``), keyed by ``id``, in one pass with a
-    stack (children before their parent)."""
+    ``input``, ``query`` and messages from the user (``_from_user``), keyed
+    by ``id``, in one pass with a stack (children before their parent)."""
     holding: dict[int, bool] = {}
     stack: list[tuple[object, bool]] = [(root, False)]
     while stack:
@@ -629,8 +651,12 @@ def _holding(root) -> dict[int, bool]:
             continue
         if not children_done:
             stack.append((node, True))
+            # A message from the user is left out of the record, so it never
+            # counts as a value (``_held``); each child is checked once.
             stack.extend(
-                (child, False) for child in children if isinstance(child, (dict, list))
+                (child, False)
+                for child in children
+                if isinstance(child, (dict, list)) and not _from_user(child)
             )
             continue
         holding[id(node)] = any(_held(child, holding) for child in children)
@@ -654,14 +680,61 @@ def _asks(node) -> bool:
 
 
 def _without_question(node):
-    """Part of an output without ``input`` or ``query`` at any depth."""
+    """Part of an output without ``input``, ``query`` or a message from the
+    user (``_from_user``) at any depth; each part is checked once."""
     if isinstance(node, dict):
         return {
-            k: _without_question(v) for k, v in node.items() if k not in _QUESTION_KEYS
+            k: _without_question(v)
+            for k, v in node.items()
+            if k not in _QUESTION_KEYS and not _from_user(v)
         }
     if isinstance(node, list):
-        return [_without_question(item) for item in node]
+        return [_without_question(item) for item in node if not _from_user(item)]
     return node
+
+
+def _from_user(node) -> bool:
+    """Whether part of an output is one message from the user: an object with
+    no ``messages`` whose role, read as ``_as_message`` reads it, is exactly
+    one of ``_USER_ROLES``. An object matched by its ``role`` alone must also
+    hold one of ``_MESSAGE_TEXT_KEYS``, so a record whose ``role`` is ``user``
+    is kept. Only its role fields and which keys it has are read (``role``, a
+    LangChain ``type``, or a constructor's role as ``_constructor_role`` reads
+    it), never the value of its content or parts, and a role field that is not
+    a string is never written out, so this costs the same at any depth."""
+    if not isinstance(node, dict) or "messages" in node:
+        return False
+    kwargs = node.get("kwargs")
+    constructor = node.get("lc") and node.get("type") == "constructor"
+    if constructor and isinstance(kwargs, dict):
+        return _constructor_role(node, kwargs) in _USER_ROLES
+    role = node.get("role")
+    kind = node.get("type")
+    kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
+    if not role and kind in _LANGCHAIN_TYPES and "content" in node:
+        return kind in _USER_ROLES
+    if not isinstance(role, str) or role not in _USER_ROLES:
+        return False
+    return any(key in node for key in _MESSAGE_TEXT_KEYS)
+
+
+def _constructor_role(node: dict, kwargs: dict) -> str:
+    """A LangChain constructor object's role: ``kwargs.type``, else the class
+    named last in its ``id`` (``_LANGCHAIN_CLASSES``), read as its base role;
+    a ``ChatMessage`` takes ``kwargs.role``. A ``kwargs.type`` or class that
+    is not a string is no role and is never written out, so this costs the
+    same however much it holds; nothing when no role is found."""
+    named = kwargs.get("type")
+    if not named:
+        ids = node.get("id")
+        name = ids[-1] if isinstance(ids, list) and ids else ""
+        named = _LANGCHAIN_CLASSES.get(name, "") if isinstance(name, str) else ""
+    if not isinstance(named, str):
+        return ""
+    named = _LANGCHAIN_CLASSES.get(named, named)
+    if named == "chat" and isinstance(kwargs.get("role"), str):
+        named = kwargs["role"]
+    return named
 
 
 def _json(value, *, ensure_ascii: bool = True) -> str:
@@ -698,13 +771,7 @@ def _as_message(item) -> tuple[str, object] | None:
     kwargs = item.get("kwargs")
     constructor = item.get("lc") and item.get("type") == "constructor"
     if constructor and isinstance(kwargs, dict):
-        ids = item.get("id")
-        name = ids[-1] if isinstance(ids, list) and ids else ""
-        named = str(kwargs.get("type") or _LANGCHAIN_CLASSES.get(str(name), ""))
-        named = _LANGCHAIN_CLASSES.get(named, named)
-        if named == "chat" and isinstance(kwargs.get("role"), str):
-            named = kwargs["role"]
-        return named, kwargs.get("content")
+        return _constructor_role(item, kwargs), kwargs.get("content")
     role = item.get("role")
     kind = item.get("type")
     kind = _LANGCHAIN_CLASSES.get(kind, kind) if isinstance(kind, str) else None
@@ -824,12 +891,156 @@ _FACET_SQL = {
 }
 
 
+# The excerpt source each facet read selects: the first bytes of a span's
+# ``input.value`` attribute, else of its input.
+_RAW_VALUE_SQL = (
+    "substring(if(attrs_string['input.value'] != '', attrs_string['input.value'], "
+    "input), 1, %(raw)s)"
+)
+
+
+def _facet_sql(row_type: str, state=None) -> str:
+    """The facet read for ``row_type``.
+
+    While the trajectory store is readable the excerpt source is a content
+    ref (``trajectory_refs``) in the same aggregate, so it names the span the
+    dev read would; ``read_facets`` turns it into the first ``_RAW_INPUT_CHARS``
+    bytes of that span's full input. A value taken from the ``input.value``
+    attribute is marked inline: it is never compacted.
+
+    ``state`` is the read state the caller hydrates under (``read_facets``
+    resolves it once); without it the current state is read."""
+    sql = _FACET_SQL[row_type]
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        trajectory_read_state,
+    )
+
+    if state is None:
+        state = trajectory_read_state()
+    if not state.projects_pointers:
+        return sql
+    from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
+
+    ref = content_ref_sql(
+        "input",
+        text_sql=_RAW_VALUE_SQL,
+        encoding_sql=(
+            "if(attrs_string['input.value'] != '', 'inline', "
+            "toString(payload_encoding))"
+        ),
+    )
+    if _RAW_VALUE_SQL not in sql:
+        raise RuntimeError(f"facet read for {row_type!r} no longer selects its excerpt")
+    return sql.replace(_RAW_VALUE_SQL, ref, 1)
+
+
+def _hydrate_excerpt_sources(
+    rows: list[dict], state=None, *, project_id: str | None = None
+) -> None:
+    """Replace each row's excerpt-source ref with the first
+    ``_RAW_INPUT_CHARS`` bytes of the span's full input, in place (one
+    batched items read).
+
+    A side whose content is gone (an unreadable envelope, the kill switch,
+    an invalid template, lost items) is never cut from its stored preview:
+    its source becomes ``""`` and the row carries ``excerpt_unavailable``.
+
+    ``state`` is the read state the refs were selected under
+    (``read_facets`` passes the one it built the SQL with), pinned for the
+    hydration: a state read again here could have turned NOT_READY and
+    passed every ref's preview on as inline text."""
+    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TrajectoryHydrationUnavailable,
+        pinned_read_state,
+        trajectory_read_state,
+    )
+    from tracer.services.clickhouse.v2.trajectory_refs import (
+        UNIT_BYTES,
+        analytics_items_query,
+        hydrate_ref_prefixes,
+        is_content_ref,
+    )
+
+    refs = [row for row in rows if is_content_ref(row.get("raw"))]
+    if not refs:
+        return
+    if state is None:
+        state = trajectory_read_state()
+    if not state.projects_pointers:
+        # Refs are only selected while pointers are projected: a state that
+        # no longer projects them would pass each preview on as inline text.
+        raise TrajectoryHydrationUnavailable("read_state_changed")
+    with pinned_read_state(state):
+        prefixes = hydrate_ref_prefixes(
+            [row["raw"] for row in refs],
+            column="input",
+            limit=_RAW_INPUT_CHARS,
+            unit=UNIT_BYTES,
+            query_fn=analytics_items_query(V2AnalyticsQueryService()),
+            state=state,
+            surface="instant_eval_excerpt",
+            project_id=project_id,
+        )
+    for row, prefix in zip(refs, prefixes, strict=True):
+        if prefix.missing:
+            # "" rather than None: the session merge compares sources.
+            row["raw"] = ""
+            row["excerpt_unavailable"] = True
+        else:
+            row["raw"] = prefix.text
+
+
 # The column a row's spans are found by, as each facet read matches it.
 _FACET_KEY = {
     "sessions": "toString(trace_session_id)",
     "traces": "trace_id",
     "spans": "id",
 }
+# Read only while Ask's split by version is on, after the facet read and over
+# the same spans: the prompt version of a row's first LLM span linked to one,
+# first by start and then by span id. Each LLM span counts at its latest
+# revision, so a version since cleared, a start since corrected or a span
+# since deleted counts as it is now. A span's revisions share the hour of its
+# start, not always the start itself, so the read takes whole hours and the
+# facet read's own bounds apply to each span's latest start after. One state
+# per LLM span read, then one per row, whatever the number of versions.
+_VERSION_SQL = (
+    "SELECT rid, argMin(v, (t, sid)) AS pv, min(t) AS pv_at, "
+    "argMin(sid, (t, sid)) AS pv_sid FROM ("
+    "SELECT rid, sid, tupleElement(cur, 1) AS t, "
+    "toString(assumeNotNull(tupleElement(cur, 2))) AS v FROM ("
+    "SELECT {key} AS rid, id AS sid, "
+    "argMax(tuple(start_time, prompt_version_id, is_deleted), _version) AS cur "
+    "FROM spans WHERE project_id = %(pid)s AND observation_type = 'llm' "
+    "AND {key} IN %(ids)s {hours}"
+    "GROUP BY rid, sid, toStartOfHour(start_time)"
+    ") WHERE tupleElement(cur, 3) = 0 AND isNotNull(tupleElement(cur, 2)) "
+    "{after}) GROUP BY rid"
+)
+
+
+def _version_sql(row_type: str, edges: tuple[tuple[str, str], ...] = ()) -> str:
+    """The version read of ``row_type``'s rows inside ``edges``, each
+    ``(op, param)`` on a span's start: as whole hours (``_whole_hours``)
+    before a span's revisions are collapsed, as given after."""
+    hours = after = ""
+    for op, name in edges:
+        hours += f"AND start_time {'>=' if op[0] == '>' else '<'} %(h_{name})s "
+        after += f"AND tupleElement(cur, 1) {op} %({name})s "
+    return _VERSION_SQL.format(key=_FACET_KEY[row_type], hours=hours, after=after)
+
+
+def _whole_hours(edges: tuple[tuple[str, str], ...], values: dict[str, Any]) -> dict:
+    """The ``h_`` parameters of ``_version_sql``: a lower edge moved back to
+    the start of its hour, an upper one on to the start of the next."""
+    out: dict[str, datetime] = {}
+    for op, name in edges:
+        hour = _naive_utc(values[name]).replace(minute=0, second=0, microsecond=0)
+        out[f"h_{name}"] = hour if op[0] == ">" else hour + timedelta(hours=1)
+    return out
+
+
 # A batch reads a minute either side of its rows' spans: bound parameters
 # keep whole seconds.
 _EDGE = timedelta(minutes=1)
@@ -929,6 +1140,20 @@ def _merged(parts: list[dict]) -> dict:
     rooted = [r for r in parts if r["traces"]]
     modelled = [r for r in parts if r["m"]]
     t_end = max(_naive_utc(r["t_end"]) for r in parts)
+    # The excerpt and whether it could be read come from the same part. At
+    # the same instant a readable part wins over one whose content is gone.
+    source = (
+        min(
+            rooted,
+            key=lambda r: (
+                _naive_utc(r["raw_at"]),
+                bool(r.get("excerpt_unavailable")),
+                r["raw"],
+            ),
+        )
+        if rooted
+        else None
+    )
     return {
         **parts[0],
         "uid": next((r["uid"] for r in parts if r["uid"]), None),
@@ -943,10 +1168,9 @@ def _merged(parts: list[dict]) -> dict:
             if modelled
             else ""
         ),
-        "raw": (
-            min(rooted, key=lambda r: (_naive_utc(r["raw_at"]), r["raw"]))["raw"]
-            if rooted
-            else ""
+        "raw": source["raw"] if source is not None else "",
+        "excerpt_unavailable": bool(
+            source is not None and source.get("excerpt_unavailable")
         ),
     }
 
@@ -967,9 +1191,13 @@ def read_facets(
     start: datetime | None = None,
     end: datetime | None = None,
     extents: dict[str, Extent | None] | None = None,
+    versions: bool = False,
 ) -> dict[str, dict]:
     """What the Ask page shows and groups each row by. Rows with no spans in
     the project are left out, which is also how hand-over ids are checked.
+    With ``versions`` (Ask's split by version is on), each row also carries
+    its ``prompt_version`` from a second read of the same spans; without,
+    the read is the same as it always was.
 
     A session reads through the id remap: a straddler's or a consolidated
     group's spans make one row, under every session id asked for that
@@ -980,14 +1208,22 @@ def read_facets(
     pick, or read here first) rather than the whole window: a sample spread
     over a month reads each day about once. Every span a row reads starts
     inside its batch's bounds, so its facets are what a read of the whole
-    window gives."""
+    window gives.
+
+    The trajectory read state is resolved once: the SQL is built and every
+    batch's excerpt sources are hydrated under that same state."""
     from tracer.services.analysis_retention import deleted_source_ids, source_generation
+    from tracer.services.clickhouse.v2.trajectory_hydration import (
+        trajectory_read_state,
+    )
 
     generation = source_generation(project_id)
     askers, aliases = _resolve(row_type, list(dict.fromkeys(str(i) for i in ids)))
     raw_ids = list(aliases)
     window, params_window = _facet_window(start, end)
-    sql = _FACET_SQL[row_type].format(window=window)
+    read_state = trajectory_read_state()
+    template = _facet_sql(row_type, read_state)
+    sql = template.format(window=window)
     batches: list[tuple[list[str], dict[str, Any]]] = [(raw_ids, {})] if raw_ids else []
     if len(raw_ids) > _FACET_BATCH:
         # Spans are read by the ids they carry, so batches are of those ids.
@@ -1002,7 +1238,7 @@ def read_facets(
             (i for i in raw_ids if known.get(i) is not None),
             key=lambda i: (known[i].first, i),
         )
-        sql = _FACET_SQL[row_type].format(
+        sql = template.format(
             window=f"{window} AND start_time >= %(b_start)s AND start_time <= %(b_end)s"
         )
         batches = [
@@ -1027,8 +1263,34 @@ def read_facets(
                 **bounds,
             },
         )
+        _hydrate_excerpt_sources(rows, read_state, project_id=str(project_id))
         for row in rows:
             parts[aliases[str(row["rid"])]].append(row)
+    # A session read under several ids takes its earliest versioned span.
+    first: dict[str, tuple[tuple, str]] = {}
+    if versions:
+        # The bounds the facet read puts on a span's start.
+        edges: tuple[tuple[str, str], ...] = (
+            ((">=", "w_start"), ("<", "w_end")) if window else ()
+        )
+        if len(raw_ids) > _FACET_BATCH:
+            edges += ((">=", "b_start"), ("<=", "b_end"))
+        version_sql = _version_sql(row_type, edges)
+        for chunk, bounds in batches:
+            given = {**params_window, **bounds}
+            for row in _ch(
+                version_sql,
+                {
+                    "pid": str(project_id),
+                    "ids": tuple(chunk),
+                    **given,
+                    **_whole_hours(edges, given),
+                },
+            ):
+                survivor = aliases[str(row["rid"])]
+                key = (_naive_utc(row["pv_at"]), str(row["pv_sid"]))
+                if survivor not in first or key < first[survivor][0]:
+                    first[survivor] = (key, str(row["pv"]))
     out = FacetRows(source_generation=generation)
     raw_trace_ids = (
         [str(row.get("tid") or rid) for rid, values in parts.items() for row in values]
@@ -1080,7 +1342,9 @@ def read_facets(
         if source_ids & deleted_traces or expanded & deleted_sessions:
             continue
         row = _merged(rows)
-        text = excerpt_of(row.get("raw"))
+        # A source whose content is gone is "" here, never its preview.
+        unavailable = bool(row.get("excerpt_unavailable"))
+        text = "" if unavailable else excerpt_of(row.get("raw"))
         if row_type == "spans":
             kind = str(row.get("kind") or "span").lower()
             text = (
@@ -1107,8 +1371,11 @@ def read_facets(
             ),
             "error": bool(row.get("err")),
             "excerpt": text,
+            "excerpt_unavailable": unavailable,
             "trace_id": str(row.get("tid") or "") or None,
         }
+        if versions:
+            facets["prompt_version"] = first[survivor][1] if survivor in first else ""
         for asker in askers[survivor]:
             out[asker] = dict(facets)
     survivors = _user_survivors(
@@ -1129,10 +1396,17 @@ def read_facets(
 
 
 def write_rows(
-    task_id, unit: str, ranked: list[tuple[str, int]], facets: dict[str, dict]
+    task_id,
+    unit: str,
+    ranked: list[tuple[str, int]],
+    facets: dict[str, dict],
+    *,
+    versions: bool = False,
 ) -> int:
     """Store the rows a run reads with their facets, in sample order. A row
-    already stored keeps its place (the unique index ignores it)."""
+    already stored keeps its place (the unique index ignores it). Only with
+    ``versions`` (Ask's split by version is on) is a row's prompt version
+    stored; otherwise it stays NULL."""
     from tfc.ee_gates import trace_retention_cutoff
     from tracer.models.eval_task import EvalTask
     from tracer.models.instant_eval import InstantEvalRow, InstantEvalRun
@@ -1167,7 +1441,13 @@ def write_rows(
             duration_ms=f["duration_ms"],
             error=f["error"],
             excerpt=f["excerpt"],
+            excerpt_unavailable=bool(f.get("excerpt_unavailable")),
             trace_id=f["trace_id"] if row_type == "spans" else None,
+            **(
+                {"prompt_version": f.get("prompt_version")}
+                if versions and f.get("prompt_version") is not None
+                else {}
+            ),
         )
         for row_id, rank in ranked
         if (f := facets.get(row_id)) is not None
@@ -1193,8 +1473,21 @@ def write_rows(
             run is not None and run.cancelled_at is not None
         ) or EvalTask._base_manager.filter(pk=task_id, deleted=True).exists():
             return 0
+        # Off, the INSERT names only the columns it named before the prompt
+        # version: ``bulk_create`` names every column the model has.
+        base = [
+            f
+            for f in InstantEvalRow._meta.concrete_fields
+            if not f.primary_key and f.name != "prompt_version"
+        ]
         for chunk in _chunks(objs, _WRITE_BATCH):
-            InstantEvalRow.objects.bulk_create(chunk, ignore_conflicts=True)
+            if versions:
+                InstantEvalRow.objects.bulk_create(chunk, ignore_conflicts=True)
+            else:
+                # Django's private bulk INSERT; the stubs do not declare it.
+                InstantEvalRow.objects._insert(  # type: ignore[attr-defined]
+                    chunk, fields=base, on_conflict=OnConflict.IGNORE
+                )
     if len(objs) >= ANALYZE_AFTER:
         analyze("tracer_instant_eval_row")
     return len(objs)
@@ -1205,6 +1498,7 @@ def extend_run(run) -> int:
     the view runs out). Returns how many rows were added."""
     from tracer.models.instant_eval import InstantEvalRow
     from tracer.services import instant_eval_users
+    from tracer.services import instant_eval_version_split as version_split
 
     task = run.eval_task
     stored = InstantEvalRow.objects.filter(task_id=task.id)
@@ -1262,12 +1556,20 @@ def extend_run(run) -> int:
         ranked_ids = sorted(session_ids, key=lambda s: (hashes.get(s, 0), s))
     else:
         ranked_ids = [rid for rid, _ in picked]
+    # Once a run holds a row read without its versions, later rows are read
+    # without them too: one run never mixes the two.
+    versions = version_split.enabled_for_id(
+        run.organization_id, run.created_by_id or None
+    )
+    if versions and rank_base:
+        versions = not stored.filter(prompt_version__isnull=True).exists()
+    read = {"versions": True} if versions else {}
     facets = read_facets(
-        project_id, row_type, ranked_ids, start=start, end=end, extents=extents
+        project_id, row_type, ranked_ids, start=start, end=end, extents=extents, **read
     )
     ranked = [(rid, rank_base + i) for i, rid in enumerate(ranked_ids)]
     with transaction.atomic():
-        added = write_rows(task.id, run.unit, ranked, facets)
+        added = write_rows(task.id, run.unit, ranked, facets, **read)
         type(run).objects.filter(id=run.id, cancelled_at__isnull=True).update(
             hash_cursor=str(cursor)
         )

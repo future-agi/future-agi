@@ -113,7 +113,7 @@ const AddedEvaluationCard = ({
             variant="body2"
             color="text.primary"
             fontWeight={600}
-            fontSize="12px"
+            fontSize="11px"
           >
             {name}
           </Typography>
@@ -126,7 +126,7 @@ const AddedEvaluationCard = ({
             </IconButton>
           )}
         </Box>
-        <Typography variant="caption" color="text.secondary" fontSize="12px">
+        <Typography variant="caption" color="text.secondary" fontSize="11px">
           {description}
         </Typography>
         <Box

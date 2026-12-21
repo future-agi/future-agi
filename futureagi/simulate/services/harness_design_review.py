@@ -18,6 +18,9 @@ from simulate.models import HarnessAgentVersionRuntime, HostedHarnessJob
 from simulate.services.harness_design_contract import (
     apply_edits_to_contract,
     build_proposal,
+    detect_untestable_rules,
+    merge_untestable_rules,
+    normalize_untestable_rule,
 )
 from simulate.services.hosted_harness import BUILD_PIN_KEY, HostedHarnessError
 
@@ -34,7 +37,8 @@ STATUSES = (AWAITING_APPROVAL, APPROVED, DISCARDED)
 AWAITING_STAGE = "awaiting_approval"
 DISCARD_REASON = "design_discarded"
 
-OPS = ("remove", "edit")
+OPS = ("remove", "edit", "add")
+MAX_RULE_CHARS = 2000
 COLLECTIONS = {
     "table": "tables",
     "tool": "tools",
@@ -84,13 +88,25 @@ def _agent_of(runtime: HarnessAgentVersionRuntime) -> tuple[str, str]:
     )
 
 
-def review_applies(runtime: HarnessAgentVersionRuntime | None) -> bool:
+def review_applies(
+    runtime: HarnessAgentVersionRuntime | None,
+    payload: dict[str, Any] | None = None,
+) -> bool:
     """A design is reviewed only where the build can start from it, so an approved
-    change always reaches the sandbox."""
+    change always reaches the sandbox. A build ``payload`` in an unreviewed mode (a
+    clone of a connected agent) is never reviewed, whatever its version stores."""
     return bool(
         _switched_on()
         and runtime is not None
+        and not unreviewed_build(payload)
         and reviewable(runtime.source_kind, *_agent_of(runtime))
+    )
+
+
+def unreviewed_build(payload: dict[str, Any] | None) -> bool:
+    """Whether a build's own mode is never reviewed."""
+    return str(((payload or {}).get("agent") or {}).get("mode") or "") in (
+        _UNREVIEWED_MODES
     )
 
 
@@ -98,7 +114,7 @@ def review_wanted(
     payload: dict[str, Any], runtime: HarnessAgentVersionRuntime | None
 ) -> bool:
     if runtime is not None:
-        return review_applies(runtime)
+        return review_applies(runtime, payload)
     if not _switched_on():
         return False
     from simulate.services.harness_versioning.backfill import legacy_source
@@ -271,13 +287,41 @@ def begin_design_review(
     if contract is None or runtime is None:
         contract = None
         if runtime is None or not getattr(runtime, "agent_version_id", None):
+            named = str(
+                ((job.payload or {}).get("metadata") or {}).get("agent_version_id")
+                or ""
+            )
+            if named and job.agent_version_id and named != str(job.agent_version_id):
+                # The build named a version it couldn't find: read that one or
+                # none, never the job's own in its place.
+                _close_reading(
+                    job,
+                    {"agent_version_id": named},
+                    code="version_not_readable",
+                    message=(
+                        "The agent version this build names couldn't be read. "
+                        "Pick the version again, or another version, and build again."
+                    ),
+                    retryable=False,
+                )
+                return
             runtime = _side_row(job.agent_version_id) if job.agent_version_id else None
-        if runtime is None or not review_applies(runtime):
+        if runtime is None or not review_applies(runtime, job.payload):
             job.state = HostedHarnessJob.State.QUEUED
             job.current_stage = "queued"
             job.save(update_fields=["state", "current_stage", "updated_at"])
             return
-    _build_as_read(job, runtime)
+    try:
+        _build_as_read(job, runtime)
+    except HostedHarnessError as exc:
+        _close_reading(
+            job,
+            {"agent_version_id": str(runtime.agent_version_id)},
+            code=exc.code,
+            message=exc.message,
+            retryable=exc.retryable,
+        )
+        return
     if contract is None:
         contract = stored_read_contract(runtime.agent_version_id)
     if contract is not None:
@@ -347,13 +391,83 @@ def refreshed_agent(
 
 
 def move_build_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
+    from simulate.services.harness_agent_versions import ADMITTED_VERSION_KEY
+
     metadata = dict((job.payload or {}).get("metadata") or {})
     metadata[BUILD_PIN_KEY] = str(runtime.agent_version_id)
-    if metadata.get("agent_version_id"):
-        metadata["agent_version_id"] = str(runtime.agent_version_id)
+    # The version reviewed and built is the one the job says it was admitted with.
+    for key in ("agent_version_id", ADMITTED_VERSION_KEY):
+        if metadata.get(key):
+            metadata[key] = str(runtime.agent_version_id)
     job.agent_version = runtime.agent_version
     job.payload = {**(job.payload or {}), "metadata": metadata}
     job.save(update_fields=["agent_version", "payload", "updated_at"])
+
+
+def carry_design_to(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> bool:
+    from simulate.services.agent_contracts import (
+        reading_digest,
+        stored_read_contract,
+        version_contract_key,
+    )
+
+    review = stored_review(job)
+    if review is None or review.get("status") != APPROVED:
+        return False
+    version_id = runtime.agent_version_id
+    if str(review.get("agent_version_id") or "") == str(version_id):
+        return False
+    contract = stored_read_contract(version_id)
+    _write(
+        job,
+        {
+            **review,
+            "agent_version_id": str(version_id),
+            "source_contract_key": version_contract_key(version_id),
+            "source_reading": (
+                reading_digest(contract)
+                if contract is not None
+                else review.get("source_reading")
+            ),
+            "carried_from_agent_version_id": review.get("agent_version_id"),
+        },
+    )
+    job.save(update_fields=["payload", "updated_at"])
+    return True
+
+
+def read_design_again(
+    job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime
+) -> None:
+    _build_as_read(job, runtime)
+    _write(
+        job,
+        {
+            "status": READING,
+            "agent_version_id": str(runtime.agent_version_id),
+            "created_at": timezone.now().isoformat(),
+        },
+    )
+    job.state = HostedHarnessJob.State.RECEIVED
+    job.current_stage = READING_STAGE
+    job.failure = None
+    job.terminal_at = None
+    job.cancel_requested_at = None
+    job.cancel_reason = None
+    job.save(
+        update_fields=[
+            "payload",
+            "state",
+            "current_stage",
+            "failure",
+            "terminal_at",
+            "cancel_requested_at",
+            "cancel_reason",
+            "updated_at",
+        ]
+    )
+    job_id = str(job.id)
+    transaction.on_commit(lambda: _start_reading(job_id))
 
 
 def _build_as_read(job: HostedHarnessJob, runtime: HarnessAgentVersionRuntime) -> None:
@@ -410,6 +524,131 @@ def reading_version_id(job_id: str) -> str | None:
     return str(waiting[1].get("agent_version_id") or "") or None
 
 
+def any_reading_waiting(version_id: str, *, job_id: str) -> bool:
+    """True while ``job_id`` or any sibling build in its organization is still
+    waiting on an agent reading for ``version_id``."""
+    if reading_version_id(job_id) == str(version_id):
+        return True
+    org_id = (
+        HostedHarnessJob.no_workspace_objects.filter(id=job_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if org_id is None:
+        return False
+    return bool(_readings_of([str(version_id)], {str(org_id)}).exists())
+
+
+def _readings_of(version_ids: list[str], organization_ids: set[str]):
+    return (
+        HostedHarnessJob.no_workspace_objects.filter(
+            organization_id__in=organization_ids,
+            state=HostedHarnessJob.State.RECEIVED,
+            deleted=False,
+            payload__metadata__design_review__status=READING,
+            payload__metadata__design_review__agent_version_id__in=version_ids,
+        )
+        .select_related("workspace")
+        .order_by("created_at")
+    )
+
+
+def _workspaces_of(workspace_ids: set[str]) -> dict[str, Any]:
+    from accounts.models import Workspace
+
+    if not workspace_ids:
+        return {}
+    return {
+        str(workspace.id): workspace
+        for workspace in Workspace.no_workspace_objects.filter(pk__in=workspace_ids)
+    }
+
+
+def _reader(
+    job: HostedHarnessJob, workspace_id: Any, workspace: Any
+) -> dict[str, str | None]:
+    from simulate.services.harness_environment import environment_name
+
+    if workspace_id is None:
+        in_scope = job.workspace_id is None
+    elif workspace is None:
+        in_scope = False
+    elif workspace.organization_id != job.organization_id:
+        in_scope = False
+    else:
+        job_workspace = job.workspace
+        in_scope = job.workspace_id == workspace.id or (
+            workspace.is_default
+            and (
+                job_workspace is None
+                or (
+                    job_workspace.is_default
+                    and job_workspace.organization_id == job.organization_id
+                )
+            )
+        )
+    if not in_scope:
+        return {"id": None, "name": None}
+    return {"id": str(job.id), "name": environment_name(job)}
+
+
+def reading_environment(
+    version_id: Any,
+    *,
+    organization_id: Any,
+    workspace_id: Any,
+    exclude_job_id: Any = None,
+) -> dict[str, str | None] | None:
+    """The environment of the version's own organization still reading this
+    version, if one is, named only when it is in the version's workspace."""
+    jobs = _readings_of([str(version_id)], {str(organization_id)})
+    if exclude_job_id is not None:
+        jobs = jobs.exclude(id=exclude_job_id)
+    jobs = list(jobs)
+    if not jobs:
+        return None
+    workspaces = _workspaces_of({str(workspace_id)} if workspace_id else set())
+    workspace = workspaces.get(str(workspace_id))
+    readers = [_reader(job, workspace_id, workspace) for job in jobs]
+    return next((reader for reader in readers if reader["id"]), readers[0])
+
+
+def reading_environments(versions: list[Any]) -> dict[str, dict[str, str | None]]:
+    """For each of these versions an environment of its own organization is still
+    reading, that environment, named only when it is in the version's workspace."""
+    found: dict[str, dict[str, str | None]] = {}
+    owners = {str(version.id): version for version in versions}
+    if not owners:
+        return found
+    jobs = list(
+        _readings_of(
+            list(owners), {str(version.organization_id) for version in versions}
+        )
+    )
+    if not jobs:
+        return found
+    workspaces = _workspaces_of(
+        {str(version.workspace_id) for version in versions if version.workspace_id}
+    )
+    for job in jobs:
+        version_id = str(
+            ((job.payload or {}).get("metadata") or {})
+            .get(REVIEW_KEY, {})
+            .get("agent_version_id")
+        )
+        version = owners.get(version_id)
+        if version is None or str(version.organization_id) != str(job.organization_id):
+            continue
+        if (found.get(version_id) or {}).get("id"):
+            continue
+        found[version_id] = _reader(
+            job,
+            version.workspace_id,
+            workspaces.get(str(version.workspace_id)),
+        )
+    return found
+
+
 def _close_reading(
     job: HostedHarnessJob,
     review: dict[str, Any],
@@ -444,6 +683,11 @@ def _close_reading(
             "updated_at",
         ]
     )
+    from simulate.services.hosted_harness_key_retirement import (
+        schedule_job_sandbox_key_retirement,
+    )
+
+    schedule_job_sandbox_key_retirement(job.id)
     project_terminal_job_onto_run(job, now)
     logger.info("design_reading_failed", environment_id=str(job.id), code=code)
 
@@ -480,9 +724,20 @@ def fail_stale_reading(job: HostedHarnessJob) -> bool:
         or job.state != HostedHarnessJob.State.RECEIVED
     ):
         return False
+    from simulate.models import SandboxSlot
+    from simulate.services.sandbox_admission import has_fresh_waiting_slot
     from simulate.tasks.harness_agent_versions import DESIGN_READING_DEADLINE_SECONDS
 
-    cutoff = timezone.now() - timedelta(seconds=DESIGN_READING_DEADLINE_SECONDS)
+    now = timezone.now()
+    hard_cap_cutoff = now - timedelta(seconds=DESIGN_READING_DEADLINE_SECONDS * 4)
+    if has_fresh_waiting_slot(
+        SandboxSlot.Kind.AGENT_READING,
+        owner_id_prefix=f"design:{job.id}:",
+        now=now,
+    ) and not _reading_started_before(review, hard_cap_cutoff):
+        return False
+
+    cutoff = now - timedelta(seconds=DESIGN_READING_DEADLINE_SECONDS)
     if not _reading_started_before(review, cutoff):
         return False
     failed = fail_design_reading(
@@ -498,6 +753,10 @@ def fail_stale_reading(job: HostedHarnessJob) -> bool:
 
 
 def sweep_stale_readings() -> dict[str, int]:
+    from simulate.models import SandboxSlot
+    from simulate.services.sandbox_admission import has_fresh_waiting_slot
+    from simulate.tasks.harness_agent_versions import schedule_design_reading
+
     job_ids = list(
         HostedHarnessJob.no_workspace_objects.filter(
             state=HostedHarnessJob.State.RECEIVED,
@@ -507,6 +766,7 @@ def sweep_stale_readings() -> dict[str, int]:
     counts = {"checked": 0, "failed": 0}
     for job_id in job_ids:
         counts["checked"] += 1
+        redispatch = False
         try:
             with transaction.atomic():
                 job = (
@@ -514,8 +774,17 @@ def sweep_stale_readings() -> dict[str, int]:
                     .filter(id=job_id)
                     .first()
                 )
-                if job is not None and fail_stale_reading(job):
-                    counts["failed"] += 1
+                if job is not None:
+                    if fail_stale_reading(job):
+                        counts["failed"] += 1
+                    elif has_fresh_waiting_slot(
+                        SandboxSlot.Kind.AGENT_READING,
+                        owner_id_prefix=f"design:{job.id}:",
+                    ):
+                        redispatch = True
+            if redispatch:
+                schedule_design_reading(str(job_id))
+                counts["redispatched"] = counts.get("redispatched", 0) + 1
         except Exception:
             logger.exception("design_reading_sweep_failed", environment_id=str(job_id))
     return counts
@@ -622,6 +891,20 @@ def _effective(proposal: dict[str, Any], edits: list[dict[str, Any]]) -> dict[st
         for item in view.get(key) or []
     }
     for edit in edits:
+        if edit["op"] == "add" and edit["kind"] == "rule":
+            rule_id = str(edit.get("id") or "")
+            if rule_id and ("rule", rule_id) not in by_id:
+                added_rule = {
+                    "id": rule_id,
+                    "text": edit["text"],
+                    "source": "your_change",
+                    "removed": False,
+                    "edited": True,
+                    "original_text": None,
+                }
+                view.setdefault("rules", []).append(added_rule)
+                by_id[("rule", rule_id)] = added_rule
+            continue
         item = by_id.get((edit["kind"], edit.get("id")))
         if item is None:
             continue
@@ -702,11 +985,88 @@ def _with_ids(edits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def extract_runtime_untestable_rules(
+    job: HostedHarnessJob,
+    rules: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Collect untestable_rules emitted in ALK's stage_outputs artifacts."""
+    rule_list = rules or []
+    rules_by_id = {str(rule["id"]): rule for rule in rule_list if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in rule_list
+        if str(rule.get("text") or "").strip()
+    }
+    found: list[dict[str, Any]] = []
+    for output in getattr(job, "stage_outputs", None) or []:
+        if not isinstance(output, dict):
+            continue
+        data = output.get("data")
+        candidates = []
+        if isinstance(data, dict) and isinstance(data.get("untestable_rules"), list):
+            candidates.extend(data["untestable_rules"])
+        elif isinstance(output.get("untestable_rules"), list):
+            candidates.extend(output["untestable_rules"])
+        for raw in candidates:
+            entry = normalize_untestable_rule(raw, rules_by_id, rules_by_text)
+            if entry is not None:
+                found.append(entry)
+    return found
+
+
+def _merge_untestable_rules(
+    view: dict[str, Any],
+    runtime_entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    all_rules = view.get("rules") or []
+    kept_rules = [rule for rule in all_rules if not rule.get("removed")]
+    removed_tools = {
+        tool["id"] for tool in view.get("tools") or [] if tool.get("removed")
+    }
+    removed_tables = {
+        table["id"] for table in view.get("tables") or [] if table.get("removed")
+    }
+    rules_by_id = {str(rule["id"]): rule for rule in all_rules if rule.get("id")}
+    rules_by_text = {
+        str(rule["text"]).strip().casefold(): rule
+        for rule in all_rules
+        if str(rule.get("text") or "").strip()
+    }
+    explicit_entries: list[dict[str, Any]] = []
+    for entry in view.get("untestable_rules") or []:
+        if not isinstance(entry, dict):
+            continue
+        kept_reasons = [
+            part.strip()
+            for part in str(entry.get("reason") or "").split(";")
+            if part.strip()
+            and not part.strip().startswith(
+                ("References unsupported tool ", "References removed ")
+            )
+        ]
+        if kept_reasons:
+            explicit_entries.append({**entry, "reason": "; ".join(kept_reasons)})
+
+    dynamic_entries = detect_untestable_rules(
+        kept_rules,
+        view.get("unsupported") or [],
+        removed_tools=removed_tools,
+        removed_tables=removed_tables,
+    )
+    return merge_untestable_rules(
+        [*explicit_entries, *dynamic_entries, *runtime_entries],
+        rules_by_id=rules_by_id,
+        rules_by_text=rules_by_text,
+        include_removed=True,
+    )
+
+
 def design_document(job: HostedHarnessJob) -> dict[str, Any]:
     review = review_for(job)
     edits = review.get("edits") or []
     view = _effective(review.get("proposal") or {}, edits)
     removed_tools = {tool["id"] for tool in view.get("tools") or [] if tool["removed"]}
+    runtime_untestable = extract_runtime_untestable_rules(job, view.get("rules") or [])
     return {
         "environment_id": str(job.id),
         "status": review.get("status") or AWAITING_APPROVAL,
@@ -728,6 +1088,7 @@ def design_document(job: HostedHarnessJob) -> dict[str, Any]:
             {**one, "removed": one["tool"] in removed_tools}
             for one in view.get("unsupported") or []
         ],
+        "untestable_rules": _merge_untestable_rules(view, runtime_untestable),
         "edits": _with_ids(edits),
         "revision": review_revision(review),
         "created_at": review.get("created_at"),
@@ -788,6 +1149,27 @@ def _require_open(review: dict[str, Any]) -> None:
 
 def _validate(view: dict[str, Any], edit: dict[str, Any]) -> None:
     op, kind = edit["op"], edit["kind"]
+    if op == "add":
+        if kind != "rule":
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "Only rules can be added; other changes go through the builder",
+                status_code=422,
+            )
+        rule_text = str(edit.get("text") or "").strip()
+        if not rule_text:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                "The rule needs some text",
+                status_code=422,
+            )
+        if len(rule_text) > MAX_RULE_CHARS:
+            raise HostedHarnessError(
+                "design_edit_invalid",
+                f"A rule can be at most {MAX_RULE_CHARS} characters",
+                status_code=422,
+            )
+        return
     if op == "edit" and kind != "rule":
         raise HostedHarnessError(
             "design_edit_invalid",
@@ -846,8 +1228,13 @@ def add_edit(
     with transaction.atomic():
         locked, review = _locked(job)
         _require_open(review)
-        record: dict[str, Any] = {"op": op, "kind": kind, "id": str(item_id)}
-        if op == "edit":
+        resolved_id = (
+            f"rule-added-{uuid.uuid4().hex[:12]}"
+            if op == "add"
+            else str(item_id).strip()
+        )
+        record: dict[str, Any] = {"op": op, "kind": kind, "id": resolved_id}
+        if op in ("edit", "add"):
             record["text"] = str(text or "").strip()
         edits = [
             one
@@ -1151,6 +1538,8 @@ def _back_to_waiting(job: HostedHarnessJob, review: dict[str, Any]) -> None:
 
 
 def reopen_after_sources_refused(job_id: Any, review_id: Any) -> bool:
+    from functools import partial
+
     from simulate.services.agent_contracts import remove_contract
     from simulate.services.harness_designs import AWAITING_REVIEW
 
@@ -1175,8 +1564,8 @@ def reopen_after_sources_refused(job_id: Any, review_id: Any) -> bool:
             job, review.get("approved_seed_key") or review.get("approved_contract_key")
         )
         _back_to_waiting(job, review)
-    if seed_key:
-        remove_contract(seed_key)
+        if seed_key:
+            transaction.on_commit(partial(remove_contract, seed_key))
     logger.info("design_review_reopened_sources_refused", environment_id=str(job_id))
     return True
 
@@ -1199,6 +1588,7 @@ def approve(
     build could not be started. A design read with picked sources accepts them in the
     same transaction; the source review's worker starts the build once they are applied."""
     from simulate.services.agent_contracts import remove_contract
+    from simulate.services.harness_agent_versions import _side_row, browser_gate
     from simulate.services.harness_designs import AWAITING_REVIEW
     from simulate.services.harness_usage import require_harness_authoring
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
@@ -1212,6 +1602,8 @@ def approve(
     _require_open_at(first, revision)
     _require_revision(first, revision)
     _sources_refusal(has_review_sources(job), sources)
+    # The reading may have found a browser agent; refused before the build starts.
+    browser_gate(_side_row(job.agent_version_id) if job.agent_version_id else None)
     edits = first.get("edits") or []
     seed_key = (
         _store_approved_contract(job, first) if _reviewed_key(first) or edits else ""
@@ -1242,6 +1634,13 @@ def approve(
                     "approved_seed_key": seed_key,
                 },
             )
+            # The approval starts a new build under this job's id: what an earlier
+            # attempt's lapsed lease left must not carry its place into it.
+            from simulate.services.sandbox_admission import (
+                fence_lapsed_hosted_job_slots,
+            )
+
+            fence_lapsed_hosted_job_slots(locked.id)
             locked.state = HostedHarnessJob.State.QUEUED
             locked.current_stage = AWAITING_REVIEW if sourced else "queued"
             locked.save(

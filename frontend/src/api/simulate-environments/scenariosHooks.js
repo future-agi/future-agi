@@ -14,6 +14,7 @@ import {
   getScenarioValidation,
   getRunningScenarioValidation,
   archiveScenario,
+  bulkArchiveScenarios,
   restoreScenario,
   getSourceChanges,
 } from "src/api/simulate-environments/scenarios";
@@ -22,13 +23,18 @@ import {
   environmentVersionsKey,
   refreshDrafts,
 } from "src/api/simulate-environments/versions";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The scenarios list read path, mirroring useMyEnvironments: 0-indexed page in
  * the UI, 1-indexed on the wire, `select: toPage`, and keepPreviousData so a
  * page/filter change holds the current rows on screen instead of flashing empty.
  *
- * The list is safe to poll (§6), so it refetches on a 15s tick; filters, page
+ * Disconnected sockets fall back to polling from 15s. Filters, page
  * and grouping all live in the key, so a poll never resets what the user chose.
  * The `["harness-scenarios", jobId]` prefix lets Phase 2 invalidate the suite
  * after an amend without knowing the current page.
@@ -38,7 +44,14 @@ export const harnessScenariosListKey = (jobId) => ["harness-scenarios", jobId];
 
 export const harnessScenariosKey = (
   jobId,
-  { page = 0, pageSize = 25, search = "", groupBy, ordering, filters = {} } = {},
+  {
+    page = 0,
+    pageSize = 25,
+    search = "",
+    groupBy,
+    ordering,
+    filters = {},
+  } = {},
 ) => [
   ...harnessScenariosListKey(jobId),
   { page, pageSize, search, groupBy, ordering, filters },
@@ -59,6 +72,8 @@ const toPage = (data) => ({
   // Proved, kept as written and not proved over the whole suite; the lifecycle counts carry the
   // same three keys plus the four states and replace the proof counts when present.
   proofCounts: data?.lifecycle_counts ?? data?.proof_counts ?? null,
+  mustPassSummary: data?.must_pass_summary ?? null,
+  qualityReviewCounts: data?.quality_review_counts ?? null,
   // The scenario fields only the grader reads, decided by the environment's rules.
   privateFields: Array.isArray(data?.private_fields) ? data.private_fields : [],
 });
@@ -72,8 +87,34 @@ export function useHarnessScenarios({
   ordering,
   filters = {},
 } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(jobId);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.CONVERSATION ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_GENERATION ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT) &&
+      (event.environment_id === String(jobId) ||
+        event.job_id === String(jobId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: harnessScenariosListKey(jobId),
+      });
+    },
+  });
+
   return useQuery({
-    queryKey: harnessScenariosKey(jobId, { page, pageSize, search, groupBy, ordering, filters }),
+    queryKey: harnessScenariosKey(jobId, {
+      page,
+      pageSize,
+      search,
+      groupBy,
+      ordering,
+      filters,
+    }),
     queryFn: () =>
       listScenarios(jobId, {
         page: page + 1,
@@ -85,8 +126,12 @@ export function useHarnessScenarios({
       }),
     select: toPage,
     placeholderData: keepPreviousData,
-    refetchInterval: 15000,
-    enabled: Boolean(jobId),
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (q) =>
+      fallbackRefetchInterval(q, { active: true, baseMs: 15_000 }),
+    enabled: isEnabled,
   });
 }
 
@@ -97,14 +142,23 @@ export function useHarnessScenarios({
 export const harnessScenarioCoverageKey = (
   jobId,
   { search = "", filters = {}, rowAxis, colAxis } = {},
-) => [...harnessScenariosListKey(jobId), "coverage", { search, filters, rowAxis, colAxis }];
+) => [
+  ...harnessScenariosListKey(jobId),
+  "coverage",
+  { search, filters, rowAxis, colAxis },
+];
 
 export function useScenarioCoverage(
   jobId,
   { search = "", filters = {}, rowAxis, colAxis } = {},
 ) {
   return useQuery({
-    queryKey: harnessScenarioCoverageKey(jobId, { search, filters, rowAxis, colAxis }),
+    queryKey: harnessScenarioCoverageKey(jobId, {
+      search,
+      filters,
+      rowAxis,
+      colAxis,
+    }),
     queryFn: () =>
       scenarioCoverage(jobId, {
         search,
@@ -115,6 +169,8 @@ export function useScenarioCoverage(
         ...filters,
       }),
     placeholderData: keepPreviousData,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
     enabled: Boolean(jobId),
   });
 }
@@ -131,7 +187,9 @@ export function useAmendScenarios(jobId) {
     meta: { errorHandled: true },
     mutationFn: (body) => amendScenarios(jobId, body),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: harnessScenariosListKey(jobId) });
+      queryClient.invalidateQueries({
+        queryKey: harnessScenariosListKey(jobId),
+      });
       // The header and tab badge read the scenario count from the detail.
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(jobId) });
       // Only the list: a saved version's own diff and scenarios never change.
@@ -158,11 +216,32 @@ export const runningValidationKey = (envId) => [
 // when it ends, the scenarios and the run plan are read again, since what can run changed.
 export function useRunningScenarioValidation(envId) {
   const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: runningValidationKey(envId),
+        exact: true,
+      });
+    },
+  });
   const query = useQuery({
     queryKey: runningValidationKey(envId),
     queryFn: () => getRunningScenarioValidation(envId),
-    enabled: Boolean(envId),
-    refetchInterval: (q) => (q.state.data?.job_id ? VALIDATION_POLL_MS : false),
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (q) =>
+      fallbackRefetchInterval(q, {
+        active: Boolean(q.state.data?.job_id),
+        baseMs: VALIDATION_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
   const jobId = query.data?.job_id ?? null;
@@ -198,9 +277,24 @@ export function useValidateScenarios(envId) {
 // Poll one validation until it settles, then refetch the list so each case shows its new state.
 export function useScenarioValidation(envId, validationJobId) {
   const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId && validationJobId);
+  const queryKey = ["harness-scenario-validation", envId, validationJobId];
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(validationJobId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   return useQuery({
     // Outside the list prefix: a key under it would be refetched by the invalidate below, forever.
-    queryKey: ["harness-scenario-validation", envId, validationJobId],
+    queryKey,
     queryFn: async () => {
       const status = await getScenarioValidation(envId, validationJobId);
       if (status.state !== "validating") {
@@ -210,11 +304,14 @@ export function useScenarioValidation(envId, validationJobId) {
       }
       return status;
     },
-    enabled: Boolean(envId && validationJobId),
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      !query.state.data || query.state.data.state === "validating"
-        ? VALIDATION_POLL_MS
-        : false,
+      fallbackRefetchInterval(query, {
+        active: !query.state.data || query.state.data.state === "validating",
+        baseMs: VALIDATION_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }
@@ -235,6 +332,21 @@ export function useArchiveScenario(envId) {
       queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
       // A restore that isn't live lands in the unsaved changes.
       if (data?.live === false) refreshDrafts(queryClient, envId);
+    },
+  });
+}
+
+export function useBulkArchiveScenarios(envId) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { errorHandled: true },
+    mutationFn: ({ scenarioKeys, reason }) =>
+      bulkArchiveScenarios(envId, { scenarioKeys, reason }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: harnessScenariosListKey(envId),
+      });
+      queryClient.invalidateQueries({ queryKey: harnessEnvironmentKey(envId) });
     },
   });
 }

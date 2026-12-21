@@ -10,7 +10,7 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { preventHeaderSelection } from "src/utils/utils";
 import { useDebounce } from "src/hooks/use-debounce";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { fDateLocal } from "src/utils/format-time";
 import { LocalDateTime } from "src/components/date-time/LocalDateTime";
@@ -210,7 +210,7 @@ const UsersCustomModel = () => {
         variant="subtitle1"
         sx={{
           fontWeight: "600",
-          fontSize: "12px",
+          fontSize: "11px",
           textAlign: "left",
           marginBottom: "15px",
           color: "text.primary",

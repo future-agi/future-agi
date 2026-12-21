@@ -6,6 +6,7 @@ import React, {
   useRef,
 } from "react";
 import PropTypes from "prop-types";
+import { useRevealFindSpan } from "./useLoadedTraceFind";
 import { Box, Collapse, IconButton, Stack, Typography } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
@@ -16,8 +17,29 @@ import {
   formatTokenCount,
   formatCost,
 } from "src/sections/projects/LLMTracing/formatters";
-import { getTypeConfig } from "./spanTypeConfig";
-import { getOwnEvalScores } from "./evalScores";
+import { getTypeConfig, resolveSpanKind } from "./spanTypeConfig";
+// SW5-31: the same verdict rules as the Trace view (TraceTreeV2): an eval
+// with no verdict (a choice result, pending, skipped, a score error) is
+// neither a pass nor a failure.
+import {
+  collectSubtreeEvals,
+  countEvalStatuses,
+  evalPassOf,
+  evalStatusWord,
+  getOwnEvalScores,
+} from "./evalScores";
+import SpanMetricBadges from "./SpanMetricBadges";
+import { getSpanLatencyColor } from "./spanLatencyColor";
+import { passedOfTotal } from "./evalPassWording";
+import {
+  ROW_FOCUS_SX,
+  onSpanRowKeyDown,
+  tabStopRowId,
+} from "./spanTreeKeyboard";
+import {
+  getSummaryRootSpanId,
+  resolveSpanUsageMetrics,
+} from "./traceUsageTotals";
 
 // ---------------------------------------------------------------------------
 // Helpers (same logic as TraceTreeV2)
@@ -60,41 +82,10 @@ function countErrors(entry) {
   return count;
 }
 
-function collectSubtreeEvals(entry) {
-  const evals = getOwnEvalScores(entry);
-  let pass = 0;
-  let fail = 0;
-  let total = evals.length;
-  for (const e of evals) {
-    const score =
-      e?.score ?? (e?.result === true ? 100 : e?.result === false ? 0 : null);
-    if (score === null || score === undefined) continue;
-    if (score >= 50 || score === true || score === 100) pass++;
-    else fail++;
-  }
-  if (entry.children?.length) {
-    for (const child of entry.children) {
-      const childEvals = collectSubtreeEvals(child);
-      pass += childEvals.pass;
-      fail += childEvals.fail;
-      total += childEvals.total;
-    }
-  }
-  return { pass, fail, total };
-}
-
 function getRootLatency(spans) {
   if (!spans?.length) return 0;
   const root = getSpan(spans[0]);
   return root?.latency_ms || root?.latency || 0;
-}
-
-function getLatencyColor(latency, rootLatency) {
-  if (!rootLatency || !latency) return "text.disabled";
-  const ratio = latency / rootLatency;
-  if (ratio >= 0.75) return "accent.fail";
-  if (ratio >= 0.5) return "status.warning.fg";
-  return "text.disabled";
 }
 
 // Left column defaults (pixels)
@@ -127,7 +118,7 @@ const TimelineToolbar = ({
     <Stack direction="row" alignItems="center" justifyContent="space-between">
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           fontWeight: 600,
           color: "text.disabled",
           letterSpacing: "0.03em",
@@ -155,7 +146,7 @@ const TimelineToolbar = ({
                   ? "solar:chevrons-up-down-linear"
                   : "solar:chevrons-down-up-linear"
               }
-              width={14}
+              width={13}
               color="text.disabled"
             />
           </IconButton>
@@ -173,7 +164,7 @@ const TimelineToolbar = ({
               icon={
                 showMetrics ? "solar:eye-linear" : "solar:eye-closed-linear"
               }
-              width={14}
+              width={13}
               color="text.disabled"
             />
           </IconButton>
@@ -192,7 +183,7 @@ const TimelineToolbar = ({
         borderRadius: "4px",
       }}
     >
-      <Iconify icon="solar:magnifier-linear" width={12} color="text.disabled" />
+      <Iconify icon="solar:magnifier-linear" width={11} color="text.disabled" />
       <Box
         component="input"
         placeholder="Search spans"
@@ -202,7 +193,7 @@ const TimelineToolbar = ({
           border: "none",
           outline: "none",
           flex: 1,
-          fontSize: 12,
+          fontSize: 11,
           color: "text.primary",
           bgcolor: "transparent",
           fontFamily: "inherit",
@@ -236,18 +227,26 @@ const TimelineRow = ({
   traceDuration,
   showMetrics,
   visibleMetrics,
+  neutralLatency = false,
   rootLatency,
   searchQuery,
   expandedSet,
   onToggleExpand,
   leftWidth,
+  tabStopId,
+  summaryRootSpanId,
+  traceSummary,
 }) => {
   const span = getSpan(entry);
   const hasChildren = entry.children?.length > 0;
   const isExpanded = expandedSet.has(span.id);
   const isSelected = selectedSpanId === span.id;
   const isRoot = depth === 0;
-  const type = (span.observation_type || "unknown").toLowerCase();
+  const type = (
+    resolveSpanKind(span) ||
+    span.observation_type ||
+    "unknown"
+  ).toLowerCase();
   const cfg = getTypeConfig(type);
   const spanName = span.name || "unnamed";
 
@@ -258,7 +257,13 @@ const TimelineRow = ({
   const durationMs = span.latency_ms || span.latency || 0;
   const leftPct = traceDuration > 0 ? (startMs / traceDuration) * 100 : 0;
   const widthPct = traceDuration > 0 ? (durationMs / traceDuration) * 100 : 0;
-  const tokens = span.total_tokens || 0;
+  const { totalTokens: resolvedTokens, cost: resolvedCost } =
+    resolveSpanUsageMetrics(span, {
+      isRootSpan:
+        isRoot && Boolean(summaryRootSpanId) && span.id === summaryRootSpanId,
+      traceSummary,
+    });
+  const tokens = resolvedTokens || 0;
   const hasError = span.status === "ERROR";
   const errorCount = isRoot ? countErrors(entry) : hasError ? 1 : 0;
   const isLlm = type === "llm" || type === "generation";
@@ -289,8 +294,24 @@ const TimelineRow = ({
 
   return (
     <>
+      {/* SW5-32: a tree row the keyboard can reach and select. */}
       <Box
+        role="treeitem"
+        data-trace-span-id={span.id}
+        aria-level={depth + 1}
+        aria-selected={isSelected}
+        aria-expanded={hasChildren ? isExpanded : undefined}
+        tabIndex={span.id === tabStopId ? 0 : -1}
         onClick={() => onSelect(span.id)}
+        onKeyDown={(e) =>
+          onSpanRowKeyDown(e, {
+            spanId: span.id,
+            hasChildren,
+            isExpanded,
+            onSelect,
+            onToggleExpand,
+          })
+        }
         sx={{
           display: "flex",
           alignItems: "center",
@@ -304,6 +325,7 @@ const TimelineRow = ({
           },
           borderBottom: "1px solid",
           borderColor: "divider",
+          ...ROW_FOCUS_SX,
         }}
       >
         {/* Left: span info with indentation — horizontally scrollable */}
@@ -338,6 +360,7 @@ const TimelineRow = ({
             {hasChildren ? (
               <IconButton
                 size="small"
+                aria-label={isExpanded ? "Collapse" : "Expand"}
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggleExpand(span.id);
@@ -346,7 +369,7 @@ const TimelineRow = ({
               >
                 <Iconify
                   icon="solar:alt-arrow-down-linear"
-                  width={12}
+                  width={11}
                   color="text.disabled"
                   sx={{
                     transform: isExpanded ? "rotate(0deg)" : "rotate(-90deg)",
@@ -360,8 +383,8 @@ const TimelineRow = ({
             <SvgColor
               src={cfg.icon}
               sx={{
-                width: 13,
-                height: 13,
+                width: 12,
+                height: 12,
                 color: cfg.color,
                 flexShrink: 0,
                 mr: 0.5,
@@ -380,7 +403,7 @@ const TimelineRow = ({
               <Typography
                 component="span"
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: isSelected ? 600 : 500,
                   color: "text.primary",
                   lineHeight: 1.4,
@@ -391,7 +414,7 @@ const TimelineRow = ({
               {modelName && (
                 <Typography
                   component="span"
-                  sx={{ fontSize: 12, color: "text.disabled" }}
+                  sx={{ fontSize: 11, color: "text.disabled" }}
                 >
                   {modelName}
                 </Typography>
@@ -402,8 +425,14 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 12,
-                        color: getLatencyColor(durationMs, rootLatency),
+                        fontSize: 11,
+                        color: getSpanLatencyColor({
+                          latency: durationMs,
+                          rootLatency,
+                          isRoot,
+                          hasError,
+                          neutralLatency,
+                        }),
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "2px",
@@ -417,7 +446,7 @@ const TimelineRow = ({
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "text.disabled",
                         display: "inline-flex",
                         alignItems: "center",
@@ -428,11 +457,11 @@ const TimelineRow = ({
                       {formatTokenCount(tokens)}
                     </Typography>
                   )}
-                  {visibleMetrics?.cost && span.cost > 0 && (
+                  {visibleMetrics?.cost && resolvedCost > 0 && (
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "text.disabled",
                         display: "inline-flex",
                         alignItems: "center",
@@ -443,14 +472,18 @@ const TimelineRow = ({
                         icon="solar:dollar-minimalistic-linear"
                         width={9}
                       />
-                      {formatCost(span.cost)}
+                      {formatCost(resolvedCost)}
                     </Typography>
                   )}
+                  <SpanMetricBadges
+                    entry={entry}
+                    visibleMetrics={visibleMetrics}
+                  />
                   {errorCount > 0 && (
                     <Typography
                       component="span"
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "accent.fail",
                         fontWeight: 600,
                         display: "inline-flex",
@@ -465,17 +498,31 @@ const TimelineRow = ({
                   {isRoot && subtreeEvals.total > 0 && (
                     <Typography
                       component="span"
+                      // The row keeps the compact N/M; hover and screen
+                      // readers get the Tree's full wording.
+                      role="img"
+                      aria-label={passedOfTotal(
+                        subtreeEvals.pass,
+                        subtreeEvals.total,
+                      )}
+                      title={passedOfTotal(
+                        subtreeEvals.pass,
+                        subtreeEvals.total,
+                      )}
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
+                        // An errored eval did not pass: marked like a fail.
                         color:
-                          subtreeEvals.fail > 0 ? "accent.fail" : "accent.pass",
+                          subtreeEvals.fail + subtreeEvals.error > 0
+                            ? "accent.fail"
+                            : "accent.pass",
                         fontWeight: 500,
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "2px",
                         bgcolor: (t) =>
                           alpha(
-                            subtreeEvals.fail > 0
+                            subtreeEvals.fail + subtreeEvals.error > 0
                               ? t.palette.accent.fail
                               : t.palette.accent.pass,
                             0.08,
@@ -486,7 +533,7 @@ const TimelineRow = ({
                     >
                       <Iconify
                         icon={
-                          subtreeEvals.fail > 0
+                          subtreeEvals.fail + subtreeEvals.error > 0
                             ? "solar:shield-warning-linear"
                             : "solar:shield-check-linear"
                         }
@@ -498,17 +545,12 @@ const TimelineRow = ({
                   {!isRoot &&
                     ownEvals.length > 0 &&
                     (() => {
-                      const ownPass = ownEvals.filter((e) => {
-                        const s =
-                          e?.score ??
-                          (e?.result === true
-                            ? 100
-                            : e?.result === false
-                              ? 0
-                              : null);
-                        return s != null && s >= 50;
-                      }).length;
-                      const ownFail = ownEvals.length - ownPass;
+                      // SW5-31: an eval with no verdict is neither. One
+                      // status reader with the Evals tab: an errored eval
+                      // counts as not passed.
+                      const ownCounts = countEvalStatuses(ownEvals);
+                      const ownPass = ownCounts.pass;
+                      const ownFail = ownCounts.fail + ownCounts.error;
                       return (
                         <CustomTooltip
                           card
@@ -520,12 +562,15 @@ const TimelineRow = ({
                             <Box sx={{ p: 0.25, minWidth: 120 }}>
                               <Typography
                                 sx={{
-                                  fontSize: 12,
+                                  fontSize: 11,
                                   color: "rgba(255,255,255,0.5)",
                                   mb: 0.25,
                                 }}
                               >
-                                {ownPass}/{ownEvals.length} passed
+                                {passedOfTotal(
+                                  ownPass,
+                                  ownCounts.total || ownEvals.length,
+                                )}
                               </Typography>
                               {ownEvals.map((e, i) => {
                                 const s =
@@ -535,7 +580,15 @@ const TimelineRow = ({
                                     : e?.result === false
                                       ? 0
                                       : null);
-                                const p = s != null && s >= 50;
+                                const verdict = evalPassOf(e);
+                                const p = verdict === true;
+                                // SW5-31: no verdict reads its reason word, grey.
+                                const tone =
+                                  verdict === null
+                                    ? "text.secondary"
+                                    : p
+                                      ? "status.success.solid"
+                                      : "status.danger.solid";
                                 return (
                                   <Box
                                     key={i}
@@ -548,20 +601,18 @@ const TimelineRow = ({
                                   >
                                     <Iconify
                                       icon={
-                                        p
-                                          ? "solar:check-circle-linear"
-                                          : "solar:danger-circle-linear"
+                                        verdict === null
+                                          ? "solar:minus-circle-linear"
+                                          : p
+                                            ? "solar:check-circle-linear"
+                                            : "solar:danger-circle-linear"
                                       }
-                                      width={12}
-                                      sx={{
-                                        color: p
-                                          ? "status.success.solid"
-                                          : "status.danger.solid",
-                                      }}
+                                      width={11}
+                                      sx={{ color: tone }}
                                     />
                                     <Typography
                                       sx={{
-                                        fontSize: 12,
+                                        fontSize: 11,
                                         color: "text.primary",
                                         flex: 1,
                                       }}
@@ -570,14 +621,16 @@ const TimelineRow = ({
                                     </Typography>
                                     <Typography
                                       sx={{
-                                        fontSize: 12,
-                                        color: p
-                                          ? "status.success.solid"
-                                          : "status.danger.solid",
+                                        fontSize: 11,
+                                        color: tone,
                                         fontWeight: 600,
                                       }}
                                     >
-                                      {s != null ? `${s}%` : "\u2014"}
+                                      {verdict === null
+                                        ? evalStatusWord(e)
+                                        : s != null
+                                          ? `${s}%`
+                                          : "\u2014"}
                                     </Typography>
                                   </Box>
                                 );
@@ -588,10 +641,15 @@ const TimelineRow = ({
                           <Typography
                             component="span"
                             sx={{
-                              fontSize: 12,
+                              fontSize: 11,
                               fontWeight: 600,
+                              // SW5-31: verdicts that never ran are neither.
                               color:
-                                ownFail > 0 ? "accent.fail" : "accent.pass",
+                                ownFail > 0
+                                  ? "accent.fail"
+                                  : ownPass > 0
+                                    ? "accent.pass"
+                                    : "text.disabled",
                               display: "inline-flex",
                               alignItems: "center",
                               gap: "2px",
@@ -602,7 +660,9 @@ const TimelineRow = ({
                               icon={
                                 ownFail > 0
                                   ? "solar:shield-warning-linear"
-                                  : "solar:shield-check-linear"
+                                  : ownPass > 0
+                                    ? "solar:shield-check-linear"
+                                    : "solar:shield-linear"
                               }
                               width={12}
                             />
@@ -661,7 +721,7 @@ const TimelineRow = ({
             {widthPct > 30 && (
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "common.white",
                   fontWeight: 600,
                   whiteSpace: "nowrap",
@@ -680,7 +740,7 @@ const TimelineRow = ({
                 left: `${Math.max(leftPct + widthPct + 0.5, 0)}%`,
                 top: "50%",
                 transform: "translateY(-50%)",
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.secondary",
                 whiteSpace: "nowrap",
                 fontWeight: 500,
@@ -706,11 +766,13 @@ const TimelineRow = ({
               traceDuration={traceDuration}
               showMetrics={showMetrics}
               visibleMetrics={visibleMetrics}
+              neutralLatency={neutralLatency}
               rootLatency={rootLatency}
               searchQuery={searchQuery}
               expandedSet={expandedSet}
               onToggleExpand={onToggleExpand}
               leftWidth={leftWidth}
+              tabStopId={tabStopId}
             />
           ))}
         </Collapse>
@@ -728,23 +790,34 @@ TimelineRow.propTypes = {
   traceDuration: PropTypes.number.isRequired,
   showMetrics: PropTypes.bool,
   visibleMetrics: PropTypes.object,
+  neutralLatency: PropTypes.bool,
   rootLatency: PropTypes.number,
   searchQuery: PropTypes.string,
   expandedSet: PropTypes.instanceOf(Set).isRequired,
   onToggleExpand: PropTypes.func.isRequired,
   leftWidth: PropTypes.number.isRequired,
+  tabStopId: PropTypes.string,
+  summaryRootSpanId: PropTypes.string,
+  traceSummary: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
 // SpanTreeTimeline
 // ---------------------------------------------------------------------------
 const SpanTreeTimeline = ({
+  resizable = true,
   spans,
   selectedSpanId,
+  revealSpanId,
+  revealRequest,
   onSelectSpan,
   showMetrics: showMetricsProp,
   visibleMetrics: visibleMetricsProp,
+  neutralLatency = false,
   onToggleMetrics: onToggleMetricsProp,
+  axisRangeMs,
+  traceSummary = null,
+  summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
   const [showMetricsLocal, setShowMetricsLocal] = useState(true);
@@ -798,6 +871,11 @@ const SpanTreeTimeline = ({
   );
   const allCollapsed = expandedSet.size === 0;
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
+  const derivedRootSpanId = useMemo(() => getSummaryRootSpanId(spans), [spans]);
+  const summaryRootSpanId =
+    summaryRootSpanIdProp !== undefined
+      ? summaryRootSpanIdProp
+      : derivedRootSpanId;
 
   // Re-expand all when a new trace loads
   const spansKey = spans?.length ? getSpan(spans[0])?.id : null;
@@ -807,6 +885,14 @@ const SpanTreeTimeline = ({
       setSearchQuery("");
     }
   }, [spansKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useRevealFindSpan(
+    spans,
+    revealSpanId,
+    setExpandedSet,
+    setSearchQuery,
+    revealRequest,
+  );
 
   const handleCollapseAll = useCallback(() => setExpandedSet(new Set()), []);
   const handleExpandAll = useCallback(
@@ -821,6 +907,12 @@ const SpanTreeTimeline = ({
       return next;
     });
   }, []);
+
+  // SW5-32: the one row Tab lands on (roving tabindex).
+  const tabStopId = useMemo(
+    () => tabStopRowId(spans, expandedSet, searchQuery, selectedSpanId),
+    [spans, expandedSet, searchQuery, selectedSpanId],
+  );
 
   const { traceStart, traceDuration, timeLabels } = useMemo(() => {
     if (!spans?.length)
@@ -838,9 +930,17 @@ const SpanTreeTimeline = ({
 
     if (!starts.length || !ends.length)
       return { traceStart: 0, traceDuration: 1, timeLabels: [] };
-    const minT = Math.min(...starts);
+    const ownStart = Math.min(...starts);
     const maxT = Math.max(...ends);
-    const dur = maxT - minT || 1;
+    // Additive: a shared axis so side-by-side lanes read on one
+    // time scale (`axisRangeMs = {start?, duration}`); absent → own range.
+    const shared =
+      Number.isFinite(axisRangeMs?.duration) && axisRangeMs.duration > 0;
+    const minT =
+      shared && Number.isFinite(axisRangeMs.start)
+        ? axisRangeMs.start
+        : ownStart;
+    const dur = shared ? axisRangeMs.duration : maxT - ownStart || 1;
 
     const labels = [0, 0.25, 0.5, 0.75, 1].map((pct) => ({
       pct: pct * 100,
@@ -848,12 +948,12 @@ const SpanTreeTimeline = ({
     }));
 
     return { traceStart: minT, traceDuration: dur, timeLabels: labels };
-  }, [spans]);
+  }, [spans, axisRangeMs?.start, axisRangeMs?.duration]);
 
   if (!spans?.length) {
     return (
       <Box sx={{ p: 2, textAlign: "center" }}>
-        <Typography color="text.disabled" sx={{ fontSize: 12 }}>
+        <Typography color="text.disabled" sx={{ fontSize: 11 }}>
           No spans in this trace
         </Typography>
       </Box>
@@ -893,36 +993,38 @@ const SpanTreeTimeline = ({
         }}
       >
         {/* Full-height drag handle — sits on the divider line */}
-        <Box
-          onMouseDown={handleDragStart}
-          sx={{
-            position: "absolute",
-            left: leftWidth - 3,
-            top: 0,
-            bottom: 0,
-            width: 7,
-            cursor: "col-resize",
-            zIndex: 20,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            "&:hover > div, &:active > div": {
-              bgcolor: "primary.main",
-              opacity: 1,
-              width: "3px",
-            },
-          }}
-        >
+        {resizable && (
           <Box
+            onMouseDown={handleDragStart}
             sx={{
-              width: "1px",
-              height: "100%",
-              bgcolor: "divider",
-              transition: "all 150ms",
-              opacity: 0.5,
+              position: "absolute",
+              left: leftWidth - 3,
+              top: 0,
+              bottom: 0,
+              width: 7,
+              cursor: "col-resize",
+              zIndex: 20,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              "&:hover > div, &:active > div": {
+                bgcolor: "primary.main",
+                opacity: 1,
+                width: "3px",
+              },
             }}
-          />
-        </Box>
+          >
+            <Box
+              sx={{
+                width: "1px",
+                height: "100%",
+                bgcolor: "divider",
+                transition: "all 150ms",
+                opacity: 0.5,
+              }}
+            />
+          </Box>
+        )}
 
         {/* Time scale header */}
         <Box
@@ -953,7 +1055,7 @@ const SpanTreeTimeline = ({
                   left: `${tick.pct}%`,
                   top: "50%",
                   transform: "translate(-50%, -50%)",
-                  fontSize: 12,
+                  fontSize: 11,
                   color: "text.disabled",
                   whiteSpace: "nowrap",
                   fontWeight: 500,
@@ -996,7 +1098,11 @@ const SpanTreeTimeline = ({
           </Box>
 
           {/* Rows */}
-          <Box sx={{ position: "relative", zIndex: 1 }}>
+          <Box
+            role="tree"
+            aria-label="Span timeline"
+            sx={{ position: "relative", zIndex: 1 }}
+          >
             {spans.map((entry) => (
               <TimelineRow
                 key={getSpan(entry).id}
@@ -1008,11 +1114,15 @@ const SpanTreeTimeline = ({
                 traceDuration={traceDuration}
                 showMetrics={showMetrics}
                 visibleMetrics={visibleMetrics}
+                neutralLatency={neutralLatency}
                 rootLatency={rootLatency}
                 searchQuery={searchQuery}
                 expandedSet={expandedSet}
                 onToggleExpand={handleToggleExpand}
                 leftWidth={leftWidth}
+                tabStopId={tabStopId}
+                summaryRootSpanId={summaryRootSpanId}
+                traceSummary={traceSummary}
               />
             ))}
           </Box>
@@ -1023,12 +1133,24 @@ const SpanTreeTimeline = ({
 };
 
 SpanTreeTimeline.propTypes = {
+  resizable: PropTypes.bool,
+  revealSpanId: PropTypes.string,
+  revealRequest: PropTypes.object,
   spans: PropTypes.array,
   selectedSpanId: PropTypes.string,
   onSelectSpan: PropTypes.func.isRequired,
   showMetrics: PropTypes.bool,
   visibleMetrics: PropTypes.object,
+  neutralLatency: PropTypes.bool,
   onToggleMetrics: PropTypes.func,
+  // Additive, inert when absent: shared time axis in ms;
+  // `start` (epoch ms) is optional, each lane then starts at its own 0.
+  axisRangeMs: PropTypes.shape({
+    start: PropTypes.number,
+    duration: PropTypes.number,
+  }),
+  traceSummary: PropTypes.object,
+  summaryRootSpanId: PropTypes.string,
 };
 
 export default React.memo(SpanTreeTimeline);

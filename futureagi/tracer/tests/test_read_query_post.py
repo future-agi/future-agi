@@ -114,6 +114,23 @@ def dispatch(cls, action, method, data, monkeypatch, query="", authenticated=Tru
         else factory.get("/", copy.deepcopy(data))
     )
     raw.organization, raw.workspace = org, workspace
+
+    # These transport fixtures end at the first data query. Their unsaved
+    # identities represent a viewer; only that exact read context is granted.
+    def viewer_workspace(request):
+        if (
+            request.user is user
+            and request.workspace is workspace
+            and request.organization is org
+        ):
+            return workspace
+        return None
+
+    user.can_read_from_workspace = lambda selected: selected is workspace
+    user.can_write_to_workspace = lambda selected: False
+    monkeypatch.setattr(
+        "tracer.utils.request_authority.current_request_workspace", viewer_workspace
+    )
     if authenticated:
         force_authenticate(raw, user=user, token=SimpleNamespace(pk=UUID(int=24)))
     captured = {}

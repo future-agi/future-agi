@@ -322,12 +322,21 @@ def _bridge_retired_dispatcher(eval_task: EvalTask) -> bool:
     Always return ``True`` so callers stop before the retired engine.  A
     transient workflow-start failure is deliberately fail-closed: leave the
     task untouched for retry instead of falling back to the retired picker.
+    A PENDING task with no ``start_time`` has never been activated, so it is
+    skipped rather than started from a stale schedule.
     """
     if eval_task.status not in (EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING):
         logger.info(
             "legacy_eval_dispatch_skipped_terminal_task",
             eval_task_id=str(eval_task.id),
             status=str(eval_task.status),
+        )
+        return True
+
+    if eval_task.status == EvalTaskStatus.PENDING and eval_task.start_time is None:
+        logger.info(
+            "legacy_eval_dispatch_skipped_unstarted_task",
+            eval_task_id=str(eval_task.id),
         )
         return True
 
@@ -416,7 +425,8 @@ def process_eval_task(eval_task_id: str):
         with transaction.atomic():
             eval_task = EvalTask.objects.select_for_update().get(id=eval_task.id)
             eval_task.status = EvalTaskStatus.RUNNING
-            eval_task.save(update_fields=["status", "updated_at"])
+            eval_task.failure_reason = None
+            eval_task.save(update_fields=["status", "failure_reason", "updated_at"])
 
         eval_task_logger = EvalTaskLogger.objects.filter(eval_task=eval_task).first()
         if not eval_task_logger:
@@ -599,9 +609,10 @@ def process_eval_task(eval_task_id: str):
                     return
 
                 eval_task.status = EvalTaskStatus.COMPLETED
+                eval_task.failure_reason = None
                 eval_task_logger.status = EvalTaskStatus.COMPLETED
                 eval_task_logger.save()
-                eval_task.save(update_fields=["status", "updated_at"])
+                eval_task.save(update_fields=["status", "failure_reason", "updated_at"])
                 properties = get_mixpanel_properties(
                     org=eval_task.project.organization,
                     project=eval_task.project,
@@ -742,7 +753,9 @@ def process_eval_task(eval_task_id: str):
     except Exception as e:
         logger.exception(f"{e}")
         eval_task.status = EvalTaskStatus.FAILED
-        eval_task.save(update_fields=["status", "updated_at"])
+        # This legacy path records no diagnosis; drop any older one.
+        eval_task.failure_reason = None
+        eval_task.save(update_fields=["status", "failure_reason", "updated_at"])
 
 
 @temporal_activity(max_retries=0, time_limit=3600, queue="tasks_s")

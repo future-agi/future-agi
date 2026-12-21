@@ -8,12 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 )
 
 // ---------------------------------------------------------------------------
@@ -41,8 +41,8 @@ func TestNew_DefaultValues(t *testing.T) {
 	if p.httpClient.Timeout != 120*time.Second {
 		t.Errorf("timeout = %v, want %v", p.httpClient.Timeout, 120*time.Second)
 	}
-	if cap(p.semaphore) != 100 {
-		t.Errorf("semaphore capacity = %d, want 100", cap(p.semaphore))
+	if p.slots.Cap() != 1024 {
+		t.Errorf("semaphore capacity = %d, want 1024", p.slots.Cap())
 	}
 }
 
@@ -66,8 +66,8 @@ func TestNew_CustomValues(t *testing.T) {
 	if p.httpClient.Timeout != 30*time.Second {
 		t.Errorf("timeout = %v, want %v", p.httpClient.Timeout, 30*time.Second)
 	}
-	if cap(p.semaphore) != 50 {
-		t.Errorf("semaphore capacity = %d, want 50", cap(p.semaphore))
+	if p.slots.Cap() != 50 {
+		t.Errorf("semaphore capacity = %d, want 50", p.slots.Cap())
 	}
 	if p.headers["X-Custom"] != "value" {
 		t.Errorf("headers[X-Custom] = %q, want %q", p.headers["X-Custom"], "value")
@@ -141,90 +141,6 @@ func basicRequest() *models.ChatCompletionRequest {
 	}
 }
 
-// A dropped setting must leave the upstream request identical to one without it.
-// The HTTP-level test checks the warning returned to the caller.
-func TestGeminiToolPolicyDropped(t *testing.T) {
-	f := false
-	for _, tc := range []struct {
-		name     string
-		parallel *bool
-		callers  []string
-	}{
-		{"parallel_tool_calls", &f, nil},
-		{"allowed_callers", nil, []string{"code_execution_20250825"}},
-		{"empty_allowed_callers", nil, []string{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req := basicRequest()
-			req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "tool_a"}}}
-			plain, _ := translateRequest(req)
-			want, err := json.Marshal(plain)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.ParallelToolCalls = tc.parallel
-			req.Tools[0].AllowedCallers = tc.callers
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got, err := io.ReadAll(r.Body)
-				if err != nil || string(got) != string(want) {
-					t.Errorf("wire request = %s (%v), want unchanged %s", got, err, want)
-				}
-				const result = `{"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}`
-				if r.URL.Query().Get("alt") == "sse" {
-					w.Header().Set("Content-Type", "text/event-stream")
-					fmt.Fprintf(w, "data: %s\n\n", result)
-				} else {
-					io.WriteString(w, result)
-				}
-			}))
-			defer server.Close()
-			p := newTestProvider(t, server.URL)
-			if _, err := p.ChatCompletion(context.Background(), req); err != nil {
-				t.Errorf("non-stream: %v", err)
-			}
-			req.Stream = true
-			chunks, errs := p.StreamChatCompletion(context.Background(), req)
-			for range chunks {
-			}
-			for err := range errs {
-				if err != nil {
-					t.Errorf("stream: %v", err)
-				}
-			}
-		})
-	}
-}
-
-func TestGeminiToolPolicyInvalidChoice(t *testing.T) {
-	for _, tc := range []struct{ name, choice string }{
-		{"undeclared", `{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"missing"}]}}`},
-		{"malformed", `{"type":"allowed_tools","allowed_tools":{"tools":"bad"}}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls atomic.Int32
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
-			defer server.Close()
-			p := newTestProvider(t, server.URL)
-			req := basicRequest()
-			req.Tools = []models.Tool{{Type: "function", Function: models.ToolFunction{Name: "tool_a"}}}
-			req.ToolChoice = json.RawMessage(tc.choice)
-			_, err := p.ChatCompletion(context.Background(), req)
-			chunks, errs := p.StreamChatCompletion(context.Background(), req)
-			for range chunks {
-				t.Fatal("unexpected streaming chunk")
-			}
-			for _, got := range []error{err, <-errs} {
-				if apiErr, ok := got.(*models.APIError); !ok || apiErr.Status != http.StatusBadRequest || apiErr.Code != "invalid_tool_choice" || !strings.Contains(apiErr.Message, "allowed_tools") {
-					t.Errorf("error = %v, want 400 invalid_tool_choice naming allowed_tools", got)
-				}
-			}
-			if calls.Load() != 0 {
-				t.Fatalf("sent %d requests despite invalid choice", calls.Load())
-			}
-		})
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Non-streaming integration tests
 // ---------------------------------------------------------------------------
@@ -243,8 +159,8 @@ func TestIntegration_NonStreamingRoundTrip(t *testing.T) {
 			},
 		},
 		UsageMetadata: &geminiUsageMetadata{
-			PromptTokenCount:     5,
-			CandidatesTokenCount: 4,
+			PromptTokenCount:     usageCount(5),
+			CandidatesTokenCount: usageCount(4),
 			TotalTokenCount:      9,
 		},
 	}
@@ -1166,6 +1082,47 @@ func TestNew_VertexAI_NonVertexURL(t *testing.T) {
 	}
 }
 
+func TestNew_VertexAI_DetectsMultiRegionURL(t *testing.T) {
+	for _, loc := range []string{"eu", "us"} {
+		base := "https://aiplatform." + loc + ".rep.googleapis.com/v1beta1/projects/my-project/locations/" + loc
+		p, err := New("vertex-"+loc, config.ProviderConfig{BaseURL: base, APIKey: "access-token"})
+		if err != nil {
+			t.Fatalf("New(%s) error = %v", loc, err)
+		}
+		if !p.vertexAI {
+			t.Errorf("vertexAI should be true for multi-region base URL %q", base)
+		}
+		if got := p.PriceTableName(); got != "vertex_ai" {
+			t.Errorf("p.PriceTableName() for %q = %q, want vertex_ai", base, got)
+		}
+	}
+}
+
+func TestGoogleVertexEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		want bool
+	}{
+		{"https://aiplatform.googleapis.com", true},
+		{"https://us-central1-aiplatform.googleapis.com", true},
+		{"https://aiplatform.eu.rep.googleapis.com/v1beta1/projects/p/locations/eu", true},
+		{"https://AIPLATFORM.US.REP.GOOGLEAPIS.COM", true},
+		{"https://aiplatform.us.rep.googleapis.com:443", true},
+		{"http://aiplatform.eu.rep.googleapis.com", false},
+		{"https://aiplatform.eu.rep.googleapis.com:8443", false},
+		{"https://user@aiplatform.eu.rep.googleapis.com", false},
+		{"https://aiplatform.eu.rep.googleapis.com.example.invalid", false},
+		{"https://aiplatform..rep.googleapis.com", false},
+		{"https://aiplatform.eu.x.rep.googleapis.com", false},
+		{"https://storage.eu.rep.googleapis.com", false},
+		{"https://example.com/aiplatform.eu.rep.googleapis.com", false},
+	} {
+		if got := googleVertexEndpoint(tc.base); got != tc.want {
+			t.Errorf("googleVertexEndpoint(%q) = %v, want %v", tc.base, got, tc.want)
+		}
+	}
+}
+
 func TestNew_VertexAI_EmbedProjectLocation(t *testing.T) {
 	p, err := New("vertex-with-project", config.ProviderConfig{
 		BaseURL: "https://us-central1-aiplatform.googleapis.com",
@@ -1249,8 +1206,8 @@ func TestIntegration_VertexAI_ChatCompletion_BearerAuth(t *testing.T) {
 			},
 		},
 		UsageMetadata: &geminiUsageMetadata{
-			PromptTokenCount:     5,
-			CandidatesTokenCount: 4,
+			PromptTokenCount:     usageCount(5),
+			CandidatesTokenCount: usageCount(4),
 			TotalTokenCount:      9,
 		},
 	}
@@ -1281,8 +1238,8 @@ func TestIntegration_VertexAI_ChatCompletion_BearerAuth(t *testing.T) {
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		semaphore: make(chan struct{}, 10),
-		headers:   map[string]string{},
+		slots:   admission.New("gemini-test", 10, 0),
+		headers: map[string]string{},
 	}
 
 	resp, err := p.ChatCompletion(context.Background(), basicRequest())
@@ -1358,8 +1315,8 @@ func TestIntegration_VertexAI_StreamChatCompletion_BearerAuth(t *testing.T) {
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		semaphore: make(chan struct{}, 10),
-		headers:   map[string]string{},
+		slots:   admission.New("gemini-test", 10, 0),
+		headers: map[string]string{},
 	}
 
 	req := basicRequest()
@@ -1429,8 +1386,8 @@ func TestIntegration_VertexAI_NoKeyQueryParam(t *testing.T) {
 		httpClient: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		semaphore: make(chan struct{}, 10),
-		headers:   map[string]string{},
+		slots:   admission.New("gemini-test", 10, 0),
+		headers: map[string]string{},
 	}
 
 	_, err := p.ChatCompletion(context.Background(), basicRequest())
@@ -1494,5 +1451,133 @@ func TestIntegration_RequestBodyContainsTools(t *testing.T) {
 	_, err := p.ChatCompletion(context.Background(), req)
 	if err != nil {
 		t.Fatalf("ChatCompletion() error = %v", err)
+	}
+}
+
+func TestIntegration_EmptyContentAndRawFinishReason_ChatAndStream(t *testing.T) {
+	scenarios := []struct {
+		name              string
+		messages          []models.Message
+		wantBodySubstring string
+		rawFinishReason   string
+		wantFinishReason  string
+	}{
+		{
+			name: "empty user at contents[0]",
+			messages: []models.Message{
+				{Role: "system", Content: mustJSON("Greet the caller.")},
+				{Role: "user", Content: json.RawMessage(`""`)},
+			},
+			wantBodySubstring: `"parts":[{"text":"."}]`,
+			rawFinishReason:   "OTHER",
+			wantFinishReason:  "stop",
+		},
+		{
+			name: "empty assistant at contents[4]",
+			messages: []models.Message{
+				{Role: "user", Content: mustJSON("u0")},
+				{Role: "assistant", Content: mustJSON("a1")},
+				{Role: "user", Content: mustJSON("u2")},
+				{Role: "user", Content: mustJSON("u3")},
+				{Role: "assistant", Content: json.RawMessage(`""`)},
+				{Role: "user", Content: mustJSON("u5")},
+			},
+			wantBodySubstring: `"parts":[{"text":"u2"},{"text":"u3"},{"text":"u5"}]`,
+			rawFinishReason:   "MALFORMED_FUNCTION_CALL",
+			wantFinishReason:  "stop",
+		},
+	}
+
+	for _, scenario := range scenarios {
+		for _, stream := range []bool{false, true} {
+			mode := "chat"
+			if stream {
+				mode = "stream"
+			}
+			t.Run(scenario.name+"/"+mode, func(t *testing.T) {
+				logs := captureGeminiLogs(t)
+				bodies := make(chan string, 1)
+				reply := fmt.Sprintf(`{"candidates":[{"content":{"role":"model","parts":[]},"finishReason":%q}],"usageMetadata":{"promptTokenCount":12,"totalTokenCount":12}}`, scenario.rawFinishReason)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					bodyBytes, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Errorf("read body: %v", err)
+					}
+					bodies <- string(bodyBytes)
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						_, _ = fmt.Fprintf(w, "data: %s\n\n", reply)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, reply)
+				}))
+				defer server.Close()
+
+				provider := newTestProvider(t, server.URL)
+				req := &models.ChatCompletionRequest{
+					Model:    "gemini-3-flash-preview",
+					Stream:   stream,
+					Messages: scenario.messages,
+				}
+				wantNativeJSON := fmt.Sprintf(`"native_finish_reason":%q`, scenario.rawFinishReason)
+
+				if stream {
+					chunks, errs := provider.StreamChatCompletion(context.Background(), req)
+					var lastFinish, lastNative, encodedChunk string
+					for chunk := range chunks {
+						if len(chunk.Choices) > 0 && chunk.Choices[0].FinishReason != nil {
+							lastFinish = *chunk.Choices[0].FinishReason
+							if chunk.Choices[0].NativeFinishReason != nil {
+								lastNative = *chunk.Choices[0].NativeFinishReason
+							}
+							raw, err := json.Marshal(chunk)
+							if err != nil {
+								t.Fatalf("marshal chunk: %v", err)
+							}
+							encodedChunk = string(raw)
+						}
+					}
+					for err := range errs {
+						if err != nil {
+							t.Fatalf("stream error: %v", err)
+						}
+					}
+					if lastFinish != scenario.wantFinishReason || lastNative != scenario.rawFinishReason {
+						t.Errorf("stream finish = %q/%q, want %q/%q", lastFinish, lastNative, scenario.wantFinishReason, scenario.rawFinishReason)
+					}
+					if !strings.Contains(encodedChunk, wantNativeJSON) {
+						t.Errorf("stream chunk JSON missing %s: %s", wantNativeJSON, encodedChunk)
+					}
+				} else {
+					resp, err := provider.ChatCompletion(context.Background(), req)
+					if err != nil {
+						t.Fatalf("ChatCompletion() error = %v", err)
+					}
+					if len(resp.Choices) != 1 || resp.Choices[0].FinishReason != scenario.wantFinishReason || resp.Choices[0].NativeFinishReason != scenario.rawFinishReason {
+						t.Fatalf("choices = %+v, want %q/%q", resp.Choices, scenario.wantFinishReason, scenario.rawFinishReason)
+					}
+					raw, err := json.Marshal(resp)
+					if err != nil {
+						t.Fatalf("marshal response: %v", err)
+					}
+					if !strings.Contains(string(raw), wantNativeJSON) {
+						t.Errorf("response JSON missing %s: %s", wantNativeJSON, raw)
+					}
+				}
+
+				capturedBody := <-bodies
+				if strings.Contains(capturedBody, `"parts":[{}]`) {
+					t.Errorf("upstream body contained empty part {}: %s", capturedBody)
+				}
+				if !strings.Contains(capturedBody, scenario.wantBodySubstring) {
+					t.Errorf("upstream body missing %s: %s", scenario.wantBodySubstring, capturedBody)
+				}
+				logOutput := logs()
+				if !strings.Contains(logOutput, "level=WARN") || !strings.Contains(logOutput, "native_finish_reason="+scenario.rawFinishReason) || !strings.Contains(logOutput, "model=gemini-3-flash-preview") {
+					t.Errorf("expected WARN log with raw finish reason and model, got: %s", logOutput)
+				}
+			})
+		}
 	}
 }

@@ -1,5 +1,6 @@
 eval_id: 47
 name: groundedness
+display_name: "Groundedness"
 description: Evaluates whether the output content is grounded in the provided context.
 criteria: "You are evaluating whether the output is strictly grounded in the provided context, with no unsupported claims.\n\
   \n## Criteria\n\n1. Traceability: Every factual statement in the output must be traceable to the context.\n   - Pass: \"\

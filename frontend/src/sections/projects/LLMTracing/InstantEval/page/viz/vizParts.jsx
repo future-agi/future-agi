@@ -1,12 +1,13 @@
 import React, {
   useDeferredValue,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Typography } from "@mui/material";
+import { Box, ButtonBase, Stack, Tooltip, Typography } from "@mui/material";
 import {
   alpha,
   darken,
@@ -14,11 +15,13 @@ import {
   lighten,
   useTheme,
 } from "@mui/material/styles";
+import Iconify from "src/components/iconify";
 import { dsPalette } from "src/theme/ds-tokens";
+import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { answerColor } from "../../results/answerColors";
 import { shownOn } from "./chartInk";
-import { formatCount, isYesNo } from "./askAnswers";
+import { formatCount, formatShares, isYesNo } from "./askAnswers";
 import {
   SQUARES_MAX,
   chartQuestions,
@@ -124,18 +127,23 @@ export function sampleText(sample, unit) {
 
 /**
  * The answers to a question for a legend, from the run's counts:
- * [{answer, count, share, unsure, index}], most common first for a category
- * question (its hues stay with its labels), Yes then No otherwise.
+ * [{answer, count, share, shareText, unsure, index}], most common first for a
+ * category question (its hues stay with its labels), Yes then No otherwise.
+ * `shareText` is the share as the legend shows it: the answers sit side by
+ * side, so their shown percents add up (see `formatShares`).
  */
 export function legendAnswers(summary, question) {
   if (!question) return [];
   const run = runTally(summary, question);
   const unsure = summary?.unsure?.[question.configId] || {};
+  const counts = question.labels.map((answer) => run.byLabel.get(answer) || 0);
+  const shown = formatShares(counts, run.answered);
   const entries = question.labels.map((answer, index) => ({
     answer,
     index,
-    count: run.byLabel.get(answer) || 0,
-    share: run.answered ? (run.byLabel.get(answer) || 0) / run.answered : 0,
+    count: counts[index],
+    share: run.answered ? counts[index] / run.answered : 0,
+    shareText: shown[index],
     unsure: unsure[answer] || 0,
   }));
   if (isYesNo(question)) return entries;
@@ -169,7 +177,99 @@ export function useWidth(ref) {
   return width;
 }
 
-export function VizCard({ title, caption, action, children, label }) {
+/**
+ * An ⓘ beside a title: how to read the card, in a tooltip. The icon sits in
+ * a focusable span with its own name, so a keyboard reaches the tooltip too.
+ */
+export function InfoTip({ tip, name }) {
+  return (
+    <Tooltip title={tip} arrow describeChild>
+      <Box
+        component="span"
+        tabIndex={0}
+        aria-label={name}
+        sx={{
+          display: "inline-flex",
+          alignItems: "center",
+          flexShrink: 0,
+          color: "text.disabled",
+          cursor: "help",
+          borderRadius: "4px",
+          "&:focus-visible": {
+            outline: "2px solid",
+            outlineColor: "primary.main",
+          },
+        }}
+      >
+        <Iconify icon="solar:info-circle-linear" width={13} />
+      </Box>
+    </Tooltip>
+  );
+}
+
+InfoTip.propTypes = {
+  tip: PropTypes.node.isRequired,
+  name: PropTypes.string.isRequired,
+};
+
+/**
+ * The card a chart sits in: a title, the chart's controls on the right, and
+ * the chart. Outside the Insights hub a caption line sits under the title;
+ * inside it the card has no caption line, and the caption moves into an ⓘ
+ * beside the title. With `onToggle` the title is a disclosure button and the
+ * card shows its controls and chart only while `open`.
+ */
+export function VizCard({
+  title,
+  caption,
+  action,
+  children,
+  label,
+  open,
+  onToggle,
+}) {
+  const { inHub } = useInsightsHub();
+  const bodyId = useId();
+  const collapsible = typeof onToggle === "function";
+  const shown = !collapsible || Boolean(open);
+  const name = typeof title === "string" ? title : label || "this chart";
+  const heading = collapsible ? (
+    <ButtonBase
+      onClick={onToggle}
+      aria-expanded={shown}
+      aria-controls={shown ? bodyId : undefined}
+      sx={{
+        gap: 0.75,
+        ml: -0.5,
+        px: 0.5,
+        borderRadius: "4px",
+        font: "inherit",
+        color: "inherit",
+        "&:hover": { bgcolor: "action.hover" },
+        "&.Mui-focusVisible": {
+          outline: "2px solid",
+          outlineColor: "primary.main",
+        },
+      }}
+    >
+      <Box
+        component="span"
+        sx={{ display: "inline-flex", color: "text.disabled" }}
+      >
+        <Iconify
+          icon={
+            shown
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
+          width={13}
+        />
+      </Box>
+      {title}
+    </ButtonBase>
+  ) : (
+    title
+  );
   return (
     <Box
       component="section"
@@ -180,33 +280,47 @@ export function VizCard({ title, caption, action, children, label }) {
         borderRadius: "8px",
         px: 2,
         pt: 2,
-        pb: 1.5,
+        pb: shown ? 1.5 : 2,
         bgcolor: "background.paper",
       }}
     >
       <Stack
         direction="row"
-        alignItems="flex-start"
+        alignItems={inHub ? "center" : "flex-start"}
         justifyContent="space-between"
         spacing={2}
-        sx={{ mb: 1.5 }}
+        sx={{ mb: shown ? 1.5 : 0 }}
       >
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="m3" component="h2" fontWeight={500}>
-            {title}
-          </Typography>
-          {caption && (
-            <Typography
-              variant="caption"
-              color="text.secondary"
-              component="p"
-              sx={{ m: 0 }}
-            >
-              {caption}
+        {inHub ? (
+          <Stack
+            direction="row"
+            alignItems="center"
+            spacing={0.75}
+            sx={{ minWidth: 0 }}
+          >
+            <Typography variant="m3" component="h2" fontWeight={500}>
+              {heading}
             </Typography>
-          )}
-        </Box>
-        {action && (
+            {caption && <InfoTip tip={caption} name={`About ${name}`} />}
+          </Stack>
+        ) : (
+          <Box sx={{ minWidth: 0 }}>
+            <Typography variant="m3" component="h2" fontWeight={500}>
+              {heading}
+            </Typography>
+            {caption && (
+              <Typography
+                variant="caption"
+                color="text.secondary"
+                component="p"
+                sx={{ m: 0 }}
+              >
+                {caption}
+              </Typography>
+            )}
+          </Box>
+        )}
+        {action && shown && (
           <Stack
             direction="row"
             spacing={1}
@@ -217,7 +331,7 @@ export function VizCard({ title, caption, action, children, label }) {
           </Stack>
         )}
       </Stack>
-      {children}
+      {collapsible ? shown && <Box id={bodyId}>{children}</Box> : children}
     </Box>
   );
 }
@@ -228,6 +342,9 @@ VizCard.propTypes = {
   action: PropTypes.node,
   children: PropTypes.node,
   label: PropTypes.string,
+  // A collapsible card: whether it is open, and what toggles it.
+  open: PropTypes.bool,
+  onToggle: PropTypes.func,
 };
 
 /** The colour of `answer` to `question`, from the results' palette. */

@@ -1,0 +1,789 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.mightynetworks.com/",
+    "sha256": "ee276961d482132505ad8afcd46cdd42c6c09df79731bc4dd791574f3249d050"
+  },
+  "tools": [
+    {
+      "name": "list_mn_spaces",
+      "title": "List Mighty Networks mn spaces",
+      "description": "Retrieve a paginated list of mn spaces from Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mn spaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mn_space",
+      "title": "Get Mighty Networks mn space",
+      "description": "Fetch full details for one Mighty Networks mn space by space_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Mighty Networks mn space identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mn_space",
+      "title": "Create Mighty Networks mn space",
+      "description": "Create a new mn space record in Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/networks/{network_id}/spaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Community space title"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "public, private, or secret"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mn_space",
+      "title": "Update Mighty Networks mn space",
+      "description": "Update fields on an existing Mighty Networks mn space.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/networks/{network_id}/spaces/{space_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "space_id": {
+            "type": "string",
+            "description": "Mighty Networks mn space identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Community space title"
+          },
+          "privacy": {
+            "type": "string",
+            "description": "public, private, or secret"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "space_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mn_posts",
+      "title": "List Mighty Networks mn posts",
+      "description": "Retrieve a paginated list of mn posts from Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mn posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mn_post",
+      "title": "Get Mighty Networks mn post",
+      "description": "Fetch full details for one Mighty Networks mn post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Mighty Networks mn post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mn_post",
+      "title": "Create Mighty Networks mn post",
+      "description": "Create a new mn post record in Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/networks/{network_id}/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "space_id": {
+            "type": "integer",
+            "description": "Space ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Article or post title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Post content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "space_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mn_post",
+      "title": "Update Mighty Networks mn post",
+      "description": "Update fields on an existing Mighty Networks mn post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/networks/{network_id}/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Mighty Networks mn post identifier"
+          },
+          "space_id": {
+            "type": "integer",
+            "description": "Space ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Article or post title"
+          },
+          "description": {
+            "type": "string",
+            "description": "Post content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_mn_post",
+      "title": "Delete Mighty Networks mn post",
+      "description": "Permanently delete a mn post from Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/networks/{network_id}/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "post_id": {
+            "type": "string",
+            "description": "Mighty Networks mn post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_mn_members",
+      "title": "List Mighty Networks mn members",
+      "description": "Retrieve a paginated list of mn members from Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum mn members per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mn_member",
+      "title": "Get Mighty Networks mn member",
+      "description": "Fetch full details for one Mighty Networks mn member by member_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Mighty Networks mn member identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_mn_member",
+      "title": "Create Mighty Networks mn member",
+      "description": "Create a new mn member record in Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/networks/{network_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "email",
+          "first_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_mn_member",
+      "title": "Update Mighty Networks mn member",
+      "description": "Update fields on an existing Mighty Networks mn member.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/networks/{network_id}/members/{member_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "member_id": {
+            "type": "string",
+            "description": "Mighty Networks mn member identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "member_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_membership_plans",
+      "title": "List Mighty Networks membership plans",
+      "description": "Retrieve a paginated list of membership plans from Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum membership plans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_membership_plan",
+      "title": "Get Mighty Networks membership plan",
+      "description": "Fetch full details for one Mighty Networks membership plan by plan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Mighty Networks membership plan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_membership_plan",
+      "title": "Create Mighty Networks membership plan",
+      "description": "Create a new membership plan record in Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/networks/{network_id}/plans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Community access plan title"
+          },
+          "price_cents": {
+            "type": "integer",
+            "description": "Recurring price cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_membership_plan",
+      "title": "Delete Mighty Networks membership plan",
+      "description": "Permanently delete a membership plan from Mighty Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/networks/{network_id}/plans/{plan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "plan_id": {
+            "type": "string",
+            "description": "Mighty Networks membership plan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "plan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "grant_mighty_plan_access",
+      "title": "Grant Mighty Networks plan access",
+      "description": "Enroll a community member into a paid or free Mighty Networks bundle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/networks/{network_id}/plans/{plan_id}/members"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "plan_id": {
+            "type": "integer",
+            "description": "Plan ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Member email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id",
+          "plan_id",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_mighty_member_activity",
+      "title": "Get Mighty Networks engagement stats",
+      "description": "Retrieve active member counts, posts, and event RSVPs across spaces.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/networks/{network_id}/analytics/engagement"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_id": {
+            "type": "string",
+            "description": "Mighty Networks network id parameter"
+          },
+          "days": {
+            "type": "integer",
+            "description": "Lookback window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.mightynetworks.com",
+        "required": [
+          "network_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

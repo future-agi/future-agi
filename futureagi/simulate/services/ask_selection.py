@@ -9,7 +9,8 @@ Before launch, every call is read for the kinds each question lists, and the
 counts by kind and cause are shown. The launch then passes Instant Eval's gate
 or is refused with the reason: every ask needs the Instant Eval capability; a
 typed question also needs the organisation's key for its decision model and
-credits, and a configured eval needs agent evals and usage left. Nothing here
+credits, and a configured eval needs the agent evaluator's code in the build, agent
+evals and usage left. Nothing here
 calls an evaluator or spends anything.
 """
 
@@ -17,7 +18,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -26,6 +27,7 @@ from typing import Any
 import structlog
 from django.db.models import Q
 
+from simulate.constants.hosted_harness import SCENARIO_KEY
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.services.call_evidence import (
     CallDeleted,
@@ -236,6 +238,24 @@ def _refuse_too_many_gradings(calls: int, questions: int) -> None:
         )
 
 
+AGENT_EVALUATOR_UNAVAILABLE = "AGENT_EVALUATOR_UNAVAILABLE"
+
+
+def refuse_without_agent_evaluator() -> None:
+    """Refuses where the agent evaluator's code is not in the build: a configured
+    eval is graded by it, and without it each row would fail on a stub. Asked first,
+    before the plan or usage, as the decision model's code is for a typed question.
+    Raised before any row is written."""
+    from simulate.ee_boundary import agent_evaluator_present
+
+    if not agent_evaluator_present():
+        raise LaunchRefused(
+            AGENT_EVALUATOR_UNAVAILABLE,
+            "A configured evaluation needs the enterprise folder, which isn't in "
+            "this build. Typed questions don't.",
+        )
+
+
 def grading_deadline_seconds(question: Question) -> float:
     """The longest one grading of ``question`` can take: the one place its deadline
     is read from. A typed question runs on the decision model. A configured one runs
@@ -244,7 +264,18 @@ def grading_deadline_seconds(question: Question) -> float:
     if question.priced_by_use:
         from simulate.ee_boundary import agent_run_deadline_seconds
 
-        return agent_run_deadline_seconds() or TYPED_GRADING_DEADLINE_SECONDS
+        seconds = agent_run_deadline_seconds()
+        if not seconds or seconds <= 0:
+            # No deadline to hold the ask to: the evaluator is absent (a configured
+            # eval is not offered then) or reports none. A shorter typed one would
+            # let the ask over-run, so there is no fallback: the ask is refused.
+            refuse_without_agent_evaluator()
+            raise LaunchRefused(
+                AGENT_EVALUATOR_UNAVAILABLE,
+                "The agent evaluator reports no time limit, so a configured "
+                "evaluation can't be held to the ask's time.",
+            )
+        return seconds
     return TYPED_GRADING_DEADLINE_SECONDS
 
 
@@ -466,7 +497,8 @@ def check_before_launch(
             "Some calls can't be read right now. Please retry in a moment.",
             calls=unreadable,
         )
-    counted = [_count(question, states) for question in questions]
+    labels = _trial_labels(selection.call_ids, calls)
+    counted = [_count(question, states, labels) for question in questions]
     priced = [
         one["ready"]
         for question, one in zip(questions, counted, strict=True)
@@ -504,20 +536,71 @@ def _checked_questions(questions: Sequence[Question]) -> list[Question]:
     return checked
 
 
-def _count(question: Question, states: list[dict]) -> dict[str, Any]:
+UNTITLED_SCENARIO = "Untitled scenario"
+
+
+def format_call_label(
+    *,
+    harness_scenario_key: Any = None,
+    scenario_name: Any = None,
+    trial_index: Any = None,
+) -> str:
+    """The call as the run's table and ask results name it: its scenario, and its trial."""
+    name = harness_scenario_key or scenario_name or UNTITLED_SCENARIO
+    return f"{name} · Trial {trial_index}" if trial_index else str(name)
+
+
+def _trial_labels(
+    call_ids: Sequence[str], calls: Mapping[str, CallExecution]
+) -> list[str]:
+    labels: list[str] = []
+    for cid in call_ids:
+        call = calls[cid]
+        metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
+        scenario = getattr(call, "scenario", None)
+        labels.append(
+            format_call_label(
+                harness_scenario_key=metadata.get(SCENARIO_KEY),
+                scenario_name=getattr(scenario, "name", None),
+                trial_index=metadata.get("harness_trial_index"),
+            )
+        )
+    return labels
+
+
+def _count(
+    question: Question,
+    states: list[dict],
+    labels: Sequence[str] | None = None,
+) -> dict[str, Any]:
     by_kind: dict[str, dict[str, Any]] = {
-        kind.value: {"present": 0, "not_applicable": 0, "not_captured": Counter()}
+        kind.value: {
+            "present": 0,
+            "not_applicable": 0,
+            "not_captured": Counter(),
+            "trials_by_cause": {},
+            "not_applicable_trials": [],
+        }
         for kind in question.kinds
     }
     ready = unmeasured = not_applicable = 0
-    for call in states:
+    paired = (
+        zip(states, labels, strict=True)
+        if labels is not None
+        else ((call, None) for call in states)
+    )
+    for call, label in paired:
         seen = [call[kind] for kind in question.kinds]
         for kind, (state, cause) in zip(question.kinds, seen, strict=True):
             row = by_kind[kind.value]
             if state == State.NOT_CAPTURED:
                 row["not_captured"][cause.value] += 1
+                if label is not None:
+                    row["trials_by_cause"].setdefault(cause.value, []).append(label)
             else:
                 row[state.value] += 1
+                if state == State.NOT_APPLICABLE and label is not None:
+                    row["not_applicable_trials"].append(label)
         if any(state == State.NOT_CAPTURED for state, _ in seen):
             unmeasured += 1
         elif any(state == State.NOT_APPLICABLE for state, _ in seen):
@@ -564,6 +647,8 @@ def launch_gate(
     key and credits. Nothing is spent or kept here; a key that is read is dropped at
     once."""
     questions = _checked_questions(questions)
+    if any(question.priced_by_use for question in questions):
+        refuse_without_agent_evaluator()
     if answers < 1:
         raise LaunchRefused(
             "nothing_ready", "No selected call has the evidence these questions read."

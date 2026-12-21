@@ -1,5 +1,6 @@
 eval_id: 164
 name: character_error_rate
+display_name: "Character Error Rate"
 description: Computes Character Error Rate (CER) for ASR/OCR evaluation. CER measures character-level edit distance between
   reference and hypothesis. Returns 1-CER as score (higher=better).
 criteria: Measures transcription/OCR accuracy at the character level.

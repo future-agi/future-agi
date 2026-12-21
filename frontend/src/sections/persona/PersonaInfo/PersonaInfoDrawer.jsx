@@ -11,6 +11,7 @@ const PersonaInfoDrawer = ({
   editPersona,
   setSelectedTab,
   persona,
+  onUseInEnvironment,
 }) => {
   const handleOnSuccess = () => {
     if (!editPersona) {
@@ -36,13 +37,14 @@ const PersonaInfoDrawer = ({
             color: "text.primary",
           }}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
         <PersonaInfo
           editPersona={editPersona}
           onSuccess={handleOnSuccess}
           onCancel={onClose}
           persona={persona}
+          onUseInEnvironment={onUseInEnvironment}
         />
       </Box>
     </Drawer>
@@ -55,6 +57,7 @@ PersonaInfoDrawer.propTypes = {
   editPersona: PropTypes.object,
   setSelectedTab: PropTypes.func,
   persona: PropTypes.object,
+  onUseInEnvironment: PropTypes.func,
 };
 
 export default PersonaInfoDrawer;

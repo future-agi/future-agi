@@ -27,12 +27,15 @@ def _route_shapes(resolver: Any, prefix: str = "") -> Iterator[str]:
     from django.utils.regex_helper import normalize
 
     for entry in resolver.url_patterns:
-        for template, _ in normalize(entry.pattern.regex.pattern):
+        pattern = entry.pattern.regex.pattern
+        for template, _ in normalize(pattern):
             route = prefix + re.sub(r"%\(\w+\)s", "{}", template)
             if isinstance(entry, URLResolver):
                 yield from _route_shapes(entry, route)
             else:
                 yield route
+                if pattern.endswith("/?$") and not route.endswith("/"):
+                    yield route + "/"
 
 
 @lru_cache(maxsize=8)
@@ -51,6 +54,7 @@ class GeneratedTool:
     response: dict[str, Any]
     source: dict[str, Any]
     entitlement: str | None = None
+    requires_api_key: bool = False
 
     @cached_property
     def validator(self) -> Draft7Validator:
@@ -91,6 +95,17 @@ class GeneratedTool:
                 raise ValueError("Every mapped header must be an explicit input.")
         except (ValueError, KeyError, TypeError) as exc:
             raise GeneratedToolRegistryError("Invalid request header mapping.") from exc
+        requires_api_key = value.get("requires_api_key", False)
+        if not isinstance(requires_api_key, bool):
+            raise GeneratedToolRegistryError("Invalid requires_api_key flag.")
+        entitlement = value.get("entitlement")
+        if entitlement is not None:
+            from tfc.ee_gating import EE_FEATURES_OSS
+
+            # check_ee_feature lets any name outside the gated features through,
+            # so an unknown name would leave the tool ungated.
+            if not isinstance(entitlement, str) or entitlement not in EE_FEATURES_OSS:
+                raise GeneratedToolRegistryError("Unknown tool entitlement.")
         return cls(
             name=value["name"],
             description=value["description"],
@@ -100,7 +115,8 @@ class GeneratedTool:
             request=value["request"],
             response=value["response"],
             source=value["source"],
-            entitlement=value.get("entitlement"),
+            entitlement=entitlement,
+            requires_api_key=requires_api_key,
         )
 
     def to_mcp_tool(self) -> Tool:

@@ -4,7 +4,6 @@ Replaces ESA method: _categorize_branch.
 """
 
 import json
-from typing import Dict, List
 
 import json_repair
 import structlog
@@ -53,7 +52,7 @@ def _category_from_branch_name(branch_name: str) -> str:
     return label
 
 
-def categorize_branch(branch_name: str, situations: List[str]) -> str:
+def categorize_branch(branch_name: str, situations: list[str]) -> str:
     """Categorize a branch using LLM based on its name and associated situations.
 
     Args:
@@ -79,7 +78,7 @@ def categorize_branch(branch_name: str, situations: List[str]) -> str:
         return ""
 
 
-def _categorize_chunk(chunk: Dict[str, List[str]]) -> Dict[str, str]:
+def _categorize_chunk(chunk: dict[str, list[str]]) -> dict[str, str]:
     """Categorize a chunk of branches in a single LLM call.
 
     Returns dict mapping branch_name -> category for all branches in chunk.
@@ -109,8 +108,8 @@ def _categorize_chunk(chunk: Dict[str, List[str]]) -> Dict[str, str]:
 
 
 def categorize_branches_batch(
-    branch_situations: Dict[str, List[str]],
-) -> Dict[str, str]:
+    branch_situations: dict[str, list[str]],
+) -> dict[str, str]:
     """Categorize all branches via batched LLM calls.
 
     Splits into chunks of _BATCH_CHUNK_SIZE to avoid output truncation.
@@ -188,7 +187,7 @@ def categorize_branches_batch(
     return categorized
 
 
-def deduplicate_categories(categorized_branches: Dict[str, str]) -> Dict[str, str]:
+def deduplicate_categories(categorized_branches: dict[str, str]) -> dict[str, str]:
     """Normalize near-duplicate categories into canonical labels.
 
     Takes the merged categorized_branches dict (branch_name -> category) from

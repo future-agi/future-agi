@@ -1,0 +1,500 @@
+"""Topics' store (CONTRACT §2.2.1): readings keyed by canonical unit id,
+assignments that never overwrite a person's move, merged topics followed to
+their target, the topic list per unit, coverage, centroids, retention and
+erasure, and the report bridge."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+
+from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
+from tracer.models.topics import (
+    Topic,
+    TopicAssignment,
+    TopicCentroid,
+    TopicConfig,
+    TopicConfigStatus,
+    TopicMapPoint,
+    TopicReviewItem,
+    TopicSessionFact,
+    TopicStatus,
+)
+from tracer.services.topics import store
+
+pytestmark = pytest.mark.django_db
+
+NOW = timezone.now()
+WINDOW = (NOW - timedelta(days=7), NOW + timedelta(minutes=1))
+
+
+def fact(project, unit_id, *, unit="sessions", started=None, **fields):
+    return store.upsert_fact(
+        project, unit, unit_id, started_at=started or NOW - timedelta(hours=1), **fields
+    )
+
+
+def topic(project, name, lens="want", **fields):
+    return Topic.objects.create(project=project, lens=lens, name=name, **fields)
+
+
+# ─── Writes ──────────────────────────────────────────────────────────────────
+def test_unit_ids_are_canonical(observe_project):
+    raw = "0B5C3A1E7D2F4C8A9E613F2A1B0C9D8E"
+    reading = fact(observe_project, raw)
+    assert reading.unit_id == "0b5c3a1e-7d2f-4c8a-9e61-3f2a1b0c9d8e"
+    assert store.canonical_unit_id("  trace-abc ") == "trace-abc"
+    found = store.facts(observe_project, unit_ids={raw})
+    assert list(found) == [reading]
+
+
+def test_a_second_reading_updates_the_same_fact_and_counts_the_read(observe_project):
+    first = fact(observe_project, "s1", summary="first", outcome="resolved")
+    second = fact(observe_project, "s1", summary="second", outcome="partial")
+    assert second.pk == first.pk
+    second.refresh_from_db()
+    assert second.summary == "second"
+    assert second.outcome == "partially_resolved"
+    assert second.reads == 2
+    assert TopicSessionFact.objects.count() == 1
+
+
+def test_a_lens_merge_is_not_a_read(observe_project):
+    fact(observe_project, "s1", lens_readings={"want": {"answer": "a", "label": ""}})
+    merged = store.upsert_fact(
+        observe_project,
+        "sessions",
+        "s1",
+        lens_readings={"c1": {"answer": "b", "label": "B"}},
+    )
+    merged.refresh_from_db()
+    assert merged.reads == 1
+    assert merged.lens_readings == {"c1": {"answer": "b", "label": "B"}}
+
+
+def test_unknown_fields_are_ignored_and_unknown_outcomes_are_unclear(observe_project):
+    reading = fact(observe_project, "s1", nonsense=1, outcome="great")
+    assert reading.outcome == "unclear"
+
+
+def test_assign_writes_one_row_per_lens_and_copies_the_unit(observe_project):
+    reading = fact(observe_project, "s1")
+    refunds = topic(observe_project, "Refunds")
+    row = store.assign(
+        observe_project,
+        "want",
+        reading,
+        str(refunds.id),
+        distance=0.2,
+        assigned_by="centroid",
+        taxonomy_version=3,
+    )
+    again = store.assign(
+        observe_project, "want", reading, None, assigned_by="refit", taxonomy_version=4
+    )
+    assert again.pk == row.pk
+    again.refresh_from_db()
+    assert again.topic_id is None
+    assert again.unit_id == "s1"
+    assert again.started_at == reading.started_at
+    assert again.taxonomy_version == 4
+
+
+def test_a_persons_move_is_never_overwritten_by_the_sorting(observe_project):
+    reading = fact(observe_project, "s1")
+    refunds = topic(observe_project, "Refunds")
+    promos = topic(observe_project, "Promos")
+    store.assign(
+        observe_project,
+        "want",
+        reading,
+        str(refunds.id),
+        assigned_by="human",
+        taxonomy_version=1,
+    )
+    kept = store.assign(
+        observe_project,
+        "want",
+        reading,
+        str(promos.id),
+        assigned_by="centroid",
+        taxonomy_version=2,
+    )
+    assert str(kept.topic_id) == str(refunds.id)
+    moved = store.assign(
+        observe_project,
+        "want",
+        reading,
+        str(promos.id),
+        assigned_by="human",
+        taxonomy_version=3,
+    )
+    assert str(moved.topic_id) == str(promos.id)
+
+
+def test_write_centroids_replaces_a_topics_centroid_in_a_version(observe_project):
+    refunds = topic(observe_project, "Refunds")
+    rows = [{"topic_id": str(refunds.id), "vector": [1, 0], "member_count": 4}]
+    assert store.write_centroids(observe_project, "want", 2, rows, "hash-v1") == 1
+    rows[0]["vector"] = [0, 1]
+    store.write_centroids(observe_project, "want", 2, rows, "hash-v1")
+    centroid = TopicCentroid.objects.get()
+    assert centroid.vector == [0.0, 1.0]
+    assert centroid.member_count == 4 and centroid.embed_model == "hash-v1"
+
+
+# ─── Reads ───────────────────────────────────────────────────────────────────
+def test_facts_filter_by_unit_and_window(observe_project):
+    recent = fact(observe_project, "s1")
+    fact(observe_project, "s2", started=NOW - timedelta(days=20))
+    fact(observe_project, "t1", unit="traces")
+    assert list(store.facts(observe_project, unit="sessions", window=WINDOW)) == [
+        recent
+    ]
+
+
+def test_assignments_follow_merged_topics_and_subtopics(observe_project):
+    target = topic(observe_project, "Refunds")
+    middle = topic(
+        observe_project, "Refund delay", status=TopicStatus.MERGED, merged_into=target
+    )
+    old = topic(
+        observe_project, "Refund late", status=TopicStatus.MERGED, merged_into=middle
+    )
+    sub = topic(observe_project, "Card refunds", parent=target)
+    other = topic(observe_project, "Promos")
+    for unit_id, into, sub_topic in (
+        ("s1", target, None),
+        ("s2", old, None),
+        ("s3", other, sub),
+        ("s4", None, None),
+    ):
+        store.assign(
+            observe_project,
+            "want",
+            fact(observe_project, unit_id),
+            str(into.id) if into else None,
+            sub_topic_id=str(sub_topic.id) if sub_topic else None,
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    assert store.merge_map(observe_project, "want") == {
+        str(middle.id): str(target.id),
+        str(old.id): str(target.id),
+    }
+    assert store.resolve_topic(old).id == target.id
+    rows = store.assignments(observe_project, "want", topic_ids=[str(target.id)])
+    assert sorted(rows.values_list("unit_id", flat=True)) == ["s1", "s2"]
+    by_sub = store.assignments(observe_project, "want", topic_ids=[str(sub.id)])
+    assert list(by_sub.values_list("unit_id", flat=True)) == ["s3"]
+    assert store.assignments(observe_project, "want").count() == 4
+    assert store.assignments(observe_project, "want", include_other=False).count() == 3
+
+
+def test_unit_ids_for_topic_are_newest_first_and_capped(observe_project):
+    refunds = topic(observe_project, "Refunds")
+    for hours in range(5):
+        reading = fact(
+            observe_project, f"s{hours}", started=NOW - timedelta(hours=hours + 1)
+        )
+        store.assign(
+            observe_project,
+            "want",
+            reading,
+            str(refunds.id),
+            assigned_by="centroid",
+            taxonomy_version=1,
+        )
+    ids, truncated = store.unit_ids_for_topic(
+        observe_project, "want", str(refunds.id), window=WINDOW, limit=3
+    )
+    assert ids == ["s0", "s1", "s2"]
+    assert truncated is True
+    ids, truncated = store.unit_ids_for_topic(
+        observe_project, "want", str(refunds.id), window=WINDOW, limit=10
+    )
+    assert len(ids) == 5 and truncated is False
+
+
+def test_topics_for_units(observe_project):
+    TopicConfig.objects.create(project=observe_project, status=TopicConfigStatus.LIVE)
+    target = topic(observe_project, "Refunds")
+    merged = topic(
+        observe_project, "Old refunds", status=TopicStatus.MERGED, merged_into=target
+    )
+    hidden = topic(observe_project, "Hidden one", status=TopicStatus.HIDDEN)
+    sorting = topic(
+        observe_project,
+        "New one",
+        lens="short",
+        sort_progress={"started_at": NOW.isoformat(), "finished_at": None},
+    )
+    did = topic(observe_project, "Looked it up", lens="did")
+    s1 = fact(observe_project, str(uuid.UUID(int=1)))
+    s2 = fact(observe_project, "s2")
+    s3 = fact(observe_project, "s3")
+    store.assign(
+        observe_project,
+        "want",
+        s1,
+        str(merged.id),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    store.assign(
+        observe_project,
+        "short",
+        s1,
+        str(sorting.id),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    store.assign(
+        observe_project,
+        "did",
+        s1,
+        str(did.id),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    store.assign(
+        observe_project,
+        "want",
+        s2,
+        str(hidden.id),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    store.assign(
+        observe_project, "want", s3, None, assigned_by="centroid", taxonomy_version=1
+    )
+
+    found = store.topics_for_units(
+        observe_project, [str(uuid.UUID(int=1)).replace("-", ""), "s2", "s3", "nope"]
+    )
+    s1_key = str(uuid.UUID(int=1))
+    assert sorted(found) == sorted([s1_key, "s2", "s3"])
+    by_lens = {entry["lens"]: entry for entry in found[s1_key]}
+    assert set(by_lens) == {"want", "short"}
+    assert by_lens["want"] == {
+        "lens": "want",
+        "topic_id": str(target.id),
+        "name": "Refunds",
+        "status": "active",
+        "sorting": False,
+    }
+    assert by_lens["short"]["sorting"] is True
+    other = {
+        "lens": "want",
+        "topic_id": None,
+        "name": "Other",
+        "status": "other",
+        "sorting": False,
+    }
+    assert found["s2"] == [other]
+    assert found["s3"] == [other]
+    only_did = store.topics_for_units(observe_project, [s1_key], ["did"])
+    assert [entry["lens"] for entry in only_did[s1_key]] == ["did"]
+
+
+def test_every_topic_reads_as_sorting_during_the_first_sort(observe_project):
+    TopicConfig.objects.create(
+        project=observe_project, status=TopicConfigStatus.BACKFILLING
+    )
+    refunds = topic(observe_project, "Refunds")
+    reading = fact(observe_project, "s1")
+    store.assign(
+        observe_project,
+        "want",
+        reading,
+        str(refunds.id),
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    assert store.topics_for_units(observe_project, ["s1"])["s1"][0]["sorting"] is True
+
+
+def test_coverage(observe_project, monkeypatch):
+    TopicConfig.objects.create(
+        project=observe_project,
+        status=TopicConfigStatus.BACKFILLING,
+        backfill_progress={"done": 30, "total": 120, "started_at": NOW.isoformat()},
+    )
+    monkeypatch.setattr(store, "_coverage_total", lambda *args: 500)
+    fact(observe_project, "s1")
+    fact(observe_project, "s2", started=NOW - timedelta(days=10))
+    found = store.coverage(observe_project)
+    assert found["sessions_total"] == 500
+    assert found["sessions_sorted"] == 1
+    assert found["last_sorted_at"] is not None
+    assert found["sorting"] == {"done": 30, "total": 120, "pct": 0.25}
+
+
+def test_coverage_sums_topics_being_sorted_when_live(observe_project, monkeypatch):
+    TopicConfig.objects.create(project=observe_project, status=TopicConfigStatus.LIVE)
+    monkeypatch.setattr(store, "_coverage_total", lambda *args: None)
+    topic(
+        observe_project, "A", sort_progress={"done": 10, "total": 40, "started_at": "x"}
+    )
+    topic(
+        observe_project,
+        "B",
+        sort_progress={"done": 5, "total": 10, "started_at": "x", "finished_at": "y"},
+    )
+    assert store.coverage(observe_project)["sorting"] == {
+        "done": 10,
+        "total": 40,
+        "pct": 0.25,
+    }
+    Topic.objects.update(sort_progress={})
+    assert store.coverage(observe_project)["sorting"] is None
+
+
+def test_active_centroids_use_the_newest_version_with_rows(observe_project):
+    keep = topic(observe_project, "Refunds")
+    hidden = topic(observe_project, "Gone", status=TopicStatus.HIDDEN)
+    for version in (1, 2):
+        for each in (keep, hidden):
+            TopicCentroid.objects.create(
+                project=observe_project,
+                lens="want",
+                taxonomy_version=version,
+                topic=each,
+                vector=[1.0],
+                embed_model="hash-v1",
+            )
+    # A person's edit made version 3 with no centroids.
+    version, rows = store.active_centroids(observe_project, "want")
+    assert version == 2
+    assert [row.topic_id for row in rows] == [keep.id]
+    assert store.active_centroids(observe_project, "short") == (0, [])
+
+
+# ─── Retention and erasure ───────────────────────────────────────────────────
+def test_tombstone_units_soft_deletes_and_counts(observe_project):
+    reading = fact(observe_project, "s1")
+    store.assign(
+        observe_project,
+        "want",
+        reading,
+        None,
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    TopicMapPoint.objects.create(
+        project=observe_project, lens="want", fact=reading, unit_id="s1"
+    )
+    assert store.tombstone_units(str(observe_project.id), ["s1"]) == 1
+    assert not TopicSessionFact.objects.exists()
+    assert not TopicAssignment.objects.exists()
+    assert not TopicMapPoint.objects.exists()
+    assert TopicSessionFact.all_objects.filter(deleted=True).count() == 1
+    assert store.tombstone_units(str(observe_project.id), ["s1"]) == 0
+
+
+def test_erase_units_removes_rows_for_good_and_quotes_citing_them(observe_project):
+    reading = fact(observe_project, "s1")
+    store.assign(
+        observe_project,
+        "want",
+        reading,
+        None,
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    store.tombstone_units(str(observe_project.id), ["s1"])
+    fact(observe_project, "s2")
+    item = TopicReviewItem.objects.create(
+        project=observe_project,
+        lens="want",
+        proposed_name="X",
+        quotes=[{"quote": "a", "session_id": "s1"}, {"quote": "b", "session_id": "s9"}],
+    )
+    refunds = topic(
+        observe_project,
+        "Refunds",
+        root_cause={"text": "t", "evidence": [{"quote": "q", "unit_id": "s1"}]},
+    )
+    assert store.erase_units(str(observe_project.id), ["s1"]) == 1
+    assert not TopicSessionFact.all_objects.filter(unit_id="s1").exists()
+    assert not TopicAssignment.all_objects.filter(unit_id="s1").exists()
+    assert TopicSessionFact.objects.filter(unit_id="s2").exists()
+    item.refresh_from_db()
+    assert item.quotes == [{"quote": "b", "session_id": "s9"}]
+    refunds.refresh_from_db()
+    assert refunds.root_cause["evidence"] == []
+
+
+# ─── The report bridge ───────────────────────────────────────────────────────
+def test_report_facts_read_a_runs_kept_units(observe_project, organization, workspace):
+    config = InsightConfig.objects.create(
+        project=observe_project,
+        organization=organization,
+        workspace=workspace,
+        name="What users want",
+        unit="sessions",
+        lens="usage",
+        question="What?",
+    )
+    run = InsightRun.objects.create(
+        config=config,
+        project=observe_project,
+        organization=organization,
+        workspace=workspace,
+        unit="sessions",
+        status="completed",
+    )
+    InsightUnit.objects.create(
+        run=run,
+        unit_id="s1",
+        status="done",
+        included=True,
+        time=NOW,
+        facets={
+            "outcome": "partially_resolved",
+            "sentiment": 4,
+            "failure_present": True,
+        },
+        metrics={"cost": 0.12, "latency_ms": 900},
+        category_id="c1",
+        sub_category_id="",
+    )
+    InsightUnit.objects.create(run=run, unit_id="s2", status="failed", included=True)
+    InsightUnit.objects.create(run=run, unit_id="s3", status="done", included=False)
+    rows = store.report_facts(run, "want")
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["unit_id"] == "s1"
+    assert row["outcome"] == "partial"
+    assert row["sentiment"] == 4
+    assert row["failure_present"] is True
+    assert row["metrics"] == {"cost_usd": 0.12, "latency_ms": 900}
+    assert row["topic_id"] == "c1" and row["sub_topic_id"] is None
+    assert row["feeling"] == "" and row["signals"] == {} and row["attrs"] == {}
+
+
+def test_coverage_refreshes_after_a_sweep_and_never_understates_total(
+    observe_project, monkeypatch
+):
+    from types import SimpleNamespace
+
+    from tracer.services import instant_eval_rows
+
+    totals = iter((1, 2, 2))
+
+    def count(*args, **kwargs):
+        return SimpleNamespace(count=next(totals))
+
+    monkeypatch.setattr(instant_eval_rows, "count_population", count)
+    fact(observe_project, "initial")
+    assert store.coverage(observe_project)["sessions_total"] == 1
+    assert store.coverage(observe_project)["sessions_total"] == 1
+    fact(observe_project, "later")
+    assert store.coverage(observe_project)["sessions_total"] == 2
+    fact(observe_project, "newer")
+    coverage = store.coverage(observe_project)
+    assert coverage["sessions_sorted"] == 3
+    assert coverage["sessions_total"] is None

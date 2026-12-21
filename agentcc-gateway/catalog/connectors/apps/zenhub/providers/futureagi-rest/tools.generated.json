@@ -1,0 +1,745 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.zenhub.com",
+    "sha256": "ba4747be30648efddde877d290a8daaacd3c6cd893956febb42855cd4747afa6"
+  },
+  "tools": [
+    {
+      "name": "list_zh_workspaces",
+      "title": "List Zenhub zh workspaces",
+      "description": "Retrieve a paginated list of zh workspaces from Zenhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zh workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zh_workspace",
+      "title": "Get Zenhub zh workspace",
+      "description": "Fetch full details for one Zenhub zh workspace by zh_workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces/{zh_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zh_workspace_id": {
+            "type": "string",
+            "description": "Zenhub zh workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "zh_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zh_workspace",
+      "title": "Create Zenhub zh workspace",
+      "description": "Create a new zh workspace record in Zenhub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/p1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Agile workspace name"
+          },
+          "repository_ids": {
+            "type": "array",
+            "description": "Linked GitHub repo IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zh_workspace",
+      "title": "Update Zenhub zh workspace",
+      "description": "Update fields on an existing Zenhub zh workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/p1/workspaces/{zh_workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zh_workspace_id": {
+            "type": "string",
+            "description": "Zenhub zh workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agile workspace name"
+          },
+          "repository_ids": {
+            "type": "array",
+            "description": "Linked GitHub repo IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "zh_workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zh_epics",
+      "title": "List Zenhub zh epics",
+      "description": "Retrieve a paginated list of zh epics from Zenhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces/{workspace_id}/epics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zh epics per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zh_epic",
+      "title": "Get Zenhub zh epic",
+      "description": "Fetch full details for one Zenhub zh epic by zh_epic_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces/{workspace_id}/epics/{zh_epic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "zh_epic_id": {
+            "type": "string",
+            "description": "Zenhub zh epic identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "zh_epic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zh_epic",
+      "title": "Create Zenhub zh epic",
+      "description": "Create a new zh epic record in Zenhub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/p1/workspaces/{workspace_id}/epics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Epic title"
+          },
+          "start_on": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_on": {
+            "type": "string",
+            "description": "Target end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zh_epic",
+      "title": "Update Zenhub zh epic",
+      "description": "Update fields on an existing Zenhub zh epic.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/p1/workspaces/{workspace_id}/epics/{zh_epic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "zh_epic_id": {
+            "type": "string",
+            "description": "Zenhub zh epic identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Epic title"
+          },
+          "start_on": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_on": {
+            "type": "string",
+            "description": "Target end date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "zh_epic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_zh_epic",
+      "title": "Delete Zenhub zh epic",
+      "description": "Permanently delete a zh epic from Zenhub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/p1/workspaces/{workspace_id}/epics/{zh_epic_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "zh_epic_id": {
+            "type": "string",
+            "description": "Zenhub zh epic identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "zh_epic_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zh_sprints",
+      "title": "List Zenhub zh sprints",
+      "description": "Retrieve a paginated list of zh sprints from Zenhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces/{workspace_id}/sprints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zh sprints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zh_sprint",
+      "title": "Get Zenhub zh sprint",
+      "description": "Fetch full details for one Zenhub zh sprint by zh_sprint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces/{workspace_id}/sprints/{zh_sprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "zh_sprint_id": {
+            "type": "string",
+            "description": "Zenhub zh sprint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "zh_sprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zh_sprint",
+      "title": "Create Zenhub zh sprint",
+      "description": "Create a new zh sprint record in Zenhub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/p1/workspaces/{workspace_id}/sprints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sprint name"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Sprint start ISO date"
+          },
+          "end_at": {
+            "type": "string",
+            "description": "Sprint end ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "name",
+          "start_at",
+          "end_at"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_zh_sprint",
+      "title": "Update Zenhub zh sprint",
+      "description": "Update fields on an existing Zenhub zh sprint.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/p1/workspaces/{workspace_id}/sprints/{zh_sprint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "zh_sprint_id": {
+            "type": "string",
+            "description": "Zenhub zh sprint identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sprint name"
+          },
+          "start_at": {
+            "type": "string",
+            "description": "Sprint start ISO date"
+          },
+          "end_at": {
+            "type": "string",
+            "description": "Sprint end ISO date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "zh_sprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_zh_releases",
+      "title": "List Zenhub zh releases",
+      "description": "Retrieve a paginated list of zh releases from Zenhub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces/{workspace_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum zh releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_zh_release",
+      "title": "Get Zenhub zh release",
+      "description": "Fetch full details for one Zenhub zh release by zh_release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces/{workspace_id}/releases/{zh_release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "zh_release_id": {
+            "type": "string",
+            "description": "Zenhub zh release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "zh_release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_zh_release",
+      "title": "Create Zenhub zh release",
+      "description": "Create a new zh release record in Zenhub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/p1/workspaces/{workspace_id}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Release report title"
+          },
+          "desired_end_date": {
+            "type": "string",
+            "description": "Target release date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "title",
+          "desired_end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "set_issue_estimate",
+      "title": "Set Zenhub story points",
+      "description": "Assign Fibonacci story-point estimate to a tracked issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/p1/repositories/{repo_id}/issues/{issue_number}/estimate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repo_id": {
+            "type": "integer",
+            "description": "Repository ID"
+          },
+          "issue_number": {
+            "type": "integer",
+            "description": "Issue number"
+          },
+          "estimate": {
+            "type": "number",
+            "description": "Story point estimate"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "repo_id",
+          "issue_number",
+          "estimate"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sprint_burndown",
+      "title": "Get Zenhub sprint velocity",
+      "description": "Retrieve completed story points and scope changes for a sprint.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/p1/workspaces/{workspace_id}/sprints/{sprint_id}/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "sprint_id": {
+            "type": "string",
+            "description": "Sprint ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.zenhub.com",
+        "required": [
+          "workspace_id",
+          "sprint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

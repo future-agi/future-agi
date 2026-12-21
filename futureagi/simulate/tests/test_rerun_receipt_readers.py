@@ -3,14 +3,17 @@
 from types import SimpleNamespace
 
 import pytest
+from django.utils import timezone
 
 from simulate.models import HostedHarnessExecution, HostedHarnessReceipt
 from simulate.services import harness_run_report, hosted_harness_gateway
 from simulate.services.hosted_harness import (
+    project_terminal_job_onto_run,
     register_attempt,
     rerun_calls_in_run,
     update_execution_counts,
 )
+from simulate.services.run_outcome import outcome_fields, receipt_outcome_counts
 from simulate.tests.test_rerun_calls_in_run import (
     BASE_URL,
     finished_run,  # noqa: F401 -- pytest fixture
@@ -47,6 +50,51 @@ def test_queueing_rerun_stops_counting_selected_result(queued_rerun):
     run, _ = queued_rerun
     run.refresh_from_db()
     assert (run.completed_count, run.test_execution.completed_calls) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("failure_domain", "expected", "scored"),
+    [(None, "cancelled", 1), ("infrastructure", "errored", 1), ("agent", "failed", 2)],
+)
+def test_terminal_rerun_without_replacement_counts_selected_call_once(
+    queued_rerun, failure_domain, expected, scored
+):
+    run, _ = queued_rerun
+    # A scheduling failure ends the rerun while its attempt number is still unchanged.
+    if failure_domain != "infrastructure":
+        register_attempt(run.id, endpoint_base_url=BASE_URL)
+        run.refresh_from_db()
+    run.state = run.State.FAILED if failure_domain else run.State.CANCELED
+    run.failure = {"domain": failure_domain} if failure_domain else None
+    run.terminal_at = timezone.now()
+    run.save(update_fields=["state", "failure", "terminal_at"])
+    project_terminal_job_onto_run(run, run.terminal_at)
+    run.refresh_from_db()
+
+    tally = receipt_outcome_counts([run.id])[run.id]
+    assert tally["by_status"] == {"passed": 1, expected: 1}
+    fields = outcome_fields(
+        status=run.test_execution.status, receipts=tally, calls=None
+    )
+    assert fields["scored"] == scored
+
+
+def test_current_rerun_receipt_takes_precedence_over_failed_call(queued_rerun):
+    run, rows = queued_rerun
+    attempt = register_attempt(run.id, endpoint_base_url=BASE_URL).attempt
+    run.refresh_from_db()
+    HostedHarnessReceipt.no_workspace_objects.filter(execution=rows[0]).update(
+        attempt=attempt,
+        attempt_number=attempt.attempt_number,
+        status="errored",
+        body={"failure": {"domain": "agent"}},
+    )
+    selected = rows[0].call_execution
+    selected.status = selected.CallStatus.FAILED
+    selected.save(update_fields=["status"])
+
+    tally = receipt_outcome_counts((), jobs=[run])[run.id]
+    assert tally["by_status"] == {"passed": 1, "failed": 1}
 
 
 def test_report_keeps_only_unselected_old_result_until_replacement(

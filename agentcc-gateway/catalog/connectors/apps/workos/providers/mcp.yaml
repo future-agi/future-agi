@@ -1,0 +1,73 @@
+# WorkOS's hosted MCP server (Streamable HTTP). Pages read:
+#   https://docs.workos.com/mcp
+#     sha256 ba1f5981c5d618810ee70dd81a0ade6d6704f926a797b465b25e30742506129c  (2026-11-21)
+#   https://mcp.workos.com/.well-known/oauth-protected-resource
+#     sha256 0bd9eb22ef63cb7b3af25c4d2ba0cda1e3da2196aeae493d21c423ae19649ae2  (2026-11-21)
+#   https://signin.workos.com/.well-known/oauth-authorization-server
+#     sha256 158fbf1a1f94586e04c2b1cd2181b5cdcb7003c47046562a1c14186d2e7e3bc9  (2026-11-21)
+# The docs page gives the server URL and says to complete the OAuth consent.
+# The protected resource names signin.workos.com as its authorization server,
+# which advertises a registration endpoint (DCR), PKCE S256 and a token
+# endpoint that accepts client_secret_post. The resource lists no scopes, so
+# none are requested. EE reads a pre-registered client from its environment
+# and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: workos
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.workos.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://signin.workos.com/oauth2/authorize
+    tokenUrl: https://signin.workos.com/oauth2/token
+    scopes: []
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.workos.com/mcp
+    fetchedAt: 2026-11-21
+  - fact: transport.url
+    url: https://mcp.workos.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.workos.com/mcp
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://signin.workos.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://signin.workos.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://signin.workos.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.workos.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://signin.workos.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://signin.workos.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://signin.workos.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

@@ -8,7 +8,13 @@ import {
   useQuery,
 } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "src/utils/test-utils";
 
 const axiosGetMock = vi.hoisted(() => vi.fn());
 const axiosPatchMock = vi.hoisted(() => vi.fn());
@@ -822,5 +828,100 @@ describe("TagEditor", () => {
       id: "p1",
       tags: ["prod"],
     });
+  });
+
+  it("opens a list cell read-only and reads suggestions only once editing starts", async () => {
+    renderWithClient(
+      <TagEditor
+        projectId="p1"
+        projectName="Shop"
+        tags={["prod"]}
+        variant="list"
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "View tags for project Shop, 1 tag" }),
+    );
+    expect(
+      await screen.findByRole("dialog", { name: "Tags (1)" }),
+    ).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchAllObserveProjectsMock).not.toHaveBeenCalled();
+    expect(axiosPatchMock).not.toHaveBeenCalled();
+    expect(detailCalls()).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit tags" }));
+    await waitFor(() =>
+      expect(fetchAllObserveProjectsMock).toHaveBeenCalledTimes(1),
+    );
+    expect(
+      await screen.findByRole("checkbox", { name: "staging" }),
+    ).toBeInTheDocument();
+  });
+
+  it("pauses a list cell whose list refresh failed and retries the list", async () => {
+    const onRetryList = vi.fn();
+    renderWithClient(
+      <TagEditor
+        projectId="p1"
+        projectName="Shop"
+        tags={["prod"]}
+        variant="list"
+        listRefreshFailed
+        onRetryList={onRetryList}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "View tags for project Shop, 1 tag (couldn't refresh)",
+      }),
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Showing the last known tags.");
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(onRetryList).toHaveBeenCalledTimes(1);
+
+    const edit = screen.getByRole("button", { name: "Edit tags" });
+    expect(edit).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(edit);
+    expect(screen.queryByPlaceholderText("Search tags")).toBeNull();
+    expect(fetchAllObserveProjectsMock).not.toHaveBeenCalled();
+    expect(axiosPatchMock).not.toHaveBeenCalled();
+  });
+
+  // Only list cells pause on a failed refresh; the header keeps its earlier
+  // rule and waits only until its tags have loaded once.
+  it("keeps a header's last tags and lets it save after a refresh fails", async () => {
+    const prod = {
+      data: { status: true, result: { id: "p1", tags: ["prod"] } },
+    };
+    axiosGetMock
+      .mockResolvedValueOnce(prod)
+      .mockRejectedValueOnce(new Error("Request failed with status 500"))
+      .mockResolvedValue(prod);
+    axiosPatchMock.mockResolvedValue({
+      data: { status: true, result: { id: "p1", tags: ["prod", "staging"] } },
+    });
+    const { container, queryClient } = renderWithClient(
+      <TagEditor projectId="p1" projectName="Shop" />,
+    );
+    await waitFor(() => expect(chipLabels(container)).toEqual(["prod"]));
+
+    await queryClient.refetchQueries({ queryKey: ["project-detail", "p1"] });
+    const state = queryClient.getQueryState(["project-detail", "p1"]);
+    expect(state?.status).toBe("error");
+    expect(chipLabels(container)).toEqual(["prod"]);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit tags for project Shop, 1 tag" }),
+    );
+    fireEvent.click(await screen.findByRole("checkbox", { name: "staging" }));
+    await waitFor(() =>
+      expect(axiosPatchMock).toHaveBeenCalledWith("/tracer/project/p1/tags/", {
+        tags: ["prod", "staging"],
+      }),
+    );
   });
 });

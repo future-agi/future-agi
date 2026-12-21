@@ -275,3 +275,72 @@ test('replan-resolved re-plans only surfaced local conflicts and returns one com
   assert.deepEqual(packet.units.map((unit) => [unit.kind, unit.repository_ids]), [['group', ['1001', '1002', '1004']], ['held', ['1003']]]);
   assert.equal(packet.decisions.find((row) => row.binding_id === binding(4)).plan_digest, 'sha256:p4');
 });
+
+test('ContextRollout validates concurrency and forwards it to batch() planAll/applyAll', async () => {
+  assert.equal(new ContextRollout({ hub: async () => null, executor: {} }).batch().concurrency, 4);
+  const rollout = new ContextRollout({ hub: async () => null, executor: {}, concurrency: 3 });
+  const batch = rollout.batch();
+  assert.equal(batch.concurrency, 3);
+  for (const concurrency of [0, 17, 1.5, '4']) {
+    assert.throws(() => new ContextRollout({ hub: async () => null, executor: {}, concurrency }), /invalid_concurrency/);
+  }
+  // Verify the forwarded concurrency actually runs distinct applyAll targets in parallel.
+  let active = 0; let most = 0;
+  batch.sdk = async ([cmd]) => {
+    active += 1; most = Math.max(most, active);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return cmd === 'apply'
+        ? { code: 0, value: { state: 'installed', delivery: 'not_observed' } }
+        : { code: 0, value: { verified: true } };
+    } finally {
+      active -= 1;
+    }
+  };
+  const applied = await batch.applyAll({
+    plans: ['1', '2', '3', '4'].map((id) => ({ repository_id: id, path: `/plan-${id}.json`, project: `/p${id}` })),
+  });
+  assert.ok(most > 1 && most <= 3, `applyAll concurrency: ${most}`);
+  assert.deepEqual(applied.map((row) => row.repository_id), ['1', '2', '3', '4']);
+});
+
+test('loadCheck probes targets strictly sequentially even when concurrency > 1, preserves order, and propagates abort', async () => {
+  const host = { executable: '/x', sha256: sha(1) };
+  let active = 0; let most = 0;
+  const startedOrder = [];
+  const timedProbe = async ({ project, signal }) => {
+    active += 1; most = Math.max(most, active);
+    startedOrder.push(project);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      signal?.throwIfAborted();
+      if (project === '/p3') throw new Error('native_preimage_changed');
+      return { source: 'model_boundary', discovery: 'observed', delivery: 'observed', requests: [{}], process_events: [] };
+    } finally {
+      active -= 1;
+    }
+  };
+  const distinctTargets = ['1', '2', '3', '4', '5'].map((id) => ({ repository_id: id, project: `/p${id}`, expected_instructions: 'a' }));
+  const rollout = new ContextRollout({ hub: async () => null, concurrency: 4 });
+  const receipts = await rollout.loadCheck({ host, targets: distinctTargets, probe: timedProbe });
+  assert.equal(most, 1, `expected sequential loadCheck probes, got ${most} concurrent`);
+  assert.deepEqual(startedOrder, ['/p1', '/p2', '/p3', '/p4', '/p5']);
+  assert.deepEqual(receipts.map((row) => [row.repository_id, row.delivery]),
+    [['1', 'observed'], ['2', 'observed'], ['3', 'not_observed'], ['4', 'observed'], ['5', 'observed']]);
+  assert.equal(receipts[2].error, 'native_preimage_changed');
+
+  // An aborted signal propagates immediately and does not start remaining targets.
+  const controller = new AbortController();
+  const seen = [];
+  const aborting = new ContextRollout({ hub: async () => null, concurrency: 4, signal: controller.signal });
+  await assert.rejects(aborting.loadCheck({
+    host,
+    targets: distinctTargets,
+    probe: async ({ project }) => {
+      seen.push(project);
+      if (project === '/p1') controller.abort(new Error('cancelled'));
+      throw new Error('aborted_probe');
+    },
+  }), /cancelled|aborted_probe/);
+  assert.deepEqual(seen, ['/p1']);
+});

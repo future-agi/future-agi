@@ -72,3 +72,35 @@ class Trace(BaseModel):
             models.Index(fields=["session"]),
             models.Index(fields=["external_id"]),
         ]
+
+
+class TraceOverlay(BaseModel):
+    """UI-sourced overlay for a trace's user-editable state (bookmarks).
+
+    Mirrors ``TraceSessionOverlay``: the trace itself lives in ClickHouse, the
+    user overlay lives HERE, in PG, written ONLY by the UI and shared by the
+    whole project. Rows exist only for traces a user has bookmarked, so the
+    table stays tiny. ``trace_id`` is a SOFT id (not a ForeignKey): collector
+    traces have no PG ``Trace`` row. A producer-controlled trace id is not
+    unique across projects, so the overlay is keyed by (project, trace).
+    """
+
+    trace_id = models.UUIDField(db_index=True)  # soft id, not a FK
+    project_id = models.UUIDField(db_index=True)
+    bookmarked = models.BooleanField(default=False)
+
+    def __str__(self):
+        return f"TraceOverlay {self.trace_id}"
+
+    class Meta:
+        db_table = "trace_overlay"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project_id", "trace_id"], name="uniq_trace_overlay"
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["project_id", "bookmarked"], name="trace_overlay_bookmarked"
+            )
+        ]

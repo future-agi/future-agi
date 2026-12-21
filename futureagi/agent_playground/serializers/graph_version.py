@@ -19,6 +19,7 @@ def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
         return None
     prefetched = (
         GraphVersion.no_workspace_objects.filter(pk=version.pk)
+        .select_related("graph")
         .prefetch_related(
             Prefetch(
                 "nodes",
@@ -31,12 +32,14 @@ def prefetch_version_detail(version: GraphVersion) -> GraphVersion:
                     Prefetch(
                         "ports",
                         queryset=Port.no_workspace_objects.select_related(
-                            "ref_port"
+                            "ref_port__node"
                         ).prefetch_related(
                             Prefetch(
                                 "incoming_edges",
                                 queryset=Edge.no_workspace_objects.select_related(
-                                    "source_port__node"
+                                    "source_port__node__graph_version__graph",
+                                    "source_port__node__ref_graph_version__graph",
+                                    "source_port__ref_port__node",
                                 ),
                             ),
                         ),
@@ -123,25 +126,11 @@ def _validate_no_duplicate_node_connections(node_connections):
 def _validate_no_duplicate_port_keys(nodes):
     """Raise ValidationError if any node has duplicate port keys or display names."""
     for node in nodes:
-        seen_keys = set()
-        seen_display_names = set()
-        for port in node.get("ports", []):
-            key = port["key"]
-            display_name = port["display_name"]
-            # DB constraint excludes key="custom" from uniqueness
-            if key != "custom" and key in seen_keys:
-                raise serializers.ValidationError(
-                    {"nodes": f"Duplicate port key '{key}' on node '{node['name']}'"}
-                )
-            seen_keys.add(key)
-            if display_name in seen_display_names:
-                raise serializers.ValidationError(
-                    {
-                        "nodes": f"Duplicate port display name '{display_name}'"
-                        f" on node '{node['name']}'"
-                    }
-                )
-            seen_display_names.add(display_name)
+        msg = Port.duplicate_port_error(node.get("ports", []))
+        if msg:
+            raise serializers.ValidationError(
+                {"nodes": f"{msg} on node '{node['name']}'"}
+            )
 
 
 class VersionCreateSerializer(serializers.Serializer):

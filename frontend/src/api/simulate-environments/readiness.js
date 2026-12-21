@@ -1,5 +1,10 @@
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import {
@@ -9,11 +14,16 @@ import {
   runPlanKey,
   versionPickFields,
 } from "./versions";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // Run readiness for an agent, environment and scenario version together (the pair): what can run, what is held
 // back and why. Worked out on every read; Re-check starts a new check of the pair, read again while it runs.
 
-const CHECK_POLL_MS = 5000;
+const CHECK_POLL_MS = MIN_FALLBACK_POLL_MS;
 // The cases route reads at most this many scenario keys.
 export const MAX_CASE_KEYS = 200;
 
@@ -36,22 +46,29 @@ const stillChecking = (report) =>
   (report?.rows || []).some((row) => row.reason_code === "preflight_pending");
 
 // Under the run plan's key, so saves and default moves read it again too.
-const readinessKey = (envId, picks, keys, trials) => [
+const readinessKey = (envId, picks, keys, trials, exclude) => [
   ...runPlanKey(envId, picks),
   "readiness",
   keys ?? null,
   trials,
+  exclude?.length ? exclude : null,
 ];
 
-// The whole suite is a GET; a named selection goes in a POST body, so any number of keys fits.
-export const getReadiness = async (envId, picks, keys = null, trials = 1) => {
+// The whole suite is a GET; a named selection, or the whole suite but some (`exclude`), goes in a POST body, so any
+// number of keys fits.
+export const getReadiness = async (
+  envId,
+  picks,
+  keys = null,
+  trials = 1,
+  exclude = null,
+) => {
   const fields = versionPickFields(picks);
-  const { data } = keys
-    ? await axios.post(capabilitiesPath(envId), {
-        ...fields,
-        scenario_ids: keys,
-        trials,
-      })
+  let body = null;
+  if (keys) body = { scenario_ids: keys };
+  else if (exclude?.length) body = { exclude_scenario_ids: exclude };
+  const { data } = body
+    ? await axios.post(capabilitiesPath(envId), { ...fields, ...body, trials })
     : await axios.get(capabilitiesPath(envId), {
         params: { ...fields, trials },
       });
@@ -61,15 +78,44 @@ export const getReadiness = async (envId, picks, keys = null, trials = 1) => {
 export function useReadiness(
   envId,
   picks,
-  { keys = null, trials = 1, enabled = true } = {},
+  {
+    keys = null,
+    exclude = null,
+    trials = 1,
+    enabled = true,
+    keepPrevious = false,
+  } = {},
 ) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const queryKey = readinessKey(envId, picks, keys, trials, exclude);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+        (!event.environment_id || event.environment_id === String(envId))) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        (event.job_id === String(envId) ||
+          event.environment_id === String(envId))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   return useQuery({
-    queryKey: readinessKey(envId, picks, keys, trials),
-    queryFn: () => getReadiness(envId, picks, keys, trials),
-    enabled: Boolean(envId) && enabled,
+    queryKey,
+    // The run plan keeps the last report on screen while a changed pick of scenarios is read.
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+    queryFn: () => getReadiness(envId, picks, keys, trials, exclude),
+    enabled: isEnabled,
     retry: retryServerFailures,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      stillChecking(query.state.data) ? CHECK_POLL_MS : false,
+      fallbackRefetchInterval(query, {
+        active: stillChecking(query.state.data),
+        baseMs: CHECK_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }
@@ -93,16 +139,17 @@ export const useRecheck = (envId) => {
 };
 
 // The first page (50) of the selected scenarios, each with the rows that hold it back (`by`), narrowed to one row
-// when given. `keys` is the selection a run would send; none means the whole suite. `trials` changes what holds
-// a case (repeats need World resets), so it goes too.
+// when given. `keys` is the selection a run would send; none means the whole suite, less `exclude` when given.
+// `trials` changes what holds a case (repeats need World resets), so it goes too.
 export const getReadinessCases = async (
   envId,
   picks,
-  { keys, row, trials = 1 },
+  { keys, exclude, row, trials = 1 },
 ) => {
   const params = { ...versionPickFields(picks), trials };
   if (row) params.row = row;
   if (keys) params.keys = keys;
+  else if (exclude?.length) params.exclude_keys = exclude;
   const page = (
     await axios.get(casesPath(envId), {
       params,
@@ -118,6 +165,7 @@ export function useReadinessCases(
   {
     picks = {},
     keys = null,
+    exclude = null,
     row = null,
     trials = 1,
     report = null,
@@ -126,10 +174,24 @@ export function useReadinessCases(
 ) {
   return useQuery({
     // `report` (when the report was worked out) ties the names to the counts beside them.
-    queryKey: [...runPlanKey(envId, picks), "cases", keys, row, trials, report],
-    queryFn: () => getReadinessCases(envId, picks, { keys, row, trials }),
-    enabled: Boolean(envId) && enabled && (keys?.length ?? 0) <= MAX_CASE_KEYS,
+    queryKey: [
+      ...runPlanKey(envId, picks),
+      "cases",
+      keys,
+      exclude?.length ? exclude : null,
+      row,
+      trials,
+      report,
+    ],
+    queryFn: () =>
+      getReadinessCases(envId, picks, { keys, exclude, row, trials }),
+    enabled:
+      Boolean(envId) &&
+      enabled &&
+      (keys?.length ?? 0) <= MAX_CASE_KEYS &&
+      (exclude?.length ?? 0) <= MAX_CASE_KEYS,
     retry: retryServerFailures,
+    refetchOnWindowFocus: false,
     meta: { errorHandled: true },
   });
 }

@@ -16,11 +16,17 @@ pure slot manager. Phone DB operations (acquire/release) are handled by the
 batch activity and the calling workflow respectively.
 """
 
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
 from temporalio import workflow
+from temporalio.exceptions import ActivityError
 
+from ee.voice.temporal.types.phone_number_dispatcher import (
+    ActivePhoneNumber,
+    PhoneNumberDispatcherState,
+    PhoneNumberReleaseSignal,
+    PhoneNumberRequest,
+)
 from simulate.temporal.constants import (
     DEFAULT_PHONE_ORG_LIMIT,
     PHONE_NUMBER_DISPATCHER_CONTINUE_AS_NEW_THRESHOLD,
@@ -36,12 +42,6 @@ from simulate.temporal.types.activities import (
     AcquireAndSignalPhoneNumbersBatchOutput,
     ReleasePhoneInput,
     ReportErrorInput,
-)
-from ee.voice.temporal.types.phone_number_dispatcher import (
-    ActivePhoneNumber,
-    PhoneNumberDispatcherState,
-    PhoneNumberReleaseSignal,
-    PhoneNumberRequest,
 )
 
 
@@ -80,16 +80,20 @@ class PhoneNumberDispatcherWorkflow:
         self._pending_grants: list[dict] = []
 
         # Time-based tracking for periodic tasks (None = run immediately)
-        self._last_sync_time: Optional[datetime] = None
-        self._last_reap_time: Optional[datetime] = None
+        self._last_sync_time: datetime | None = None
+        self._last_reap_time: datetime | None = None
 
         # Flag set by signal handlers to wake the main loop.
         # Cleared at the start of each iteration so the loop only wakes
         # for NEW signals, not stale unprocessable requests in pending_queue.
         self._new_signal = False
 
+        # Set by the reload signal; honoured at the top of the main loop,
+        # where no grant batch is in flight.
+        self._reload_requested = False
+
     @workflow.run
-    async def run(self, state: Optional[PhoneNumberDispatcherState] = None) -> None:
+    async def run(self, state: PhoneNumberDispatcherState | None = None) -> None:
         """Main dispatcher loop."""
         if state:
             self._state = state
@@ -116,6 +120,7 @@ class PhoneNumberDispatcherWorkflow:
                 if (
                     self._event_count
                     >= PHONE_NUMBER_DISPATCHER_CONTINUE_AS_NEW_THRESHOLD
+                    or self._reload_requested
                 ):
                     await self._checkpoint()
                     return
@@ -306,6 +311,13 @@ class PhoneNumberDispatcherWorkflow:
         workflow.logger.info(
             "Phone number dispatcher reload signal received, triggering continue-as-new"
         )
+        if workflow.patched("phone-dispatcher-reload-flag"):
+            # Defer to the top of the main loop so an in-flight grant batch
+            # is never checkpointed and re-run (which would acquire a second
+            # number for the same call).
+            self._reload_requested = True
+            self._new_signal = True
+            return
         await self._checkpoint()
 
     # ========================================
@@ -430,7 +442,7 @@ class PhoneNumberDispatcherWorkflow:
             try:
                 granted_at = datetime.fromisoformat(active_phone_number.granted_at)
                 if granted_at.tzinfo is None:
-                    granted_at = granted_at.replace(tzinfo=timezone.utc)
+                    granted_at = granted_at.replace(tzinfo=UTC)
                 elapsed = (workflow.now() - granted_at).total_seconds()
                 if elapsed > STALE_PHONE_NUMBER_THRESHOLD_SECONDS:
                     stale_call_ids.append(call_id)
@@ -541,13 +553,20 @@ class PhoneNumberDispatcherWorkflow:
 
             # Store phone_ids for successful grants so the stale reaper
             # can release phones from DB if needed.
+            # Grants whose call released its slot while the batch was running
+            # have no slot to record on; their acquired phone must be freed.
+            orphan_phone_ids: list[str] = []
             for call_id, phone_id in result.successful_grants.items():
                 if call_id in self._state.active_phone_numbers:
                     self._state.active_phone_numbers[call_id].phone_id = phone_id
+                else:
+                    orphan_phone_ids.append(phone_id)
 
-            # Release slots for failed grants (phone was not acquired or
-            # signal failed — slot is in active_phone_numbers but no workflow
-            # will ever release it, so clean up here).
+            # Release slots for failed grants and return them to the head of
+            # pending_queue so waiting calls are retried instead of stranded.
+            grants_by_call = {g["call_id"]: g for g in self._pending_grants}
+            existing_queued = {r.call_id for r in self._state.pending_queue}
+            requeue_requests: list[PhoneNumberRequest] = []
             for call_id in result.failed_call_ids:
                 if call_id in self._state.active_phone_numbers:
                     active = self._state.active_phone_numbers.pop(call_id)
@@ -559,8 +578,46 @@ class PhoneNumberDispatcherWorkflow:
                     if self._state.org_phone_number_counts.get(org_id, 0) <= 0:
                         self._state.org_phone_number_counts.pop(org_id, None)
                     self._state.total_released += 1
+                    grant_info = grants_by_call.get(call_id)
+                    if grant_info and call_id not in existing_queued:
+                        requeue_requests.append(
+                            PhoneNumberRequest(
+                                call_id=call_id,
+                                org_id=grant_info.get("org_id", org_id),
+                                workflow_id=grant_info["workflow_id"],
+                                call_direction=grant_info.get(
+                                    "call_direction", "outbound"
+                                ),
+                                requested_at=workflow.now().isoformat(),
+                            )
+                        )
+                        existing_queued.add(call_id)
+            if requeue_requests:
+                self._state.pending_queue = requeue_requests + self._state.pending_queue
+                self._state.pending_count = len(self._state.pending_queue)
 
             self._pending_grants.clear()
+
+            if orphan_phone_ids and workflow.patched(
+                "phone-dispatcher-release-inflight"
+            ):
+                for phone_id in orphan_phone_ids:
+                    try:
+                        await workflow.execute_activity(
+                            "release_phone_number",
+                            ReleasePhoneInput(phone_id=phone_id),
+                            start_to_close_timeout=timedelta(seconds=10),
+                            retry_policy=SIGNAL_RETRY_POLICY,
+                            task_queue=QUEUE_L,
+                        )
+                    except ActivityError as release_error:
+                        workflow.logger.warning(
+                            "Failed to release phone %s acquired for a released "
+                            "call: %s",
+                            phone_id,
+                            release_error,
+                        )
+                self._new_signal = True
 
         except Exception as e:
             workflow.logger.warning(
@@ -578,8 +635,10 @@ class PhoneNumberDispatcherWorkflow:
                 start_to_close_timeout=timedelta(seconds=10),
                 task_queue=QUEUE_S,
             )
-            # On total failure, release all pending grant slots since
-            # NO_RETRY_POLICY means Temporal won't retry the activity.
+            # On total failure, release active slots and return pending grants
+            # to the head of pending_queue so waiting calls are retried.
+            existing_queued = {r.call_id for r in self._state.pending_queue}
+            requeue_batch: list[PhoneNumberRequest] = []
             for grant in self._pending_grants:
                 call_id = grant["call_id"]
                 if call_id in self._state.active_phone_numbers:
@@ -592,6 +651,20 @@ class PhoneNumberDispatcherWorkflow:
                     if self._state.org_phone_number_counts.get(org_id, 0) <= 0:
                         self._state.org_phone_number_counts.pop(org_id, None)
                     self._state.total_released += 1
+                    if call_id not in existing_queued:
+                        requeue_batch.append(
+                            PhoneNumberRequest(
+                                call_id=call_id,
+                                org_id=grant.get("org_id", org_id),
+                                workflow_id=grant["workflow_id"],
+                                call_direction=grant.get("call_direction", "outbound"),
+                                requested_at=workflow.now().isoformat(),
+                            )
+                        )
+                        existing_queued.add(call_id)
+            if requeue_batch:
+                self._state.pending_queue = requeue_batch + self._state.pending_queue
+                self._state.pending_count = len(self._state.pending_queue)
             self._pending_grants.clear()
 
     # ========================================

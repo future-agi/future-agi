@@ -4,6 +4,7 @@ from enum import Enum
 class FutureAgiEvalTypeId(Enum):
     RANKING_EVAL = "RankingEvaluator"
     DETERMINISTIC_EVAL = "DeterministicEvaluator"
+    TOOL_CALL_ERROR_RECOVERY = "ToolCallErrorRecovery"
 
 
 class LlmEvalTypeId(Enum):
@@ -47,6 +48,7 @@ class FunctionEvalTypeId(Enum):
     HIT_RATE = "HitRate"
     LEVENSHTEIN_SIMILARITY = "LevenshteinSimilarity"
     NUMERIC_SIMILARITY = "NumericSimilarity"
+    SYMBOLIC_MATH = "SymbolicMath"
     EMBEDDING_SIMILARITY = "EmbeddingSimilarity"
     SEMANTIC_LIST_CONTAINS = "SemanticListContains"
     METEOR_SCORE = "MeteorScore"
@@ -82,6 +84,8 @@ class FunctionEvalTypeId(Enum):
     TRAJECTORY_MATCH = "TrajectoryMatch"
     STEP_COUNT = "StepCount"
     REGEX_PII_DETECTION = "RegexPiiDetection"
+    SECRET_KEY_DETECTION = "SecretKeyDetection"
+    PROMPT_INJECTION_DETECTION = "PromptInjectionDetection"
     PEARSON_CORRELATION = "PearsonCorrelation"
     SPEARMAN_CORRELATION = "SpearmanCorrelation"
     R2_SCORE = "R2Score"

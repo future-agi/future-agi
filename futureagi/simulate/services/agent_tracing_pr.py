@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import json
 import re
 import shlex
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeGuard
 from urllib.parse import quote
@@ -22,9 +24,16 @@ from integrations.services.github_app import (
     _headers as github_api_headers,
 )
 from integrations.services.github_app import (
+    github_app_configured,
     installation_connected,
+    installation_has_repository,
 )
-from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
+from simulate.models import (
+    AgentDefinition,
+    AgentVersion,
+    AgentVersionSetup,
+    HarnessAgentVersionRuntime,
+)
 from simulate.services.agent_setup import agent_summary
 from simulate.services.harness_github import (
     _workspace_installation,
@@ -34,6 +43,7 @@ from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import GitHubAppTokenProvider
 from simulate.services.voice_binding import workspace_scope_q
 from tracer.models.project import Project
+from tracer.utils.sdk_urls import sdk_urls
 
 logger = structlog.get_logger(__name__)
 
@@ -58,6 +68,16 @@ _NODE_LOCKFILES = frozenset(
 )
 
 _TRACEAI_PYTHON_PKG = "fi-instrumentation-otel"
+# The first to read FI_TRACES_URL, which a self-hosted install sets: older SDKs
+# send spans to FI_BASE_URL, the API, where they are dropped.
+_TRACEAI_PYTHON_MIN_VERSION = "1.5.0"
+_TRACEAI_PYTHON_REQ = f"{_TRACEAI_PYTHON_PKG}>={_TRACEAI_PYTHON_MIN_VERSION}"
+# Quoted for a shell, where ">" redirects.
+_TRACEAI_PYTHON_REQ_ARG = f'"{_TRACEAI_PYTHON_REQ}"'
+_TRACEAI_PYTHON_MIN_NOTE = (
+    f"Make sure it allows version {_TRACEAI_PYTHON_MIN_VERSION} or later,"
+    " the first to read `FI_TRACES_URL`."
+)
 _TRACEAI_NODE_PKG = "@traceai/auto"
 _TRACEAI_NODE_VERSION = "^0.4.1"
 _TRACEAI_GO_MODULE = "github.com/future-agi/traceAI/go/auto"
@@ -68,8 +88,25 @@ _TRACEAI_REPO_URL = "https://github.com/future-agi/traceAI"
 _PYTHON_REQ_PRESENT = re.compile(
     r"(?im)^\s*fi[-_]instrumentation[-_]otel(?:\[[^\]]*\])?(?:\s|[=<>!~;@]|$)"
 )
+_TRACEAI_PYTHON_NAME_RE = r"fi[-_]instrumentation[-_]otel"
+# One TOML key segment: bare (`dev`, `my-group`) or quoted (`"my group"`).
+_TOML_KEY_PART_RE = r"(?:[A-Za-z0-9_-]+|\"[^\"\n]*\"|'[^'\n]*')"
+# Finds fi-instrumentation-otel in pyproject.toml text. Matches:
+# - quoted entries: PEP 621 dependency strings, quoted keys and quoted sub-table
+#   names, e.g. `"fi-instrumentation-otel>=0.1"`, `"fi-instrumentation-otel" = ...`;
+# - bare or dotted keys, e.g. `fi-instrumentation-otel = "^0.1"`,
+#   `fi-instrumentation-otel.version = "^0.1"`,
+#   `dependencies.fi-instrumentation-otel = "^0.1"`;
+# - dependency sub-table headers, e.g. `[tool.poetry.dependencies.<pkg>]` and
+#   `[tool.poetry.group.<name>.dependencies.<pkg>]`.
+# Each form requires a name boundary after the package name, so names such as
+# fi-instrumentation-otel-extra do not match.
 _PYPROJECT_PKG_PRESENT = re.compile(
-    r"(?i)[\"']fi[-_]instrumentation[-_]otel(?:\[[^\]]*\])?(?:\s|[=<>!~;@\"'])"
+    rf"(?im)[\"']{_TRACEAI_PYTHON_NAME_RE}(?:\[[^\]]*\])?(?:\s|[=<>!~;@\"'])"
+    rf"|^[ \t]*(?:{_TOML_KEY_PART_RE}[ \t]*\.[ \t]*)*{_TRACEAI_PYTHON_NAME_RE}"
+    rf"[ \t]*(?:\.[ \t]*{_TOML_KEY_PART_RE}[ \t]*)*="
+    rf"|^[ \t]*\[[ \t]*(?:{_TOML_KEY_PART_RE}[ \t]*\.[ \t]*)*(?:dev-)?dependencies"
+    rf"[ \t]*\.[ \t]*{_TRACEAI_PYTHON_NAME_RE}[ \t]*\]"
 )
 _PYTHON_SDK_INSTRUMENTORS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?im)^\s*openai(?:\[[^\]]*\])?(?:\s|[=<>!~;@]|$)"), "traceai-openai"),
@@ -107,6 +144,92 @@ _ENTRY_EXTENSIONS: dict[str, TracingLanguage] = {
     ".cs": "dotnet",
     ".rb": "ruby",
 }
+
+_FRAMEWORK_INSTRUMENTORS: dict[str, str] = {
+    "langchain": "traceAI-langchain",
+    "langgraph": "traceAI-langchain",
+    "lang_graph": "traceAI-langchain",
+    "deepagents": "traceAI-langchain",
+    "openai_agents": "traceAI-openai-agents",
+    "pydantic_ai": "traceAI-pydantic-ai",
+    "pydanticai": "traceAI-pydantic-ai",
+    "google_adk": "traceAI-google-adk",
+    "adk": "traceAI-google-adk",
+    "crewai": "traceAI-crewai",
+    "claude_agent_sdk": "traceAI-claude-agent-sdk",
+    "agno": "traceAI-agno",
+    "livekit": "traceAI-livekit",
+    "pipecat": "traceAI-pipecat",
+    "litellm": "traceAI-litellm",
+    "llamaindex": "traceAI-llamaindex",
+    "llama_index": "traceAI-llamaindex",
+    "autogen": "traceAI-autogen",
+    "ag2": "traceAI-autogen",
+    "dspy": "traceAI-DSPy",
+    "haystack": "traceAI-haystack",
+    "smolagents": "traceAI-smolagents",
+    "smol_agents": "traceAI-smolagents",
+    "instructor": "traceAI-instructor",
+    "guardrails": "traceAI-guardrails",
+    "portkey": "traceAI-portkey",
+}
+_MODEL_PROVIDER_INSTRUMENTORS: dict[str, str] = {
+    "anthropic": "traceAI-anthropic",
+    "openai": "traceAI-openai",
+    "azure": "traceAI-openai",
+    "azure_openai": "traceAI-openai",
+    "ollama": "traceAI-openai",
+    "together": "traceAI-openai",
+    "togetherai": "traceAI-openai",
+    "together_ai": "traceAI-openai",
+    "google": "traceAI-google-genai",
+    "gemini": "traceAI-google-genai",
+    "google_genai": "traceAI-google-genai",
+    "google_ai": "traceAI-google-genai",
+    "vertex": "traceAI-vertexai",
+    "vertex_ai": "traceAI-vertexai",
+    "vertexai": "traceAI-vertexai",
+    "bedrock": "traceAI-bedrock",
+    "aws_bedrock": "traceAI-bedrock",
+    "litellm": "traceAI-litellm",
+    "groq": "traceAI-groq",
+    "mistral": "traceAI-mistralai",
+    "mistralai": "traceAI-mistralai",
+    "mistral_ai": "traceAI-mistralai",
+}
+
+
+def _normalize_tech_key(raw: Any) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(raw or "").strip().lower()).strip("_")
+
+
+def instrumentor_packages_for_setup(setup: AgentVersionSetup | None) -> list[str]:
+    """Return deduplicated traceAI Python instrumentor packages for a stored setup."""
+    if setup is None:
+        return []
+    packages: list[str] = []
+    raw_setup = setup.raw_setup if isinstance(setup.raw_setup, dict) else {}
+    framework = raw_setup.get("framework")
+    if isinstance(framework, Mapping):
+        framework_name = _normalize_tech_key(framework.get("name"))
+        if framework_name == "other":
+            framework_name = _normalize_tech_key(framework.get("label"))
+        if framework_name not in ("", "none", "unknown", "other"):
+            pkg = _FRAMEWORK_INSTRUMENTORS.get(framework_name)
+            if pkg:
+                packages.append(pkg)
+    raw_model = raw_setup.get("model")
+    model_provider = setup.model_provider or (
+        raw_model.get("provider") if isinstance(raw_model, Mapping) else ""
+    )
+    provider_key = _normalize_tech_key(model_provider)
+    if provider_key:
+        pkg = _MODEL_PROVIDER_INSTRUMENTORS.get(
+            provider_key
+        ) or _FRAMEWORK_INSTRUMENTORS.get(provider_key)
+        if pkg:
+            packages.append(pkg)
+    return list(dict.fromkeys(packages))
 
 
 @dataclass(frozen=True)
@@ -530,8 +653,11 @@ def open_tracing_pull_request(
         )
 
     installation_id = _resolve_installation_id(agent, runtime, workspace=workspace)
-    branch = _branch_name(project.name, str(project.id))
-    entry = _sanitize_entry((runtime.agent_payload or {}).get("entry"))
+    branch = _branch_name(project.name, str(project.id), subfolder)
+    entry = _sanitize_entry(
+        (runtime.agent_payload or {}).get("entry")
+        or (runtime.source or {}).get("entry")
+    )
 
     with GitHubAppTokenProvider.from_settings().credential(installation_id) as token:
         gh = _GitHubClient(repository, token)
@@ -610,7 +736,7 @@ def open_tracing_pull_request(
                 branch=branch,
                 created=False,
                 language=language,
-                files_changed=gh.pr_files(pr_number),
+                files_changed=_reusable_pr_files(gh, pr_number, subfolder),
             )
 
         plan = _build_plan(
@@ -696,7 +822,7 @@ def open_tracing_pull_request(
                         branch=branch,
                         created=False,
                         language=plan.language,
-                        files_changed=gh.pr_files(pr_number),
+                        files_changed=_reusable_pr_files(gh, pr_number, subfolder),
                     )
                 if (
                     gh.branch_matches_tree(
@@ -747,7 +873,7 @@ def open_tracing_pull_request(
                         branch=branch,
                         created=False,
                         language=plan.language,
-                        files_changed=gh.pr_files(pr_number),
+                        files_changed=_reusable_pr_files(gh, pr_number, subfolder),
                     )
             raise gh._refused(pr_resp, action="open draft pull request")
 
@@ -834,12 +960,9 @@ def _project_is_linkable_for_agent(
     )
 
 
-def _resolve_installation_id(
-    agent: AgentDefinition,
-    runtime: HarnessAgentVersionRuntime,
-    *,
-    workspace: Workspace | None,
-) -> str:
+def _resolve_target_workspace_id(
+    agent: AgentDefinition, workspace: Workspace | None
+) -> Any:
     target_workspace_id = agent.workspace_id or (
         workspace.id if workspace is not None else None
     )
@@ -853,6 +976,118 @@ def _resolve_installation_id(
             .values_list("id", flat=True)
             .first()
         )
+    return target_workspace_id
+
+
+def _has_github_write_access(
+    agent: AgentDefinition,
+    runtime: HarnessAgentVersionRuntime | None,
+    *,
+    workspace: Workspace | None,
+) -> bool:
+    if (
+        runtime is None
+        or runtime.source_kind != HarnessAgentVersionRuntime.SourceKind.GITHUB
+    ):
+        return False
+    target_workspace_id = _resolve_target_workspace_id(agent, workspace)
+    access = (runtime.agent_payload or {}).get("source_access") or {}
+    source = runtime.source or {}
+    configured_id = str(
+        access.get("installation_id") or source.get("installation_id") or ""
+    ).strip()
+    if configured_id:
+        return configured_id.isdigit() and installation_connected(
+            organization_id=agent.organization_id,
+            workspace_id=target_workspace_id,
+            installation_id=configured_id,
+        )
+    workspace_installation = _workspace_installation(
+        agent.organization_id, target_workspace_id
+    )
+    if workspace_installation and workspace_installation.isdigit():
+        return installation_has_repository(
+            workspace_installation,
+            repository=str(source.get("repository") or ""),
+            repository_id=access.get("repository_id") or source.get("repository_id"),
+        )
+    return False
+
+
+def agent_tracing_setup(
+    agent: AgentDefinition,
+    *,
+    versions: Sequence[AgentVersion] | None = None,
+    runtimes: Mapping[UUID, HarnessAgentVersionRuntime] | None = None,
+    workspace: Workspace | None = None,
+) -> dict[str, Any]:
+    """Return detected tracing setup hints and GitHub write status for an agent."""
+    if versions is None:
+        runtime = _active_agent_runtime(agent)
+        target_version_id = runtime.agent_version_id if runtime is not None else None
+    else:
+        target_version = max(
+            (v for v in versions if v.status == AgentVersion.StatusChoices.ACTIVE),
+            key=lambda v: v.version_number,
+            default=None,
+        ) or max(
+            (v for v in versions if v.status == AgentVersion.StatusChoices.DRAFT),
+            key=lambda v: v.version_number,
+            default=None,
+        )
+        target_version_id = target_version.id if target_version is not None else None
+        if target_version_id is None:
+            runtime = None
+        elif runtimes is not None:
+            runtime = runtimes.get(target_version_id)
+        else:
+            runtime = (
+                HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                    agent_definition_id=agent.id,
+                    agent_version_id=target_version_id,
+                )
+                .defer("credential_blob", "diff")
+                .first()
+            )
+
+    setup = (
+        AgentVersionSetup.no_workspace_objects.filter(
+            agent_version_id=target_version_id,
+            status=AgentVersionSetup.Status.STORED,
+        )
+        .only("model_provider", "raw_setup")
+        .first()
+        if target_version_id is not None
+        else None
+    )
+    raw_entry = (
+        (runtime.agent_payload or {}).get("entry")
+        or (runtime.source or {}).get("entry")
+        if runtime is not None
+        else None
+    )
+    entry = _sanitize_entry(raw_entry) or None
+    is_github = (
+        runtime is not None
+        and runtime.source_kind == HarnessAgentVersionRuntime.SourceKind.GITHUB
+    )
+    return {
+        "entry": entry,
+        "instrumentor_packages": instrumentor_packages_for_setup(setup),
+        "github_write_access": _has_github_write_access(
+            agent, runtime, workspace=workspace
+        ),
+        "github_app_configured": github_app_configured() if is_github else False,
+    }
+
+
+def _resolve_installation_id(
+    agent: AgentDefinition,
+    runtime: HarnessAgentVersionRuntime,
+    *,
+    workspace: Workspace | None,
+) -> str:
+    target_workspace_id = _resolve_target_workspace_id(agent, workspace)
 
     access = (runtime.agent_payload or {}).get("source_access") or {}
     source = runtime.source or {}
@@ -952,17 +1187,33 @@ def _resolve_target_tree(
     return entries
 
 
-def _branch_name(project_name: str, project_id: str) -> str:
+def _branch_name(project_name: str, project_id: str, subfolder: str = "") -> str:
+    """Branch unique per project and subfolder; the name slug alone can collide."""
     slug = re.sub(r"[^a-z0-9]+", "-", project_name.lower()).strip("-")[:48].rstrip("-")
-    if not slug:
-        slug = f"project-{project_id[:8].lower()}"
-    return f"{_BRANCH_PREFIX}{slug}"
+    branch = f"{_BRANCH_PREFIX}{slug or 'project'}-{project_id[:8].lower()}"
+    if subfolder:
+        branch += "-" + hashlib.sha256(subfolder.encode("utf-8")).hexdigest()[:6]
+    return branch
+
+
+def _reusable_pr_files(gh: _GitHubClient, pr_number: int, subfolder: str) -> list[str]:
+    """Return an open PR's files; 409 when none sit under the agent's subfolder."""
+    files = gh.pr_files(pr_number)
+    prefix = f"{subfolder}/"
+    if subfolder and not any(path.startswith(prefix) for path in files):
+        raise HostedHarnessError(
+            "tracing_pr_branch_exists",
+            f"Pull request #{pr_number} on this branch does not change files under"
+            f" '{subfolder}'. Close that pull request on GitHub and try again.",
+            status_code=409,
+        )
+    return files
 
 
 def _entry_language(entry: str) -> TracingLanguage | None:
-    lowered = entry.strip().lower()
+    file_path = entry.strip().split(":", 1)[0].lower()
     for suffix, lang in _ENTRY_EXTENSIONS.items():
-        if lowered.endswith(suffix):
+        if file_path.endswith(suffix):
             return lang
     return None
 
@@ -1042,6 +1293,7 @@ def _build_plan(
                 dep_already_present = True
                 notes.append(
                     f"`{_TRACEAI_PYTHON_PKG}` is already listed in `pyproject.toml`."
+                    f" {_TRACEAI_PYTHON_MIN_NOTE}"
                 )
 
         if (
@@ -1067,7 +1319,7 @@ def _build_plan(
                     dep_already_present = True
                     notes.append(
                         f"`{_TRACEAI_PYTHON_PKG}` is already listed in"
-                        " `requirements.txt`."
+                        f" `requirements.txt`. {_TRACEAI_PYTHON_MIN_NOTE}"
                     )
 
         if manifest_edited is None and not dep_already_present:
@@ -1232,7 +1484,8 @@ def _detect_python_sdks(text: str) -> list[str]:
 
 
 def _add_python_requirement(text: str) -> str | None:
-    """Safely append fi-instrumentation-otel to a plain requirements.txt.
+    """Safely append fi-instrumentation-otel, at its minimum version, to a plain
+    requirements.txt.
 
     Returns None when already present, when hash-checking flags would be broken,
     or when the file ends with an open line continuation.
@@ -1247,9 +1500,9 @@ def _add_python_requirement(text: str) -> str | None:
         return None
     newline = "\r\n" if "\r\n" in text else "\n"
     if not text:
-        return f"{_TRACEAI_PYTHON_PKG}{newline}"
+        return f"{_TRACEAI_PYTHON_REQ}{newline}"
     body = text if text.endswith(("\n", "\r\n")) else f"{text}{newline}"
-    return f"{body}{_TRACEAI_PYTHON_PKG}{newline}"
+    return f"{body}{_TRACEAI_PYTHON_REQ}{newline}"
 
 
 def _add_node_dependency(text: str) -> tuple[str | None, bool]:
@@ -1332,6 +1585,26 @@ def _md_code(value: str) -> str:
 
 
 def _env_example_content(project_name: str) -> str:
+    urls = sdk_urls()
+    if urls:
+        traces_url = urls.get("traces_url") or ""
+        # traceAI defaults to Future AGI Cloud: point it at this install.
+        if traces_url:
+            endpoint_lines = (
+                "# This Future AGI install's API and trace collector.\n"
+                f"FI_BASE_URL={_format_dotenv_value(urls['api_url'])}\n"
+                f"FI_TRACES_URL={_format_dotenv_value(traces_url)}\n"
+            )
+        else:
+            endpoint_lines = (
+                "# This Future AGI install's API URL.\n"
+                f"FI_BASE_URL={_format_dotenv_value(urls['api_url'])}\n"
+            )
+    else:
+        endpoint_lines = (
+            "# For EU or self-hosted deployments, set FI_BASE_URL to your collector URL.\n"
+            "# FI_BASE_URL=https://api.futureagi.com\n"
+        )
     return (
         "# Future AGI tracing configuration (traceAI)\n"
         "# Copy these variables into your local .env or deployment secrets.\n"
@@ -1340,8 +1613,7 @@ def _env_example_content(project_name: str) -> str:
         "FI_API_KEY=your-future-agi-api-key\n"
         "FI_SECRET_KEY=your-future-agi-secret-key\n"
         f"FI_PROJECT_NAME={_format_dotenv_value(project_name)}\n"
-        "# For EU or self-hosted deployments, set FI_BASE_URL to your collector URL.\n"
-        "# FI_BASE_URL=https://api.futureagi.com\n"
+        f"{endpoint_lines}"
     )
 
 
@@ -1363,11 +1635,20 @@ def _run_instructions_markdown(
     manifest_edited: str | None,
 ) -> str:
     quoted_project = shlex.quote(_clean_single_line(project_name))
+    urls = sdk_urls()
+    if urls:
+        traces_url = urls.get("traces_url") or ""
+        endpoint_exports = f"export FI_BASE_URL={shlex.quote(urls['api_url'])}\n"
+        if traces_url:
+            endpoint_exports += f"export FI_TRACES_URL={shlex.quote(traces_url)}\n"
+    else:
+        endpoint_exports = ""
     env_block = (
         "```sh\n"
         'export FI_API_KEY="your-future-agi-api-key"\n'
         'export FI_SECRET_KEY="your-future-agi-secret-key"\n'
         f"export FI_PROJECT_NAME={quoted_project}\n"
+        f"{endpoint_exports}"
         "```"
     )
 
@@ -1379,18 +1660,18 @@ def _run_instructions_markdown(
             )
         elif python_pm == "uv":
             install_cmd = (
-                f"uv add {_TRACEAI_PYTHON_PKG}\n"
+                f"uv add {_TRACEAI_PYTHON_REQ_ARG}\n"
                 "uv run fi-instrument bootstrap --install"
             )
         elif python_pm == "poetry":
             install_cmd = (
-                f"poetry add {_TRACEAI_PYTHON_PKG}\n"
+                f"poetry add {_TRACEAI_PYTHON_REQ_ARG}\n"
                 "poetry run fi-instrument bootstrap --install"
             )
         else:
             extra = f" {' '.join(python_sdks)}" if python_sdks else ""
             install_cmd = (
-                f"pip install {_TRACEAI_PYTHON_PKG}{extra}\n"
+                f"pip install -U {_TRACEAI_PYTHON_REQ_ARG}{extra}\n"
                 "fi-instrument bootstrap --install"
             )
         return (
@@ -1514,7 +1795,7 @@ def _run_instructions_markdown(
         "### 1. Set your Future AGI credentials\n\n"
         f"{env_block}\n\n"
         "### 2. Enable zero-code tracing for your runtime\n\n"
-        f"- **Python (3.10+):** `pip install {_TRACEAI_PYTHON_PKG}` then"
+        f"- **Python (3.10+):** `pip install -U {_TRACEAI_PYTHON_REQ_ARG}` then"
         " `fi-instrument python app.py`\n"
         f"- **Node.js (20.6+):** `npm install {_TRACEAI_NODE_PKG}` then"
         f' `NODE_OPTIONS="--require {_TRACEAI_NODE_PKG}/register" npm start`\n'

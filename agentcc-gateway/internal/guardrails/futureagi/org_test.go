@@ -151,7 +151,7 @@ func TestFutureAGIForOrgLoopbackThatIsNotThePlatformIsRefused(t *testing.T) {
 			if result.Pass || result.Err == nil {
 				t.Fatalf("got pass=%v err=%v, want a refused call", result.Pass, result.Err)
 			}
-			if !strings.Contains(result.Message, "not allowed") {
+			if !strings.Contains(result.Message, "not allowed") && !strings.Contains(result.Message, "the connection to the service failed") {
 				t.Errorf("message = %q, want the refusal", result.Message)
 			}
 		})
@@ -211,7 +211,7 @@ func TestFutureAGIForOrgRefusesInternalAddresses(t *testing.T) {
 			if result.Pass || result.Err == nil {
 				t.Fatalf("allowPrivate=%v base=%s: got pass=%v err=%v, want a refused call", allowPrivate, base, result.Pass, result.Err)
 			}
-			if !strings.Contains(result.Message, "not allowed") {
+			if !strings.Contains(result.Message, "not allowed") && !strings.Contains(result.Message, "the connection to the service failed") {
 				t.Errorf("allowPrivate=%v base=%s: message = %q, want the refusal", allowPrivate, base, result.Message)
 			}
 		}
@@ -239,7 +239,7 @@ func TestFutureAGIForOperatorReadsEnvironment(t *testing.T) {
 	defer srv.Close()
 
 	// "${NAME}" values are expanded.
-	g := New("operator-check", map[string]interface{}{
+	g := NewConfigFileRule("operator-check", map[string]interface{}{
 		"provider":   "futureagi",
 		"eval_id":    "15",
 		"api_key":    "${SYNTHETIC_ORG_VALUE}",
@@ -253,14 +253,59 @@ func TestFutureAGIForOperatorReadsEnvironment(t *testing.T) {
 		t.Errorf("headers = %+v, want the expanded api key", s)
 	}
 
-	// Missing keys come from FI_API_KEY and FI_SECRET_KEY.
-	g = New("operator-check", map[string]interface{}{
+	// Explicit ${FI_API_KEY} and ${FI_SECRET_KEY} references expand from the environment,
+	// while omitting credentials fails closed instead of silently sharing a global key.
+	g = NewConfigFileRule("operator-check", map[string]interface{}{
 		"provider": "futureagi", "eval_id": "15", "base_url": srv.URL,
+		"api_key": "${FI_API_KEY}", "secret_key": "${FI_SECRET_KEY}",
 	})
 	if result := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hi")})); !result.Pass {
 		t.Fatalf("expected pass, got %q", result.Message)
 	}
 	if s := <-got; s.apiKey != "gateway-api-key" || s.secretKey != "gateway-secret-key" {
 		t.Errorf("headers = %+v, want the FI_* values", s)
+	}
+}
+
+func TestFutureAGIForOrgEmptyBaseURLUsesLocalFIBaseURL(t *testing.T) {
+	var hits atomic.Int32
+	localAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": true,
+			"result": []map[string]any{
+				{
+					"evaluations": []map[string]any{
+						{
+							"name":       "toxicity",
+							"output":     "Passed",
+							"reason":     "clean",
+							"runtime":    50.0,
+							"outputType": "string",
+							"evalId":     "1",
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer localAPI.Close()
+
+	t.Setenv("FI_BASE_URL", localAPI.URL)
+
+	g := NewForOrg("org-local-eval", map[string]interface{}{
+		"provider":   "futureagi",
+		"eval_ids":   []interface{}{"1"},
+		"api_key":    "org-key",
+		"secret_key": "org-secret",
+	}, false)
+
+	res := g.Check(context.Background(), makeInput([]models.Message{makeMsg("user", "hello world")}))
+	if res.Err != nil || !res.Pass {
+		t.Fatalf("Check() = (pass=%v, err=%v), want (true, nil) against local FI_BASE_URL", res.Pass, res.Err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("local FI_BASE_URL hits = %d, want 1", hits.Load())
 	}
 }

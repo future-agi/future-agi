@@ -4,7 +4,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   InputAdornment,
   Tab,
@@ -19,7 +18,7 @@ import { ShowComponent } from "src/components/show";
 import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import SvgColor from "src/components/svg-color";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
@@ -28,7 +27,7 @@ import { flattenObject } from "src/utils/utils";
 import axios, { endpoints } from "src/utils/axios";
 import { LoadingButton } from "@mui/lab";
 import { useCallLogsSearchStore } from "./states";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const LogDetailDrawerContent = ({
   logDetail,
@@ -281,8 +280,8 @@ const LogDetailDrawerContent = ({
                     <SvgColor
                       src={`/assets/icons/custom/search.svg`}
                       sx={{
-                        width: "20px",
-                        height: "20px",
+                        width: "18px",
+                        height: "18px",
                         color: "text.disabled",
                       }}
                     />
@@ -362,22 +361,17 @@ const LogDetailDrawer = ({
   module,
   callLogs,
 }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
+    <SideDrawer
+      size="md"
       open={open}
       onClose={onClose}
-      anchor="right"
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
           overflow: "visible",
-          width: "640px",
         },
       }}
       ModalProps={{
@@ -398,7 +392,7 @@ const LogDetailDrawer = ({
           callLogs={callLogs}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

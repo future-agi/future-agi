@@ -1,5 +1,6 @@
 eval_id: 172
 name: json_diff
+display_name: "JSON Diff"
 description: Deep structural comparison between two JSON objects. Recursively compares keys and values at all levels, returning
   a score based on the fraction of matching nodes. Useful for evaluating structured output generation.
 criteria: Measures structural and value-level similarity between two JSON documents.

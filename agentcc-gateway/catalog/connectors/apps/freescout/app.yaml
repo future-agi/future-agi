@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "freescout"
+version: "1.0.0"
+name: "FreeScout"
+description: "Self-hosted open-source shared mailbox and customer support helpdesk server."
+vendor:
+  name: "FreeScout"
+  domains:
+    - "freescout.net"
+    - "github.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "shared-inbox"
+  - "open-source-helpdesk"
+  - "customer-support"
+tags:
+  - "freescout"
+  - "shared-mailbox"
+  - "self-hosted"
+  - "helpdesk"
+docsUrl: "https://github.com/freescout-helpdesk/freescout/wiki"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/freescout-helpdesk/freescout/wiki"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

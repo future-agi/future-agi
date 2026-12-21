@@ -3,9 +3,44 @@ import type {
   EvidenceReview,
   ReviewCase,
 } from "src/api/simulate-environments/evidenceReview";
+import { REVIEW_COPY } from "./reviewCopy";
+
+const UUID_LIKE = /^[0-9a-f-]{16,}$/i;
+export const shortSourceId = (id?: string | null) => {
+  if (!id) return "";
+  return UUID_LIKE.test(id) ? id.slice(0, 8) : id;
+};
 
 export const caseTitle = (one: ReviewCase) =>
-  one.scenario_name || one.name || one.source_ref || one.source_id;
+  one.scenario_name ||
+  one.name ||
+  one.source_ref ||
+  shortSourceId(one.source_id);
+
+export interface ReproBadgeSpec {
+  role: "danger" | "warning" | "info" | "neutral";
+  label: string;
+}
+
+export function reproBadgeOf(
+  one: ReviewCase,
+  kind: string,
+): ReproBadgeSpec | null {
+  const repro = one.reproduction;
+  if (!repro) return null;
+  const isFailing = kind === "failing_case";
+  const label = REVIEW_COPY.reproLabel(
+    repro.status,
+    repro.failed,
+    repro.trials,
+    isFailing,
+  );
+  if (repro.status === "reproduced") return { role: "danger", label };
+  if (repro.status === "not_reproduced") return { role: "neutral", label };
+  if (repro.status === "running" || repro.status === "pending")
+    return { role: "info", label };
+  return { role: "warning", label };
+}
 
 // Drafts whose titles share the text before " — " look like one situation:
 // each set of two or more is a merge suggestion (a heuristic, not a verdict).

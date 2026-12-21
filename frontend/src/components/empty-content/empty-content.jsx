@@ -68,7 +68,7 @@ export default function EmptyContent({
             sx={{ width: 24, height: 24, objectFit: "contain" }}
           />
         ) : typeof icon === "string" ? (
-          <Iconify icon={icon} width={20} />
+          <Iconify icon={icon} width={18} />
         ) : (
           icon
         )}
@@ -78,8 +78,9 @@ export default function EmptyContent({
         <Typography
           component="span"
           sx={{
-            fontSize: 12,
-            lineHeight: "20px",
+            typography: "title_xs",
+            fontSize: 11,
+            lineHeight: "18px",
             fontWeight: 600,
             color: "text.primary",
           }}
@@ -92,8 +93,9 @@ export default function EmptyContent({
         <Typography
           component="span"
           sx={{
-            fontSize: 12,
-            lineHeight: "18px",
+            typography: "body_sm",
+            fontSize: 11,
+            lineHeight: "16px",
             fontWeight: 400,
             color: "text.tertiary",
             maxWidth: 340,
@@ -113,7 +115,7 @@ EmptyContent.propTypes = {
   action: PropTypes.node,
   description: PropTypes.node,
   filled: PropTypes.bool,
-  /** Iconify name, or a node sized 20px (e.g. <SvgColor width={24} />). */
+  /** Iconify name, or a node sized 20px (e.g. <SvgColor />). */
   icon: PropTypes.oneOfType([PropTypes.string, PropTypes.node]),
   img: PropTypes.string,
   imgUrl: PropTypes.string,

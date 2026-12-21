@@ -30,6 +30,7 @@ import IntegrationSyncHistory from "./IntegrationSyncHistory";
 import EditIntegrationDialog from "./EditIntegrationDialog";
 import DeleteIntegrationDialog from "./DeleteIntegrationDialog";
 import { backButtonSx, outlinedNeutralButtonSx } from "./styles";
+import { connectionSyncPollInterval } from "./utils";
 
 function InfoRow({ label, value }) {
   return (
@@ -73,7 +74,9 @@ export default function IntegrationDetail() {
     isLoading,
     isError,
     error,
-  } = useIntegrationConnection(connectionId);
+  } = useIntegrationConnection(connectionId, {
+    refetchInterval: connectionSyncPollInterval,
+  });
   const { mutate: syncNow, isPending: isSyncing } = useSyncNow();
   const { mutate: pause, isPending: isPausing } = usePauseConnection();
   const { mutate: resume, isPending: isResuming } = useResumeConnection();
@@ -96,7 +99,7 @@ export default function IntegrationDetail() {
           size="small"
           variant="outlined"
           startIcon={
-            <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
           }
           onClick={() => navigate(integrationsPath)}
           sx={{ mt: theme.spacing(1), ...backButtonSx }}
@@ -115,7 +118,7 @@ export default function IntegrationDetail() {
           size="small"
           variant="outlined"
           startIcon={
-            <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+            <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
           }
           onClick={() => navigate(integrationsPath)}
           sx={{ mt: theme.spacing(1), ...backButtonSx }}
@@ -135,7 +138,7 @@ export default function IntegrationDetail() {
         size="small"
         variant="outlined"
         startIcon={
-          <Iconify icon="solar:arrow-left-linear" width={16} height={16} />
+          <Iconify icon="solar:arrow-left-linear" width={14} height={14} />
         }
         onClick={() => navigate(integrationsPath)}
         sx={{ mb: theme.spacing(2), ...backButtonSx }}
@@ -301,7 +304,7 @@ export default function IntegrationDetail() {
             disabled={
               connData.status === "syncing" || connData.status === "backfilling"
             }
-            startIcon={<Iconify icon="solar:refresh-bold" width={16} />}
+            startIcon={<Iconify icon="solar:refresh-bold" width={14} />}
             sx={outlinedNeutralButtonSx}
           >
             Sync Now
@@ -312,7 +315,7 @@ export default function IntegrationDetail() {
               size="small"
               loading={isPausing}
               onClick={() => pause(connectionId)}
-              startIcon={<Iconify icon="solar:pause-linear" width={16} />}
+              startIcon={<Iconify icon="solar:pause-linear" width={14} />}
               sx={{
                 ...outlinedNeutralButtonSx,
                 color: "text.primary",
@@ -332,7 +335,7 @@ export default function IntegrationDetail() {
               size="small"
               loading={isResuming}
               onClick={() => resume(connectionId)}
-              startIcon={<Iconify icon="solar:play-bold" width={16} />}
+              startIcon={<Iconify icon="solar:play-bold" width={14} />}
             >
               Resume
             </LoadingButton>

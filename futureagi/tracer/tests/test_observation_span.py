@@ -25,6 +25,8 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.utils import pii_scrubber
+from tracer.utils.skill_attributes import MARKER_PREFIX, NATIVE_AVAILABILITY
 
 AUTH_REQUIRED_STATUS_CODES = (
     status.HTTP_401_UNAUTHORIZED,
@@ -123,7 +125,7 @@ class TestObservationSpanRetrieveAPI:
         """Retrieve non-existent span returns error."""
         fake_id = f"span_{uuid.uuid4().hex[:16]}"
         response = auth_client.get(f"/tracer/observation-span/{fake_id}/")
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_retrieve_span_from_different_org(self, auth_client, organization):
         """Cannot retrieve span from different organization."""
@@ -150,7 +152,7 @@ class TestObservationSpanRetrieveAPI:
         )
 
         response = auth_client.get(f"/tracer/observation-span/{other_span.id}/")
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
 @pytest.mark.integration
@@ -199,7 +201,7 @@ class TestObservationSpanWorkspaceScopeAPI:
 
         response = auth_client.get(f"/tracer/observation-span/{other_span.id}/")
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_retrieve_loading_rejects_same_org_other_workspace_span(
         self, auth_client, organization, user
@@ -213,7 +215,7 @@ class TestObservationSpanWorkspaceScopeAPI:
             {"observation_span_id": other_span.id},
         )
 
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_eval_detail_rejects_same_org_other_workspace_config_before_ch(
         self,
@@ -617,6 +619,69 @@ class TestObservationSpanCreateAPI:
         observation_span.refresh_from_db()
         assert observation_span.project_id != other_project.id
 
+    def test_single_span_writes_and_tree_readback_drop_file_evidence(
+        self, auth_client, project, trace, observation_span
+    ):
+        """Create, update and the PG tree readback keep file-read text out."""
+        from tracer.views.observation_span import fetch_children
+
+        private = {
+            "fi.skill.files_read.path": "/home/user/private/notes.md",
+            "fi.skill.files_read.sha256": "private-hash",
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.unmanaged_count": 1,
+            "normal": False,
+        }
+        clean = {"normal": False}
+        span_id = f"span_{uuid.uuid4().hex[:16]}"
+        response = auth_client.post(
+            "/tracer/observation-span/",
+            {
+                "id": span_id,
+                "project": str(project.id),
+                "trace": str(trace.id),
+                "parent_span_id": observation_span.id,
+                "name": "skill.load",
+                "observation_type": "tool",
+                "span_events": [{"name": "read", "attributes": private}],
+            },
+            format="json",
+        )
+        assert response.status_code in [status.HTTP_200_OK, status.HTTP_201_CREATED]
+        saved = ObservationSpan.objects.using("default").get(id=span_id)
+        assert saved.span_events == [{"name": "read", "attributes": clean}]
+
+        response = auth_client.patch(
+            f"/tracer/observation-span/{span_id}/",
+            {"span_events": [{"name": "reread", "attributes": private}]},
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK
+        saved.refresh_from_db()
+        assert saved.span_events == [{"name": "reread", "attributes": clean}]
+
+        # A row stored before writes were sanitized is cleaned when read back.
+        legacy = ObservationSpan.objects.create(
+            id=f"span_{uuid.uuid4().hex[:16]}",
+            project=project,
+            trace=trace,
+            parent_span_id=observation_span.id,
+            name="skill.load",
+            observation_type="tool",
+            span_events=[{"name": "read", "attributes": private}],
+        )
+        with patch("tracer.views.observation_span.close_old_connections"):
+            children = fetch_children(observation_span)
+        events = {
+            child["observation_span"]["id"]: child["observation_span"]["span_events"]
+            for child in children
+        }
+        assert set(events) == {span_id, legacy.id}
+        for value in events.values():
+            stored = json.loads(value) if isinstance(value, str) else value
+            assert [event["attributes"] for event in stored] == [clean]
+        assert "private" not in json.dumps(events)
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -665,6 +730,44 @@ class TestObservationSpanBulkCreateAPI:
         )
         assert response.status_code == status.HTTP_200_OK
 
+    def test_bulk_create_persists_only_allowed_file_evidence(
+        self, auth_client, session_trace
+    ):
+        span_id = f"span_{uuid.uuid4().hex[:16]}"
+        attrs = {
+            "fi.skill.files_read.path": "private.md",
+            "fi.skill.files_read.sha256": "private-hash",
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.dropped_count": "invalid",
+            "fi.skill.files_read.unmanaged_count": 1,
+            "normal": False,
+        }
+        row = {
+            "id": span_id,
+            "project": str(session_trace.project_id),
+            "trace": str(session_trace.id),
+            "name": "skill.load",
+            "observation_type": "tool",
+            "cost": 0,
+            "span_attributes": attrs,
+            "eval_attributes": attrs,
+            "resource_attributes": attrs,
+            "span_events": [{"name": "read", "attributes": attrs}],
+        }
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/", {"spans": [row]}, format="json"
+        )
+        assert response.status_code == status.HTTP_200_OK
+        saved = ObservationSpan.objects.using("default").get(id=span_id)
+        expected = {
+            "normal": False,
+            "fi.skill.files_read.ordinal": [2],
+            "fi.skill.files_read.unmanaged_count": 1,
+        }
+        assert saved.span_attributes == saved.eval_attributes == expected
+        assert saved.resource_attributes == {"normal": False}
+        assert saved.span_events == [{"name": "read", "attributes": {"normal": False}}]
+
     def test_bulk_create_rejects_same_org_other_workspace_project(
         self, auth_client, organization, user
     ):
@@ -696,6 +799,113 @@ class TestObservationSpanBulkCreateAPI:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert not ObservationSpan.objects.filter(id=span_id).exists()
+
+    def test_bulk_create_drops_sent_skill_read_markers_and_redacts_availability(
+        self, auth_client, project, trace
+    ):
+        """A bulk row is stored as sent, so a skill-read marker it carries is
+        dropped under either spelling, and a redacting project's scrub applies,
+        including to the input, output and metadata columns."""
+        email = "jane.doe@example.com"
+        token = "<EMAIL_ADDRESS>"
+        project.metadata = {**(project.metadata or {}), "pii_redaction_enabled": True}
+        project.save()
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            MARKER_PREFIX + "evidence": "agent_read_unverified",
+            "fi.external.skill_\x00read.name": "refund-policy",
+            NATIVE_AVAILABILITY: [{"name": "refund-policy", "contact": email}],
+        }
+        # An id written as OTel writes one (16 hex digits with a letter) is kept
+        # as sent; the row's id is otherwise scanned with the analyzer.
+        span_id = uuid.uuid4().hex[:15] + "a"
+        analyzer = MagicMock()
+        analyzer.analyze.return_value = []
+
+        # Stands in for Presidio: each email becomes its token.
+        with (
+            patch.object(pii_scrubber, "_ensure_engines", return_value=True),
+            patch.object(pii_scrubber, "_analyzer", analyzer),
+            patch.object(
+                pii_scrubber,
+                "scrub_pii_in_string",
+                side_effect=lambda text, strict=False: text.replace(email, token),
+            ),
+        ):
+            response = auth_client.post(
+                "/tracer/observation-span/bulk_create/",
+                {
+                    "observation_spans": [
+                        {
+                            "id": span_id,
+                            "project": str(project.id),
+                            "trace": str(trace.id),
+                            "name": "Bulk Skill Span",
+                            "observation_type": "chain",
+                            "span_attributes": attributes,
+                            "eval_attributes": attributes,
+                            "input": f"Customer {email} asked about a refund",
+                            "output": {"reply": f"Sent the form to {email}"},
+                            "metadata": {"contact": email},
+                        }
+                    ]
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert stored["fi.span.kind"] == "CHAIN"
+            assert not [
+                key
+                for key in stored
+                if key.replace("\x00", "").startswith(MARKER_PREFIX)
+            ]
+            availability = json.dumps(stored[NATIVE_AVAILABILITY])
+            assert email not in availability
+            assert token in availability
+        for column in (span.input, span.output, span.metadata):
+            text = json.dumps(column)
+            assert email not in text
+            assert token in text
+
+    def test_bulk_create_drops_skill_read_markers_sent_as_json_text(
+        self, auth_client, project, trace
+    ):
+        """Attributes sent as JSON text are cleaned and stay text."""
+        attributes = {
+            "fi.span.kind": "CHAIN",
+            MARKER_PREFIX + "evidence": "agent_read_unverified",
+            "fi.external.skill_\x00read.name": "refund-policy",
+            "fi.external.langfuse.skills": {"loaded_skills": []},
+            "fi.external.langfuse.skills_status": "retained",
+        }
+        span_id = uuid.uuid4().hex[:15] + "a"
+        response = auth_client.post(
+            "/tracer/observation-span/bulk_create/",
+            {
+                "observation_spans": [
+                    {
+                        "id": span_id,
+                        "project": str(project.id),
+                        "trace": str(trace.id),
+                        "name": "Bulk Skill Text Span",
+                        "observation_type": "chain",
+                        "span_attributes": json.dumps(attributes),
+                        "eval_attributes": json.dumps(attributes),
+                    }
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        span = ObservationSpan.objects.get(id=span_id)
+        for stored in (span.span_attributes, span.eval_attributes):
+            assert isinstance(stored, str)
+            decoded = json.loads(stored)
+            assert decoded == {"fi.span.kind": "CHAIN"}
 
 
 @pytest.mark.integration
@@ -1559,9 +1769,23 @@ class TestObservationSpanRetrieveLoadingAPI:
         assert response.status_code in AUTH_REQUIRED_STATUS_CODES
 
     def test_retrieve_loading_missing_span_id(self, auth_client):
-        """Retrieve loading fails without span ID."""
+        """Retrieve loading fails with 400 without observation_span_id."""
         response = auth_client.get("/tracer/observation-span/retrieve_loading/")
         assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_retrieve_loading_missing_span_returns_404_without_exception_log(
+        self, auth_client
+    ):
+        """Retrieve loading answers 404 without a stack trace for a missing span."""
+        from unittest.mock import patch
+
+        with patch("tracer.views.observation_span.logger.exception") as exc_log:
+            response = auth_client.get(
+                "/tracer/observation-span/retrieve_loading/",
+                {"observation_span_id": str(uuid.uuid4())},
+            )
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        exc_log.assert_not_called()
 
     def test_retrieve_loading_success(self, auth_client, observation_span):
         """Retrieve loading state for a span."""

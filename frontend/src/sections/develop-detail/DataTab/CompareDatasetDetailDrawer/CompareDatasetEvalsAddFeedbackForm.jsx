@@ -2,26 +2,24 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   FormControl,
   FormControlLabel,
   FormHelperText,
-  IconButton,
   Radio,
   RadioGroup,
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { FormCheckboxField } from "src/components/FormCheckboxField";
 import { FormSelectField } from "src/components/FormSelectField";
-import Iconify from "src/components/iconify";
 import { endpoints } from "src/utils/axios";
 import axios from "src/utils/axios";
 import {
@@ -100,10 +98,10 @@ const AllSelectField = ({ label, ...rest }) => {
 const Label1 = () => {
   return (
     <Box>
-      <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+      <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
         Re-tune
       </Typography>
-      <Typography sx={{ fontSize: "12px" }}>
+      <Typography sx={{ fontSize: "11px" }}>
         We&apos;ll create a new version of this metric and use it in all future
         invocations
       </Typography>
@@ -114,10 +112,10 @@ const Label1 = () => {
 const Label2 = () => {
   return (
     <Box>
-      <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+      <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
         Re- calculate for this row
       </Typography>
-      <Typography sx={{ fontSize: "12px" }}>
+      <Typography sx={{ fontSize: "11px" }}>
         We&apos;ll create a new version of this metric and use it in all future
         invocations. We&apos;ll also recalculate it on this row. This might take
         a while.
@@ -128,10 +126,10 @@ const Label2 = () => {
 const Label3 = () => {
   return (
     <Box>
-      <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+      <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
         Re-tune and re-calculate for this dataset
       </Typography>
-      <Typography sx={{ fontSize: "12px" }}>
+      <Typography sx={{ fontSize: "11px" }}>
         We&apos;ll create a new version of this metric and use it in all future
         invocations. We&apos;ll also recalculate it on every run in this
         dataset. This might take a while.
@@ -250,9 +248,9 @@ const FeedBackForm = ({ control, data, feedbackData }) => {
         </Typography>
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: "400",
-            lineHeight: "21px",
+            lineHeight: "19px",
             padding: "16px",
             borderRadius: "8px",
             border: "1px solid var(--border-default)",
@@ -364,9 +362,9 @@ const SubmittedFeedback = ({ control, data }) => {
     >
       <Typography
         sx={{
-          fontSize: "16px",
+          fontSize: "14px",
           fontWeight: "600",
-          lineHeight: "26px",
+          lineHeight: "23px",
         }}
       >
         Your feedback is submitted.
@@ -378,13 +376,13 @@ const SubmittedFeedback = ({ control, data }) => {
           borderRadius: "12px",
         }}
       >
-        <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+        <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
           {data?.eval_name}
         </Typography>
-        <Typography sx={{ fontSize: "12px" }}>
+        <Typography sx={{ fontSize: "11px" }}>
           {data?.valueInfos?.reason}
         </Typography>
-        <Typography sx={{ fontSize: "12px", fontWeight: "600" }}>
+        <Typography sx={{ fontSize: "11px", fontWeight: "600" }}>
           1 row received your feedback.
         </Typography>
       </Box>
@@ -467,6 +465,9 @@ export default function CompareDatasetEvalsAddFeedbackForm({
       mutationFn: (formData) =>
         axios.post(endpoints.develop.eval.updateFeedback, formData),
       onSuccess: () => {
+        queryClient.invalidateQueries({
+          queryKey: ["compare-dataset-row-data"],
+        });
         handleClose();
         enqueueSnackbar("Feedback submitted successfully!", {
           variant: "success",
@@ -572,7 +573,7 @@ export default function CompareDatasetEvalsAddFeedbackForm({
 
   const dialogTitle = `Feedback for ${evalDetail?.eval_name ?? ""}`;
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={() => {
         if (isSubmitting || submittingFields) return;
@@ -609,12 +610,6 @@ export default function CompareDatasetEvalsAddFeedbackForm({
             >
               {dialogTitle}
             </Typography>
-            <IconButton
-              disabled={isSubmitting || submittingFields}
-              onClick={handleClose}
-            >
-              <Iconify icon="solar:close-linear" />
-            </IconButton>
           </Stack>
           {/* <Typography
             variant="s1"
@@ -758,7 +753,7 @@ export default function CompareDatasetEvalsAddFeedbackForm({
           </Typography>
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

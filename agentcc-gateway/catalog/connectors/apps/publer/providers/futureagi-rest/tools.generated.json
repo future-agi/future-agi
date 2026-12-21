@@ -1,0 +1,680 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://publer.io/docs",
+    "sha256": "f7d599d19d2e6d94e217e0192c27b1b79687ed0ec407628aa1d1c632b15edb90"
+  },
+  "tools": [
+    {
+      "name": "list_publer_accounts",
+      "title": "List Publer publer accounts",
+      "description": "Retrieve a paginated list of publer accounts from Publer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum publer accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_publer_account",
+      "title": "Get Publer publer account",
+      "description": "Fetch full details for one Publer publer account by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Publer publer account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_publer_account",
+      "title": "Create Publer publer account",
+      "description": "Create a new publer account record in Publer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Social account label"
+          },
+          "provider": {
+            "type": "string",
+            "description": "linkedin, x, threads, or bluesky"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "name",
+          "provider"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_publer_account",
+      "title": "Update Publer publer account",
+      "description": "Update fields on an existing Publer publer account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/accounts/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Publer publer account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Social account label"
+          },
+          "provider": {
+            "type": "string",
+            "description": "linkedin, x, threads, or bluesky"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_publer_posts",
+      "title": "List Publer publer posts",
+      "description": "Retrieve a paginated list of publer posts from Publer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum publer posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_publer_post",
+      "title": "Get Publer publer post",
+      "description": "Fetch full details for one Publer publer post by post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Publer publer post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_publer_post",
+      "title": "Create Publer publer post",
+      "description": "Create a new publer post record in Publer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "Post body copy"
+          },
+          "account_ids": {
+            "type": "array",
+            "description": "Target account IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "Publish ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "text",
+          "account_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_publer_post",
+      "title": "Update Publer publer post",
+      "description": "Update fields on an existing Publer publer post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Publer publer post identifier"
+          },
+          "text": {
+            "type": "string",
+            "description": "Post body copy"
+          },
+          "account_ids": {
+            "type": "array",
+            "description": "Target account IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "scheduled_at": {
+            "type": "string",
+            "description": "Publish ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_publer_post",
+      "title": "Delete Publer publer post",
+      "description": "Permanently delete a publer post from Publer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/posts/{post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Publer publer post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_publer_media",
+      "title": "List Publer publer media",
+      "description": "Retrieve a paginated list of publer media from Publer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum publer media per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_publer_media_item",
+      "title": "Get Publer publer media item",
+      "description": "Fetch full details for one Publer publer media item by media_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Publer publer media item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_publer_media_item",
+      "title": "Create Publer publer media item",
+      "description": "Create a new publer media item record in Publer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/media"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Media import URL"
+          },
+          "name": {
+            "type": "string",
+            "description": "Asset title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_publer_media_item",
+      "title": "Delete Publer publer media item",
+      "description": "Permanently delete a publer media item from Publer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/media/{media_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "media_id": {
+            "type": "string",
+            "description": "Publer publer media item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "media_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_publer_workspaces",
+      "title": "List Publer publer workspaces",
+      "description": "Retrieve a paginated list of publer workspaces from Publer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum publer workspaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_publer_workspace",
+      "title": "Get Publer publer workspace",
+      "description": "Fetch full details for one Publer publer workspace by workspace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Publer publer workspace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_publer_workspace",
+      "title": "Create Publer publer workspace",
+      "description": "Create a new publer workspace record in Publer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Team workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_publer_workspace",
+      "title": "Update Publer publer workspace",
+      "description": "Update fields on an existing Publer publer workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workspaces/{workspace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspace_id": {
+            "type": "string",
+            "description": "Publer publer workspace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Team workspace name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "workspace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "schedule_publer_bulk_posts",
+      "title": "Schedule Publer bulk post batch",
+      "description": "Submit a bulk batch of cross-network social posts for asynchronous scheduling.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/posts/schedule"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bulk": {
+            "type": "object",
+            "description": "State and post array payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "bulk"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_publer_job_status",
+      "title": "Check Publer scheduling job status",
+      "description": "Poll completion state and published post URLs for a Publer batch job.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/job_status/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Async job ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.publer.io",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

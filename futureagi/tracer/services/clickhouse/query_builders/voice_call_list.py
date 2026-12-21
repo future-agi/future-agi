@@ -28,9 +28,15 @@ from tracer.services.clickhouse.eval_logger_table import (
     eval_logger_source,
     latest_completed_eval_rows,
 )
-from tracer.services.clickhouse.query_builders.base import BaseQueryBuilder
+from tracer.services.clickhouse.query_builders.base import (
+    BaseQueryBuilder,
+    filtered_window_statement,
+)
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
+from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
+    voice_provider_expression,
+)
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
     SIMULATION_FILTER_INCLUDE,
@@ -127,6 +133,7 @@ def simulator_call_sql(
         )
         return f"coalesce({extracted})"
 
+    voice_provider = voice_provider_expression(provider, span_attr_str)
     clauses = [
         marked_row_sql(
             map_column=span_attr_str,
@@ -137,18 +144,18 @@ def simulator_call_sql(
         clauses.append(
             f"""(
                 (
-                    lowerUTF8({provider}) = 'vapi'
+                    ({voice_provider}) = 'vapi'
                     AND ({phone("customer", "number")}) IN %(simulator_phone_numbers)s
                 )
                 OR (
-                    lowerUTF8({provider}) = 'retell'
+                    ({voice_provider}) = 'retell'
                     AND (
                         ({phone("from_number")}) IN %(simulator_phone_numbers)s
                         OR ({phone("to_number")}) IN %(simulator_phone_numbers)s
                     )
                 )
                 OR (
-                    lowerUTF8({provider}) IN ('bland', 'twilio')
+                    ({voice_provider}) IN ('bland', 'twilio')
                     AND (
                         ({phone("from")}) IN %(simulator_phone_numbers)s
                         OR ({phone("to")}) IN %(simulator_phone_numbers)s
@@ -289,8 +296,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
             delegate_filters = [
                 filter_item
                 for filter_item in self.filters
-                if (filter_item.get("column_id") or filter_item.get("columnId"))
-                not in {"created_at", "start_time"}
+                if not BaseQueryBuilder.is_datetime_filter(filter_item)
                 or BaseQueryBuilder.is_datetime_complement_filter(filter_item)
             ]
             delegate_filters.append(
@@ -327,6 +333,8 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                 self._bounded_internal_scan or not public_candidate_witness
             ),
             bounded_identity_only=self._bounded_identity_only,
+            # Voice calls filter the stored trace name, as the Voice graph does.
+            use_display_trace_name=False,
         )
         delegate.TABLE = self.TABLE
         # Residual end-user/eval/annotation filters must use the same schema
@@ -930,10 +938,10 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
                 params = {**params, "simulator_phone_numbers": tuple(phones)}
             simulator_time_scope = (
                 """
-                  AND start_time >= %(candidate_start_date)s
-                  AND start_time < %(candidate_end_date)s
+                  AND start_time >= fromUnixTimestamp64Micro(%(candidate_start_date_us)s)
+                  AND start_time < fromUnixTimestamp64Micro(%(candidate_end_date_us)s)
             """
-                if "candidate_start_date" in params
+                if "candidate_start_date_us" in params
                 else ""
             )
             simulator_call = simulator_call_sql(
@@ -1071,7 +1079,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         LIMIT %(limit)s
         OFFSET %(offset)s
         """
-        return query, self.params
+        return filtered_window_statement(query, self.params, self.filters)
 
     def build_id_query(
         self,
@@ -1101,7 +1109,9 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         self.params["start_date"] = start_date
         self.params["end_date"] = end_date
 
-        fb = ClickHouseFilterBuilder(
+        # Same compiler as build(): on the v2 builder a content filter reads
+        # the logical text, so this id set matches the list's own selection.
+        fb = self._FILTER_BUILDER_CLS(
             eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
@@ -1123,7 +1133,12 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         ORDER BY start_time DESC
         LIMIT 1 BY trace_id
         """
-        return query, self.params
+        return filtered_window_statement(
+            query,
+            self.params,
+            self.filters,
+            ("start_date", "end_date", "created_at_floor", "created_at_ceiling"),
+        )
 
     def build_content_query(
         self,
@@ -1241,7 +1256,8 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
 
     def build_count_query(self) -> tuple[str, dict[str, Any]]:
         """Build a query to count total matching voice calls."""
-        fb = ClickHouseFilterBuilder(
+        # Same compiler as build(), so the total counts the rows the page lists.
+        fb = self._FILTER_BUILDER_CLS(
             eval_count_mode=self.eval_count_mode,
             table=self.TABLE,
             annotation_label_ids=self.annotation_label_ids,
@@ -1265,7 +1281,7 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
           {filter_fragment}
           {simulation_filter}
         """
-        return query, params
+        return filtered_window_statement(query, params, self.filters)
 
     def _build_simulation_filter(self) -> str:
         """Build SQL fragment to exclude simulator calls.
@@ -1291,7 +1307,9 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         """Return True if the call carries a simulation mark or simulator phone number.
 
         Called after Phase 1b as a defensive parity check, on the call's
-        payload as ``span_raw_log`` reads it plus its hydrated span attributes.
+        payload as ``span_raw_log`` reads it plus its hydrated span attributes,
+        and its voice provider as ``ObservabilityService.resolve_voice_provider``
+        resolves it.
         """
         if is_marked_span_attributes(span_attributes, resource_attributes):
             return True
@@ -1518,9 +1536,26 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         self,
         trace_ids: list[str],
     ) -> tuple[str, dict[str, Any]]:
-        """Build query to fetch child spans for voice call traces."""
+        """Build query to fetch child spans for voice call traces.
+
+        The statement selects the stored ``input``, ``output`` and
+        ``span_attributes_raw`` columns and no trajectory pointers, so it
+        cannot rebuild a compacted side. While the read state projects
+        pointers it refuses with ``TrajectoryHydrationUnavailable`` rather
+        than return a preview as content.
+        """
         if not trace_ids:
             return "", {}
+
+        from tracer.services.clickhouse.v2.trajectory_hydration import (
+            TrajectoryHydrationUnavailable,
+            trajectory_read_state,
+        )
+
+        if trajectory_read_state().projects_pointers:
+            raise TrajectoryHydrationUnavailable(
+                "logical_voice_child_spans_unsupported"
+            )
 
         params: dict[str, Any] = {
             "project_id": self.project_id,

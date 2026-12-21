@@ -72,6 +72,18 @@ const ACTIONS: Record<string, ActionOf> = {
     label: "See usage",
     href: paths.dashboard.settings.usageSummary,
   }),
+  fix_org_monthly_quota_exceeded: () => ({
+    label: "See usage",
+    href: paths.dashboard.settings.usageSummary,
+  }),
+  fix_org_spend_cap_exceeded: () => ({
+    label: "See usage",
+    href: paths.dashboard.settings.usageSummary,
+  }),
+  fix_org_queue_limit_exceeded: () => ({
+    label: "Open epochs",
+    href: paths.dashboard.simulate.epochs,
+  }),
   fix_github_not_connected: () => ({
     label: "Connect GitHub",
     href: paths.dashboard.settings.integrations,
@@ -89,6 +101,7 @@ const HINTS: Record<string, string> = {
     "Pick an environment whose agent is uploaded or from GitHub.",
   fix_targets_too_few:
     "Keep more of the drafted scenarios, or Run Epoch again and pick other traces.",
+  fix_start_rate_limited: "Wait a few minutes and try again.",
 };
 
 // The link that fixes the blocker, or null.

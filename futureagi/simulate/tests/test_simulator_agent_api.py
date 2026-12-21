@@ -191,6 +191,34 @@ class TestSimulatorAgentWorkspaceScope:
 class TestSimulatorAgentListHappyPath:
     """Functional tests for GET /simulate/simulator-agents/ (list)."""
 
+    @pytest.mark.parametrize("limit", ["abc", "", "0", "-1"])
+    def test_list_rejects_invalid_limit(self, auth_client, limit):
+        response = auth_client.get("/simulate/simulator-agents/", {"limit": limit})
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.json()["details"]["limit"] == ["Must be a positive integer."]
+
+    def test_list_without_limit_returns_default_page_of_ten(
+        self, auth_client, organization, workspace
+    ):
+        for index in range(12):
+            SimulatorAgent.objects.create(
+                name=f"Default Page Agent {index:02d}",
+                prompt="Prompt.",
+                voice_provider="elevenlabs",
+                voice_name="marissa",
+                model="gpt-4",
+                organization=organization,
+                workspace=workspace,
+            )
+
+        response = auth_client.get("/simulate/simulator-agents/")
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        body = response.json()
+        assert len(body["results"]) == 10
+        assert body["count"] >= 12
+
     def test_list_returns_seeded_agents_with_id_and_name(
         self, auth_client, organization, workspace
     ):

@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.doordash.com/en-US/api/drive/",
+    "sha256": "926371e32ce5815b6112031364ef5697de99e6759d56c3856b0b6fca96604804"
+  },
+  "tools": [
+    {
+      "name": "list_drive_quotes",
+      "title": "List DoorDash Drive drive quotes",
+      "description": "Retrieve a paginated list of drive quotes from DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drive/v2/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drive quotes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drive_quote",
+      "title": "Get DoorDash Drive drive quote",
+      "description": "Fetch full details for one DoorDash Drive drive quote by external_delivery_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drive/v2/quotes/{external_delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_delivery_id": {
+            "type": "string",
+            "description": "DoorDash Drive drive quote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "external_delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drive_quote",
+      "title": "Create DoorDash Drive drive quote",
+      "description": "Create a new drive quote record in DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/drive/v2/quotes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pickup_address": {
+            "type": "string",
+            "description": "Merchant street address"
+          },
+          "dropoff_address": {
+            "type": "string",
+            "description": "Customer street address"
+          },
+          "order_value": {
+            "type": "integer",
+            "description": "Order subtotal in cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "pickup_address",
+          "dropoff_address",
+          "order_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drive_deliveries",
+      "title": "List DoorDash Drive drive deliveries",
+      "description": "Retrieve a paginated list of drive deliveries from DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drive/v2/deliveries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drive deliveries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drive_delivery",
+      "title": "Get DoorDash Drive drive delivery",
+      "description": "Fetch full details for one DoorDash Drive drive delivery by delivery_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drive/v2/deliveries/{delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "description": "DoorDash Drive drive delivery identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drive_delivery",
+      "title": "Create DoorDash Drive drive delivery",
+      "description": "Create a new drive delivery record in DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/drive/v2/deliveries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_delivery_id": {
+            "type": "string",
+            "description": "Unique merchant delivery ID"
+          },
+          "pickup_phone_number": {
+            "type": "string",
+            "description": "Store phone number"
+          },
+          "dropoff_phone_number": {
+            "type": "string",
+            "description": "Customer phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "external_delivery_id",
+          "pickup_phone_number",
+          "dropoff_phone_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drive_delivery",
+      "title": "Update DoorDash Drive drive delivery",
+      "description": "Update fields on an existing DoorDash Drive drive delivery.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/drive/v2/deliveries/{delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "description": "DoorDash Drive drive delivery identifier"
+          },
+          "external_delivery_id": {
+            "type": "string",
+            "description": "Unique merchant delivery ID"
+          },
+          "pickup_phone_number": {
+            "type": "string",
+            "description": "Store phone number"
+          },
+          "dropoff_phone_number": {
+            "type": "string",
+            "description": "Customer phone number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_drive_delivery",
+      "title": "Delete DoorDash Drive drive delivery",
+      "description": "Permanently delete a drive delivery from DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/drive/v2/deliveries/{delivery_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "delivery_id": {
+            "type": "string",
+            "description": "DoorDash Drive drive delivery identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drive_stores",
+      "title": "List DoorDash Drive drive stores",
+      "description": "Retrieve a paginated list of drive stores from DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drive/v2/businesses/{business_id}/stores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "DoorDash business ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drive stores per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "business_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drive_store",
+      "title": "Get DoorDash Drive drive store",
+      "description": "Fetch full details for one DoorDash Drive drive store by external_store_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drive/v2/businesses/{business_id}/stores/{external_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "DoorDash business ID"
+          },
+          "external_store_id": {
+            "type": "string",
+            "description": "DoorDash Drive drive store identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "business_id",
+          "external_store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drive_store",
+      "title": "Create DoorDash Drive drive store",
+      "description": "Create a new drive store record in DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/drive/v2/businesses/{business_id}/stores"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "DoorDash business ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Storefront name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Physical pickup address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "business_id",
+          "name",
+          "address"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drive_store",
+      "title": "Update DoorDash Drive drive store",
+      "description": "Update fields on an existing DoorDash Drive drive store.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/drive/v2/businesses/{business_id}/stores/{external_store_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "DoorDash business ID"
+          },
+          "external_store_id": {
+            "type": "string",
+            "description": "DoorDash Drive drive store identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Storefront name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Physical pickup address"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "business_id",
+          "external_store_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_drive_businesses",
+      "title": "List DoorDash Drive drive businesses",
+      "description": "Retrieve a paginated list of drive businesses from DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drive/v2/businesses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum drive businesses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_drive_business",
+      "title": "Get DoorDash Drive drive business",
+      "description": "Fetch full details for one DoorDash Drive drive business by business_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/drive/v2/businesses/{business_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "DoorDash Drive drive business identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "business_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_drive_business",
+      "title": "Create DoorDash Drive drive business",
+      "description": "Create a new drive business record in DoorDash Drive.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/drive/v2/businesses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Merchant brand name"
+          },
+          "external_business_id": {
+            "type": "string",
+            "description": "External business slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "name",
+          "external_business_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_drive_business",
+      "title": "Update DoorDash Drive drive business",
+      "description": "Update fields on an existing DoorDash Drive drive business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/drive/v2/businesses/{business_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_id": {
+            "type": "string",
+            "description": "DoorDash Drive drive business identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Merchant brand name"
+          },
+          "external_business_id": {
+            "type": "string",
+            "description": "External business slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "business_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_drive_quote",
+      "title": "Accept DoorDash Drive quote",
+      "description": "Convert a priced Drive delivery quote into an active Dasher dispatch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/drive/v2/quotes/{external_delivery_id}/accept"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_delivery_id": {
+            "type": "string",
+            "description": "Quote external delivery ID"
+          },
+          "tip": {
+            "type": "integer",
+            "description": "Pre-authorized Dasher tip cents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "external_delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_drive_delivery",
+      "title": "Cancel DoorDash Drive dispatch",
+      "description": "Cancel an assigned Dasher delivery before pickup confirmation.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/drive/v2/deliveries/{external_delivery_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "external_delivery_id": {
+            "type": "string",
+            "description": "External delivery ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://openapi.doordash.com",
+        "required": [
+          "external_delivery_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

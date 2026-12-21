@@ -1,0 +1,434 @@
+"""One unit's conversation (tracer.services.topics.transcript and E12,
+GET /tracer/topics/transcript/).
+
+The unit text grammar comes from Insights' unit loaders: ``[Turn N] User:``,
+``Tool name args -> output`` with ``  -> more`` continuation lines,
+``Assistant:``, omitted-turn notes and the unread note. ``broke_turn`` is the
+1-based ``[Turn N]`` exchange, so the agent reply of that exchange is where
+it broke; trace text has no marker and counts as turn 1. The loaders are
+stubbed; the store's readings are real rows.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from django.utils import timezone
+from rest_framework import status
+
+from tracer.models.topics import TopicAssignment, TopicSessionFact
+from tracer.services.topics import transcript
+from tracer.tests._topics import live, switch_on, topic
+from tracer.tests.test_instant_eval_insights_licensing import (
+    _keep_service_state as _keep_service_state,
+)
+
+SESSION_TEXT = "\n".join(
+    [
+        transcript.UNREAD_NOTE,
+        "",
+        "[Turn 1] User: where is my refund",
+        "Assistant: Let me check that for you.",
+        "",
+        "[… 3 turns omitted …]",
+        "",
+        "[Turn 2] User: it has been a week",
+        'Tool refund.create {"order": 7} -> ERROR pending',
+        "  -> retry later",
+        "Assistant: Your refund is done.",
+    ]
+)
+TRACE_TEXT = "\n".join(
+    [
+        "User: cancel my plan",
+        "Step lookup (tool) -> ok",
+        "Assistant: Cancelled.",
+    ]
+)
+
+
+# ─── parse_turns ─────────────────────────────────────────────────────────────
+def test_session_text_becomes_messages_by_role():
+    turns = transcript.parse_turns(SESSION_TEXT, unit="sessions", broke_turn=None)
+
+    assert [m["role"] for m in turns] == ["user", "agent", "user", "tool", "agent"]
+    assert [m["index"] for m in turns] == [0, 1, 2, 3, 4]
+    assert [m["turn"] for m in turns] == [1, 1, 2, 2, 2]
+    assert turns[0]["text"] == "where is my refund"
+    # The unread note is dropped; the omitted turns sit before the next message.
+    assert all(transcript.UNREAD_NOTE not in m["text"] for m in turns)
+    assert turns[2]["omitted_before"] == 3
+    assert [m["omitted_before"] for m in turns if m["index"] != 2] == [0, 0, 0, 0]
+
+
+def test_a_tool_call_keeps_its_name_status_and_continuation():
+    turns = transcript.parse_turns(SESSION_TEXT, unit="sessions")
+    tool = turns[3]
+
+    assert tool["tool"] == {"name": "refund.create", "status": "error"}
+    assert tool["text"].startswith('refund.create {"order": 7} -> ERROR pending')
+    assert tool["text"].endswith("-> retry later")
+
+
+def test_an_error_on_a_continuation_line_marks_the_call():
+    text = "\n".join(
+        [
+            "[Turn 1] User: hi",
+            'Tool "lookup order" {"id": 1}',
+            "  -> ERROR timeout",
+            "Assistant: Done.",
+        ]
+    )
+    turns = transcript.parse_turns(text, unit="sessions")
+
+    assert turns[1]["tool"] == {"name": "lookup order", "status": "error"}
+
+
+def test_broke_goes_on_the_agent_reply_of_that_exchange():
+    turns = transcript.parse_turns(SESSION_TEXT, unit="sessions", broke_turn=2)
+
+    broke = [m for m in turns if m["broke"]]
+    assert [(m["role"], m["text"]) for m in broke] == [
+        ("agent", "Your refund is done.")
+    ]
+    assert transcript.parse_turns(SESSION_TEXT, broke_turn=1)[1]["broke"] is True
+    assert not any(
+        m["broke"] for m in transcript.parse_turns(SESSION_TEXT, broke_turn=9)
+    )
+
+
+def test_trace_text_without_a_marker_is_turn_one():
+    turns = transcript.parse_turns(TRACE_TEXT, unit="traces", broke_turn=1)
+
+    assert [m["turn"] for m in turns] == [1, 1, 1]
+    assert turns[1]["tool"] == {"name": "lookup", "status": "ok"}
+    assert turns[2]["broke"] is True
+
+
+def test_messages_are_clipped():
+    turns = transcript.parse_turns("User: " + "x" * 5000)
+    assert len(turns[0]["text"]) == transcript.TEXT_CHARS
+
+
+def test_timeline_statuses():
+    turns = transcript.parse_turns(SESSION_TEXT, unit="sessions", broke_turn=2)
+
+    assert transcript.timeline(turns) == [
+        {"turn": 1, "role": "user", "status": "ok"},
+        {"turn": 1, "role": "agent", "status": "ok"},
+        {"turn": 2, "role": "user", "status": "ok"},
+        {"turn": 2, "role": "tool", "status": "error"},
+        {"turn": 2, "role": "agent", "status": "broke"},
+    ]
+
+
+def test_ask_and_reply():
+    broke = transcript.parse_turns(SESSION_TEXT, broke_turn=2)
+    assert transcript.ask_and_reply(broke) == (
+        "where is my refund",
+        "Your refund is done.",
+        2,
+    )
+    plain = transcript.parse_turns(SESSION_TEXT)
+    assert transcript.ask_and_reply(plain) == (
+        "where is my refund",
+        "Your refund is done.",
+        None,
+    )
+    assert transcript.ask_and_reply([]) == ("", "", None)
+
+
+# ─── chips, buckets, links ───────────────────────────────────────────────────
+def test_chips_put_system_dimensions_first_and_stop_at_the_limit():
+    attrs = {
+        "zeta": "z",
+        "model": "gpt-5.1-mini",
+        "prompt_version": "v2.4",
+        "user_id": "u-1",
+        "annotation.tone": "rude",
+        "plan": "business",
+        "empty": "",
+        "nested": {"a": 1},
+        "flag": True,
+    }
+
+    chips = transcript.chips_for(attrs)
+
+    assert [c["key"] for c in chips] == [
+        "prompt_version",
+        "model",
+        "annotation.tone",
+        "flag",
+        "plan",
+        "zeta",
+    ]
+    assert chips[0] == {
+        "key": "prompt_version",
+        "label": "Prompt version",
+        "value": "v2.4",
+    }
+    assert chips[2]["label"] == "Tone"
+    assert chips[3]["value"] == "Yes"
+    assert [c["key"] for c in transcript.chips_for(attrs, limit=2)] == [
+        "prompt_version",
+        "model",
+    ]
+    assert transcript.chips_for(None) == []
+
+
+def test_chips_never_show_skill_file_read_evidence():
+    attrs = {
+        "model": "gpt-5.1-mini",
+        "fi.skill.files_read.path": "/srv/skills/pdf-tools/SKILL.md",
+        "fi.skill": json.dumps(
+            {
+                "name": "pdf-tools",
+                "files_read": {"path": "/srv/skills/pdf-tools/forms.md"},
+            }
+        ),
+        "agent.fi.skill": json.dumps(
+            {"files_read": {"path": "/srv/skills/pdf-tools/SKILL.md"}}
+        ),
+        # A container with no evidence in it is still never a chip.
+        "fi": json.dumps({"skill": {"name": "pdf-tools"}}),
+        "plan": "business",
+    }
+
+    chips = transcript.chips_for(attrs)
+    keys = [chip["key"] for chip in chips]
+
+    assert "/srv/skills" not in json.dumps(chips)
+    assert all("files_read" not in chip["value"] for chip in chips)
+    assert "fi.skill.files_read.path" not in keys
+    assert "fi" not in keys and "fi.skill" not in keys
+    assert chips[0] == {"key": "model", "label": "Model", "value": "gpt-5.1-mini"}
+    assert {"key": "plan", "label": "Plan", "value": "business"} in chips
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ("resolved", "resolved"),
+        ("partially_resolved", "partial"),
+        ("escalated", "escalated"),
+        ("unresolved", "unresolved"),
+        ("abandoned", "unresolved"),
+        ("unclear", "unclear"),
+        ("", "unclear"),
+        (None, "unclear"),
+    ],
+)
+def test_outcome_buckets(outcome, expected):
+    assert transcript.bucket(outcome) == expected
+
+
+def test_session_links_filter_the_traces_list_to_the_session():
+    at = datetime(2026, 12, 1, 10, 0, tzinfo=UTC)
+    now = datetime(2026, 12, 9, 0, 0, tzinfo=UTC)
+
+    links = transcript.links("p1", "sessions", "s-1", at, ["t-1", "t-2"], now=now)
+
+    assert links["trace_url"] == "/dashboard/observe/p1/trace/t-2"
+    url = urlsplit(links["session_url"])
+    assert url.path == "/dashboard/observe/p1/llm-tracing"
+    query = parse_qs(url.query)
+    assert query["tab"] == ["traces"]
+    assert query["selectedTab"] == ["trace"]
+    assert json.loads(query["observeLinkFilter"][0]) == [
+        {
+            "column_id": "session_id",
+            "filter_config": {
+                "filter_type": "text",
+                "filter_op": "equals",
+                "filter_value": "s-1",
+            },
+        }
+    ]
+    assert json.loads(query["primaryTraceDateFilter"][0]) == {
+        "dateFilter": ["2026-11-30 10:00:00", "2026-12-03 10:00:00"],
+        "dateOption": "Custom",
+    }
+
+
+def test_trace_links_open_the_trace():
+    links = transcript.links("p1", "traces", "abc123", None, [])
+    assert links == {
+        "session_url": None,
+        "trace_url": "/dashboard/observe/p1/trace/abc123",
+    }
+    assert transcript.links("p1", "sessions", "s-1", None, [])["trace_url"] is None
+
+
+def test_session_ids_are_canonical():
+    raw = "0B9C6F3A-1D2E-4F50-8A6B-7C8D9E0F1A2B"
+    assert transcript.canonical_unit_id("sessions", raw) == raw.lower()
+    assert transcript.canonical_unit_id("sessions", "not-a-uuid") == "not-a-uuid"
+    assert transcript.canonical_unit_id("traces", raw) == raw
+
+
+def test_cut_stops_at_a_word():
+    assert transcript.cut("short", 10) == "short"
+    cut = transcript.cut("one two three four five six seven", 15)
+    assert len(cut) <= 15
+    assert cut.endswith("…")
+    assert cut == "one two three…"
+
+
+# ─── E12 ─────────────────────────────────────────────────────────────────────
+SID = "00000000-0000-4000-8000-000000000001"
+
+
+@pytest.fixture
+def topics_on(_keep_service_state, settings, monkeypatch):
+    switch_on(settings, monkeypatch)
+    return settings
+
+
+def _reading(project, unit_id, *, broke_turn=2, attrs=None):
+    at = timezone.now() - timedelta(days=1)
+    return TopicSessionFact.objects.create(
+        project=project,
+        unit="sessions",
+        unit_id=unit_id,
+        user_id="",
+        started_at=at,
+        last_seen_at=at,
+        summary="Asked where a refund is",
+        lens_readings={},
+        outcome="unresolved",
+        sentiment=None,
+        feeling="",
+        failure_present=True,
+        failure_mode="",
+        signals={},
+        no_tool=False,
+        silent_failure=False,
+        language="",
+        quotes=[],
+        broke_turn=broke_turn,
+        metrics={},
+        attrs=attrs or {"prompt_version": "v2.4"},
+        evals={},
+        embeddings={},
+        embed_model="hash-v1",
+        reading_mode="model",
+        reads=1,
+        read_at=at,
+    )
+
+
+def _loaded(monkeypatch, texts):
+    calls = []
+
+    def load_turns(project_id, unit, unit_ids):
+        calls.append((str(project_id), unit, list(unit_ids)))
+        return {
+            unit_id: {"content": texts[unit_id], "trace_ids": ["t-9"], "time": None}
+            for unit_id in unit_ids
+            if unit_id in texts
+        }
+
+    monkeypatch.setattr(transcript, "load_turns", load_turns)
+    return calls
+
+
+def read(client, project, unit_id, lens="want"):
+    return client.get(
+        "/tracer/topics/transcript/",
+        {"project_id": str(project.id), "unit_id": unit_id, "lens": lens},
+    )
+
+
+@pytest.mark.django_db
+def test_e12_returns_the_conversation_and_its_topic(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    fact = _reading(observe_project, SID)
+    TopicAssignment.objects.create(
+        project=observe_project,
+        lens="want",
+        fact=fact,
+        unit_id=SID,
+        started_at=fact.started_at,
+        topic=refunds,
+        distance=0.1,
+        assigned_by="centroid",
+        taxonomy_version=1,
+    )
+    calls = _loaded(monkeypatch, {SID: SESSION_TEXT})
+
+    response = read(auth_client, observe_project, SID.upper())
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    result = response.json()["result"]
+    assert calls == [(str(observe_project.id), "sessions", [SID])]
+    assert result["unit_id"] == SID
+    assert result["unit"] == "sessions"
+    assert result["unit_label"] == {"one": "session", "many": "sessions"}
+    assert result["outcome"] == "unresolved"
+    assert result["topic"] == {
+        "id": str(refunds.id),
+        "name": "Refund status",
+        "lens": "want",
+    }
+    assert result["chips"][0]["value"] == "v2.4"
+    assert [t["status"] for t in result["timeline"]][-1] == "broke"
+    assert result["turns"][-1]["broke"] is True
+    assert result["links"]["trace_url"].endswith("/trace/t-9")
+
+
+@pytest.mark.django_db
+def test_e12_an_unsorted_unit_has_no_topic(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    _reading(observe_project, SID)
+    _loaded(monkeypatch, {SID: SESSION_TEXT})
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert response.json()["result"]["topic"] is None
+
+
+@pytest.mark.django_db
+def test_e12_a_unit_with_no_text_is_not_found(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    _loaded(monkeypatch, {})
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
+    assert "no longer available" in response.content.decode()
+
+
+@pytest.mark.django_db
+def test_e12_a_failed_read_is_a_retryable_error(
+    topics_on, auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(transcript, "load_turns", broken)
+
+    response = read(auth_client, observe_project, SID)
+
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert response.json()["code"] == "transcript_unavailable"
+
+
+@pytest.mark.django_db
+def test_e12_needs_topics_live(topics_on, auth_client, observe_project, monkeypatch):
+    _loaded(monkeypatch, {SID: SESSION_TEXT})
+    response = read(auth_client, observe_project, SID)
+    assert response.status_code == status.HTTP_409_CONFLICT
+    assert response.json()["code"] == "topics_off"

@@ -28,4 +28,6 @@ def test_managed_service_features_are_the_futureagi_service_ones():
         feature.id
         for feature in FEATURE_REGISTRY.values()
         if feature.execution_location.value == "futureagi_service"
+        and feature.rollout_product is None
+        and feature.readiness_part is None
     }

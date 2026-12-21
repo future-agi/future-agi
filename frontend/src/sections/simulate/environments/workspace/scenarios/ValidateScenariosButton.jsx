@@ -31,6 +31,7 @@ export default function ValidateScenariosButton({
   reproveAll = false,
   label = COPY.all,
   quiet = false,
+  hideIcon = false,
   confirmCount = 0,
 }) {
   const { enqueueSnackbar } = useSnackbar();
@@ -153,8 +154,8 @@ export default function ValidateScenariosButton({
             disabled={running || elsewhere || nothing || liveQuery.isLoading}
             onClick={reproveAll ? () => setConfirming(true) : onClick}
             startIcon={
-              quiet ? null : (
-                <Iconify icon="solar:shield-check-linear" width={16} />
+              quiet || hideIcon ? null : (
+                <Iconify icon="solar:shield-check-linear" width={14} />
               )
             }
             sx={scenarioToolbarButtonSx}
@@ -204,6 +205,7 @@ ValidateScenariosButton.propTypes = {
   reproveAll: PropTypes.bool,
   label: PropTypes.string,
   quiet: PropTypes.bool,
+  hideIcon: PropTypes.bool,
   // How many scenarios Re-prove all would prove, for its confirm.
   confirmCount: PropTypes.number,
 };

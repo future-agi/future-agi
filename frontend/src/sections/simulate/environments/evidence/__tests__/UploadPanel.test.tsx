@@ -83,7 +83,7 @@ const toSettings = (n = 1) =>
 const create = async (n = 1) =>
   fireEvent.click(
     await screen.findByRole("button", {
-      name: `Create ${n} draft${n === 1 ? "" : "s"} · reproduce the failure`,
+      name: `Create ${n} draft${n === 1 ? "" : "s"}`,
     }),
   );
 
@@ -305,6 +305,42 @@ describe("UploadPanel: CSV / JSON", () => {
     expect(
       screen.getByText("Choose a CSV or JSON file, or drag & drop it here"),
     ).toBeInTheDocument();
+    expect(onSelectSource).not.toHaveBeenCalled();
+  });
+
+  it("exits loading and surfaces an error state when processing_status is partial", async () => {
+    post.mockImplementation(async (url: string) =>
+      url === UPLOAD_URL
+        ? { data: { result: { dataset_id: "d7" } } }
+        : { data: {} },
+    );
+    get.mockImplementation(async (url: string) => {
+      if (url === PROGRESS_URL)
+        return {
+          data: {
+            result: {
+              processing_status: "partial",
+              is_processing: false,
+              is_completed: false,
+              is_failed: false,
+              error_message: "3 rows could not be parsed.",
+            },
+          },
+        };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    const { onSelectSource } = renderPanel({ mode: "file" });
+
+    fireEvent.change(fileInput(), {
+      target: {
+        files: [file("message\nRefund me\n", "partial.csv", "text/csv")],
+      },
+    });
+
+    expect(
+      await screen.findByText("Couldn't read this file."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("3 rows could not be parsed.")).toBeInTheDocument();
     expect(onSelectSource).not.toHaveBeenCalled();
   });
 });

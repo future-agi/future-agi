@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Box,
@@ -23,7 +23,11 @@ import { isVerifyChange } from "src/api/simulate-environments/verifyChange";
 
 import SideDrawer from "../../components/SideDrawer";
 import { downloadText } from "./downloadText";
-import { provenOnTargetsOnly, strengthLabel } from "./fixRunView";
+import {
+  candidateNumber,
+  provenOnTargetsOnly,
+  strengthLabel,
+} from "./fixRunView";
 import { parseDiff } from "./parseDiff";
 
 const num = { fontVariantNumeric: "tabular-nums" };
@@ -76,7 +80,7 @@ function DestinationRow({ label, icon, value }: RowProps) {
       >
         <Iconify
           icon={icon}
-          width={14}
+          width={13}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
         <Typography
@@ -158,7 +162,7 @@ function ChangeSummary({ fixId, candidateId }: ChangeSummaryProps) {
           >
             <Iconify
               icon="solar:document-text-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             <Typography
@@ -213,6 +217,12 @@ export interface ShipCandidateDrawerProps {
   busy?: boolean;
   onClose: () => void;
   onConfirm: (overrideReason?: string) => void | Promise<void>;
+  // Which candidate ships, when more than one can; leads the drawer.
+  picker?: ReactNode;
+  // The caller's own must-pass override fields (a trial shipped anyway), in
+  // place of the drawer's; the caller holds the reason and gates confirm.
+  overrideFields?: ReactNode;
+  confirmDisabled?: boolean;
 }
 
 // Ship drawer: reviews destination, file diff summary, validation caveats,
@@ -225,6 +235,9 @@ export default function ShipCandidateDrawer({
   busy = false,
   onClose,
   onConfirm,
+  picker = null,
+  overrideFields = null,
+  confirmDisabled: callerDisabled = false,
 }: ShipCandidateDrawerProps) {
   const titleId = useId();
   const [overrideReason, setOverrideReason] = useState("");
@@ -243,12 +256,15 @@ export default function ShipCandidateDrawer({
     : `${strength}: ${held} held back to prove this change.`;
 
   const needsOverride = Boolean(
-    winner.override?.allowed && !winner.override.at,
+    !overrideFields && winner.override?.allowed && !winner.override.at,
   );
   const regressions = winner.override?.regressions ?? [];
   const summaryText = winner.wording?.changes || winner.summary || "";
   const confirmDisabled =
-    busy || (needsOverride && overrideReason.trim().length === 0);
+    busy ||
+    callerDisabled ||
+    (needsOverride && overrideReason.trim().length === 0);
+  const candidateNum = candidateNumber(winner, fix.candidates);
 
   const handleDownloadPatch = async () => {
     if (!fix.id || !winner.id) return;
@@ -284,14 +300,14 @@ export default function ShipCandidateDrawer({
           }}
         >
           <Typography id={titleId} sx={{ typography: "m1", fontWeight: 600 }}>
-            {`Ship Candidate ${winner.attempt}`}
+            {`Ship Candidate ${candidateNum}`}
           </Typography>
           <Typography
             sx={{ typography: "s3", color: "text.secondary", mt: 0.25 }}
           >
             {github
-              ? `Opens a pull request with Candidate ${winner.attempt}'s change on the agent's repository.`
-              : `Makes Candidate ${winner.attempt}'s version the environment's default.`}
+              ? `Opens a pull request with Candidate ${candidateNum}'s change on the agent's repository.`
+              : `Makes Candidate ${candidateNum}'s version the environment's default.`}
           </Typography>
         </Box>
 
@@ -299,6 +315,7 @@ export default function ShipCandidateDrawer({
           spacing={2.5}
           sx={{ px: 2.5, py: 2, flex: 1, minHeight: 0, overflowY: "auto" }}
         >
+          {picker}
           <Stack spacing={1}>
             {github ? (
               <>
@@ -359,7 +376,7 @@ export default function ShipCandidateDrawer({
             >
               <Iconify
                 icon="solar:danger-triangle-linear"
-                width={16}
+                width={14}
                 sx={{ color: "status.warning.fg", flexShrink: 0, mt: "1px" }}
               />
               <Typography sx={{ typography: "s1", color: "status.warning.fg" }}>
@@ -368,6 +385,7 @@ export default function ShipCandidateDrawer({
             </Stack>
           )}
 
+          {overrideFields}
           {needsOverride && (
             <Stack
               spacing={1.25}
@@ -383,7 +401,7 @@ export default function ShipCandidateDrawer({
               <Stack direction="row" spacing={1} alignItems="flex-start">
                 <Iconify
                   icon="solar:shield-warning-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "status.warning.fg", flexShrink: 0, mt: "1px" }}
                 />
                 <Box sx={{ minWidth: 0 }}>
@@ -449,7 +467,7 @@ export default function ShipCandidateDrawer({
                     startIcon={
                       <Iconify
                         icon="solar:download-minimalistic-linear"
-                        width={16}
+                        width={14}
                       />
                     }
                   >
