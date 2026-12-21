@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Alert, Box, Button, Grid, Typography, useTheme } from "@mui/material";
+import { Alert, Box, Button, Typography, useTheme } from "@mui/material";
 import ErrorState from "src/components/error-state";
 import PageHeader from "src/components/page-header";
 import Section from "src/components/section";
@@ -36,6 +36,16 @@ import { reportInstallOutcome } from "./useGitHubInstallWindow";
 
 const SLACK_RETURN_TO_KEY = "slack-integration-return-to";
 const GITHUB_RETURN_TO_KEY = "github-integration-return-to";
+const CARD_GRID_SX = {
+  display: "grid",
+  gap: 1.5,
+  gridTemplateColumns: {
+    xs: "1fr",
+    sm: "repeat(2, minmax(0, 1fr))",
+    md: "repeat(3, minmax(0, 1fr))",
+  },
+  gridAutoRows: "1fr",
+};
 
 export default function IntegrationsList() {
   const { role, user } = useAuthContext();
@@ -294,13 +304,11 @@ export default function IntegrationsList() {
           >
             Connections ({connections.length})
           </Typography>
-          <Grid container spacing={1.5}>
+          <Box sx={CARD_GRID_SX}>
             {connections.map((conn) => (
-              <Grid item xs={12} sm={6} md={4} key={conn.id}>
-                <IntegrationCard connection={conn} />
-              </Grid>
+              <IntegrationCard key={conn.id} connection={conn} />
             ))}
-          </Grid>
+          </Box>
         </Box>
       ) : (
         <Section
@@ -357,18 +365,7 @@ export default function IntegrationsList() {
       >
         Available Platforms
       </Typography>
-      <Box
-        sx={{
-          display: "grid",
-          gap: 1.5,
-          gridTemplateColumns: {
-            xs: "1fr",
-            sm: "repeat(2, minmax(0, 1fr))",
-            md: "repeat(3, minmax(0, 1fr))",
-          },
-          gridAutoRows: "1fr",
-        }}
-      >
+      <Box sx={CARD_GRID_SX}>
         {offeredPlatforms.map((platform) => (
           <Section
             key={platform.id}
