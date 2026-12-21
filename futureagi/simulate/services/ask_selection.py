@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import uuid
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -559,7 +559,11 @@ def _trial_labels(
         call = calls[cid]
         metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
         trial_index = metadata.get("trial_index")
-        if isinstance(trial_index, int) and not isinstance(trial_index, bool) and trial_index >= 1:
+        if (
+            isinstance(trial_index, int)
+            and not isinstance(trial_index, bool)
+            and trial_index >= 1
+        ):
             labels.append(f"{base} · Trial {trial_index}")
         elif totals[base] > 1:
             seen[base] += 1

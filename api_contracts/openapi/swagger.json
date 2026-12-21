@@ -348374,7 +348374,6 @@
                     }
                 },
                 "not_applicable_trials": {
-                    "title": "Not applicable trials",
                     "type": "array",
                     "items": {
                         "type": "string",
