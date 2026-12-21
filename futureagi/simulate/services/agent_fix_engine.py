@@ -65,6 +65,7 @@ from simulate.services.agent_fix_runs import cancel_check_run_workflow, close_fi
 from simulate.services.agent_fix_tree_counts import over_tree_limits
 from simulate.services.harness_evals import runnable_eval_configs
 from simulate.services.harness_run_evals import queue_evals_for_finished_calls
+from simulate.utils.verdicts import eval_config_revision
 from simulate.services.harness_usage import require_harness_call_usage
 from simulate.services.hosted_harness import (
     FIX_SIBLING_CANCEL_REASON,
@@ -1063,10 +1064,11 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
     warnings compare. A fix's check runs are graded only now, so a fix with no winner pays
     for none. Called inside the report's transaction: the jobs start once it commits."""
     configs = list(
-        runnable_eval_configs(fix_run.environment.run_test_id).order_by(
-            "created_at", "id"
-        )
+        runnable_eval_configs(fix_run.environment.run_test_id)
+        .select_related("eval_template")
+        .order_by("created_at", "id")
     )
+    revisions = {str(one.id): eval_config_revision(one) for one in configs}
     if configs:
         winner = AgentFixCandidate.no_workspace_objects.get(
             fix_run=fix_run, id=winner_id
@@ -1074,13 +1076,16 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
         base, final = graded_check_runs(fix_run, winner)
         # A baseline an earlier winner claimed stays that winner's, in its read and in the
         # bill of its own grading. It is queued and priced again only where a finished call
-        # lacks a verdict of a current eval: a grading that failed or never reached it, or
-        # an eval added since. The queue skips every sealed verdict, so that top-up grades
-        # only what is missing, and this fix pays for it (AgentFixEvalTopUp).
+        # lacks a verdict of a current eval: a grading that failed or never reached it,
+        # an eval added since, or an evaluator edited to a new revision. The queue skips
+        # every current verdict, so that top-up grades only what is missing or stale, and
+        # this fix pays for it (AgentFixEvalTopUp).
         claimed = [
             run for run in base if fix_run.id not in (run.fix_run_id, run.graded_for_id)
         ]
-        lacking = runs_lacking_verdicts(claimed, [str(one.id) for one in configs])
+        lacking = runs_lacking_verdicts(
+            claimed, [str(one.id) for one in configs], revisions=revisions
+        )
         runs = [
             run
             for run in (*base, *final)
@@ -1113,6 +1118,7 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
                 configs,
                 keep_replaced=False,
                 bill_to=fix_run.id if run.id in lacking else None,
+                expected_revisions=revisions,
             )
         except ValueError:
             # A cancelled run is never graded; its evals read as not finished.

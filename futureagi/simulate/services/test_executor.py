@@ -6792,6 +6792,8 @@ class TestExecutor:
                 eval_output = eval_result.get("output")
                 eval_reason = eval_result.get("reason", "")
 
+                from simulate.utils.verdicts import eval_config_revision
+
                 # Store the evaluation result with eval_config.id as key
                 stored_row = locked_store_eval_row(
                     call_execution,
@@ -6802,6 +6804,7 @@ class TestExecutor:
                         "output_type": eval_result.get("output_type"),
                         "name": eval_config.name,
                         "status": StatusType.COMPLETED.value,
+                        "eval_revision": eval_config_revision(eval_config),
                     },
                     expected_reset=expected_reset,
                 )

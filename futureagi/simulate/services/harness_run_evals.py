@@ -45,7 +45,7 @@ from simulate.services.regrade_snapshot import (
 
 # The one predicate for "this call already holds a sealed verdict for this
 # config" (``simulate/utils/verdicts.py::has_stored_verdict``).
-from simulate.utils.verdicts import has_stored_verdict, pending_placeholder
+from simulate.utils.verdicts import is_current_verdict, pending_placeholder
 
 logger = structlog.get_logger(__name__)
 
@@ -728,6 +728,7 @@ def queue_evals_for_finished_calls(
     keep_replaced: bool,
     replaced_by=None,
     bill_to=None,
+    expected_revisions: dict[str, str] | None = None,
 ) -> dict[str, dict[str, int]]:
     """Queue the eligible finished calls of this run for each of ``eval_configs``
     in one pass, one grading job per call carrying every config queued for it,
@@ -907,7 +908,12 @@ def queue_evals_for_finished_calls(
                 #    and a `"Failed"` errored row are NOT verdicts, the eval task
                 #    will re-grade them, and counting them as `skipped_existing`
                 #    here would misstate what the pipeline actually does.
-                if has_stored_verdict(call_execution, eval_config.id):
+                expected_rev = (
+                    expected_revisions.get(config_id)
+                    if expected_revisions is not None
+                    else None
+                )
+                if is_current_verdict(outputs.get(config_id), expected_rev):
                     counts[config_id]["skipped_existing"] += 1
                     continue
                 # 2. See `pending` above.
