@@ -487,6 +487,7 @@ def test_ingested_voice_call_duration_follows_start_and_end_times(
     job = HostedHarnessJob.no_workspace_objects.create(
         organization=organization,
         workspace=workspace,
+        run_id=uuid.uuid4().hex,
         idempotency_key=uuid.uuid4().hex,
         request_digest="digest-duration",
         schema_version="1.6",
