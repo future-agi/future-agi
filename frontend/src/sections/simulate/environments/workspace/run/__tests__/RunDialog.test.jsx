@@ -1047,13 +1047,13 @@ describe("RunDialog", () => {
       scenarioIds: undefined,
       env: { id: "env-1" },
     });
-    // The default suite runs the server's current list, so no count is promised.
-    expect(screen.getByText("Runs all scenarios in v3.")).toBeInTheDocument();
+    // With versioning off, version pickers are hidden and no server list count is promised.
+    expect(screen.queryByRole("combobox", { name: "Scenarios" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(onSubmit).toHaveBeenCalledWith(
       {},
       undefined,
-      DEFAULTS,
+      {},
       null,
       null,
       undefined,
@@ -2540,6 +2540,7 @@ describe("RunDialog split of a locked version", () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
     const args = onSubmit.mock.calls[0];
     expect(args[0]).toEqual({});
-    expect(args[6]).toBe(25);
+    expect(args[6]).toBeUndefined();
+    expect(args[7]).toBe(25);
   });
 });
