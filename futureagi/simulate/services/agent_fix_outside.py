@@ -120,10 +120,16 @@ def submit_outside_attempt(
         )
     refuse_unwritable(base, files)
     _refuse_unrebuildable(base, files)
-    # Pre-check prior submitted archives and compute the diff/numstat outside
-    # the source-run row lock so storage and git subprocess work never hold it.
-    _refuse_checked_already(counted_before, submitted)
-    checked_attempt_ids = {attempt.id for attempt in counted_before}
+    # Pre-check settled prior submitted archives and compute the diff/numstat
+    # outside the source-run row lock so storage and git work never hold it.
+    # Active attempts stay for the in-lock active_fix_blocker check.
+    settled_before = [
+        attempt
+        for attempt in counted_before
+        if getattr(attempt, "state", None) not in AgentFixRun.ACTIVE_STATES
+    ]
+    _refuse_checked_already(settled_before, submitted)
+    checked_attempt_ids = {attempt.id for attempt in settled_before}
     patch = candidate_patch(base, files, locked_paths or [])
     changed_files = [
         OutsideChangedFile(path=one.path, added=one.added, removed=one.removed)
