@@ -15,6 +15,7 @@ import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useParams } from "react-router";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
 import {
+  authFailMessage,
   handleAuthFailClose,
   handleWsErrorFrame,
   runPromptOverSocket,
@@ -58,6 +59,15 @@ export default function ImprovePromptDrawer({
     }
   };
   const improvedPromptCloseClicked = useRef(false);
+  const cancelRunRef = useRef(null);
+  // Register cancel cleanup BEFORE useActiveSocket so on unmount the active
+  // run settles quietly before useActiveSocket closes the underlying socket.
+  useEffect(() => {
+    return () => {
+      cancelRunRef.current?.();
+      cancelRunRef.current = null;
+    };
+  }, []);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
   const promptStreamUrl = usePromptStreamUrl();
 
@@ -84,6 +94,7 @@ export default function ImprovePromptDrawer({
       } catch (err) {
         setIsImprovingPrompt(false);
         setLoadingStage("");
+        setErrorMessage("Failed to connect. Please try again.");
         enqueueSnackbar("Failed to connect. Please try again.", {
           variant: "error",
         });
@@ -92,6 +103,7 @@ export default function ImprovePromptDrawer({
       if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
         setIsImprovingPrompt(false);
         setLoadingStage("");
+        setErrorMessage("Failed to connect. Please try again.");
         const err = new Error("Prompt stream WebSocket URL is unavailable");
         enqueueSnackbar("Failed to connect. Please try again.", {
           variant: "error",
@@ -105,16 +117,38 @@ export default function ImprovePromptDrawer({
         // settled ensures we resolve/reject only once.
         let settled = false;
         let accumulatedStream = "";
+        let socket = null;
         const isSettled = () => settled;
+        const cancelCurrentRun = () => {
+          if (settled) return;
+          markSettled();
+          if (socket) {
+            socket.onclose = null;
+          }
+          reject(new Error("Prompt improvement cancelled"));
+        };
         const markSettled = () => {
           settled = true;
           clearGenerationTimeout();
+          if (cancelRunRef.current === cancelCurrentRun) {
+            cancelRunRef.current = null;
+          }
         };
+        cancelRunRef.current = cancelCurrentRun;
         const resetImprovementState = () => {
           clearGenerationTimeout();
           setIsImprovingPrompt(false);
           setLoadingStage("");
           setStreamedText("");
+        };
+        const closeRequestSocket = () => {
+          if (socket) {
+            socket.onclose = null;
+            socket.close?.();
+            if (activeSocketRef.current === socket) {
+              activeSocketRef.current = null;
+            }
+          }
         };
         const failImprovement = (message, err) => {
           if (settled) return;
@@ -122,13 +156,14 @@ export default function ImprovePromptDrawer({
           resetImprovementState();
           setErrorMessage(message);
           enqueueSnackbar(message, { variant: "error" });
-          closeActiveSocket();
+          closeRequestSocket();
           if (promptHistory.length > 0) {
             setCurrentPrompt(promptHistory.length - 1);
           }
           reject(err ?? new Error(message));
         };
         const armGenerationTimeout = () => {
+          if (settled) return;
           clearGenerationTimeout();
           generationTimeoutRef.current = setTimeout(() => {
             failImprovement(
@@ -152,7 +187,7 @@ export default function ImprovePromptDrawer({
         armGenerationTimeout();
 
         // @ts-ignore
-        const socket = runPromptOverSocket({
+        socket = runPromptOverSocket({
           url: resolvedUrl,
           payload: {
             existing_prompt: data?.existingPrompt,
@@ -160,6 +195,7 @@ export default function ImprovePromptDrawer({
             type: "improve_prompt",
           },
           onMessage: (data) => {
+            if (settled) return;
             const wsData = data;
             // Surface top-level BE error frames (permission, workspace, etc.)
             // before the type filter so the spinner doesn't hang on 4003/4004.
@@ -228,13 +264,14 @@ export default function ImprovePromptDrawer({
             );
           },
           onClose: (event) => {
+            if (settled) return;
             const handled = handleAuthFailClose({
               event,
               isSettled,
               markSettled,
               cleanup: () => {
                 resetImprovementState();
-                setErrorMessage("Failed to connect. Please try again.");
+                setErrorMessage(authFailMessage(event));
               },
               reject,
             });
@@ -296,6 +333,11 @@ export default function ImprovePromptDrawer({
   };
 
   const handleClose = () => {
+    cancelRunRef.current?.();
+    cancelRunRef.current = null;
+    if (activeSocketRef.current) {
+      activeSocketRef.current.onclose = null;
+    }
     clearGenerationTimeout();
     closeActiveSocket();
     onClose();

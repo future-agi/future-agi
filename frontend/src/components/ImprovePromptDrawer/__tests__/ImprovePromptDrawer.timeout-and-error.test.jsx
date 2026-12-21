@@ -189,4 +189,56 @@ describe("ImprovePromptDrawer timeout and error recovery", () => {
       ).not.toBeDisabled();
     });
   });
+
+  it("does not show an error toast when the user closes the drawer mid-improvement", async () => {
+    let capturedHandlers;
+    const closeSpy = vi.fn(() => {
+      capturedHandlers?.onClose?.({ code: 1000 });
+    });
+    mocks.runPromptOverSocket.mockImplementation((opts) => {
+      capturedHandlers = opts;
+      return { close: closeSpy };
+    });
+
+    renderDrawer();
+    submitImprovement();
+
+    await waitFor(() => {
+      expect(mocks.runPromptOverSocket).toHaveBeenCalledTimes(1);
+    });
+
+    // Click drawer close IconButton (uses SvgColor span), then confirm closing mid-improvement.
+    const closeIconBtn = screen
+      .getAllByRole("button")
+      .find((btn) => !btn.textContent?.trim());
+    fireEvent.click(closeIconBtn);
+    const confirmBtn = await screen.findByRole("button", { name: /^Confirm$/i });
+    fireEvent.click(confirmBtn);
+
+    expect(closeSpy).toHaveBeenCalled();
+    expect(mocks.enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  it("does not show an error toast when unmounting mid-improvement", async () => {
+    let capturedHandlers;
+    const closeSpy = vi.fn(() => {
+      capturedHandlers?.onClose?.({ code: 1000 });
+    });
+    mocks.runPromptOverSocket.mockImplementation((opts) => {
+      capturedHandlers = opts;
+      return { close: closeSpy };
+    });
+
+    const { unmount } = renderDrawer();
+    submitImprovement();
+
+    await waitFor(() => {
+      expect(mocks.runPromptOverSocket).toHaveBeenCalledTimes(1);
+    });
+
+    unmount();
+
+    expect(closeSpy).toHaveBeenCalled();
+    expect(mocks.enqueueSnackbar).not.toHaveBeenCalled();
+  });
 });
