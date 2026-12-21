@@ -96802,6 +96802,8 @@ export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyNameMax = 255;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyModalityDefault = `text`;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax = 255;
 
+export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax = 255;
+
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioNameMax = 255;
 
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemRoleMax = 255;
@@ -96827,6 +96829,12 @@ export const SimulateApiAlkSimulateRunTestsProvisionRunTestBody = zod.object({
           .string()
           .max(
             simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax,
+          )
+          .optional(),
+        scenario_key: zod
+          .string()
+          .max(
+            simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax,
           )
           .optional(),
         scenario_name: zod
@@ -153924,6 +153932,95 @@ export const tracerDashboardFilterValuesCreateResponseResultActivationFingerprin
 export const TracerDashboardFilterValuesCreateResponse =
   TracerDashboardFilterValuesResponse;
 
+export const tracerDashboardImportDashboardBodyDashboardNameMax = 255;
+
+export const tracerDashboardImportDashboardBodyDashboardDescriptionDefault = ``;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemNameMax = 255;
+
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemDescriptionDefault = ``;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemPositionDefault = 0;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemPositionMin = 0;
+
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthDefault = 12;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthMax = 12;
+
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightDefault = 4;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightMax = 100;
+
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemQueryConfigDefault =
+  {};
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemChartConfigDefault =
+  {};
+export const tracerDashboardImportDashboardBodyDashboardWidgetsDefault = [];
+
+export const TracerDashboardImportDashboardBody = zod.object({
+  schema_version: zod.number(),
+  exported_at: zod.iso.datetime({ offset: true }).optional(),
+  dashboard: zod.object({
+    name: zod
+      .string()
+      .min(1)
+      .max(tracerDashboardImportDashboardBodyDashboardNameMax),
+    description: zod
+      .string()
+      .default(tracerDashboardImportDashboardBodyDashboardDescriptionDefault),
+    widgets: zod
+      .array(
+        zod.object({
+          name: zod
+            .string()
+            .min(1)
+            .max(tracerDashboardImportDashboardBodyDashboardWidgetsItemNameMax),
+          description: zod
+            .string()
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemDescriptionDefault,
+            ),
+          position: zod
+            .number()
+            .min(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemPositionMin,
+            )
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemPositionDefault,
+            ),
+          width: zod
+            .number()
+            .min(1)
+            .max(tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthMax)
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthDefault,
+            ),
+          height: zod
+            .number()
+            .min(1)
+            .max(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightMax,
+            )
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightDefault,
+            ),
+          query_config: zod
+            .looseObject({})
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemQueryConfigDefault,
+            ),
+          chart_config: zod
+            .looseObject({})
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemChartConfigDefault,
+            ),
+        }),
+      )
+      .default(tracerDashboardImportDashboardBodyDashboardWidgetsDefault),
+  }),
+});
+
+/**
+ * Backward compat: if ``workflow`` param is provided, return only
+that source's metrics in the old grouped format.
+ * @summary Return all available metrics across traces and datasets.
+ */
 export const tracerDashboardMetricsQueryProjectIdsDefault = ``;
 export const tracerDashboardMetricsQueryPerEvalConfigDefault = false;
 export const tracerDashboardMetricsQueryExcludeCustomAttributesDefault = false;
@@ -157351,6 +157448,107 @@ export const TracerDashboardPartialUpdateResponse = zod.object({
 
 export const TracerDashboardDeleteParams = zod.object({
   id: zod.string(),
+});
+
+/**
+ * Export a workspace dashboard and its widgets as versioned JSON.
+ */
+export const TracerDashboardExportParams = zod.object({
+  id: zod.string(),
+});
+
+export const tracerDashboardExportResponseStatusDefault = true;
+export const tracerDashboardExportResponseResultDashboardNameMax = 255;
+
+export const tracerDashboardExportResponseResultDashboardDescriptionDefault = ``;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemNameMax = 255;
+
+export const tracerDashboardExportResponseResultDashboardWidgetsItemDescriptionDefault = ``;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemPositionDefault = 0;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemPositionMin = 0;
+
+export const tracerDashboardExportResponseResultDashboardWidgetsItemWidthDefault = 12;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemWidthMax = 12;
+
+export const tracerDashboardExportResponseResultDashboardWidgetsItemHeightDefault = 4;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemHeightMax = 100;
+
+export const tracerDashboardExportResponseResultDashboardWidgetsItemQueryConfigDefault =
+  {};
+export const tracerDashboardExportResponseResultDashboardWidgetsItemChartConfigDefault =
+  {};
+export const tracerDashboardExportResponseResultDashboardWidgetsDefault = [];
+
+export const TracerDashboardExportResponse = zod.object({
+  status: zod.boolean().default(tracerDashboardExportResponseStatusDefault),
+  result: zod.object({
+    schema_version: zod.number(),
+    exported_at: zod.iso.datetime({ offset: true }).optional(),
+    dashboard: zod.object({
+      name: zod
+        .string()
+        .min(1)
+        .max(tracerDashboardExportResponseResultDashboardNameMax),
+      description: zod
+        .string()
+        .default(
+          tracerDashboardExportResponseResultDashboardDescriptionDefault,
+        ),
+      widgets: zod
+        .array(
+          zod.object({
+            name: zod
+              .string()
+              .min(1)
+              .max(
+                tracerDashboardExportResponseResultDashboardWidgetsItemNameMax,
+              ),
+            description: zod
+              .string()
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemDescriptionDefault,
+              ),
+            position: zod
+              .number()
+              .min(
+                tracerDashboardExportResponseResultDashboardWidgetsItemPositionMin,
+              )
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemPositionDefault,
+              ),
+            width: zod
+              .number()
+              .min(1)
+              .max(
+                tracerDashboardExportResponseResultDashboardWidgetsItemWidthMax,
+              )
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemWidthDefault,
+              ),
+            height: zod
+              .number()
+              .min(1)
+              .max(
+                tracerDashboardExportResponseResultDashboardWidgetsItemHeightMax,
+              )
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemHeightDefault,
+              ),
+            query_config: zod
+              .looseObject({})
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemQueryConfigDefault,
+              ),
+            chart_config: zod
+              .looseObject({})
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemChartConfigDefault,
+              ),
+          }),
+        )
+        .default(tracerDashboardExportResponseResultDashboardWidgetsDefault),
+    }),
+  }),
 });
 
 /**

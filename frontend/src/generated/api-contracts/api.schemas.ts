@@ -46515,6 +46515,8 @@ export interface ALKSimulateProvisionPersonaApi {
   /** @maxLength 255 */
   name?: string;
   /** @maxLength 255 */
+  scenario_key?: string;
+  /** @maxLength 255 */
   scenario_name?: string;
   /** @maxLength 255 */
   role?: string;
@@ -68633,6 +68635,70 @@ export interface DashboardFilterValuesQueryApi {
   attribute_type?: DashboardFilterValuesQueryApiAttributeType;
 }
 
+export type DashboardWidgetExportApiQueryConfig = { [key: string]: unknown };
+
+export type DashboardWidgetExportApiChartConfig = { [key: string]: unknown };
+
+export interface DashboardWidgetExportApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  description?: string;
+  /** @minimum 0 */
+  position?: number;
+  /**
+   * @minimum 1
+   * @maximum 12
+   */
+  width?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  height?: number;
+  query_config?: DashboardWidgetExportApiQueryConfig;
+  chart_config?: DashboardWidgetExportApiChartConfig;
+}
+
+export interface DashboardExportDashboardApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  description?: string;
+  widgets?: DashboardWidgetExportApi[];
+}
+
+export interface DashboardExportPayloadApi {
+  schema_version: number;
+  exported_at?: string;
+  dashboard: DashboardExportDashboardApi;
+}
+
+export interface DashboardDetailApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  description?: string;
+  readonly workspace?: string;
+  created_by?: UserApi;
+  updated_by?: UserApi;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly widgets?: string;
+}
+
+export interface DashboardDetailResponseApi {
+  status?: boolean;
+  result: DashboardDetailApi;
+}
+
 export type DashboardMetricCatalogItemApiPropertyKind =
   (typeof DashboardMetricCatalogItemApiPropertyKind)[keyof typeof DashboardMetricCatalogItemApiPropertyKind];
 
@@ -69789,20 +69855,9 @@ export interface DashboardSampleOptInApi {
   allow_sampled?: boolean;
 }
 
-export interface DashboardDetailApi {
-  readonly id?: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  description?: string;
-  readonly workspace?: string;
-  created_by?: UserApi;
-  updated_by?: UserApi;
-  readonly created_at?: string;
-  readonly updated_at?: string;
-  readonly widgets?: string;
+export interface DashboardExportResponseApi {
+  status?: boolean;
+  result: DashboardExportPayloadApi;
 }
 
 export interface DashboardResolveWorkspaceApi {
