@@ -1,6 +1,6 @@
 """Hosted harness pieces the default backend image leaves out.
 
-The Daytona and E2B SDKs are the optional `sandbox` extra and git is the
+The Daytona, E2B and boxd SDKs are the optional `sandbox` extra and git is the
 WITH_GIT build arg (futureagi/Dockerfile.oss). Without them the gateway must
 fail with a typed, non-retryable 501 instead of an unhandled ImportError or a
 retryable 503 that can never succeed.
@@ -19,6 +19,7 @@ from simulate.services.hosted_harness_gateway import (
     HostedSourceAcquirer,
 )
 from simulate.services.hosted_sandbox import (
+    BoxdSandboxRuntimeProvider,
     DaytonaSandboxRuntimeProvider,
     E2BSandboxRuntimeProvider,
     SandboxProviderConfigurationError,
@@ -28,7 +29,11 @@ from simulate.services.hosted_sandbox import (
 
 @pytest.mark.parametrize(
     ("module", "provider_cls"),
-    [("daytona", DaytonaSandboxRuntimeProvider), ("e2b", E2BSandboxRuntimeProvider)],
+    [
+        ("daytona", DaytonaSandboxRuntimeProvider),
+        ("e2b", E2BSandboxRuntimeProvider),
+        ("boxd", BoxdSandboxRuntimeProvider),
+    ],
 )
 def test_provider_without_sdk_raises_unavailable(monkeypatch, module, provider_cls):
     # A None entry makes `import <module>` raise ModuleNotFoundError.
@@ -43,7 +48,7 @@ def test_provider_without_sdk_raises_unavailable(monkeypatch, module, provider_c
     assert isinstance(raised.value, SandboxProviderConfigurationError)
 
 
-@pytest.mark.parametrize("provider", ["daytona", "e2b"])
+@pytest.mark.parametrize("provider", ["daytona", "e2b", "boxd"])
 def test_gateway_maps_missing_sdk_to_non_retryable_501(settings, monkeypatch, provider):
     settings.HOSTED_SANDBOX_PROVIDER = provider
     monkeypatch.setitem(sys.modules, provider, None)
