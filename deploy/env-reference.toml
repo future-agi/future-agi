@@ -2127,6 +2127,18 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     text = "PeerDB UI, `127.0.0.1` (`all` or `peerdb` profile, or `./bin/dev --distributed`)."
 
     [[part.section.row]]
+    keys = ["PEERDB_MINIO_ROOT_USER"]
+    default = "`_peerdb_minioadmin`"
+    setups = ["D"]
+    text = "Root access key for the PeerDB staging MinIO service in distributed compose; PeerDB ClickHouse staging reads the same variable. Set before the first start."
+
+    [[part.section.row]]
+    keys = ["PEERDB_MINIO_ROOT_PASSWORD"]
+    default = "`_peerdb_minioadmin`"
+    setups = ["D"]
+    text = "Root secret key for the PeerDB staging MinIO service in distributed compose; PeerDB ClickHouse staging reads the same variable. Set before the first start."
+
+    [[part.section.row]]
     keys = ["PROPERTY_CATALOG_KAFKA_PORT"]
     default = "`29092`"
     setups = ["D"]
