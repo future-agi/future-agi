@@ -21,6 +21,7 @@ from tracer.services.clickhouse.v2.query_builders.session_list import (
 )
 from tracer.tests._base_list_parity import (
     _load_frozen_session_builder,
+    approved_native_deltas,
     assert_sql_and_parameters_equal,
     assert_sql_equal_without_session_resource_mark,
     baseline_fixture,
