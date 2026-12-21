@@ -19,14 +19,58 @@ config:
   - hypothesis
   output: score
   eval_type_id: CustomCodeEval
-  config: {}
+  config:
+    normalize: false
+    tokenize: char
   config_params_desc:
     reference: Ground truth text
     hypothesis: OCR/ASR output text
+    normalize: Apply basic text normalization (casefold, full-width ASCII, strip punctuation, collapse whitespace)
+    tokenize: "Tokenization mode: 'char' (default; drops whitespace when normalized), 'word', or 'auto' (CJK characters + whitespace words)"
   code: |
     def evaluate(input, output, expected, context, **kwargs):
-        reference = str(kwargs.get("reference", expected or "")).strip().lower()
-        hypothesis = str(kwargs.get("hypothesis", output or "")).strip().lower()
+        import re
+
+        normalize = kwargs.get("normalize", False)
+        if not isinstance(normalize, bool):
+            raise ValueError("normalize must be a boolean")
+        tokenize = kwargs.get("tokenize", "char")
+        mode = "char" if tokenize is None else str(tokenize).strip().lower()
+        if mode not in ("auto", "word", "char"):
+            raise ValueError(f"Unsupported tokenize mode: {tokenize!r}")
+
+        def _tokenize(text):
+            s = str(text if text is not None else "")
+            if normalize:
+                trans = str.maketrans(
+                    {**{c: chr(c - 0xFEE0) for c in range(0xFF01, 0xFF5F)}, 0x3000: " "}
+                )
+                s = s.translate(trans).casefold()
+                s = re.sub(r"['\u2018\u2019\u02bc]", "", s)
+                s = re.sub(
+                    r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e"
+                    r"\u2000-\u206f\u3001-\u303f\ufe10-\ufe1f\ufe30-\ufe6f\uff00-\uffef]",
+                    " ",
+                    s,
+                )
+                s = re.sub(r"\s+", " ", s).strip()
+            else:
+                s = s.strip().lower()
+            if not s:
+                return []
+            if mode == "word":
+                return s.split()
+            if mode == "char":
+                return [ch for ch in s if not ch.isspace()] if normalize else list(s)
+            return re.findall(
+                r"[\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
+                r"\uac00-\ud7af\uf900-\ufaff]|[^\s\u3040-\u30ff\u31f0-\u31ff"
+                r"\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]+",
+                s,
+            )
+
+        reference = _tokenize(kwargs.get("reference", expected or ""))
+        hypothesis = _tokenize(kwargs.get("hypothesis", output or ""))
         if not reference and not hypothesis:
             return {"score": 1.0, "reason": "CER: 0.0% (both empty)"}
         if not reference:
