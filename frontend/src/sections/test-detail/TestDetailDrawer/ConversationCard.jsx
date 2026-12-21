@@ -182,7 +182,8 @@ const ConversationCard = ({
           condition={Array.isArray(rawContent) && rawContent.length > 0}
         >
           <Stack spacing={0.5} sx={{ mt: 0.5 }}>
-            {rawContent.flatMap((message, index) => {
+            {(Array.isArray(rawContent) ? rawContent : []).flatMap(
+              (message, index) => {
               if (message.role === "tool") {
                 return [
                   <ToolResultCard

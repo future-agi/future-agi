@@ -43,6 +43,29 @@ describe("getContentMessage", () => {
       ),
     ).toBe("Fallback chat content");
   });
+
+  it("returns empty string for chat tool-only turns and empty array content instead of dumping raw JSON", () => {
+    expect(
+      getContentMessage(
+        {
+          messages: [],
+          content: [
+            {
+              role: "assistant",
+              tool_calls: [
+                { id: "t1", function: { name: "lookup", arguments: "{}" } },
+              ],
+            },
+          ],
+        },
+        AGENT_TYPES.CHAT,
+      ),
+    ).toBe("");
+
+    expect(
+      getContentMessage({ messages: [], content: [] }, AGENT_TYPES.CHAT),
+    ).toBe("");
+  });
 });
 
 describe("ViewFullTranscript", () => {

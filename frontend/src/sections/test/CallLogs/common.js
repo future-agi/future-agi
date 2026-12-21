@@ -56,7 +56,8 @@ export const getContentMessage = (
       ? transcript.messages[0]
       : undefined;
     const extracted = extractMessageText(firstMessage);
-    return extracted || extractMessageText(fallback);
+    if (extracted) return extracted;
+    return typeof fallback === "string" ? fallback : "";
   }
 
   return extractMessageText(fallback);
