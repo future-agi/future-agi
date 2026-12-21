@@ -37,6 +37,8 @@ from accounts.services.invite_identity import InviteAddressRefused
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _refuse_peer_workspace_admin_rows,
+    lock_member_role_rows,
+    locked_org_level,
 )
 from accounts.services.workspace_members import seats_still_in_organization
 from accounts.services.workspace_membership import (
@@ -46,7 +48,6 @@ from accounts.services.workspace_membership import (
     workspace_role_and_level,
 )
 from accounts.utils import (
-    lock_account_and_membership,
     persist_pending_org_invite,
     resolve_org,
     resolve_org_role,
@@ -1775,24 +1776,39 @@ class WorkspaceMembershipView(APIView):
             return self._gm.not_found("User not found in workspace")
 
         with transaction.atomic():
-            # The member's account row, then the membership rows, in the order
-            # the other member-changing paths take them. Everything below is
-            # read after these locks, so a removal of the same member running
-            # alongside is seen before anything is decided.
-            lock_account_and_membership(organization, target_user)
-            # The member's active rows across the organization and every active
-            # Workspace Admin row of this workspace, in one statement in id
-            # order, so concurrent removals serialize and count what landed
-            # first without AB-BA deadlocks.
-            list(
+            # The caller's and the member's account rows, then their membership
+            # rows, in the order the other member-changing paths take them.
+            # Everything below, the caller's authority included, is read after
+            # these locks, so a removal of the same member or a demotion of the
+            # caller running alongside is seen before anything is decided.
+            locked = lock_member_role_rows(
+                organization=organization,
+                actor_id=user.pk,
+                target_user_id=target_user.pk,
+                include_owner_rows=False,
+            )
+            # The member's active rows across the organization, the caller's
+            # row here, and every active Workspace Admin row of this workspace,
+            # in one statement in id order, so concurrent removals serialize
+            # and count what landed first without AB-BA deadlocks.
+            locked_seats = list(
                 WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
                 .filter(
                     Q(user_id=member_id, workspace__organization=organization)
+                    | Q(user_id=user.pk, workspace=workspace)
                     | Q(workspace=workspace, role=OrganizationRoles.WORKSPACE_ADMIN),
                     is_active=True,
                 )
                 .order_by("pk")
-                .values_list("pk", flat=True)
+            )
+            refusal = self._locked_caller_refusal(
+                user, organization, workspace, locked, locked_seats
+            )
+            if refusal is not None:
+                return refusal
+            has_org_permission = (
+                locked_org_level(user, organization, locked.org_memberships)
+                >= Level.ADMIN
             )
             try:
                 membership = WorkspaceMembership.no_workspace_objects.get(
@@ -1841,6 +1857,39 @@ class WorkspaceMembershipView(APIView):
         return self._gm.success_response(
             {"message": "User removed from workspace successfully"}
         )
+
+    def _locked_caller_refusal(
+        self, user, organization, workspace, locked, locked_seats
+    ):
+        """The answer refusing a removal when the caller, read again under the
+        locks, is no longer an org Admin or Owner nor a Workspace Admin of
+        ``workspace``, or None when the removal may go ahead."""
+        refused = self._gm.forbidden_response(get_error_message("UNAUTHORIZED_ACCESS"))
+        if not locked.active_by_id.get(user.pk):
+            return refused
+        caller_rows = [
+            row
+            for row in locked.org_memberships
+            if row.user_id == user.pk and row.organization_id == organization.pk
+        ]
+        if caller_rows:
+            if not any(row.is_active and not row.deleted for row in caller_rows):
+                return refused
+        elif user.organization_id != organization.pk:
+            return refused
+        if locked_org_level(user, organization, locked.org_memberships) >= Level.ADMIN:
+            return None
+        caller_seat = next(
+            (
+                seat
+                for seat in locked_seats
+                if seat.user_id == user.pk and seat.workspace_id == workspace.pk
+            ),
+            None,
+        )
+        if caller_seat is None or caller_seat.role != OrganizationRoles.WORKSPACE_ADMIN:
+            return refused
+        return None
 
     def _sub_admin_removal_refusal(self, organization, workspace, member_id):
         """The answer refusing a removal by a Workspace Admin below org Admin,

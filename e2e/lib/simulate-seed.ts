@@ -203,6 +203,19 @@ export function seedSuffix(): string {
   return `${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
 }
 
+/** A failed historical task with no entries in the caller's empty Observe project. */
+export function seedFailedEvalTask(opts: {
+  projectId: string; organizationId: string; workspaceId: string; taskName: string;
+}): { taskId: string } {
+  return runSeedScript(
+    resolveBackendContainer(),
+    fileURLToPath(new URL('./harness_eval_task_seed.py', import.meta.url)),
+    `eval-task-seed-${seedSuffix()}.py`,
+    { SEED_PROJECT_ID: opts.projectId, SEED_ORG_ID: opts.organizationId,
+      SEED_WORKSPACE_ID: opts.workspaceId, SEED_TASK_NAME: opts.taskName },
+  ) as { taskId: string };
+}
+
 export function seedCallExecutions(opts: {
   organizationId: string;
   workspaceId: string;
@@ -237,7 +250,12 @@ export function seedAgentTypeLists(opts: { organizationId: string; workspaceId: 
     fileURLToPath(new URL('./agent_type_list_seed.py', import.meta.url)),
     `agent-type-list-${suffix}.py`,
     { SEED_ORG_ID: opts.organizationId, SEED_WORKSPACE_ID: opts.workspaceId, SEED_NAME: search },
-  ) as { scenario: AgentTypeRows; run: AgentTypeRows; executions: { belowMinimum: string; atMinimum: string } };
+  ) as {
+    scenario: AgentTypeRows;
+    run: AgentTypeRows;
+    executions: { belowMinimum: string; atMinimum: string; analysed: string };
+    analysis: { summary: string; heading: string; recommendation: string };
+  };
   return { ...rows, search };
 }
 
@@ -259,6 +277,8 @@ export interface HarnessEnvironmentSeed {
   callIds?: Record<string, string>;
   /** With `chatEval`: the run's live eval config. */
   evalConfigId?: string;
+  /** With `harnessManagedEval`: the harness-managed result column bound via `_get_or_create_harness_eval_config`. */
+  harnessManagedEvalConfigId?: string;
   /** With `pendingCheck`: the queued re-check the pairing waits for. */
   pendingCheckJobId?: string;
   /** With `completedRuns`: completed child runs visible to recent_runs, runs/, and history/. */
@@ -358,6 +378,8 @@ export interface HarnessEnvironmentSeedOptions {
   useCases?: Record<string, string>;
   /** Opt-in: catalog eval names the build suggests, read back as the detail's evaluations.suggested. */
   suggestedEvals?: string[];
+  /** Opt-in: bind one harness-managed result column through `_get_or_create_harness_eval_config`. */
+  harnessManagedEval?: { name: string };
 }
 
 export function buildHarnessEnvironmentSeedOptions(
@@ -398,6 +420,7 @@ export function buildHarnessEnvironmentSeedOptions(
     must_pass_keys: opts.mustPassKeys ?? null,
     use_cases: opts.useCases ?? null,
     suggested_evals: opts.suggestedEvals ?? null,
+    harness_managed_eval: opts.harnessManagedEval ?? null,
   };
 }
 

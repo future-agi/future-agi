@@ -139,6 +139,21 @@ def _debug_failures_readable(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stub_session_tombstone_task(monkeypatch):
+    """A CH-only session delete queues ClickHouse tombstones on commit
+    whenever ClickHouse is configured (test settings default it on); keep
+    transactional session-delete tests from reaching the Temporal server.
+    Tests that check the queueing patch ``apply_async`` themselves."""
+    from tracer.tasks import span_tombstones
+
+    monkeypatch.setattr(
+        span_tombstones.tombstone_session_spans_task,
+        "apply_async",
+        lambda *args, **kwargs: None,
+    )
+
+
+@pytest.fixture(autouse=True)
 def _stub_eval_task_workflow(monkeypatch):
     """Keep eval-task create/edit views and tools from connecting to Temporal."""
 

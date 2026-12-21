@@ -8,6 +8,7 @@ Paired deltas follow the score rules: same dataset version and plan, or, with
 from math import ceil, fsum, isfinite
 
 from model_hub.models.experiments import ExperimentRunItem
+from model_hub.services.experiment_run_writes import same_dataset_snapshot
 
 OPS_FIGURES = (
     ("ops:latency", "Latency", "latency_ms", False),
@@ -75,7 +76,7 @@ def load_run_figures(entry):
 def _incompatibility(before, after, shared):
     if shared:
         return None
-    if before["run"].dataset_version_id != after["run"].dataset_version_id:
+    if not same_dataset_snapshot(before["run"], after["run"]):
         return "Runs use different immutable dataset versions."
     if before["plan"] != after["plan"]:
         return "Runs do not share the exact example/trial plan."

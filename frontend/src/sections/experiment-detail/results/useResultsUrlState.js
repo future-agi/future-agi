@@ -13,8 +13,10 @@ import {
 //   runs      compare page only: run ids (≤ 8)
 //   baseline  run id deltas are measured against
 //   diff      off | baseline | expected
-//   agg       avg | median | pass | na_rate | mode | max | pass_at_k |
-//             pass_hat_k | at_least:<n> (W1-8 trial reducers)
+//   agg       avg | median | lowest | highest | pass | na_rate | mode |
+//             max | pass_at_k | pass_hat_k | at_least:<n> (W1-8 trial
+//             reducers; `max` is the per-try Best, `highest` the largest
+//             row value)
 //   show      all | regressed | improved | changed
 //   filters   pill JSON (§3.10.5)
 //   filter    the filter bar's strict expression of the results read
@@ -32,6 +34,8 @@ export const DIFF_MODES = ["off", "baseline", "expected"];
 export const AGG_MODES = [
   "avg",
   "median",
+  "lowest",
+  "highest",
   "pass",
   "na_rate",
   // W1-8: trial reducers (`at_least:<n>` too, aggModeOf); `run` = each

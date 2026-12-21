@@ -18,6 +18,7 @@ from model_hub.models.pairwise_judges import PairwiseJudgeItem, PairwiseJudgeJob
 from model_hub.models.pairwise_preferences import PairwisePreference
 from model_hub.models.score import Score
 from model_hub.services.eval_group import filter_eval_templates_for_group_scope
+from model_hub.services.experiment_run_writes import same_dataset_snapshot
 from model_hub.services.results_catalog import bounded_list, live_runs
 from tfc.routers import primary_required
 
@@ -84,7 +85,7 @@ def require_version(version_id, organization, workspace):
 def comparable_items(pair):
     a, b = pair["run_a"], pair["run_b"]
     if (
-        a.dataset_version_id != b.dataset_version_id
+        not same_dataset_snapshot(a, b)
         or a.status != "completed"
         or b.status != "completed"
     ):
@@ -97,7 +98,7 @@ def comparable_items(pair):
         )
         members = set(
             DatasetVersionItem.no_workspace_objects.filter(
-                dataset_version_id=a.dataset_version_id,
+                dataset_version_id=run.dataset_version_id,
                 deleted=False,
                 example_id__in=[item.example_id for item in items],
             ).values_list("example_id", flat=True)
@@ -257,7 +258,7 @@ def _worker_version(job):
         .count()
         != 2
         or job.run_a.dataset_version_id != job.dataset_version_id
-        or job.run_b.dataset_version_id != job.dataset_version_id
+        or not same_dataset_snapshot(job.run_a, job.run_b)
     ):
         raise ValidationError("Judge scope is no longer available.")
     return require_version(job.judge_version_id, job.organization, job.workspace)
@@ -290,7 +291,11 @@ def execute_item(item_id):
     if item is None:
         return
     with transaction.atomic():
-        job = PairwiseJudgeJob.objects.select_for_update().get(pk=item.job_id)
+        job = (
+            PairwiseJudgeJob.objects.select_for_update(of=("self",))
+            .select_related("run_a__dataset_version", "run_b__dataset_version")
+            .get(pk=item.job_id)
+        )
         item = PairwiseJudgeItem.objects.select_for_update().get(pk=item_id)
         if job.status not in ACTIVE or item.status != "queued":
             return

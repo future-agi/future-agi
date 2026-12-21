@@ -322,12 +322,37 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         originator = transport.get("inbound_call_originator")
 
         if input.mode == "voice_sip":
+            telephony_provider = _job_telephony_provider(job)
             run_seconds = input.run_seconds if input.run_seconds is not None else 0
+            # A non-default carrier's inbound run cannot fall back to the
+            # SDK's own rule (see below), so it waits out a full pool like an
+            # originator run instead of failing on the first busy check.
+            carrier_inbound = (
+                telephony_provider != _DEFAULT_TELEPHONY_PROVIDER
+                and transport.get("kind") == "sip_inbound"
+            )
             did_slot = await _acquire_did_slot_with_wait(
-                input.job_id, run_seconds, originator=originator
+                input.job_id,
+                run_seconds,
+                originator=originator,
+                provider=telephony_provider,
+                wait=carrier_inbound,
             )
             if did_slot:
                 _inject_did_slot(job, did_slot)
+            elif carrier_inbound:
+                # Without a slot the SDK provisions its own rule on the
+                # worker's default inbound trunk, which belongs to the default
+                # carrier. Refuse rather than run this carrier's call there.
+                raise ApplicationError(
+                    "Phone simulation on the "
+                    f"{telephony_provider} carrier needs a leased number from "
+                    "that carrier's pool but none was leased; check that "
+                    "ALK_SIM_SLOT_LEASE_SCRIPT is configured on the runner "
+                    "worker and that the carrier's pool has slots",
+                    type="did_lease_required",
+                    non_retryable=True,
+                )
         # leased_did lives in metadata, not voice.params — the SDK splats
         # voice.params into a closed-kwarg function and a stray key raises TypeError.
         inbound_did = (job.get("metadata") or {}).get("leased_did")
@@ -547,9 +572,15 @@ def _record_status_reason(execution_id: Any, reason: str | None) -> None:
             arg_joiner=" - ",
             output_field=JSONField(),
         )
-    TestExecution.no_workspace_objects.filter(id=execution_id).update(
+    updated = TestExecution.no_workspace_objects.filter(id=execution_id).update(
         execution_metadata=value
     )
+    if updated:
+        from simulate.utils.websocket_notifications import (
+            schedule_test_execution_update,
+        )
+
+        schedule_test_execution_update(execution_id)
 
 
 @activity.defn(name="finalize_hosted_execution")
@@ -926,6 +957,9 @@ _DID_LEASE_ENV_ALLOW_EXACT = frozenset(
         "LIVEKIT_API_KEY",
         "LIVEKIT_API_SECRET",
         "SIM_SLOT_LEASE_STORE",
+        # Lease store of the Telnyx pool. The helper reads carrier API keys
+        # from its own configuration, never from this environment.
+        "SIM_SLOT_LEASE_STORE_TELNYX",
     }
 )
 
@@ -1358,7 +1392,6 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             )
             if value:
                 resolved[str(key)] = str(value)
-        _refuse_missing_vapi_public_control_key(job, resolved, cache)
         return resolved
 
     return await _run_db(_resolve)
@@ -1454,6 +1487,7 @@ async def _resolve_voice_secret_env(job: dict[str, Any]) -> dict[str, str]:
                 value = os.environ.get(source)
             if value:
                 resolved[str(key)] = str(value)
+        _refuse_missing_vapi_public_control_key(job, resolved, cache)
         return resolved
 
     return await _run_db(_resolve)
@@ -1678,12 +1712,58 @@ def _env_nonneg_float(name: str, default: float) -> float:
         return default
 
 
+_DEFAULT_TELEPHONY_PROVIDER = "twilio"
+_TELEPHONY_PROVIDERS = frozenset({_DEFAULT_TELEPHONY_PROVIDER, "telnyx"})
+
+
+def _job_telephony_provider(job: dict[str, Any]) -> str:
+    """Carrier the job was built for (``metadata.telephony_provider``).
+
+    Jobs built before carriers existed carry no value and keep ``twilio``. The
+    builder validates the value; an unknown one here is refused, not guessed,
+    because it selects the lease pool.
+    """
+    raw = (job.get("metadata") or {}).get("telephony_provider")
+    value = str(raw).strip().lower() if raw is not None else ""
+    if not value:
+        return _DEFAULT_TELEPHONY_PROVIDER
+    if value not in _TELEPHONY_PROVIDERS:
+        raise ApplicationError(
+            f"unsupported telephony provider: {value}",
+            type="unsupported_telephony_provider",
+            non_retryable=True,
+        )
+    return value
+
+
+def _lease_provider_args(provider: Any) -> list[str]:
+    """``--provider`` for the lease CLI (it goes before the subcommand). The
+    default carrier omits it, so the default invocation is unchanged."""
+    if provider and provider != _DEFAULT_TELEPHONY_PROVIDER:
+        return ["--provider", str(provider)]
+    return []
+
+
 async def _acquire_did_slot_with_wait(
-    job_id: str, run_seconds: int, *, originator: str | None
+    job_id: str,
+    run_seconds: int,
+    *,
+    originator: str | None,
+    provider: str = _DEFAULT_TELEPHONY_PROVIDER,
+    wait: bool = False,
 ) -> dict[str, Any] | None:
-    """Acquire a DID slot, waiting with jittered backoff when an originator run hits pool exhaustion."""
-    if not originator:
-        return await _acquire_did_slot(job_id, run_seconds)
+    """Acquire a DID slot, waiting with jittered backoff when an originator run
+    (or a caller passing ``wait``) hits pool exhaustion."""
+    # Pass the carrier only when it is not the default, so callers (and test
+    # stubs) of the default path see the same call as before.
+    carrier_kwargs: dict[str, Any] = (
+        {"provider": provider}
+        if provider and provider != _DEFAULT_TELEPHONY_PROVIDER
+        else {}
+    )
+    if not originator and not wait:
+        return await _acquire_did_slot(job_id, run_seconds, **carrier_kwargs)
+    waiting_for = f"{originator} originator" if originator else f"{provider} carrier"
 
     max_wait = _env_nonneg_float("ALK_DID_POOL_WAIT_MAX_SECONDS", 120.0)
     poll_base = max(0.05, _env_nonneg_float("ALK_DID_POOL_POLL_BASE_SECONDS", 2.0))
@@ -1699,17 +1779,19 @@ async def _acquire_did_slot_with_wait(
         try:
             try:
                 return await _acquire_did_slot(
-                    job_id, run_seconds, raise_on_exhausted=True
+                    job_id, run_seconds, raise_on_exhausted=True, **carrier_kwargs
                 )
             except TypeError:
                 # Compatibility for unit tests monkeypatching _acquire_did_slot with 2 args.
-                return await _acquire_did_slot(job_id, run_seconds)
+                # The carrier is kept: a stub that cannot take it must fail,
+                # not lease from the default pool.
+                return await _acquire_did_slot(job_id, run_seconds, **carrier_kwargs)
         except _DidPoolExhaustedError as exc:
             remaining = deadline - loop.time()
             if remaining <= 0:
                 raise ApplicationError(
                     "Outbound simulation could not lease a phone number (DID) for the "
-                    f"{originator} originator because all pool slots remained in use "
+                    f"{waiting_for} because all pool slots remained in use "
                     f"for {int(max_wait)}s; retry once an active call finishes",
                     type="did_pool_exhausted",
                     non_retryable=False,
@@ -1718,6 +1800,7 @@ async def _acquire_did_slot_with_wait(
                 {
                     "phase": "waiting_for_did_slot",
                     "originator": str(originator),
+                    "telephony_provider": provider,
                     "attempt": attempt,
                 }
             )
@@ -1727,13 +1810,20 @@ async def _acquire_did_slot_with_wait(
 
 
 async def _acquire_did_slot(
-    job_id: str, run_seconds: int, *, raise_on_exhausted: bool = False
+    job_id: str,
+    run_seconds: int,
+    *,
+    raise_on_exhausted: bool = False,
+    provider: str = _DEFAULT_TELEPHONY_PROVIDER,
 ) -> dict[str, Any] | None:
     """Lease one DID slot from the livekit-infra inbound-simulator pool
     (tasks #115-119). Returns a normalized slot dict (``did``,
     ``dispatch_rule_name``, ``slot_id``) or None when no lease script is
     configured — the SDK then
     provisions a per-run dispatch rule itself (sip_inbound default).
+
+    ``provider`` picks the carrier pool; the default carrier omits
+    ``--provider`` so its invocation is unchanged.
 
     The lease helper is a separate repo/script; we shell out to it so the
     backend keeps no LiveKit-infra import. Failures degrade to None rather than
@@ -1751,6 +1841,7 @@ async def _acquire_did_slot(
         proc = await asyncio.create_subprocess_exec(
             python,
             script,
+            *_lease_provider_args(provider),
             "acquire",
             "--run-id",
             job_id,
@@ -1780,6 +1871,10 @@ async def _acquire_did_slot(
         # Ownership tag so the release call can arm the script's guard against
         # freeing a slot another run now holds.
         slot["run_id"] = job_id
+        # Release must reach the same carrier pool; the default carrier is
+        # left untagged so its slot dict is unchanged.
+        if provider and provider != _DEFAULT_TELEPHONY_PROVIDER:
+            slot["provider"] = provider
         return slot
     except _DidPoolExhaustedError:
         raise
@@ -1794,7 +1889,14 @@ async def _release_did_slot(slot: dict[str, Any]) -> None:
     if not script or not slot_id:
         return
     python = os.getenv("ALK_RUNNER_PYTHON", "python")
-    argv = [python, script, "release", "--slot", str(slot_id)]
+    argv = [
+        python,
+        script,
+        *_lease_provider_args(slot.get("provider")),
+        "release",
+        "--slot",
+        str(slot_id),
+    ]
     run_id = slot.get("run_id")
     if run_id:
         argv.extend(["--run-id", str(run_id)])
@@ -1839,6 +1941,18 @@ def _inject_did_slot(job: dict[str, Any], slot: dict[str, Any]) -> None:
     rule = slot.get("dispatch_rule_name")
     if rule:
         transport["dispatch_rule_name"] = rule
+    # A non-default carrier pins its pool trunk so the SDK checks the leased
+    # rule belongs to it, instead of the worker's default inbound trunk. The
+    # default carrier's job stays as it was.
+    pool_trunk_id = slot.get("pool_trunk_id")
+    if isinstance(pool_trunk_id, str):
+        pool_trunk_id = pool_trunk_id.strip() or None
+    if (
+        pool_trunk_id
+        and slot.get("provider")
+        and slot.get("provider") != _DEFAULT_TELEPHONY_PROVIDER
+    ):
+        transport["sip_inbound_trunk_id"] = str(pool_trunk_id)
     did = slot.get("did")
     # Store the STRIPPED value, not just check it for blankness — an
     # unstripped DID (e.g. " +15557654321 ") would reach LIVEKIT_INBOUND_DID

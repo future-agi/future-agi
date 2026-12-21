@@ -199,13 +199,22 @@ function TierCard({
           : "Everything in Free, with no usage caps. Pay only for what you use beyond the free allowance."}
       </Typography>
 
-      {!isCurrent && (
+      {!isCurrent && isFree && (
         <Button
-          variant={isFree ? "outlined" : "contained"}
+          variant="outlined"
           fullWidth
           onClick={() => onUpgrade(tier.key)}
         >
-          {isFree ? "Switch to Developer" : "Upgrade to PAYG"}
+          Switch to Developer
+        </Button>
+      )}
+      {!isCurrent && !isFree && (
+        <Button
+          variant="contained"
+          fullWidth
+          onClick={() => onUpgrade(tier.key)}
+        >
+          Upgrade to PAYG
         </Button>
       )}
       {isCurrent && (
@@ -836,6 +845,38 @@ export function formatCatalogUnitPrice(price) {
   }
   const decimals = parts[1].length < 2 ? parts[1].padEnd(2, "0") : parts[1];
   return `$${parts[0]}.${decimals}`;
+}
+
+export function buildPlatformSummaryRateRows(pricing) {
+  if (!pricing || typeof pricing !== "object") {
+    return PLATFORM_RATE_CARD_ROWS;
+  }
+  const firstPaid = (key) => {
+    const tiers = Array.isArray(pricing?.[key]?.tiers)
+      ? pricing[key].tiers
+      : [];
+    const paid = tiers.find((t) => Number(t?.price_per_unit || 0) > 0);
+    return paid ? formatCatalogUnitPrice(paid.price_per_unit) : null;
+  };
+  const vcpuRate = firstPaid("sandbox_vcpu_hours");
+  const ramRate = firstPaid("sandbox_ram_gib_hours");
+  const computeCombo =
+    vcpuRate || ramRate
+      ? `${vcpuRate || "$0.048"}/vCPU-hr + ${ramRate || "$0.015"}/GiB-hr`
+      : null;
+
+  return PLATFORM_RATE_CARD_ROWS.map((row) => {
+    if (row.key === "sandboxes_deployments" && computeCombo) {
+      return { ...row, rate: computeCombo };
+    }
+    if (row.key === "rl_environments" && computeCombo) {
+      return {
+        ...row,
+        rule: `Active sandbox time (${computeCombo}) + model credits + Evals · real-call scoring $0.02/min`,
+      };
+    }
+    return row;
+  });
 }
 
 export function buildCatalogUsageRateRows(pricing) {
@@ -2105,7 +2146,7 @@ export default function PricingPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {PLATFORM_RATE_CARD_ROWS.map((row) => (
+                {buildPlatformSummaryRateRows(data?.pricing).map((row) => (
                   <TableRow key={row.key}>
                     <TableCell sx={{ fontWeight: 600 }}>
                       {row.surface}

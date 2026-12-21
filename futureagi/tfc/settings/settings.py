@@ -237,9 +237,9 @@ ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
 RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
-# Default: permissive — any browser origin can hit the API. Production
-# self-hosters should set CORS_ALLOWED_ORIGINS (comma-separated) to flip
-# CORS_ALLOW_ALL_ORIGINS off when explicit origins are configured.
+# Provisional until the app URLs are known: explicit CORS_ALLOWED_ORIGINS
+# turn allow-all off here; the final policy (tfc.utils.cors_defaults) is
+# resolved after FRONTEND_BASE_URL below.
 _cors_origins = _split_env("CORS_ALLOWED_ORIGINS")
 if _cors_origins:
     CORS_ALLOW_ALL_ORIGINS = False
@@ -1642,6 +1642,18 @@ ALK_E2B_TEMPLATE_CPU_UNITS = _env_int("ALK_E2B_TEMPLATE_CPU_UNITS", 4)
 ALK_E2B_TEMPLATE_MEMORY_MB = _env_int("ALK_E2B_TEMPLATE_MEMORY_MB", 8192)
 ALK_E2B_TEMPLATE_DISK_GB = _env_int("ALK_E2B_TEMPLATE_DISK_GB", 10)
 ALK_E2B_MAX_TTL_SECONDS = _env_int("ALK_E2B_MAX_TTL_SECONDS", 0)
+# boxd: an isolated machine restored from a snapshot that runs the hosted ALK image as the
+# futureagi-alk container. The digest is that container's image ID; a sandbox whose container
+# runs another image is refused. A machine has its snapshot's size, set at snapshot time.
+BOXD_API_KEY = os.getenv("BOXD_API_KEY", "")
+BOXD_ORG = os.getenv("BOXD_ORG", "")
+BOXD_REGION = os.getenv("BOXD_REGION", "")
+BOXD_MACHINE_NAME_PREFIX = os.getenv("BOXD_MACHINE_NAME_PREFIX", "futureagi-")
+ALK_BOXD_SNAPSHOT = os.getenv("ALK_BOXD_SNAPSHOT", "")
+ALK_BOXD_SNAPSHOT_DIGEST = os.getenv("ALK_BOXD_SNAPSHOT_DIGEST", "")
+ALK_BOXD_SNAPSHOT_CPU_UNITS = _env_int("ALK_BOXD_SNAPSHOT_CPU_UNITS", 4)
+ALK_BOXD_SNAPSHOT_MEMORY_MB = _env_int("ALK_BOXD_SNAPSHOT_MEMORY_MB", 16384)
+ALK_BOXD_SNAPSHOT_DISK_GB = _env_int("ALK_BOXD_SNAPSHOT_DISK_GB", 100)
 # Bounded renewable E2B lease window for hosted runs with active poll renewal.
 ALK_E2B_LEASE_TTL_SECONDS = _env_int("ALK_E2B_LEASE_TTL_SECONDS", 1800)
 # "Fix my agent": the improvement engine runs in its own E2B template, built on the hosted ALK
@@ -2218,8 +2230,8 @@ HARNESS_MAX_EXECUTIONS_PER_RUN = int(
 # Each profile is an operator-certified size/connector/snapshot combination.
 HARNESS_RESOURCE_PROFILES = json.loads(os.getenv("HARNESS_RESOURCE_PROFILES", "[]"))
 # Comma-separated allowlist of provider runtime identifiers certified for W>1.
-# For Daytona these are snapshot digests; for E2B they are template build IDs.
-# Empty (the default) fails closed for pinned runtimes.
+# For Daytona these are snapshot digests; for E2B they are template build IDs; for boxd
+# they are ALK_BOXD_SNAPSHOT_DIGEST values. Empty (the default) fails closed for pinned runtimes.
 HARNESS_PARALLEL_SNAPSHOT_DIGESTS = [
     digest.strip()
     for digest in os.getenv("HARNESS_PARALLEL_SNAPSHOT_DIGESTS", "").split(",")
@@ -2378,6 +2390,26 @@ MINIO_URL = os.getenv(
 UPLOAD_BUCKET_NAME = os.getenv(
     "UPLOAD_BUCKET_NAME", "fi-content-dev" if _is_local else "fi-content"
 )
+# Dedicated private object-storage bucket with no public/anonymous access for
+# agent code, harness archives, KB files, Falcon attachments, and RL logs.
+PRIVATE_STORAGE_BUCKET = os.getenv("PRIVATE_STORAGE_BUCKET", "").strip()
+# Dual-read from UPLOAD_BUCKET_NAME on NoSuchKey while backfilling existing
+# objects into PRIVATE_STORAGE_BUCKET. Set false once backfill completes.
+PRIVATE_STORAGE_LEGACY_FALLBACK = os.getenv(
+    "PRIVATE_STORAGE_LEGACY_FALLBACK", "true"
+).strip().lower() in ("1", "true", "yes", "on")
+# Temporary break-glass opt-in to bypass fail-closed GCS enforcement when
+# PRIVATE_STORAGE_BUCKET is unset.
+ALLOW_INSECURE_GCS_SINGLE_BUCKET = os.getenv(
+    "ALLOW_INSECURE_GCS_SINGLE_BUCKET", "false"
+).strip().lower() in ("1", "true", "yes", "on")
+
+# Exports never share the anonymous-readable upload bucket. GCS requires an
+# explicitly provisioned bucket with public access prevention enforced and
+# uniform bucket-level access, plus ADC permission to read bucket metadata.
+# S3 requires all four bucket public-access blocks enabled before upload.
+# MinIO/S3 can create a separate bucket; no backend changes existing policies.
+ANNOTATION_EXPORT_BUCKET_NAME = os.getenv("ANNOTATION_EXPORT_BUCKET_NAME", "")
 
 # Storage backend: "s3" (default/US), "gcs" (EU via S3-interop HMAC keys),
 # or "minio" (self-hosted OSS local stack)
@@ -2451,6 +2483,20 @@ APP_BASE_URL = _app_base_url(APP_URL, _APP_URL_SCHEME, _ssl)
 # The UI that links leaving the app point at (emails, the MCP OAuth consent
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
+
+# CORS: explicit origins, else the UI's own origins once it has a public URL,
+# else any origin (see tfc.utils.cors_defaults for why).
+from tfc.utils.cors_defaults import resolve_cors_policy  # noqa: E402
+
+CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
+    explicit_origins=_split_env("CORS_ALLOWED_ORIGINS"),
+    origin_regexes=CORS_ALLOWED_ORIGIN_REGEXES,
+    app_base_url=APP_BASE_URL,
+    frontend_base_url=FRONTEND_BASE_URL,
+    base_url=BASE_URL,
+    is_local=_is_local or DEBUG,
+)
+CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"

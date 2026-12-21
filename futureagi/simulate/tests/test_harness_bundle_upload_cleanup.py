@@ -35,16 +35,47 @@ def _reset_bundle_cleanup_cursor():
     cache.delete(_BUNDLE_CLEANUP_CURSOR_CACHE_KEY)
 
 
+UPLOAD_BUCKET = "fi-uploads"
+PRIVATE_BUCKET = "fi-uploads-private"
+
+
+@pytest.fixture(autouse=True)
+def _two_buckets(settings):
+    """A private bucket separate from the upload bucket, as on a bundled install."""
+    settings.UPLOAD_BUCKET_NAME = UPLOAD_BUCKET
+    settings.PRIVATE_STORAGE_BUCKET = PRIVATE_BUCKET
+
+
 class _FakeStorageClient:
-    def __init__(self, entries: list[tuple[str, datetime]], *, fail_keys=None):
-        self.entries = dict(entries)
+    """``entries`` are in the private bucket, where index objects are written now;
+    ``legacy_entries`` are in the upload bucket, written before it existed."""
+
+    def __init__(
+        self,
+        entries: list[tuple[str, datetime]],
+        *,
+        fail_keys=None,
+        legacy_entries: list[tuple[str, datetime]] | None = None,
+    ):
+        self.buckets: dict[str, dict[str, datetime]] = {
+            PRIVATE_BUCKET: dict(entries),
+            UPLOAD_BUCKET: dict(legacy_entries or ()),
+        }
         self.removed: list[str] = []
+        self.removed_from: list[tuple[str, str]] = []
         self.fail_keys = set(fail_keys or ())
+
+    @property
+    def entries(self) -> dict[str, datetime]:
+        merged: dict[str, datetime] = {}
+        for bucket_entries in self.buckets.values():
+            merged.update(bucket_entries)
+        return merged
 
     def list_objects(self, bucket_name, prefix="", recursive=True, start_after=None):
         return [
             SimpleNamespace(object_name=key, last_modified=ts)
-            for key, ts in sorted(self.entries.items())
+            for key, ts in sorted(self.buckets.get(bucket_name, {}).items())
             if key.startswith(prefix) and (start_after is None or key > start_after)
         ]
 
@@ -58,7 +89,8 @@ class _FakeStorageClient:
                 host_id="host",
                 response=None,
             )
-        if object_name not in self.entries:
+        bucket_entries = self.buckets.get(bucket_name, {})
+        if object_name not in bucket_entries:
             raise S3Error(
                 code="NoSuchKey",
                 message="missing",
@@ -67,8 +99,9 @@ class _FakeStorageClient:
                 host_id="host",
                 response=None,
             )
-        del self.entries[object_name]
+        del bucket_entries[object_name]
         self.removed.append(object_name)
+        self.removed_from.append((bucket_name, object_name))
 
 
 @pytest.mark.django_db
@@ -302,6 +335,48 @@ class TestCleanupUnusedUploadedBundles:
         assert set(fake.entries) == {leading_1, leading_2}
 
 
+@pytest.mark.django_db
+def test_cleans_index_objects_in_both_buckets_as_one_listing(organization, workspace):
+    """New index objects are in the private bucket and older ones in the upload
+    bucket; both are found, counted once each, and removed where they are."""
+    now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
+    old = now - timedelta(days=3)
+    new_key = _index_key(organization.id, workspace.id, str(uuid4()))
+    legacy_key = _index_key(organization.id, workspace.id, str(uuid4()))
+    both_key = _index_key(organization.id, workspace.id, str(uuid4()))
+    fresh_copy_key = _index_key(organization.id, workspace.id, str(uuid4()))
+    fake = _FakeStorageClient(
+        [(new_key, old), (both_key, old), (fresh_copy_key, now)],
+        legacy_entries=[
+            (legacy_key, old),
+            (both_key, old),
+            (fresh_copy_key, old),
+        ],
+    )
+
+    with patch("tfc.utils.storage_client.get_storage_client", return_value=fake):
+        stats = cleanup_unused_uploaded_bundles(ttl_seconds=3600, now=now)
+
+    assert stats == {
+        "scanned": 4,
+        "expired": 3,
+        "kept_referenced": 0,
+        "deleted": 3,
+        "errors": 0,
+    }
+    assert sorted(fake.removed_from) == sorted(
+        [
+            (PRIVATE_BUCKET, new_key),
+            (UPLOAD_BUCKET, legacy_key),
+            (PRIVATE_BUCKET, both_key),
+            (UPLOAD_BUCKET, both_key),
+        ]
+    )
+    # A key whose newest copy is fresh is kept in both buckets.
+    assert fake.buckets[PRIVATE_BUCKET] == {fresh_copy_key: now}
+    assert fake.buckets[UPLOAD_BUCKET] == {fresh_copy_key: old}
+
+
 def test_ignores_malformed_keys_and_handles_missing_bucket():
     now = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
     old = now - timedelta(days=2)
@@ -373,3 +448,29 @@ def test_task_wrapper_delegates_to_service(monkeypatch):
         result = cleanup_task()
     assert result == expected
     mocked.assert_called_once_with()
+
+
+def test_cleanup_unused_uploaded_bundles_registered_and_scheduled():
+    import simulate.tasks as simulate_tasks
+    from tfc.temporal.common import registry
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_WRAPPERS
+    from tfc.temporal.schedules import ALL_SCHEDULES
+    from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
+
+    assert hasattr(simulate_tasks, "cleanup_unused_uploaded_bundles")
+    assert "simulate.tasks.harness_bundle_upload" in registry.TEMPORAL_ACTIVITY_MODULES
+
+    default_activities = registry.get_activities_for_queue("default")
+    assert _ACTIVITY_WRAPPERS["cleanup_unused_uploaded_bundles"] in default_activities
+
+    matching = [
+        cfg
+        for cfg in SIMULATE_SCHEDULES
+        if cfg.schedule_id == "cleanup-unused-uploaded-bundles"
+    ]
+    assert len(matching) == 1
+    cfg = matching[0]
+    assert cfg.activity_name == "cleanup_unused_uploaded_bundles"
+    assert cfg.queue == "default"
+    assert cfg.interval_seconds == 3600
+    assert any(item.schedule_id == cfg.schedule_id for item in ALL_SCHEDULES)

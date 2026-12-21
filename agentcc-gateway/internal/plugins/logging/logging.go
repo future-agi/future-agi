@@ -19,6 +19,7 @@ import (
 type Plugin struct {
 	emitter     *TraceEmitter
 	flusher     *LogFlusher
+	authoring   *AuthoringOutbox
 	cfg         config.RequestLoggingConfig
 	redactor    *privacy.Redactor
 	tenantStore *tenant.Store
@@ -43,6 +44,10 @@ func (p *Plugin) SetFlusher(f *LogFlusher) {
 	p.flusher = f
 }
 
+func (p *Plugin) SetAuthoringOutbox(o *AuthoringOutbox) { p.authoring = o }
+
+func (p *Plugin) IsAccessGate() bool { return true }
+
 func (p *Plugin) SetRedactor(r *privacy.Redactor) {
 	p.redactor = r
 }
@@ -52,7 +57,12 @@ func (p *Plugin) Priority() int        { return 900 }
 func (p *Plugin) IsPostParallel() bool { return true } // Read-only observer, safe to parallelize.
 
 // ProcessRequest is a no-op for the logging plugin.
-func (p *Plugin) ProcessRequest(_ context.Context, _ *models.RequestContext) pipeline.PluginResult {
+func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if isAuthoring(rc) {
+		if p.authoring == nil || p.authoring.Ready(ctx) != nil {
+			return pipeline.ResultError(models.ErrServiceUnavailable("Authoring usage meter is unavailable"))
+		}
+	}
 	return pipeline.ResultContinue()
 }
 
@@ -65,6 +75,22 @@ const guardrailWarningsMetadata = "guardrail_warnings"
 
 // ProcessResponse builds a trace record from the request context and emits it asynchronously.
 func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) pipeline.PluginResult {
+	if isAuthoring(rc) {
+		if p.authoring != nil && rc.Response != nil && rc.Response.Usage != nil && !rc.Flags.CacheHit {
+			// Construct only accounting fields: never serialize guest content or metadata.
+			rec := TraceRecord{RequestID: rc.RequestID, Timestamp: rc.StartTime,
+				AuthKeyID: rc.Metadata["auth_key_id"], Model: rc.Model,
+				ResolvedModel: rc.ResolvedModel, Provider: rc.Provider,
+				PromptTokens:       rc.Response.Usage.PromptTokens,
+				CompletionTokens:   rc.Response.Usage.CompletionTokens,
+				CachedPromptTokens: rc.Response.Usage.CachedTokens(),
+				TotalTokens:        rc.Response.Usage.TotalTokens}
+			if err := p.authoring.Put(rec); err != nil {
+				return pipeline.ResultError(models.ErrServiceUnavailable("Authoring usage could not be persisted"))
+			}
+		}
+		return pipeline.ResultContinue()
+	}
 	if !p.cfg.Enabled || p.emitter == nil {
 		return pipeline.ResultContinue()
 	}
@@ -274,8 +300,9 @@ func (p *Plugin) Close() {
 	p.CloseContext(ctx)
 }
 
-// CloseContext drains buffered trace records and flushes webhook request logs
-// bounded by ctx. Returns promptly if ctx expires.
+// CloseContext drains buffered trace records, flushes webhook request logs and
+// makes a last attempt to deliver queued authoring usage, all bounded by ctx.
+// Returns promptly if ctx expires.
 func (p *Plugin) CloseContext(ctx context.Context) {
 	if p == nil {
 		return
@@ -286,6 +313,13 @@ func (p *Plugin) CloseContext(ctx context.Context) {
 		defer cancel()
 	}
 	var wg sync.WaitGroup
+	if p.authoring != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.authoring.Flush(ctx)
+		}()
+	}
 	if p.flusher != nil {
 		wg.Add(1)
 		go func() {

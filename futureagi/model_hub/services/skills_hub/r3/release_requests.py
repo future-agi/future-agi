@@ -651,18 +651,43 @@ def get_release_receipt(*, principal: SkillPrincipal, request_id: UUID) -> dict:
     return result
 
 
+def _closed_request_detail(request: HubSkillReleaseRequest, subject_kind: str) -> dict:
+    return {
+        "request_id": str(request.pk),
+        "revision": request.revision,
+        "status": request.status,
+        "subject_id": str(request.skill_id),
+        "subject_kind": subject_kind,
+        "name": request.skill.name,
+        "author_id": str(request.author_id),
+    }
+
+
 def get_release_request(
     *, principal: SkillPrincipal, request_id: UUID
 ) -> tuple[HubSkillReleaseRequest, HubSkillReleasePacket]:
     request, packet = _request_packet(principal=principal, request_id=request_id)
     # Do not let retained packet JSON leak evidence after sharing is revoked.
-    for ref in packet.packet["evidence"]:
-        evidence_reference(
-            principal=principal,
-            source=ref["source"],
-            source_id=ref["source_id"],
-            shared=True,
-        )
+    try:
+        for ref in packet.packet["evidence"]:
+            evidence_reference(
+                principal=principal,
+                source=ref["source"],
+                source_id=ref["source_id"],
+                shared=True,
+            )
+    except SkillsHubError as exc:
+        if request.status not in _RENEWABLE_STATUSES:
+            raise SkillsHubError(
+                exc.code,
+                exc.message,
+                status=exc.status,
+                detail={
+                    **exc.detail,
+                    **_closed_request_detail(request, packet.packet["subject_kind"]),
+                },
+            ) from exc
+        raise
     return request, packet
 
 
@@ -926,11 +951,18 @@ def _renewal_actor(principal: SkillPrincipal, request: HubSkillReleaseRequest) -
             403,
         )
     if request.status == "released":
-        raise _error("review_conflict", "This request was already executed.")
+        raise SkillsHubError(
+            "review_conflict",
+            "This request was already executed.",
+            status=409,
+            detail=_closed_request_detail(request, request.skill.kind),
+        )
     if request.status not in _RENEWABLE_STATUSES:
-        raise _error(
+        raise SkillsHubError(
             "review_conflict",
             "Only pending or approved release requests can be renewed.",
+            status=409,
+            detail=_closed_request_detail(request, request.skill.kind),
         )
 
 

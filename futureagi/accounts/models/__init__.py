@@ -1,6 +1,7 @@
 from accounts.models.audit_log import AuditLog
 from accounts.models.auth_scope_revision import AuthScopeRevision
 from accounts.models.aws_marketplace import AWSMarketplaceCustomer
+from accounts.models.blocked_email_domain import BlockedEmailDomain
 from accounts.models.client_usage import ClientUsage
 from accounts.models.demo_seed import DemoSeedRequest, DemoTracePublication
 from accounts.models.envelope_nonce import EnvelopeNonce
