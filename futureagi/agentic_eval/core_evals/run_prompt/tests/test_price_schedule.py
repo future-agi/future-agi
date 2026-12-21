@@ -138,6 +138,35 @@ class TestScheduleFile:
         assert GATEWAY_SCHEDULE.is_file(), f"missing {GATEWAY_SCHEDULE}"
         assert copy.read_bytes() == GATEWAY_SCHEDULE.read_bytes()
 
+    def test_schedule_prefix_aliases_match_the_gateways_provider_prefixes(self):
+        # Python reads a provider's name as the gateway files it. Every gateway
+        # alias onto a prefix the schedule prices must be Python's too, and
+        # Python keeps no alias the gateway does not: the hand-kept maps agree
+        # on every prefix with dated rows.
+        import re
+
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            _PRICE_SCHEDULE,
+            _SCHEDULE_PREFIX_ALIASES,
+        )
+
+        go = GATEWAY_SCHEDULE.with_name("provider_prefix.go").read_text()
+        go = re.sub(r"//[^\n]*", "", go)
+        block = re.search(
+            r"providerDBPrefixes = map\[string\]string\{(.*?)\n\}", go, re.S
+        )
+        assert block, "providerDBPrefixes not found"
+        gateway = dict(re.findall(r'"([^"]+)":\s*"([^"]+)"', block.group(1)))
+        assert gateway, "providerDBPrefixes has no entries"
+        scheduled = {key.split("/", 1)[0] for key in _PRICE_SCHEDULE if "/" in key}
+        expected = {
+            provider: prefix
+            for provider, prefix in gateway.items()
+            if prefix in scheduled
+        }
+        assert expected, "no gateway alias reaches a scheduled prefix"
+        assert _SCHEDULE_PREFIX_ALIASES == expected
+
     def test_loaded_schedule_has_nine_keys_of_two_rows(self):
         from agentic_eval.core_evals.run_prompt.model_pricing import _PRICE_SCHEDULE
 
@@ -438,6 +467,57 @@ class TestGetModelPricingAcrossMidnight:
         assert resolved_name.startswith("gemini/")
         assert get_model_pricing(name, at=LAST_2026) == catalogue
         assert get_model_pricing(name, at=FIRST_2027) == catalogue
+
+    @pytest.mark.parametrize(
+        ("name", "key"),
+        [
+            ("gemini/gemini-3.6-flash", "gemini/gemini-3.6-flash"),
+            ("gemini-3.7-flash", "gemini-3.7-flash"),
+            ("google/gemini-3.8-flash", "gemini/gemini-3.8-flash"),
+            ("vertex_ai/gemini-3.7-flash", "vertex_ai/gemini-3.7-flash"),
+        ],
+    )
+    def test_price_changes_are_the_scheduled_rows_starts(self, name, key):
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        changes = model_pricing.price_changes(name)
+        assert changes == tuple(
+            start for start, _rates in model_pricing._PRICE_SCHEDULE[key]
+        )
+        assert FIRST_2027 in changes
+
+    @pytest.mark.parametrize(
+        "name",
+        ["gpt-5-mini", "openrouter/google/gemini-3.7-flash", "groq/gemini-3.7-flash"],
+    )
+    def test_a_model_priced_from_the_catalogue_has_no_price_changes(self, name):
+        from agentic_eval.core_evals.run_prompt import model_pricing
+
+        assert model_pricing.price_changes(name) == ()
+
+    @pytest.mark.parametrize(
+        ("name", "own_name"),
+        [
+            ("google/gemini-3.7-flash", "gemini/gemini-3.7-flash"),
+            ("google/gemini-3.8-flash", "gemini/gemini-3.8-flash"),
+            ("vertex/gemini-3.7-flash", "vertex_ai/gemini-3.7-flash"),
+        ],
+    )
+    def test_the_gateways_provider_names_follow_the_sellers_own_row(
+        self, name, own_name
+    ):
+        # The gateway files its "google" provider under gemini/ and "vertex"
+        # under vertex_ai/ (providerDBPrefixes), and prices them at those
+        # rows; a name under either prefix is the same seller's price here.
+        from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+
+        for at in (LAST_2026, FIRST_2027):
+            assert get_model_pricing(name, at=at) == get_model_pricing(
+                own_name, at=at
+            ), at
+        assert get_model_pricing(name, at=LAST_2026) != get_model_pricing(
+            name, at=FIRST_2027
+        )
 
     @pytest.mark.parametrize(
         "name",
