@@ -123642,63 +123642,26 @@
         "/simulate/scenarios/get-columns/": {
             "get": {
                 "operationId": "simulate_scenarios_get-columns_list",
-                "summary": "List scenarios",
-                "description": "Returns a paginated list of scenarios for the user's organization.",
+                "summary": "Get multi-dataset column configs",
+                "description": "Returns column configurations for multiple scenarios.",
                 "parameters": [
                     {
-                        "name": "search",
+                        "name": "scenarios",
                         "in": "query",
-                        "required": false,
+                        "description": "JSON array of scenario UUIDs",
+                        "required": true,
                         "type": "string",
-                        "default": ""
-                    },
-                    {
-                        "name": "agent_definition_id",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid",
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "agent_type",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1,
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "page",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "default": 1,
-                        "minimum": 1
-                    },
-                    {
-                        "name": "limit",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "maximum": 5000,
-                        "minimum": 1
+                        "minLength": 1
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScenarioListResponse"
+                            "$ref": "#/definitions/ScenarioMultiDatasetResponse"
                         }
                     },
-                    "404": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ScenarioErrorResponse"
-                        }
-                    },
-                    "500": {
+                    "400": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ScenarioErrorResponse"
@@ -340714,6 +340677,18 @@
                     "enum": [
                         "processing"
                     ],
+                    "readOnly": true
+                }
+            }
+        },
+        "ScenarioMultiDatasetResponse": {
+            "type": "object",
+            "properties": {
+                "column_configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScenarioResponse"
+                    },
                     "readOnly": true
                 }
             }

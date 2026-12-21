@@ -238,6 +238,8 @@ def _price_request(request):
         request.save(update_fields=["report", "updated_at"])
         return
     try:
+        # Priced when the gateway served it, the instant its usage event
+        # carries, not when the webhook or a replay gets to it.
         record = _authoring_stage_record(
             {
                 "stage": "gateway-authoring",
@@ -245,7 +247,8 @@ def _price_request(request):
                 "tokens_in": request.tokens_in,
                 "tokens_out": request.tokens_out,
                 "tokens_cached": request.tokens_cached,
-            }
+            },
+            at=request.observed_at,
         )
     except HostedHarnessError as exc:
         request.pricing_error = exc.code
