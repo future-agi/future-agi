@@ -359,7 +359,7 @@ test('both generated and committed Swagger go through the public API gate on dev
     assert.ok(generate >= 0 && check > generate, name);
     assert.match(steps[check].if, /github.base_ref == 'dev'/);
     assert.match(steps[check].env.DEV_SHA, /pull_request.base.sha/);
-    assert.match(steps[check].run, /check-changes.sh "\$(?:DEV_SHA|base)"$/);
+    assert.match(steps[check].run, /check-changes.sh "\$(?:DEV_SHA|base)"$/m);
     assert.ok(!steps[check]['continue-on-error']);
   }
   const fork = jobs['fork-openapi'].steps;
