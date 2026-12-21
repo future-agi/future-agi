@@ -22,6 +22,7 @@ from simulate.models import (
     HarnessSuiteRelease,
 )
 from simulate.selectors.env_hub import (
+    is_public_version,
     public_eval_cards_for_version,
     public_latest_versions,
     public_notice_entry,
@@ -40,7 +41,9 @@ from simulate.serializers.env_hub import (
     CatalogLicenseScope,
     CatalogTier,
     CatalogValidationError,
+    derive_suite_data_source,
     load_catalog_schema,
+    manifest_sources_for_releases,
     serialize_catalog,
     serialize_catalog_entry,
     serialize_notice_entry,
@@ -72,6 +75,7 @@ from simulate.services.env_hub.preview import (
 from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_BUNDLED_SUITE,
     SOURCE_MODE_PINNED_ARCHIVE,
+    VERIFICATION_MODE_BUNDLED_SUITE,
 )
 
 pytestmark = pytest.mark.django_db
@@ -1348,3 +1352,542 @@ def test_corrupted_preview_in_db_fails_closed_on_detail_serialization(organizati
 
     with pytest.raises(PreviewValidationError):
         serialize_catalog_entry(version, include_preview=True)
+
+
+# --- 6. Shared data_source derivation & public_versions-gated forked_from -------------------
+
+
+def test_derive_suite_data_source_and_serializer_fallbacks(organization):
+    publisher = _create_publisher(organization, handle="futureagi")
+
+    # 1. verification_mode=VERIFICATION_MODE_BUNDLED_SUITE (without data_source/source_mode)
+    bundled_env, bundled_suite = _create_release_pair(
+        env_name="bundled-bench",
+        suite_name="bundled-bench_base",
+        env_digest="sha256:" + ("10" * 32),
+        suite_digest="sha256:" + ("11" * 32),
+        env_manifest={"name": "bundled-bench"},
+        suite_manifest={
+            "name": "bundled-bench_base",
+            "parity": {"verification_mode": VERIFICATION_MODE_BUNDLED_SUITE},
+        },
+    )
+    assert (
+        derive_suite_data_source(bundled_suite, bundled_env)
+        == CatalogDataSource.REFERENCE_TASKS
+    )
+    assert derive_suite_data_source(bundled_suite) == CatalogDataSource.REFERENCE_TASKS
+    bundled_entry = _create_entry(publisher, name="bundled-bench")
+    bundled_version = _create_version(
+        bundled_entry,
+        environment_release=bundled_env,
+        suite_release=bundled_suite,
+    )
+    bundled_serialized = serialize_catalog_entry(bundled_version, include_preview=False)
+    validate_catalog_entry(bundled_serialized)
+    assert bundled_serialized["data_source"] == CatalogDataSource.REFERENCE_TASKS.value
+    assert bundled_serialized["group"] == CatalogGroup.BENCHMARK_PREVIEW.value
+    assert bundled_serialized["ors_name"] is None
+
+    # verification_mode on the suite's environment manifest also resolves when environment_release=None.
+    env_bundled_env, env_bundled_suite = _create_release_pair(
+        env_name="env-bundled-bench",
+        suite_name="env-bundled-bench_base",
+        env_digest="sha256:" + ("12" * 32),
+        suite_digest="sha256:" + ("13" * 32),
+        env_manifest={
+            "name": "env-bundled-bench",
+            "metadata": {"verification_mode": VERIFICATION_MODE_BUNDLED_SUITE},
+        },
+        suite_manifest={"name": "env-bundled-bench_base"},
+    )
+    assert (
+        derive_suite_data_source(env_bundled_suite)
+        == CatalogDataSource.REFERENCE_TASKS
+    )
+    assert manifest_sources_for_releases(env_bundled_suite, env_bundled_env) == (
+        env_bundled_suite.manifest,
+        env_bundled_env.manifest,
+        env_bundled_env.manifest["metadata"],
+    )
+
+    # 2. is_public_benchmark_suite (without source_mode or verification_mode)
+    public_bench_env, public_bench_suite = _create_release_pair(
+        env_name="public-bench",
+        suite_name="public-bench_base",
+        env_digest="sha256:" + ("20" * 32),
+        suite_digest="sha256:" + ("21" * 32),
+        env_manifest={"name": "public-bench", "source": "public_benchmark"},
+        suite_manifest={"name": "public-bench_base"},
+    )
+    assert (
+        derive_suite_data_source(public_bench_suite, public_bench_env)
+        == CatalogDataSource.REFERENCE_TASKS
+    )
+    public_bench_entry = _create_entry(publisher, name="public-bench")
+    public_bench_version = _create_version(
+        public_bench_entry,
+        environment_release=public_bench_env,
+        suite_release=public_bench_suite,
+    )
+    public_bench_serialized = serialize_catalog_entry(
+        public_bench_version, include_preview=False
+    )
+    validate_catalog_entry(public_bench_serialized)
+    assert (
+        public_bench_serialized["data_source"]
+        == CatalogDataSource.REFERENCE_TASKS.value
+    )
+    assert public_bench_serialized["group"] == CatalogGroup.BENCHMARK_PREVIEW.value
+    assert public_bench_serialized["ors_name"] is None
+
+    # 3. Missing / unsealed suite_release=None fails safe to reference_tasks / benchmark_preview.
+    assert derive_suite_data_source(None) is None
+    assert derive_suite_data_source(None, bundled_env) is None
+    unsealed_entry = _create_entry(publisher, name="unsealed-bench")
+    unsealed_version = _create_version(
+        unsealed_entry,
+        environment_release=None,
+        suite_release=None,
+        environment_digest="",
+        suite_digest="",
+        certification_status=EnvHubVersion.Certification.NONE,
+        certified_at=None,
+    )
+    unsealed_serialized = serialize_catalog_entry(
+        unsealed_version, include_preview=False
+    )
+    validate_catalog_entry(unsealed_serialized)
+    assert unsealed_serialized["data_source"] == CatalogDataSource.REFERENCE_TASKS.value
+    assert unsealed_serialized["group"] == CatalogGroup.BENCHMARK_PREVIEW.value
+    assert unsealed_serialized["ors_name"] is None
+
+    # 4. Soft-deleted suite_release returns None and fails safe to reference_tasks / benchmark_preview.
+    deleted_env, deleted_suite = _create_release_pair(
+        env_name="deleted-world",
+        suite_name="deleted-world_base",
+        env_digest="sha256:" + ("30" * 32),
+        suite_digest="sha256:" + ("31" * 32),
+        suite_manifest={"name": "deleted-world_base", "data_source": "upstream_pinned"},
+    )
+    HarnessSuiteRelease.all_objects.filter(pk=deleted_suite.pk).update(deleted=True)
+    deleted_suite.refresh_from_db()
+    assert derive_suite_data_source(deleted_suite, deleted_env) is None
+    assert manifest_sources_for_releases(deleted_suite, deleted_env) == (
+        deleted_env.manifest,
+    )
+    deleted_suite_entry = _create_entry(publisher, name="deleted-suite-world")
+    deleted_suite_version = _create_version(
+        deleted_suite_entry,
+        environment_release=deleted_env,
+        suite_release=deleted_suite,
+    )
+    deleted_suite_serialized = serialize_catalog_entry(
+        deleted_suite_version, include_preview=False
+    )
+    validate_catalog_entry(deleted_suite_serialized)
+    assert (
+        deleted_suite_serialized["data_source"]
+        == CatalogDataSource.REFERENCE_TASKS.value
+    )
+    assert deleted_suite_serialized["group"] == CatalogGroup.BENCHMARK_PREVIEW.value
+    assert deleted_suite_serialized["ors_name"] is None
+
+    # 5. Unrecognized explicit source_mode returns None and never defaults to full / environments.
+    unknown_env, unknown_suite = _create_release_pair(
+        env_name="unknown-mode",
+        suite_name="unknown-mode_base",
+        env_digest="sha256:" + ("40" * 32),
+        suite_digest="sha256:" + ("41" * 32),
+        suite_manifest={
+            "name": "unknown-mode_base",
+            "source_mode": "unrecognized_future_mode",
+        },
+    )
+    assert derive_suite_data_source(unknown_suite, unknown_env) is None
+    unknown_entry = _create_entry(publisher, name="unknown-mode")
+    unknown_version = _create_version(
+        unknown_entry,
+        environment_release=unknown_env,
+        suite_release=unknown_suite,
+    )
+    unknown_serialized = serialize_catalog_entry(unknown_version, include_preview=False)
+    validate_catalog_entry(unknown_serialized)
+    assert unknown_serialized["data_source"] == CatalogDataSource.REFERENCE_TASKS.value
+    assert unknown_serialized["group"] == CatalogGroup.BENCHMARK_PREVIEW.value
+    assert unknown_serialized["ors_name"] is None
+
+    # 6. Non-benchmark sealed suite derives full / environments and keeps its ors_name.
+    sealed_env, sealed_suite = _create_release_pair(
+        env_name="ready-world",
+        suite_name="ready-world_base",
+        env_digest="sha256:" + ("50" * 32),
+        suite_digest="sha256:" + ("51" * 32),
+        env_manifest={"name": "ready-world"},
+        suite_manifest={"name": "ready-world_base"},
+    )
+    assert (
+        derive_suite_data_source(sealed_suite, sealed_env) == CatalogDataSource.FULL
+    )
+    assert derive_suite_data_source(sealed_suite) == CatalogDataSource.FULL
+    sealed_entry = _create_entry(publisher, name="ready-world")
+    sealed_version = _create_version(
+        sealed_entry,
+        environment_release=sealed_env,
+        suite_release=sealed_suite,
+    )
+    sealed_serialized = serialize_catalog_entry(sealed_version, include_preview=False)
+    validate_catalog_entry(sealed_serialized)
+    assert sealed_serialized["data_source"] == CatalogDataSource.FULL.value
+    assert sealed_serialized["group"] == CatalogGroup.ENVIRONMENTS.value
+    assert sealed_serialized["ors_name"] == "ready-world@ready-world_base"
+
+
+def test_forked_from_and_is_public_version_require_public_versions_rule(organization):
+    assert is_public_version(None) is False
+
+    active_publisher = _create_publisher(organization, handle="futureagi")
+    community_publisher = _create_publisher(
+        organization,
+        handle="fork-author",
+        tier=Publisher.Tier.COMMUNITY,
+        display_name="Fork Author",
+    )
+    suspended_publisher = _create_publisher(
+        organization,
+        handle="suspended-parent-pub",
+        tier=Publisher.Tier.COMMUNITY,
+        suspended_at=timezone.now(),
+    )
+    erased_publisher = _create_publisher(
+        organization,
+        handle="erased-parent-pub",
+        tier=Publisher.Tier.COMMUNITY,
+        erased_at=timezone.now(),
+    )
+    deleted_publisher = _create_publisher(
+        organization,
+        handle="deleted-parent-pub",
+        tier=Publisher.Tier.COMMUNITY,
+        deleted=True,
+    )
+
+    visible_parent_entry = _create_entry(active_publisher, name="visible-parent")
+    visible_parent = _create_version(
+        visible_parent_entry,
+        version="1.0.0",
+        package_digest=PARENT_PACKAGE_DIGEST,
+    )
+    assert is_public_version(visible_parent) is True
+    assert public_versions().filter(pk=visible_parent.pk).exists() is True
+
+    hidden_parents: list[tuple[str, EnvHubVersion, str, str]] = []
+
+    def _register_hidden_parent(
+        label: str,
+        parent_version: EnvHubVersion,
+        secret_name: str,
+        secret_digest: str,
+    ) -> None:
+        hidden_parents.append((label, parent_version, secret_name, secret_digest))
+
+    unlisted_digest = "sha256:" + ("a1" * 32)
+    unlisted_parent = _create_version(
+        _create_entry(
+            active_publisher,
+            name="hidden-unlisted-parent",
+            status=EnvHubEntry.Status.UNLISTED,
+        ),
+        package_digest=unlisted_digest,
+    )
+    _register_hidden_parent(
+        "unlisted", unlisted_parent, "hidden-unlisted-parent", unlisted_digest
+    )
+
+    unpublished_digest = "sha256:" + ("a2" * 32)
+    unpublished_parent = _create_version(
+        _create_entry(active_publisher, name="hidden-unpublished-parent"),
+        published=False,
+        package_digest=unpublished_digest,
+    )
+    _register_hidden_parent(
+        "unpublished",
+        unpublished_parent,
+        "hidden-unpublished-parent",
+        unpublished_digest,
+    )
+
+    quarantined_digest = "sha256:" + ("a3" * 32)
+    quarantined_parent = _create_version(
+        _create_entry(
+            active_publisher,
+            name="hidden-quarantined-parent",
+            status=EnvHubEntry.Status.QUARANTINED,
+        ),
+        package_digest=quarantined_digest,
+    )
+    _register_hidden_parent(
+        "quarantined",
+        quarantined_parent,
+        "hidden-quarantined-parent",
+        quarantined_digest,
+    )
+
+    removed_digest = "sha256:" + ("a4" * 32)
+    removed_parent = _create_version(
+        _create_entry(
+            active_publisher,
+            name="hidden-removed-parent",
+            status=EnvHubEntry.Status.REMOVED,
+        ),
+        package_digest=removed_digest,
+    )
+    _register_hidden_parent(
+        "removed", removed_parent, "hidden-removed-parent", removed_digest
+    )
+
+    suspended_digest = "sha256:" + ("a5" * 32)
+    suspended_parent = _create_version(
+        _create_entry(suspended_publisher, name="hidden-suspended-parent"),
+        package_digest=suspended_digest,
+    )
+    _register_hidden_parent(
+        "suspended-publisher",
+        suspended_parent,
+        "hidden-suspended-parent",
+        suspended_digest,
+    )
+
+    erased_digest = "sha256:" + ("a6" * 32)
+    erased_parent = _create_version(
+        _create_entry(erased_publisher, name="hidden-erased-parent"),
+        package_digest=erased_digest,
+    )
+    _register_hidden_parent(
+        "erased-publisher", erased_parent, "hidden-erased-parent", erased_digest
+    )
+
+    deleted_version_digest = "sha256:" + ("a7" * 32)
+    deleted_version_parent = _create_version(
+        _create_entry(active_publisher, name="hidden-deleted-version-parent"),
+        deleted=True,
+        package_digest=deleted_version_digest,
+    )
+    _register_hidden_parent(
+        "deleted-version",
+        deleted_version_parent,
+        "hidden-deleted-version-parent",
+        deleted_version_digest,
+    )
+
+    deleted_entry_digest = "sha256:" + ("a8" * 32)
+    deleted_entry_parent = _create_version(
+        _create_entry(
+            active_publisher, name="hidden-deleted-entry-parent", deleted=True
+        ),
+        package_digest=deleted_entry_digest,
+    )
+    _register_hidden_parent(
+        "deleted-entry",
+        deleted_entry_parent,
+        "hidden-deleted-entry-parent",
+        deleted_entry_digest,
+    )
+
+    deleted_publisher_digest = "sha256:" + ("a9" * 32)
+    deleted_publisher_parent = _create_version(
+        _create_entry(deleted_publisher, name="hidden-deleted-pub-parent"),
+        package_digest=deleted_publisher_digest,
+    )
+    _register_hidden_parent(
+        "deleted-publisher",
+        deleted_publisher_parent,
+        "hidden-deleted-pub-parent",
+        deleted_publisher_digest,
+    )
+
+    for label, parent_version, secret_name, secret_digest in hidden_parents:
+        assert is_public_version(parent_version) is False, label
+        assert public_versions().filter(pk=parent_version.pk).exists() is False, label
+
+        child_entry = _create_entry(community_publisher, name=f"child-of-{label}")
+        child_version = _create_version(
+            child_entry,
+            parent_version=parent_version,
+        )
+        serialized = serialize_catalog_entry(child_version, include_preview=False)
+        validate_catalog_entry(serialized)
+        assert serialized["forked_from"] is None, label
+        dumped = json.dumps(serialized)
+        assert secret_name not in dumped, label
+        assert secret_digest not in dumped, label
+
+
+def test_serialize_catalog_list_with_mixed_forked_parents_executes_zero_queries(
+    organization,
+):
+    official_publisher = _create_publisher(organization, handle="futureagi")
+    community_publisher = _create_publisher(
+        organization,
+        handle="community-forks",
+        tier=Publisher.Tier.COMMUNITY,
+        display_name="Community Forks",
+    )
+    suspended_publisher = _create_publisher(
+        organization,
+        handle="suspended-owner",
+        tier=Publisher.Tier.COMMUNITY,
+        suspended_at=timezone.now(),
+    )
+    erased_publisher = _create_publisher(
+        organization,
+        handle="erased-owner",
+        tier=Publisher.Tier.COMMUNITY,
+        erased_at=timezone.now(),
+    )
+
+    parent_env, parent_suite = _create_release_pair(
+        env_name="public-base",
+        suite_name="public-base_suite",
+        env_digest="sha256:" + ("60" * 32),
+        suite_digest="sha256:" + ("61" * 32),
+    )
+    visible_parent = _create_version(
+        _create_entry(official_publisher, name="public-base"),
+        version="2.0.0",
+        package_digest=PARENT_PACKAGE_DIGEST,
+        environment_release=parent_env,
+        suite_release=parent_suite,
+    )
+
+    unlisted_digest = "sha256:" + ("b1" * 32)
+    unlisted_parent = _create_version(
+        _create_entry(
+            official_publisher,
+            name="secret-unlisted-parent",
+            status=EnvHubEntry.Status.UNLISTED,
+        ),
+        package_digest=unlisted_digest,
+    )
+
+    unpublished_digest = "sha256:" + ("b2" * 32)
+    unpublished_parent = _create_version(
+        _create_entry(official_publisher, name="secret-unpublished-parent"),
+        published=False,
+        package_digest=unpublished_digest,
+    )
+
+    suspended_digest = "sha256:" + ("b3" * 32)
+    suspended_parent = _create_version(
+        _create_entry(suspended_publisher, name="secret-suspended-parent"),
+        package_digest=suspended_digest,
+    )
+
+    erased_digest = "sha256:" + ("b4" * 32)
+    erased_parent = _create_version(
+        _create_entry(erased_publisher, name="secret-erased-parent"),
+        package_digest=erased_digest,
+    )
+
+    deleted_version_digest = "sha256:" + ("b5" * 32)
+    deleted_version_parent = _create_version(
+        _create_entry(official_publisher, name="secret-deleted-parent"),
+        deleted=True,
+        package_digest=deleted_version_digest,
+    )
+
+    fork_env, fork_suite = _create_release_pair(
+        env_name="fork-bench",
+        suite_name="fork-bench_base",
+        env_digest="sha256:" + ("62" * 32),
+        suite_digest="sha256:" + ("63" * 32),
+        env_manifest={"name": "fork-bench", "source": "public_benchmark"},
+        suite_manifest={"name": "fork-bench_base"},
+    )
+
+    _create_version(
+        _create_entry(community_publisher, name="fork-visible"),
+        parent_version=visible_parent,
+        environment_release=parent_env,
+        suite_release=parent_suite,
+    )
+    _create_version(
+        _create_entry(community_publisher, name="fork-from-unlisted"),
+        parent_version=unlisted_parent,
+        environment_release=fork_env,
+        suite_release=fork_suite,
+    )
+    _create_version(
+        _create_entry(community_publisher, name="fork-from-unpublished"),
+        parent_version=unpublished_parent,
+        environment_release=None,
+        suite_release=None,
+        environment_digest="",
+        suite_digest="",
+        certification_status=EnvHubVersion.Certification.NONE,
+        certified_at=None,
+    )
+    _create_version(
+        _create_entry(community_publisher, name="fork-from-suspended"),
+        parent_version=suspended_parent,
+    )
+    _create_version(
+        _create_entry(community_publisher, name="fork-from-erased"),
+        parent_version=erased_parent,
+    )
+    _create_version(
+        _create_entry(community_publisher, name="fork-from-deleted"),
+        parent_version=deleted_version_parent,
+    )
+
+    with CaptureQueriesContext(connection) as fetch_queries:
+        versions = list(public_latest_versions(include_preview=False))
+
+    assert len(fetch_queries.captured_queries) == 1
+    assert len(versions) == 7
+
+    with CaptureQueriesContext(connection) as serialize_queries:
+        catalog = serialize_catalog(versions, include_preview=False)
+
+    assert len(serialize_queries.captured_queries) == 0
+    validate_catalog_document(catalog)
+
+    entries_by_name = {item["name"]: item for item in catalog["entries"]}
+    assert entries_by_name["fork-visible"]["forked_from"] == {
+        "ref": "@futureagi/public-base",
+        "version": "2.0.0",
+        "package_digest": PARENT_PACKAGE_DIGEST,
+    }
+    assert entries_by_name["fork-visible"]["data_source"] == CatalogDataSource.FULL.value
+    assert (
+        entries_by_name["fork-from-unlisted"]["data_source"]
+        == CatalogDataSource.REFERENCE_TASKS.value
+    )
+    assert (
+        entries_by_name["fork-from-unpublished"]["data_source"]
+        == CatalogDataSource.REFERENCE_TASKS.value
+    )
+
+    for hidden_child_name in (
+        "fork-from-unlisted",
+        "fork-from-unpublished",
+        "fork-from-suspended",
+        "fork-from-erased",
+        "fork-from-deleted",
+    ):
+        assert entries_by_name[hidden_child_name]["forked_from"] is None
+
+    serialized_json = json.dumps(catalog)
+    for secret in (
+        "secret-unlisted-parent",
+        "secret-unpublished-parent",
+        "secret-suspended-parent",
+        "secret-erased-parent",
+        "secret-deleted-parent",
+        unlisted_digest,
+        unpublished_digest,
+        suspended_digest,
+        erased_digest,
+        deleted_version_digest,
+    ):
+        assert secret not in serialized_json

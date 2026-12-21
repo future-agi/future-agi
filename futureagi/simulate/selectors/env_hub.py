@@ -29,6 +29,38 @@ PUBLIC_NOTICE_STATUSES: tuple[EnvHubEntryStatus, ...] = (
     EnvHubEntryStatus.REMOVED,
 )
 
+PUBLIC_VERSION_FILTER_Q = Q(
+    deleted=False,
+    published_at__isnull=False,
+    entry__deleted=False,
+    entry__visibility=EnvHubVisibility.PUBLIC,
+    entry__status=EnvHubEntryStatus.LISTED,
+    entry__publisher__deleted=False,
+    entry__publisher__suspended_at__isnull=True,
+    entry__publisher__erased_at__isnull=True,
+)
+
+
+def is_public_version(version: EnvHubVersion | None) -> bool:
+    """Return whether an in-memory EnvHubVersion satisfies `public_versions()`."""
+    if version is None or version.deleted or version.published_at is None:
+        return False
+    entry = version.entry if version.entry_id is not None else None
+    if (
+        entry is None
+        or entry.deleted
+        or entry.visibility != EnvHubVisibility.PUBLIC
+        or entry.status != EnvHubEntryStatus.LISTED
+    ):
+        return False
+    publisher = entry.publisher if entry.publisher_id is not None else None
+    return (
+        publisher is not None
+        and not publisher.deleted
+        and publisher.suspended_at is None
+        and publisher.erased_at is None
+    )
+
 
 def public_versions() -> QuerySet[EnvHubVersion]:
     """Return every publicly readable EnvHubVersion.
@@ -47,15 +79,7 @@ def public_versions() -> QuerySet[EnvHubVersion]:
         "parent_version",
         "parent_version__entry",
         "parent_version__entry__publisher",
-    ).filter(
-        entry__deleted=False,
-        entry__visibility=EnvHubVisibility.PUBLIC,
-        entry__status=EnvHubEntryStatus.LISTED,
-        entry__publisher__deleted=False,
-        entry__publisher__suspended_at__isnull=True,
-        entry__publisher__erased_at__isnull=True,
-        published_at__isnull=False,
-    )
+    ).filter(PUBLIC_VERSION_FILTER_Q)
 
 
 def public_latest_versions(*, include_preview: bool = False) -> QuerySet[EnvHubVersion]:
@@ -156,6 +180,8 @@ def public_replays_for_version(
 __all__ = [
     "DEFERRED_LIST_FIELDS",
     "PUBLIC_NOTICE_STATUSES",
+    "PUBLIC_VERSION_FILTER_Q",
+    "is_public_version",
     "public_eval_cards_for_version",
     "public_latest_versions",
     "public_notice_entry",

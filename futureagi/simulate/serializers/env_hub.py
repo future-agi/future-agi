@@ -25,8 +25,12 @@ from simulate.models.env_hub import (
     EnvHubPackaging,
     EnvHubReplay,
     EnvHubVersion,
-    EnvHubVisibility,
 )
+from simulate.models.harness_release import (
+    HarnessEnvironmentRelease,
+    HarnessSuiteRelease,
+)
+from simulate.selectors.env_hub import is_public_version
 from simulate.services.env_hub.preview import (
     ALLOWED_WITHHELD_KINDS,
     CANONICAL_WITHHELD_KIND_ORDER,
@@ -38,10 +42,12 @@ from simulate.services.env_hub.preview import (
     preview_json_bytes,
     validate_preview,
 )
+from simulate.services.harness_releases import is_public_benchmark_suite
 from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_BUNDLED_SUITE,
     SOURCE_MODE_PINNED_ARCHIVE,
     SOURCE_MODE_UPSTREAM_CHECKOUT,
+    VERIFICATION_MODE_BUNDLED_SUITE,
 )
 from simulate.services.rl_sessions import READY_NAME_SEPARATOR
 
@@ -308,15 +314,13 @@ def _tier_for_publisher(publisher: Publisher) -> CatalogTier:
     return CatalogTier.COMMUNITY
 
 
-def _manifest_sources(version: EnvHubVersion) -> tuple[Mapping[str, Any], ...]:
+def manifest_sources_for_releases(
+    suite_release: HarnessSuiteRelease | None,
+    environment_release: HarnessEnvironmentRelease | None = None,
+) -> tuple[Mapping[str, Any], ...]:
+    """Return non-deleted release manifest mappings in suite-then-environment precedence order."""
     sources: list[Mapping[str, Any]] = []
-    for fk_attr, rel_attr in (
-        ("suite_release_id", "suite_release"),
-        ("environment_release_id", "environment_release"),
-    ):
-        if getattr(version, fk_attr, None) is None:
-            continue
-        release = getattr(version, rel_attr, None)
+    for release in (suite_release, environment_release):
         if release is None or getattr(release, "deleted", False):
             continue
         manifest = getattr(release, "manifest", None)
@@ -330,13 +334,63 @@ def _manifest_sources(version: EnvHubVersion) -> tuple[Mapping[str, Any], ...]:
     return tuple(sources)
 
 
-def _derive_data_source(manifest_sources: Sequence[Mapping[str, Any]]) -> CatalogDataSource:
+def derive_suite_data_source(
+    suite_release: HarnessSuiteRelease | None,
+    environment_release: HarnessEnvironmentRelease | None = None,
+) -> CatalogDataSource | None:
+    """Derive a sealed suite's catalog data source, or None when absent or unrecognized."""
+    if suite_release is None or getattr(suite_release, "deleted", False):
+        return None
+
+    resolved_env: HarnessEnvironmentRelease | None = None
+    if environment_release is not None and not getattr(
+        environment_release, "deleted", False
+    ):
+        resolved_env = environment_release
+    elif getattr(suite_release, "environment_id", None) is not None:
+        candidate_env = getattr(suite_release, "environment", None)
+        if candidate_env is not None and not getattr(candidate_env, "deleted", False):
+            resolved_env = candidate_env
+
+    manifest_sources = manifest_sources_for_releases(suite_release, resolved_env)
+
     for source in manifest_sources:
         for key in ("data_source", "source_mode"):
             raw_value = source.get(key)
-            if isinstance(raw_value, str) and raw_value in _DATA_SOURCE_BY_RAW_VALUE:
-                return _DATA_SOURCE_BY_RAW_VALUE[raw_value]
+            if raw_value is None:
+                continue
+            if isinstance(raw_value, str):
+                if raw_value in _DATA_SOURCE_BY_RAW_VALUE:
+                    return _DATA_SOURCE_BY_RAW_VALUE[raw_value]
+                if raw_value:
+                    return None
+
+    for source in manifest_sources:
+        if source.get("verification_mode") == VERIFICATION_MODE_BUNDLED_SUITE:
+            return CatalogDataSource.REFERENCE_TASKS
+
+    if is_public_benchmark_suite(suite_release):
+        return CatalogDataSource.REFERENCE_TASKS
     return CatalogDataSource.FULL
+
+
+def _version_releases(
+    version: EnvHubVersion,
+) -> tuple[HarnessSuiteRelease | None, HarnessEnvironmentRelease | None]:
+    suite_release = (
+        version.suite_release if version.suite_release_id is not None else None
+    )
+    environment_release = (
+        version.environment_release
+        if version.environment_release_id is not None
+        else None
+    )
+    return suite_release, environment_release
+
+
+def _manifest_sources(version: EnvHubVersion) -> tuple[Mapping[str, Any], ...]:
+    suite_release, environment_release = _version_releases(version)
+    return manifest_sources_for_releases(suite_release, environment_release)
 
 
 def _derive_upstream_task_count(
@@ -566,18 +620,11 @@ def _derive_forked_from(version: EnvHubVersion) -> CatalogForkedFrom | None:
     if version.parent_version_id is None:
         return None
     parent = version.parent_version
-    if parent is None or parent.deleted:
+    if not is_public_version(parent):
         return None
+    assert parent is not None
     parent_entry = parent.entry
-    if (
-        parent_entry is None
-        or parent_entry.deleted
-        or parent_entry.visibility != EnvHubVisibility.PUBLIC
-    ):
-        return None
     parent_publisher = parent_entry.publisher
-    if parent_publisher is None or parent_publisher.deleted:
-        return None
     return CatalogForkedFrom(
         ref=f"@{parent_publisher.handle}/{parent_entry.name}",
         version=parent.version,
@@ -792,8 +839,18 @@ def serialize_catalog_entry(
 
     publisher = entry.publisher
     ref = f"@{publisher.handle}/{entry.name}"
-    manifest_sources = _manifest_sources(version)
-    data_source = _derive_data_source(manifest_sources)
+    suite_release, environment_release = _version_releases(version)
+    manifest_sources = manifest_sources_for_releases(
+        suite_release, environment_release
+    )
+    derived_data_source = derive_suite_data_source(
+        suite_release, environment_release
+    )
+    data_source = (
+        derived_data_source
+        if derived_data_source is not None
+        else CatalogDataSource.REFERENCE_TASKS
+    )
     group = (
         CatalogGroup.BENCHMARK_PREVIEW
         if data_source == CatalogDataSource.REFERENCE_TASKS
@@ -931,7 +988,9 @@ __all__ = [
     "CatalogValidationError",
     "CatalogWithheld",
     "DEFAULT_APP_BASE_URL",
+    "derive_suite_data_source",
     "load_catalog_schema",
+    "manifest_sources_for_releases",
     "serialize_catalog",
     "serialize_catalog_entry",
     "serialize_eval_card",
