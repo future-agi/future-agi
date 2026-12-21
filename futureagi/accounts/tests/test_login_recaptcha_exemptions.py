@@ -129,9 +129,9 @@ def test_refresh_skips_recaptcha_and_ignores_legacy_field(
     api_client, organization, settings, payload
 ):
     from django.utils import timezone
+    from utils.encryption import generate_encrypted_message
 
     from accounts.models.auth_token import AuthToken, AuthTokenType
-    from utils.encryption import generate_encrypted_message
 
     settings.CLOUD_DEPLOYMENT = "US"
     user = _account(organization, "refresh-member@example.com")
