@@ -73,7 +73,9 @@ def test_run_test_executions_search_matches_agent_version_status_and_call_scenar
     view = RunTestExecutionsView.as_view()
 
     def _run_search(query):
-        req = factory.get(f"/simulate/run-tests/{run_test.id}/executions/?search={query}")
+        req = factory.get(
+            f"/simulate/run-tests/{run_test.id}/executions/?search={query}"
+        )
         force_authenticate(req, user=user)
         req.organization = org
         req.workspace = ws

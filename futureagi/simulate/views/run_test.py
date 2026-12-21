@@ -6837,7 +6837,9 @@ class RunTestExecutionsView(APIView):
                     models.Q(status__regex=pattern)
                     | models.Q(agent_definition__agent_name__regex=pattern)
                     | models.Q(run_test__name__regex=pattern)
-                    | models.Q(calls__deleted=False, calls__scenario__name__regex=pattern)
+                    | models.Q(
+                        calls__deleted=False, calls__scenario__name__regex=pattern
+                    )
                 )
                 version_match = re.fullmatch(r"v?(\d+)", search_query, re.IGNORECASE)
                 if version_match:
