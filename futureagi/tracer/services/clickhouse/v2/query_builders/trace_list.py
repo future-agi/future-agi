@@ -730,9 +730,9 @@ class _TraceRootReplayV2:
                                 completion_tokens, model, provider, input_length,
                                 output_length, parent_span_id, is_deleted, name,
                                 {usage_coverage_sql(attrs="attrs_string", include_summary=True)},
-                                {source_summary_sql(attrs="attrs_string")},
-                                status), _version)
+                                {source_summary_sql(attrs="attrs_string")}), _version)
                                 AS latest_span,
+                            argMax(status, _version) AS latest_status,
                             id AS latest_id,
                             observation_type AS latest_observation_type,
                             latest_span.1 AS latest_start_time,
@@ -748,8 +748,7 @@ class _TraceRootReplayV2:
                             latest_span.11 AS latest_is_deleted,
                             latest_span.12 AS latest_name,
                             latest_span.13 AS latest_usage_coverage,
-                            latest_span.14 AS latest_source_summary_present,
-                            latest_span.15 AS latest_status
+                            latest_span.14 AS latest_source_summary_present
                         FROM {self.TABLE}
                         PREWHERE (toString(project_id), trace_id) IN {identities}
                           AND {project_filter}
