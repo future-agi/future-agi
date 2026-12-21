@@ -388,6 +388,103 @@ def test_a_custom_lens_keeps_where_it_came_from(auth_client, observe_project, co
     assert stored["enabled"] is False
 
 
+PLAN = {"id": "plan", "name": "Plan", "question": "Which plan?", "mode": "auto"}
+
+
+def test_a_grouping_switched_off_is_not_sorting(auth_client, observe_project, counts):
+    TopicConfig.objects.create(
+        project=observe_project,
+        enabled=True,
+        status=TopicConfigStatus.LIVE,
+        lenses=["want", {**PLAN, "enabled": False}],
+        backfill_progress={
+            "lenses": {"plan": {"done": 41, "total": 100, "finished_at": None}}
+        },
+    )
+
+    lenses = get(auth_client, observe_project).json()["result"]["lenses"]
+
+    plan = next(lens for lens in lenses if lens["id"] == "plan")
+    assert plan["enabled"] is False
+    assert plan["sorting"] is None
+
+
+def test_a_grouping_switched_back_on_sorts_again_from_where_it_stopped(
+    auth_client, observe_project, counts, monkeypatch
+):
+    from tracer.views.topics import lenses as lens_views
+
+    started = []
+    monkeypatch.setattr(
+        lens_views,
+        "_start_lens_backfill",
+        lambda project_id, organization_id, lens_id: started.append(lens_id),
+    )
+    begun = "2026-12-20T10:00:00+00:00"
+    TopicConfig.objects.create(
+        project=observe_project,
+        enabled=True,
+        status=TopicConfigStatus.LIVE,
+        lenses=["want", {**PLAN, "enabled": False}],
+        backfill_progress={
+            "lenses": {
+                "plan": {
+                    "done": 400,
+                    "total": 900,
+                    "started_at": begun,
+                    "finished_at": None,
+                }
+            }
+        },
+    )
+
+    saved = put(
+        auth_client, observe_project, lenses=[{"id": "want"}, {**PLAN, "enabled": True}]
+    )
+
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    assert started == ["plan"]
+    config = TopicConfig.objects.get(project=observe_project)
+    # What is left is counted again; the sort keeps its 30 days.
+    assert config.backfill_progress["lenses"]["plan"] == {
+        "done": 0,
+        "total": None,
+        "started_at": begun,
+        "finished_at": None,
+    }
+    plan = next(x for x in saved.json()["result"]["lenses"] if x["id"] == "plan")
+    assert plan["sorting"] == {"done": 0, "total": None, "pct": None}
+
+
+def test_a_grouping_whose_sort_finished_is_not_sorted_again(
+    auth_client, observe_project, counts, monkeypatch
+):
+    from tracer.views.topics import lenses as lens_views
+
+    started = []
+    monkeypatch.setattr(
+        lens_views,
+        "_start_lens_backfill",
+        lambda project_id, organization_id, lens_id: started.append(lens_id),
+    )
+    TopicConfig.objects.create(
+        project=observe_project,
+        enabled=True,
+        status=TopicConfigStatus.LIVE,
+        lenses=["want", {**PLAN, "enabled": False}],
+        backfill_progress={
+            "lenses": {"plan": {"done": 9, "total": 9, "finished_at": "2026-12-20"}}
+        },
+    )
+
+    saved = put(
+        auth_client, observe_project, lenses=[{"id": "want"}, {**PLAN, "enabled": True}]
+    )
+
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    assert started == []
+
+
 def test_a_viewer_cannot_save(organization, workspace, observe_project, counts):
     client = viewer(organization, workspace)
     response = put(client, observe_project, reading_model="fast")

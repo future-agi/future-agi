@@ -621,6 +621,84 @@ def test_a_new_lens_pages_the_facts_without_it(
     assert page["next_after"] is None
 
 
+def _plan_sort(config, *, enabled=True):
+    now = timezone.now()
+    plan = {"id": "plan", "question": "Which plan?", "enabled": enabled}
+    config.lenses = ["want", plan]
+    progress = dict(config.backfill_progress)
+    progress["lenses"] = {"plan": {"done": 0, "started_at": now.isoformat()}}
+    config.backfill_progress = progress
+    config.save(update_fields=["lenses", "backfill_progress"])
+    return now
+
+
+def test_a_new_lens_counts_its_whole_30_days_on_the_first_page(
+    observe_project, config, store
+):
+    now = _plan_sort(config)
+    for unit_id, age, readings in [
+        ("u0", timedelta(hours=1), {"want": {}}),
+        ("u1", timedelta(days=10), {"want": {}}),
+        ("u2", timedelta(hours=2), {"want": {}, "plan": {}}),
+        ("u3", timedelta(days=12), {"want": {}}),
+    ]:
+        fact = store.upsert_fact(observe_project, "sessions", unit_id)
+        fact.lens_readings = readings
+        fact.started_at = now - age
+    ask = {"project_id": str(observe_project.id), "lens": "plan"}
+
+    recent = enable.run_backfill_ids({**ask, "window": "recent"})
+    older = enable.run_backfill_ids({**ask, "window": "older"})
+
+    # This week's page counts days 8-30 too, so the progress never reaches
+    # 100% on this week and then falls back as the older days are counted.
+    assert recent["unit_ids"] == ["u0"]
+    assert recent["total"] == 3
+    assert older["unit_ids"] == ["u1", "u3"]
+    assert older["total"] == 0
+    # The workflow's total is the sum of each window's first page.
+    total = recent["total"] + older["total"]
+    done = [1, 3]
+    assert [round(100 * d / total) for d in done] == [33, 100]
+
+
+def test_a_grouping_switched_off_gets_no_more_pages(observe_project, config, store):
+    now = _plan_sort(config, enabled=False)
+    fact = store.upsert_fact(observe_project, "sessions", "u0")
+    fact.lens_readings = {"want": {}}
+    fact.started_at = now - timedelta(hours=1)
+
+    page = enable.run_backfill_ids(
+        {"project_id": str(observe_project.id), "window": "recent", "lens": "plan"}
+    )
+
+    assert page == {"unit_ids": [], "next_after": None, "total": 0}
+
+
+def test_progress_stops_a_grouping_switched_off_meanwhile(observe_project, config):
+    _plan_sort(config, enabled=False)
+
+    result = enable.run_progress(
+        {"project_id": str(observe_project.id), "done": 50, "total": 80, "lens": "plan"}
+    )
+
+    assert result == {"paused": False, "stopped": True}
+    config.refresh_from_db()
+    assert config.backfill_progress["lenses"]["plan"]["done"] == 0
+
+
+def test_a_grouping_switched_off_before_its_first_topics_finds_none(
+    observe_project, config, store
+):
+    _plan_sort(config, enabled=False)
+
+    found = enable.run_enable_discover(
+        {"project_id": str(observe_project.id), "lenses": ["plan"]}
+    )
+
+    assert found == {"topics": 0, "sampled": 0}
+
+
 # ─── Progress, finish, fail ──────────────────────────────────────────────────
 def test_progress_pauses_when_credits_run_out(observe_project, config, monkeypatch):
     module = type(sys)("ee.agenthub.topics.billing")

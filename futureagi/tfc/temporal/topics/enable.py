@@ -246,6 +246,17 @@ def enabled_lenses(lenses) -> list:
     return picked
 
 
+def lens_off(lenses, lens_id) -> bool:
+    """Whether the stored lens ``lens_id`` is switched off in Topics
+    settings: its sort stops there and reads nothing more."""
+    return any(
+        isinstance(entry, dict)
+        and lens_id_of(entry) == str(lens_id)
+        and entry.get("enabled") is False
+        for entry in lenses or []
+    )
+
+
 def _project(project_id):
     from tracer.models.project import Project
 
@@ -569,6 +580,7 @@ def run_enable_discover(input: dict) -> dict:
         specs = [
             stored.get(lens_id, lens_id) if lens_id not in BUILTIN_LENS_IDS else lens_id
             for lens_id in requested
+            if not lens_off(config.lenses, lens_id)
         ]
     else:
         specs = enabled_lenses(config.lenses)
@@ -838,7 +850,19 @@ def run_backfill_ids(input: dict) -> dict:
     limit = max(1, min(int(input.get("limit") or PAGE_LIMIT), PAGE_LIMIT))
     unit = _unit(config, project)
     if lens:
-        return _lens_page(project, unit, lens, window, input.get("after"), limit)
+        if lens_off(config.lenses, lens):
+            # Switched off meanwhile: nothing more to sort (the progress
+            # step that follows stops the sort).
+            return {"unit_ids": [], "next_after": None, "total": 0}
+        # The whole 30 days are counted with this week's first page, so the
+        # progress never reaches 100% on this week and then falls back once
+        # days 8-30 are counted.
+        counted = (
+            _window(0, WINDOW_DAYS, end=end) if window_name == WINDOW_NAMES[0] else None
+        )
+        return _lens_page(
+            project, unit, lens, window, input.get("after"), limit, counted
+        )
     store: ModuleType | None
     try:
         from tracer.services.topics import store as facts_store
@@ -878,7 +902,12 @@ def run_backfill_ids(input: dict) -> dict:
     return {"unit_ids": ids[:room], "next_after": next_after, "total": total}
 
 
-def _lens_page(project, unit: str, lens: str, window, after, limit: int) -> dict:
+def _lens_page(
+    project, unit: str, lens: str, window, after, limit: int, counted=None
+) -> dict:
+    """A page of the window's facts that lack the lens's reading. Its
+    ``total`` counts those facts over ``counted`` (the whole sort's window)
+    on the first page; 0 when ``counted`` is None or on later pages."""
     try:
         from tracer.services.topics import store
     except ImportError:
@@ -890,7 +919,13 @@ def _lens_page(project, unit: str, lens: str, window, after, limit: int) -> dict
         ordered.values_list("unit_id", "lens_readings")[offset : offset + limit]
     )
     ids = [unit_id for unit_id, read in page if lens not in (read or {})]
-    total = facts.exclude(lens_readings__has_key=lens).count() if offset == 0 else 0
+    total = 0
+    if offset == 0 and counted is not None:
+        total = (
+            store.facts(project, unit=unit, window=counted)
+            .exclude(lens_readings__has_key=lens)
+            .count()
+        )
     next_after = offset + limit if len(page) >= limit else None
     return {"unit_ids": ids, "next_after": next_after, "total": total}
 
@@ -930,6 +965,10 @@ def run_progress(input: dict) -> dict:
             return {"paused": False, "stopped": True}
         if not lens and config.status != TopicConfigStatus.BACKFILLING:
             # Turned off (or paused) meanwhile: the sort stops here.
+            return {"paused": False, "stopped": True}
+        if lens and lens_off(config.lenses, lens):
+            # The grouping was switched off meanwhile: its sort stops here.
+            # Switching it back on starts it again where it stopped.
             return {"paused": False, "stopped": True}
         progress = dict(config.backfill_progress or {})
         if lens:

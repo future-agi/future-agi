@@ -8,6 +8,7 @@ import {
   Chip,
   LinearProgress,
   Radio,
+  Skeleton,
   Stack,
   TextField,
   Tooltip,
@@ -37,6 +38,7 @@ import {
   groupingBody,
   groupingName,
   groupingPicks,
+  picksRead,
   previewGroups,
   seedLabels,
   splitAttribute,
@@ -191,7 +193,12 @@ export default function NewGroupingDrawer({
   const create = useCreateLens();
   const preview = useSetupPreview(previewId);
   const pricing = useLiveRead("pricing", { project_id: projectId });
-  const split = useLiveRead("suggestions", { project_id: projectId });
+  // The read Group by started as it opened, when it did: the same window.
+  const [picksScope] = useState(() => picksRead(projectId));
+  const split = useLiveRead("suggestions", picksScope);
+  // The attribute picks are on their way: places hold them meanwhile, so
+  // the picks don't move once they come.
+  const picksPending = split.isLoading;
   const picks = [
     ...groupingPicks(split.data, touched ? pick : null),
     ...attributePicks(split.data),
@@ -490,6 +497,7 @@ export default function NewGroupingDrawer({
             help={`A grouping sorts every ${units.one} into groups, such as product area or language. You see a preview before anything is created.`}
           />
           <Box
+            aria-busy={picksPending || undefined}
             sx={{
               display: "grid",
               gridTemplateColumns: { xs: "1fr", sm: "repeat(3,1fr)" },
@@ -527,6 +535,16 @@ export default function NewGroupingDrawer({
                 </ButtonBase>
               </Tooltip>
             ))}
+            {picksPending &&
+              [0, 1].map((i) => (
+                <Skeleton
+                  key={`pick-${i}`}
+                  data-testid="pick-pending"
+                  variant="rounded"
+                  height={38}
+                  sx={{ borderRadius: "8px" }}
+                />
+              ))}
           </Box>
           {own ? (
             <Stack gap={1.5} sx={{ mt: 1.5 }}>

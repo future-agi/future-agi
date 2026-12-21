@@ -127,17 +127,39 @@ export function groupingBody({ projectId, question, mode, chips, attribute }) {
 }
 
 /**
- * A grouping's first-sort progress, 0 to 100, or null when it is done. The
- * server sends `pct` as a share (0.41), as every Topics progress is.
+ * A grouping's first-sort progress, 0 to 99, or null when it is done. Every
+ * readout of it (the line over the topics, Explore's wait, Group by) shows
+ * this one number: rounded down, as the project's own sort is, and never
+ * 100 while it still sorts. From `done` of `total`, else the server's `pct`
+ * share (0.41).
  */
 export function sortingPct(lens) {
   const sorting = lens?.sorting;
   if (!sorting) return null;
-  if (Number.isFinite(sorting.pct))
-    return Math.min(100, Math.round(sorting.pct * 100));
+  let pct = 0;
   if (sorting.total > 0)
-    return Math.min(100, Math.round((100 * sorting.done) / sorting.total));
-  return 0;
+    pct = (100 * Math.min(sorting.done ?? 0, sorting.total)) / sorting.total;
+  else if (Number.isFinite(sorting.pct))
+    // A share times 100 can land just under a whole number (0.29 * 100).
+    pct = Math.round(sorting.pct * 10000) / 100;
+  return Math.max(0, Math.min(99, Math.floor(pct)));
+}
+
+// The window the starting picks read the project's attributes over: the
+// last 7 days to the latest 10-minute mark, so opening Group by can start
+// the read and the drawer, opened soon after, finds it (one key for both),
+// and the server keeps its answer for those 10 minutes.
+const PICKS_STEP_MS = 10 * 60 * 1000;
+const PICKS_DAYS = 7;
+
+/** The suggestions read New grouping takes its attribute picks from. */
+export function picksRead(projectId, now = Date.now()) {
+  const end = Math.floor(now / PICKS_STEP_MS) * PICKS_STEP_MS;
+  return {
+    project_id: projectId,
+    start: new Date(end - PICKS_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+    end: new Date(end).toISOString(),
+  };
 }
 
 /**

@@ -216,6 +216,70 @@ def test_examples_come_from_the_previews_groups_with_no_model(
     assert next_ones != shown
 
 
+def test_examples_never_show_a_session_or_its_opening_words_twice(
+    auth_client, read_units, no_model, monkeypatch
+):
+    live(read_units, reading_mode="model", basic_only=False)
+    preview_id = preview_attribute(auth_client, read_units)
+    loaded = []
+    # u1 opens with u0's words, as many seeded sessions do.
+    said = {"u1": "Where is my order?", "u0": "Where is  my order?"}
+
+    def load_units(project_id, unit, unit_ids, *, redact_pii=False):
+        loaded.append(list(unit_ids))
+        return {
+            unit_id: UnitText(
+                unit_id=unit_id, excerpt=said.get(unit_id, f"opening of {unit_id}")
+            )
+            for unit_id in unit_ids
+        }
+
+    monkeypatch.setattr(discover, "load_units", load_units)
+    body = {
+        "project_id": str(read_units.id),
+        "question": QUESTION,
+        "preview_id": preview_id,
+        "sample_size": 4,
+    }
+
+    pages = []
+    for page in range(3):
+        response = auth_client.post(EXAMPLES, {**body, "page": page}, format="json")
+        assert response.status_code == status.HTTP_200_OK, response.content
+        pages.append([row["session_id"] for row in response.json()["result"]["rows"]])
+
+    assert pages[0] == ["u0", "u3", "u4", "u2"]
+    assert pages[1] == ["u6", "u5", "u0", "u3"]
+    assert all(len(set(shown)) == len(shown) for shown in pages)
+    assert "u1" not in {unit_id for shown in pages for unit_id in shown}
+    # More examples reads only the units it shows.
+    assert loaded[1:] == [["u6", "u5", "u0", "u3"], ["u4", "u2", "u6", "u5"]]
+
+
+def test_a_unit_in_two_groups_is_an_example_once():
+    entry = {
+        "topics": [
+            {"name": "python", "session_ids": ["u0", "u1"]},
+            {"name": "go", "session_ids": ["u1", "u2"]},
+        ]
+    }
+
+    assert lens_attribute.examples(entry, size=5) == [
+        ("u0", "python"),
+        ("u1", "go"),
+        ("u2", "go"),
+    ]
+    rows = [
+        {"session_id": "a", "excerpt": "Hi there", "label": "x"},
+        {"session_id": "b", "excerpt": "hi  THERE", "label": "y"},
+        {"session_id": "a", "excerpt": "Other words", "label": "x"},
+        {"session_id": "c", "excerpt": "Other words", "label": "z"},
+        {"session_id": "d", "excerpt": "New", "label": "z"},
+    ]
+    kept = [row["session_id"] for row in lens_attribute.distinct(rows)]
+    assert kept == ["a", "c", "d"]
+
+
 def test_examples_on_an_install_whose_models_are_refused_need_a_model(
     auth_client, observe_project, monkeypatch
 ):

@@ -1311,6 +1311,48 @@ describe("the toolbar's menus", () => {
     ).toBeVisible();
   });
 
+  // QA: the line over the topics said 3% while Explore's said 2%; both
+  // now show one number, rounded down.
+  it("says one sort progress over the topics and in Explore", async () => {
+    setup({
+      config: {
+        lenses: [
+          {
+            id: "want",
+            name: "What users want",
+            sorting: { done: 26, total: 1000, pct: 0.026 },
+          },
+        ],
+      },
+    });
+    await table();
+    expect(
+      screen.getByText("What users want · Sorting 30 days · 2%"),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Explore views appear when this grouping finishes sorting · 2%",
+      ),
+    ).toBeVisible();
+  });
+
+  // QA: Add grouping's attribute picks came seconds after the drawer
+  // opened. Opening Group by starts their read, on the drawer's key.
+  it("starts Add grouping's attribute read when Group by opens", async () => {
+    setup();
+    await table();
+    const suggests = () =>
+      state.post.mock.calls.filter(([url]) => url.endsWith("/split/suggest/"));
+    expect(suggests()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /^Group by/ }));
+    await waitFor(() => expect(suggests()).toHaveLength(1));
+    const [, body] = suggests()[0];
+    expect(body.project_id).toBe("one");
+    const end = Date.parse(body.end);
+    expect(end % (10 * 60 * 1000)).toBe(0);
+    expect(end - Date.parse(body.start)).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+
   // QA: the design's guard was not built: a topic of a grouping you added,
   // still on its first sort, says when its page opens rather than opening
   // a page with too little sorted (overview.js:1899-1903).

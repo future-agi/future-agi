@@ -156,10 +156,11 @@ def _lens_item(lens, progress: dict | None = None) -> dict:
     its own settings. ``progress`` is the lens's entry in
     ``backfill_progress["lenses"]`` while a new lens is sorted."""
     progress = progress if isinstance(progress, dict) else None
-    sorting = _sorting(progress)
     failed = bool(progress and progress.get("failed"))
     lens_id = str(lens.get("id") or "") if isinstance(lens, dict) else str(lens)
     enabled = bool(lens.get("enabled", True)) if isinstance(lens, dict) else True
+    # A grouping switched off is not sorting: its sort stopped with it.
+    sorting = _sorting(progress) if enabled else None
     if not isinstance(lens, dict) or lens_id in BUILTIN_LENSES:
         return {
             "id": lens_id,
@@ -197,6 +198,48 @@ def _stored_lens(lens: dict, existing: dict | None = None):
         return lens["id"] if enabled else {"id": lens["id"], "enabled": False}
     kept = dict(existing) if isinstance(existing, dict) else {}
     return {**kept, **lens, "enabled": enabled}
+
+
+def _resumed_sorts(config: TopicConfig, before: dict) -> list[str]:
+    """The groupings this save switches back on whose first sort had not
+    finished (switching one off stops its sort). Their progress starts over
+    on what is left, the units that still lack their reading, and the caller
+    starts their sort again. ``before`` is the stored lenses by id."""
+    progress = dict(config.backfill_progress or {})
+    entries = dict(progress.get("lenses") or {})
+    resumed = []
+    for lens in config.lenses or []:
+        if not isinstance(lens, dict) or lens.get("enabled") is False:
+            continue
+        lens_id = str(lens.get("id") or "")
+        was = before.get(lens_id)
+        entry = entries.get(lens_id)
+        if not (isinstance(was, dict) and was.get("enabled") is False):
+            continue
+        if (
+            not isinstance(entry, dict)
+            or entry.get("finished_at")
+            or entry.get("failed")
+        ):
+            continue
+        entries[lens_id] = {**entry, "done": 0, "total": None, "finished_at": None}
+        resumed.append(lens_id)
+    if resumed:
+        progress["lenses"] = entries
+        config.backfill_progress = progress
+    return resumed
+
+
+def _resume_sorts(project, lens_ids: list[str]) -> None:
+    from tracer.views.topics.lenses import _start_lens_backfill
+
+    for lens_id in lens_ids:
+        try:
+            _start_lens_backfill(str(project.id), str(project.organization_id), lens_id)
+        except Exception:
+            logger.exception(
+                "topics_lens_sort_not_resumed", project_id=str(project.id), lens=lens_id
+            )
 
 
 def _taxonomy_versions(project_id) -> dict[str, int]:
@@ -472,6 +515,7 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     code=ENABLE_UNAVAILABLE,
                 )
             fields = {"updated_at"}
+            resumed: list[str] = []
             if "reading_mode" in data:
                 config.basic_only = data["reading_mode"] == "basic"
                 fields.add("basic_only")
@@ -504,6 +548,13 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                     for lens in data["lenses"]
                 ]
                 fields.add("lenses")
+                if config.enabled and config.status in (
+                    TopicConfigStatus.LIVE,
+                    TopicConfigStatus.BACKFILLING,
+                ):
+                    resumed = _resumed_sorts(config, stored)
+                if resumed:
+                    fields.add("backfill_progress")
             for key in SETTINGS:
                 if key in data and (key in SETTINGS[:5] or _has_field(key)):
                     setattr(config, key, data[key])
@@ -512,6 +563,8 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                 config.save()
             else:
                 config.save(update_fields=sorted(fields))
+        # A grouping switched back on sorts again from where its sort stopped.
+        _resume_sorts(project, resumed)
         return self._gm.success_response(
             _config_item(
                 config,

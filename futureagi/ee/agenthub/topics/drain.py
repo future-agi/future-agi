@@ -87,14 +87,18 @@ def enabled_lenses(stored) -> list:
 
 def lens_specs(stored, lens_ids) -> list:
     """The stored spec of each named lens (a bare id for a built-in or the
-    map-only lens); unknown ids are left out."""
+    map-only lens); unknown ids are left out, and so is a grouping switched
+    off, so a new grouping's sort reads nothing more once it is off."""
     by_id = {lens_id_of(entry): entry for entry in stored or []}
     specs: list[str | dict] = []
     for lens_id in lens_ids or []:
         lens_id = str(lens_id)
         if lens_id in BUILTIN_LENS_IDS or lens_id == MAP_ONLY_LENS:
             specs.append(lens_id)
-        elif isinstance(by_id.get(lens_id), dict):
+        elif (
+            isinstance(by_id.get(lens_id), dict)
+            and by_id[lens_id].get("enabled") is not False
+        ):
             specs.append(dict(by_id[lens_id]))
     return specs
 

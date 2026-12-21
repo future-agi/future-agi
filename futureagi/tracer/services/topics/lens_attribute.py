@@ -29,6 +29,10 @@ MAX_VALUES = 10
 # A group's name is at most this long (a list lens's label).
 LABEL_CHARS = 60
 OTHER = "Other"
+# The units Show examples reads its examples from, before units opening with
+# words already listed are left out (the design draws from 80 rows); More
+# examples pages through what is left.
+EXAMPLE_POOL = 40
 
 
 def readable(key) -> bool:
@@ -157,16 +161,27 @@ def groups(
 def examples(entry: dict, *, size: int, page: int = 0) -> list[tuple[str, str]]:
     """(unit id, group) of ``size`` units a finished grouping preview put in
     its groups, taken in turn from each group, biggest first, so the
-    examples show several groups; ``page`` moves on to the next ones."""
+    examples show several groups; ``page`` moves on to the next ones. A unit
+    in two groups is taken once, the first time its turn comes."""
     queues = [
         [(str(unit_id), str(topic.get("name") or OTHER)) for unit_id in ids]
         for topic in entry.get("topics") or []
         if (ids := topic.get("session_ids") or [])
     ]
     ordered: list[tuple[str, str]] = []
+    taken: set[str] = set()
     depth = max((len(q) for q in queues), default=0)
     for index in range(depth):
-        ordered.extend(q[index] for q in queues if index < len(q))
+        for queue in queues:
+            if index < len(queue) and queue[index][0] not in taken:
+                taken.add(queue[index][0])
+                ordered.append(queue[index])
+    return page_of(ordered, size=size, page=page)
+
+
+def page_of(ordered: list, *, size: int, page: int = 0) -> list:
+    """The ``page``-th ``size`` items of ``ordered``, wrapping round to the
+    start, never holding one item twice."""
     if not ordered:
         return []
     start = (max(0, int(page)) * size) % len(ordered)
@@ -174,3 +189,24 @@ def examples(entry: dict, *, size: int, page: int = 0) -> list[tuple[str, str]]:
     if len(picked) < size and len(ordered) > len(picked):
         picked += ordered[: min(size - len(picked), start)]
     return picked
+
+
+def _said(text) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def distinct(rows: list[dict]) -> list[dict]:
+    """Example rows (``{session_id, excerpt, label}``) with no session and no
+    opening words shown twice: many units can open with the same words, and
+    the design lists each opening once."""
+    seen_ids: set[str] = set()
+    seen_said: set[str] = set()
+    out = []
+    for row in rows:
+        unit_id, said = str(row.get("session_id") or ""), _said(row.get("excerpt"))
+        if unit_id in seen_ids or said in seen_said:
+            continue
+        seen_ids.add(unit_id)
+        seen_said.add(said)
+        out.append(row)
+    return out
