@@ -351,8 +351,15 @@ def telemetry_summary() -> str:
     if config.telemetry_is_disabled():
         return "off: nothing is sent, not even a registration"
     host = config.get_telemetry_url().split("://", 1)[-1].split("/", 1)[0]
+    # Emails ride on the registration only with their own opt-in.
+    emails = (
+        "with owner, admin and staff emails"
+        if config.telemetry_shares_admin_emails()
+        else "with no email (FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true adds "
+        "owner, admin and staff emails)"
+    )
     return (
-        "on: owner, admin and staff emails once, then usage counts every "
+        f"on: one registration {emails}, then usage counts every "
         f"{config.get_telemetry_interval_hours()} h and content-free journey "
         "events, such as sign-ins, API key creation and one per request made "
         "with a sign-in, an API key, or an agent or MCP client header "
