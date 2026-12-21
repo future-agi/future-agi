@@ -24,6 +24,22 @@ vi.mock("src/routes/hooks", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      post: vi.fn().mockResolvedValue({
+        data: {
+          secret: "JBSWY3DPEHPK3PXP",
+          qr_code: "data:image/png;base64,iVBORw0KGgo=",
+        },
+      }),
+    },
+  };
+});
+
 function ApiKeyFormHarness({ isJsonKey = false }) {
   const { control } = useForm({ defaultValues: { key: "" } });
   return <APIKeyForm control={control} isJsonKey={isJsonKey} />;
