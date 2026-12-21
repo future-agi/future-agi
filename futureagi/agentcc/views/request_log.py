@@ -36,11 +36,21 @@ from agentcc.serializers.request_log import (
     AgentccRequestLogMetadataValuesResponseSerializer,
     AgentccRequestLogMetadataValuesSerializer,
     AgentccRequestLogSerializer,
+    AgentccRequestVolumeQuerySerializer,
+    AgentccRequestVolumeResponseSerializer,
+    AgentccRequestVolumeSerializer,
     AgentccSessionSerializer,
 )
 from agentcc.serializers.request_queries import (
     GatewayRequestLogQuerySerializer,
     GatewayRequestLogStatusQuerySerializer,
+)
+from agentcc.services.analytics import (
+    ChartWindowTooLarge,
+    InvalidGranularity,
+    get_request_volume,
+    parse_time_zone,
+    parse_volume_time_range,
 )
 from agentcc.services.cost_pricing import (
     COST_SOURCE_UNPRICED,
@@ -445,6 +455,53 @@ class AgentccRequestLogViewSet(BaseModelViewSetMixinWithUserOrg, ReadOnlyModelVi
         except Exception as e:
             logger.exception("request_log_metadata_values_error", error=str(e))
             return self._gm.bad_request("Could not load filter options")
+
+    @validated_request(
+        auto_schema=ExplicitQueryAutoSchema,
+        query_serializer=AgentccRequestVolumeQuerySerializer,
+        responses={
+            200: AgentccRequestVolumeResponseSerializer,
+            400: AgentccErrorResponseSerializer,
+        },
+    )
+    @action(detail=False, methods=["get"], pagination_class=None)
+    def volume(self, request):
+        """Requests, errors and refusals per time bucket, under the list's own filters."""
+        self._status_codes = self._validated_status_codes(request.query_params)
+        try:
+            period_start, period_end, granularity = parse_volume_time_range(
+                request.query_params
+            )
+            queryset = self.get_queryset()
+            raw_categories = request.query_params.get("error_category")
+            if raw_categories:
+                categories = [c.strip() for c in raw_categories.split(",") if c.strip()]
+                if categories:
+                    has_col = any(
+                        f.name == "error_category"
+                        for f in queryset.model._meta.get_fields()
+                    )
+                    if has_col:
+                        queryset = queryset.filter(error_category__in=categories)
+                    else:
+                        queryset = queryset.filter(
+                            metadata__error_category__in=categories
+                        )
+            result = get_request_volume(
+                queryset,
+                period_start,
+                period_end,
+                granularity,
+                zone=parse_time_zone(request.query_params),
+            )
+            return self._gm.success_response(
+                AgentccRequestVolumeSerializer(result).data
+            )
+        except (ChartWindowTooLarge, InvalidGranularity) as e:
+            return self._gm.bad_request(str(e))
+        except Exception as e:
+            logger.exception("request_log_volume_error", error=str(e))
+            return self._gm.bad_request("Could not count requests over time")
 
     @action(detail=False, methods=["get"])
     def sessions(self, request):

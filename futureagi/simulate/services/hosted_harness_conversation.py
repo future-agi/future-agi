@@ -48,8 +48,8 @@ from simulate.services.run_outcome import (
 from simulate.services.run_results_v3_page import run_outcome_summaries
 from simulate.services.run_results_v3_scoring import HARNESS_PASSED
 from simulate.utils.processing_outcomes import is_harness_verdict_withheld
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import get_private_object, put_private_object
+from tfc.utils.storage_client import get_storage_client
 
 CONVERSATION_SCHEMA_VERSION = "futureagi.harness-conversation.v1"
 EVENT_SCHEMA_VERSION = "futureagi.harness-conversation-event.v1"
@@ -1905,6 +1905,7 @@ def ingest_conversation_events(
                 conversation,
                 event,
                 chat_only=lease.attempt_id is None,
+                lease_scope=f"lease:{lease.id}:{lease.fence_hash}",
                 pending_messages=pending_messages,
             )
         _flush_pending_messages(pending_messages)
@@ -1956,6 +1957,7 @@ def _ingest_event(
     event: dict[str, Any],
     *,
     chat_only: bool = False,
+    lease_scope: str = "",
     pending_messages: dict[str, HostedHarnessConversationMessage] | None = None,
 ) -> None:
     canonical = {key: value for key, value in event.items() if key != "digest"}
@@ -1998,6 +2000,7 @@ def _ingest_event(
                                 bill_builder_turn,
                                 str(conversation.id),
                                 existing_payload,
+                                lease_scope=lease_scope,
                             )
                         )
         return
@@ -2057,7 +2060,12 @@ def _ingest_event(
 
         # A turn in a chat sandbox of its own: no attempt's ledger covers its spend.
         transaction.on_commit(
-            partial(bill_builder_turn, str(conversation.id), event.get("payload") or {})
+            partial(
+                bill_builder_turn,
+                str(conversation.id),
+                event.get("payload") or {},
+                lease_scope=lease_scope,
+            )
         )
     _project_event(conversation, event, pending_messages=pending_messages)
 
@@ -4122,20 +4130,32 @@ def store_workspace_archive(
     validate_workspace_archive(body)
     scenario_count = _workspace_scenario_count(body)
     key = _workspace_object_key(conversation, actual)
-    client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        UPLOAD_BUCKET_NAME,
+    put_private_object(
         key,
         io.BytesIO(body),
         len(body),
         content_type="application/gzip",
+        client=get_storage_client(),
     )
     HostedHarnessConversation.no_workspace_objects.filter(id=conversation.id).update(
         latest_workspace_digest=actual,
         latest_workspace_object_key=key,
         latest_scenario_count=scenario_count,
         last_activity_at=timezone.now(),
+    )
+    from simulate.utils.websocket_notifications import (
+        EnvironmentUpdateResource,
+        schedule_environment_update,
+    )
+
+    schedule_environment_update(
+        organization_id=conversation.organization_id,
+        workspace_id=conversation.workspace_id,
+        resource=EnvironmentUpdateResource.CONVERSATION,
+        environment_id=conversation.job_id,
+        job_id=conversation.job_id,
+        state=conversation.state,
+        stage=conversation.current_stage,
     )
     return {"digest": actual, "size": size}
 
@@ -4156,7 +4176,7 @@ def load_workspace_archive(conversation: HostedHarnessConversation) -> bytes | N
 
 def _read_object(object_key: str) -> bytes | None:
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=get_storage_client())
     except S3Error as exc:
         if exc.code != "NoSuchKey":
             raise
