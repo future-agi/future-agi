@@ -11409,6 +11409,7 @@ export interface SkillCreateApi {
   icon?: string;
   /** @minLength 1 */
   instructions: string;
+  /** @maxItems 40 */
   tool_names?: string[];
   example_trajectories?: SkillCreateApiExampleTrajectoriesItem[];
   /** @minItems 1 */
@@ -11472,6 +11473,7 @@ export interface SkillUpdateRequestApi {
   icon?: string;
   /** @minLength 1 */
   instructions?: string;
+  /** @maxItems 40 */
   tool_names?: string[];
   trigger_phrases?: string[];
   is_active?: boolean;
@@ -13014,13 +13016,76 @@ export interface QueueExportToDatasetResponseApi {
   result: QueueExportToDatasetResultApi;
 }
 
-export type QueueExportAnnotationsResponseApiResultItem = {
-  [key: string]: unknown;
+export interface QueueExportReviewApi {
+  requires_review: boolean;
+  status: string;
+  notes: string;
+  /** @minLength 1 */
+  reviewed_at: string;
+  /** @minLength 1 */
+  reviewed_by_id: string;
+  reviewed_by_name: string;
+  reviewed_by_email: string;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type QueueExportAnnotationApiValue = { [key: string]: unknown };
+
+export interface QueueExportAnnotationApi {
+  /** @minLength 1 */
+  label_id: string;
+  /** @minLength 1 */
+  label_name: string;
+  /** Any valid JSON value. */
+  value: QueueExportAnnotationApiValue;
+  notes: string;
+  /** @minLength 1 */
+  annotator_id: string;
+  annotator_name: string;
+  annotator_email: string;
+  score_source: string;
+  /** @minLength 1 */
+  created_at: string;
+  /** @minLength 1 */
+  updated_at: string;
+}
+
+export type QueueExportRowApiAnnotationMetrics = {
+  [key: string]: { [key: string]: unknown };
 };
+
+export type QueueExportRowApiEvals = {
+  [key: string]: { [key: string]: unknown };
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type QueueExportRowApiSource = { [key: string]: unknown };
+
+export interface QueueExportRowApi {
+  /** @minLength 1 */
+  item_id: string;
+  /** @minLength 1 */
+  source_type: string;
+  source_id: string;
+  /** @minLength 1 */
+  status: string;
+  order: number;
+  review: QueueExportReviewApi;
+  item_notes: string;
+  annotations: QueueExportAnnotationApi[];
+  annotation_metrics: QueueExportRowApiAnnotationMetrics;
+  evals: QueueExportRowApiEvals;
+  /** Any valid JSON value. */
+  source: QueueExportRowApiSource;
+}
 
 export interface QueueExportAnnotationsResponseApi {
   status?: boolean;
-  result: QueueExportAnnotationsResponseApiResultItem[];
+  result: QueueExportRowApi[];
 }
 
 export interface QueueExportScheduledResponseApi {
@@ -14967,10 +15032,20 @@ export interface OperationConfigResponseApi {
 
 export type RerunOperationRequestApiConfig = { [key: string]: unknown };
 
+export type RerunOperationRequestApiScope =
+  (typeof RerunOperationRequestApiScope)[keyof typeof RerunOperationRequestApiScope];
+
+export const RerunOperationRequestApiScope = {
+  all: "all",
+  failed: "failed",
+  failed_only: "failed_only",
+} as const;
+
 export interface RerunOperationRequestApi {
   /** @minLength 1 */
   operation_type: string;
   config?: RerunOperationRequestApiConfig;
+  scope?: RerunOperationRequestApiScope;
 }
 
 export interface RerunOperationResultApi {
@@ -15545,6 +15620,7 @@ export interface DatasetColumnDetailItemApi {
   /** @minLength 1 */
   name: string;
   data_type?: string;
+  source?: string;
 }
 
 export interface DatasetColumnDetailResultApi {
@@ -42154,6 +42230,7 @@ export interface AgentVersionListResponseApi {
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
   no_code_changes_from?: number | null;
+  readonly can_settle_connector?: boolean;
   source?: AgentVersionSourceApi | null;
   readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
@@ -42338,6 +42415,7 @@ export interface AgentVersionResponseApi {
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
   no_code_changes_from?: number | null;
+  readonly can_settle_connector?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -42744,6 +42822,7 @@ export interface AgentVersionDetailResponseApi {
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
   no_code_changes_from?: number | null;
+  readonly can_settle_connector?: boolean;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly participants?: readonly HarnessEnvironmentWorkerApi[];
@@ -44258,8 +44337,8 @@ export interface AgentFixVerdictApi {
   accepted: boolean;
   /** @minLength 1 */
   reason: string;
-  target_pass_rate?: number[];
-  held_back_pass_rate?: number[];
+  target_pass_rate?: number[] | null;
+  held_back_pass_rate?: number[] | null;
   must_pass_regressions: string[];
   must_pass_within_noise?: string[];
   tiers?: AgentFixVerdictTierApi[];
@@ -46514,6 +46593,8 @@ export type ALKSimulateProvisionPersonaApiPersona = { [key: string]: unknown };
 export interface ALKSimulateProvisionPersonaApi {
   /** @maxLength 255 */
   name?: string;
+  /** @maxLength 255 */
+  scenario_key?: string;
   /** @maxLength 255 */
   scenario_name?: string;
   /** @maxLength 255 */
@@ -59701,6 +59782,11 @@ export interface HarnessFailureApi {
    * @maxLength 2000
    */
   message: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  cause?: string;
 }
 
 export type HarnessBenchmarkVerdictApiSchemaVersion =
@@ -63790,6 +63876,8 @@ export interface ScenarioCreateRequestApi {
   name: string;
   description?: string;
   dataset_id?: string;
+  /** Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported. */
+  selected_column_ids?: string[];
   kind?: ScenarioCreateRequestApiKind;
   /** @minLength 1 */
   script_url?: string;
@@ -63852,6 +63940,10 @@ export interface ScenarioCreateResponseApi {
   readonly message?: string;
   scenario?: ScenarioResponseApi;
   readonly status?: ScenarioCreateResponseApiStatus;
+}
+
+export interface ScenarioMultiDatasetResponseApi {
+  readonly column_configs?: readonly ScenarioResponseApi[];
 }
 
 export type ScenarioDetailResponseApiScenarioType =
@@ -66789,10 +66881,14 @@ export interface AskCheckRequestApi {
 
 export type AskKindCountsApiNotCaptured = { [key: string]: number };
 
+export type AskKindCountsApiTrialsByCause = { [key: string]: string[] };
+
 export interface AskKindCountsApi {
   present: number;
   not_applicable: number;
   not_captured: AskKindCountsApiNotCaptured;
+  trials_by_cause?: AskKindCountsApiTrialsByCause;
+  not_applicable_trials?: string[];
 }
 
 export type AskCheckedQuestionApiByKind = { [key: string]: AskKindCountsApi };
@@ -68628,6 +68724,70 @@ export interface DashboardFilterValuesQueryApi {
   attribute_type?: DashboardFilterValuesQueryApiAttributeType;
 }
 
+export type DashboardWidgetExportApiQueryConfig = { [key: string]: unknown };
+
+export type DashboardWidgetExportApiChartConfig = { [key: string]: unknown };
+
+export interface DashboardWidgetExportApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  description?: string;
+  /** @minimum 0 */
+  position?: number;
+  /**
+   * @minimum 1
+   * @maximum 12
+   */
+  width?: number;
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  height?: number;
+  query_config?: DashboardWidgetExportApiQueryConfig;
+  chart_config?: DashboardWidgetExportApiChartConfig;
+}
+
+export interface DashboardExportDashboardApi {
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  description?: string;
+  widgets?: DashboardWidgetExportApi[];
+}
+
+export interface DashboardExportPayloadApi {
+  schema_version: number;
+  exported_at?: string;
+  dashboard: DashboardExportDashboardApi;
+}
+
+export interface DashboardDetailApi {
+  readonly id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  name: string;
+  description?: string;
+  readonly workspace?: string;
+  created_by?: UserApi;
+  updated_by?: UserApi;
+  readonly created_at?: string;
+  readonly updated_at?: string;
+  readonly widgets?: string;
+}
+
+export interface DashboardDetailResponseApi {
+  status?: boolean;
+  result: DashboardDetailApi;
+}
+
 export type DashboardMetricCatalogItemApiPropertyKind =
   (typeof DashboardMetricCatalogItemApiPropertyKind)[keyof typeof DashboardMetricCatalogItemApiPropertyKind];
 
@@ -69784,20 +69944,9 @@ export interface DashboardSampleOptInApi {
   allow_sampled?: boolean;
 }
 
-export interface DashboardDetailApi {
-  readonly id?: string;
-  /**
-   * @minLength 1
-   * @maxLength 255
-   */
-  name: string;
-  description?: string;
-  readonly workspace?: string;
-  created_by?: UserApi;
-  updated_by?: UserApi;
-  readonly created_at?: string;
-  readonly updated_at?: string;
-  readonly widgets?: string;
+export interface DashboardExportResponseApi {
+  status?: boolean;
+  result: DashboardExportPayloadApi;
 }
 
 export interface DashboardResolveWorkspaceApi {
@@ -97643,14 +97792,27 @@ export const ModelHubSkillsFilterValuesListLoadResult = {
 export type ModelHubSkillsImportCreateBody = {
   /** Repeat this multipart part for each file. Filename is its relative POSIX path. */
   files: Blob;
-  /** JSON array of bundle keys returned by preview. */
+  /**
+   * JSON array of bundle keys returned by preview.
+   * @minLength 1
+   */
   selected: string;
-  /** JSON array of labels to move. */
+  /**
+   * JSON array of labels to move.
+   * @minLength 1
+   */
   labels?: string;
   acknowledge_warnings?: boolean;
-  /** JSON object mapping preview bundle keys to reviewed release revisions. */
+  /**
+   * JSON object mapping preview bundle keys to reviewed release revisions.
+   * @minLength 1
+   */
   expected_release_revisions?: string;
-  /** JSON object mapping bundle keys to the exact reviewed omitted path/reason pairs. Required to import a supported subset. */
+  /**
+   * JSON object mapping bundle keys to the exact reviewed omitted path/reason pairs. Required to import a supported subset.
+   * @minLength 1
+   * @maxLength 100000
+   */
   acknowledged_omissions?: string;
 };
 
@@ -98589,12 +98751,22 @@ export type OmegaHubV1ReviewVersionsYankCreateBody = {
   reason: string;
 };
 
+export type OmegaHubV1SubmissionsCreateBodyChannel =
+  (typeof OmegaHubV1SubmissionsCreateBodyChannel)[keyof typeof OmegaHubV1SubmissionsCreateBodyChannel];
+
+export const OmegaHubV1SubmissionsCreateBodyChannel = {
+  cli: "cli",
+  web: "web",
+  github: "github",
+} as const;
+
 export type OmegaHubV1SubmissionsCreateBody = {
   bundle: Blob;
   publisher?: string;
-  channel?: string;
+  channel?: OmegaHubV1SubmissionsCreateBodyChannel;
   name?: string;
   version?: string;
+  /** @maxLength 500 */
   notes?: string;
   githubCommit?: string;
 };
@@ -99101,13 +99273,23 @@ export type SimulateApiAgentDefinitionOperationsList200 = {
 };
 
 export type SimulateApiAgentFixEngineCandidatesBodyOne = {
+  /**
+   * @minimum 1
+   * @maximum 32767
+   */
   attempt: number;
+  /** @maxLength 4000 */
   summary?: string;
   tree: Blob;
 };
 
 export type SimulateApiAgentFixEngineCandidatesBodyTwo = {
+  /**
+   * @minimum 1
+   * @maximum 32767
+   */
   attempt: number;
+  /** @maxLength 4000 */
   summary?: string;
   tree: Blob;
 };
@@ -99168,11 +99350,19 @@ export type SimulateApiAgentFixRunsListParams = {
 
 export type SimulateApiAgentFixRunsSubmitAttemptBody = {
   source_run_id: string;
+  /** @maxLength 2000 */
   summary?: string;
-  /** A GitHub agent's change is refused unless this is the brief's base_commit. */
+  /**
+   * A GitHub agent's change is refused unless this is the brief's base_commit.
+   * @maxLength 64
+   */
   base_commit?: string;
   locked_paths?: string[];
-  /** The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once. */
+  /**
+   * The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.
+   * @minimum 1
+   * @maximum 500
+   */
   budget_credits?: number;
   /** A `source/`-rooted tar.gz: each file of the brief it keeps, changed or not, and any new file. A file of the brief left out is deleted. */
   tree: Blob;
@@ -99248,11 +99438,26 @@ export type SimulateApiAgentPromptOptimiserList200 = {
   results: AgentPromptOptimiserRunListApi[];
 };
 
+export type SimulateApiAlkSimulateCallExecutionsRecordingUploadBodyKind =
+  (typeof SimulateApiAlkSimulateCallExecutionsRecordingUploadBodyKind)[keyof typeof SimulateApiAlkSimulateCallExecutionsRecordingUploadBodyKind];
+
+export const SimulateApiAlkSimulateCallExecutionsRecordingUploadBodyKind = {
+  combined: "combined",
+  stereo: "stereo",
+  customer: "customer",
+  assistant: "assistant",
+} as const;
+
 export type SimulateApiAlkSimulateCallExecutionsRecordingUploadBody = {
   file: Blob;
+  /** @maxLength 200 */
   filename?: string;
+  /**
+   * @minLength 1
+   * @pattern ^(?:sha256:)?[0-9a-fA-F]{64}$
+   */
   sha256?: string;
-  kind?: string;
+  kind?: SimulateApiAlkSimulateCallExecutionsRecordingUploadBodyKind;
 };
 
 export type SimulateApiCallExecutionsListParams = {
@@ -99609,13 +99814,36 @@ export const SimulateApiHarnessEnvironmentsPeekEvidenceSourceKind = {
   call: "call",
 } as const;
 
+/**
+ * What the file is for: `knowledge`, a document an actor may be given to read.
+ */
+export type SimulateApiHarnessEnvironmentsUploadFileBodyKind =
+  (typeof SimulateApiHarnessEnvironmentsUploadFileBodyKind)[keyof typeof SimulateApiHarnessEnvironmentsUploadFileBodyKind];
+
+export const SimulateApiHarnessEnvironmentsUploadFileBodyKind = {
+  knowledge: "knowledge",
+} as const;
+
+/**
+ * The file's role: `policy` (a policy or reference), `seed_records` (records the world starts with) or `evaluator_only` (kept from the agent and every actor). Left out, the file has no role.
+ */
+export type SimulateApiHarnessEnvironmentsUploadFileBodyRole =
+  (typeof SimulateApiHarnessEnvironmentsUploadFileBodyRole)[keyof typeof SimulateApiHarnessEnvironmentsUploadFileBodyRole];
+
+export const SimulateApiHarnessEnvironmentsUploadFileBodyRole = {
+  policy: "policy",
+  seed_records: "seed_records",
+  evaluator_only: "evaluator_only",
+} as const;
+
 export type SimulateApiHarnessEnvironmentsUploadFileBody = {
   file: Blob;
   /** What the file is for: `knowledge`, a document an actor may be given to read. */
-  kind: string;
+  kind: SimulateApiHarnessEnvironmentsUploadFileBodyKind;
+  /** @minimum 0 */
   expected_revision?: number;
   /** The file's role: `policy` (a policy or reference), `seed_records` (records the world starts with) or `evaluator_only` (kept from the agent and every actor). Left out, the file has no role. */
-  role?: string;
+  role?: SimulateApiHarnessEnvironmentsUploadFileBodyRole;
 };
 
 export type SimulateApiHarnessEnvironmentsLogsParams = {
@@ -99746,31 +99974,71 @@ export type SimulateApiHarnessEnvironmentsScenarioRunsParams = {
   suite_version_id?: string;
 };
 
+export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOnePurpose =
+  (typeof SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOnePurpose)[keyof typeof SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOnePurpose];
+
+export const SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOnePurpose =
+  {
+    policy: "policy",
+    reference: "reference",
+    seed_records: "seed_records",
+  } as const;
+
 export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOne =
   {
     import_ref?: string;
+    /** @minimum 1 */
     expected_revision?: number;
+    /**
+     * @minLength 1
+     * @maxLength 128
+     */
     idempotency_key?: string;
     expected_environment_version_id: string;
+    /**
+     * @minLength 1
+     * @maxLength 255
+     */
     target_table?: string;
     expected_draft_id?: string;
+    /** @minimum 0 */
     expected_draft_revision: number;
-    purpose?: string;
+    purpose?: SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyOnePurpose;
     file?: Blob;
     /** Repeat this multipart field for each file in the batch. */
     files?: Blob;
   };
 
+export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwoPurpose =
+  (typeof SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwoPurpose)[keyof typeof SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwoPurpose];
+
+export const SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwoPurpose =
+  {
+    policy: "policy",
+    reference: "reference",
+    seed_records: "seed_records",
+  } as const;
+
 export type SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwo =
   {
     import_ref?: string;
+    /** @minimum 1 */
     expected_revision?: number;
+    /**
+     * @minLength 1
+     * @maxLength 128
+     */
     idempotency_key?: string;
     expected_environment_version_id: string;
+    /**
+     * @minLength 1
+     * @maxLength 255
+     */
     target_table?: string;
     expected_draft_id?: string;
+    /** @minimum 0 */
     expected_draft_revision: number;
-    purpose?: string;
+    purpose?: SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTwoPurpose;
     file?: Blob;
     /** Repeat this multipart field for each file in the batch. */
     files?: Blob;
@@ -99824,7 +100092,10 @@ export type SimulateApiHarnessJobsBundleUploadBody = {
 export type SimulateApiHarnessJobsSecretFileUploadBody = {
   /** Credential file; transferred without entering job JSON. */
   file: Blob;
-  /** Environment variable that will point to the mounted file. */
+  /**
+   * Environment variable that will point to the mounted file.
+   * @minLength 1
+   */
   environment_name: string;
 };
 
@@ -100753,21 +101024,11 @@ export type SimulateScenariosListParams = {
 };
 
 export type SimulateScenariosGetColumnsListParams = {
-  search?: string;
-  agent_definition_id?: string;
   /**
+   * JSON array of scenario UUIDs
    * @minLength 1
    */
-  agent_type?: string;
-  /**
-   * @minimum 1
-   */
-  page?: number;
-  /**
-   * @minimum 1
-   * @maximum 5000
-   */
-  limit?: number;
+  scenarios: string;
 };
 
 export type SimulateTestExecutionsReadParams = {

@@ -176,7 +176,7 @@ function BriefBody({ sourceRunId, active }: BriefBodyProps) {
                   ? "solar:check-circle-linear"
                   : "solar:clipboard-text-linear"
               }
-              width={14}
+              width={13}
             />
           }
           sx={{ flexShrink: 0 }}
@@ -238,7 +238,7 @@ function BriefBody({ sourceRunId, active }: BriefBodyProps) {
                     ? "solar:info-circle-linear"
                     : "solar:danger-triangle-linear"
                 }
-                width={16}
+                width={14}
               />
             }
             data-testid={
@@ -262,7 +262,7 @@ function BriefBody({ sourceRunId, active }: BriefBodyProps) {
                   component={RouterLink}
                   href={runningEpochHref}
                   endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={14} />
+                    <Iconify icon="solar:arrow-right-linear" width={13} />
                   }
                   data-testid="open-running-epoch-link"
                 >

@@ -95,6 +95,16 @@ class ToolContext:
     def workspace_id(self):
         return self.workspace.id
 
+    @property
+    def is_authenticated(self) -> bool:
+        """True when both user and organization are bound on this context."""
+        return self.user is not None and self.organization is not None
+
+    @classmethod
+    def unauthenticated(cls) -> ToolContext:
+        """Sentinel context for callers without an authenticated user/org/workspace."""
+        return cls(user=None, organization=None, workspace=None)
+
 
 @dataclass
 class ToolResult:
@@ -203,6 +213,8 @@ class BaseTool(ABC):
     description: str
     category: str
     input_model: ClassVar[type[PydanticBaseModel]] = EmptyInput
+    # Wall-clock seconds an agent gives this tool; None uses the caller default.
+    timeout_seconds: ClassVar[float | None] = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

@@ -14,7 +14,7 @@ import Section from "../components/Section";
 
 const mono = {
   fontFamily: '"JetBrains Mono", "SFMono-Regular", Menlo, Consolas, monospace',
-  fontSize: 12,
+  fontSize: 11,
 };
 
 /**

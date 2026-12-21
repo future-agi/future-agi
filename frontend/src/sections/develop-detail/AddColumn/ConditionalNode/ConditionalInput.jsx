@@ -12,7 +12,44 @@ import PropTypes from "prop-types";
 
 const startRegex = /.*{{[^}\s]*(?!}})$/;
 
-const ConditionalInput = ({ control, fieldName, allColumns }) => {
+export const buildConditionalVariableOptions = (
+  allColumns = [],
+  jsonSchemas = {},
+  searchText = "",
+) => {
+  const lower = searchText.toLowerCase();
+  return allColumns.reduce((filtered, column) => {
+    const name = column?.headerName;
+    if (!name) return filtered;
+
+    if (name.toLowerCase().startsWith(lower)) {
+      filtered.push({
+        label: name,
+        value: `{{${name}}}`,
+      });
+    }
+
+    jsonSchemas?.[column?.field]?.keys?.forEach((path) => {
+      const fullPath = `${name}.${path}`;
+      if (fullPath.toLowerCase().startsWith(lower)) {
+        filtered.push({
+          label: fullPath,
+          value: `{{${fullPath}}}`,
+          isJsonPath: true,
+        });
+      }
+    });
+
+    return filtered;
+  }, []);
+};
+
+const ConditionalInput = ({
+  control,
+  fieldName,
+  allColumns,
+  jsonSchemas = {},
+}) => {
   const theme = useTheme();
   const [showDropdown, setShowDropdown] = useState(false);
   const [dropdownPosition, setDropdownPosition] = useState({ x: 0, y: 0 });
@@ -32,7 +69,7 @@ const ConditionalInput = ({ control, fieldName, allColumns }) => {
     const textarea = textareaRef.current;
     if (!textarea) return "";
     const { selectionStart } = textarea;
-    const textBeforeCursor = field.value.substring(0, selectionStart);
+    const textBeforeCursor = (field.value ?? "").substring(0, selectionStart);
 
     if (!startRegex.test(textBeforeCursor)) return "";
     const lastOpenBracketIndex = textBeforeCursor.lastIndexOf("{{");
@@ -40,19 +77,10 @@ const ConditionalInput = ({ control, fieldName, allColumns }) => {
     return textBeforeCursor.substring(lastOpenBracketIndex + 2, selectionStart);
   }, [field.value]);
 
-  const columnOptions = useMemo(() => {
-    return allColumns.reduce((filtered, column) => {
-      if (
-        column?.headerName?.toLowerCase().startsWith(searchText.toLowerCase())
-      ) {
-        filtered.push({
-          label: column.headerName,
-          value: `{{${column.headerName}}}`,
-        });
-      }
-      return filtered;
-    }, []);
-  }, [allColumns, searchText]);
+  const columnOptions = useMemo(
+    () => buildConditionalVariableOptions(allColumns, jsonSchemas, searchText),
+    [allColumns, jsonSchemas, searchText],
+  );
 
   const onCloseDropdown = () => {
     setShowDropdown(false);
@@ -142,19 +170,21 @@ const ConditionalInput = ({ control, fieldName, allColumns }) => {
   const onKeyDown = (e) => {
     e.stopPropagation();
 
+    const hasOptions = showDropdown && columnOptions.length > 0;
     if (e.key === "Escape") {
       onCloseDropdown();
-    } else if (e.key === "ArrowDown" && showDropdown) {
+    } else if (e.key === "ArrowDown" && hasOptions) {
       e.preventDefault();
       setSelectedIndex((prev) => (prev + 1) % columnOptions.length);
-    } else if (e.key === "ArrowUp" && showDropdown) {
+    } else if (e.key === "ArrowUp" && hasOptions) {
       e.preventDefault();
       setSelectedIndex((prev) =>
         prev > 0 ? prev - 1 : columnOptions.length - 1,
       );
-    } else if (e.key === "Enter" && showDropdown) {
+    } else if (e.key === "Enter" && hasOptions) {
       e.preventDefault();
-      handleVariableSelect(columnOptions[selectedIndex]);
+      const option = columnOptions[selectedIndex] ?? columnOptions[0];
+      if (option) handleVariableSelect(option);
     }
   };
 
@@ -183,7 +213,7 @@ const ConditionalInput = ({ control, fieldName, allColumns }) => {
 
       <Popper
         ref={popperRef}
-        open={showDropdown}
+        open={showDropdown && columnOptions.length > 0}
         style={{
           position: "absolute",
           transform: `translate(${dropdownPosition.x}px, ${dropdownPosition.y}px)`,
@@ -234,6 +264,7 @@ ConditionalInput.propTypes = {
   control: PropTypes.object.isRequired,
   fieldName: PropTypes.string.isRequired,
   allColumns: PropTypes.array.isRequired,
+  jsonSchemas: PropTypes.object,
 };
 
 export default ConditionalInput;

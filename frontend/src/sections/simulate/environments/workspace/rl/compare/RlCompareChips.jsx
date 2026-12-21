@@ -102,7 +102,7 @@ export default function RlCompareChips({
                 >
                   <Iconify
                     icon="solar:close-linear"
-                    width={12}
+                    width={11}
                     sx={{ color: "text.tertiary" }}
                   />
                 </IconButton>
@@ -119,7 +119,7 @@ export default function RlCompareChips({
               size="small"
               disabled={full}
               onClick={(event) => setAnchor(event.currentTarget)}
-              startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
               sx={{
                 borderStyle: "dashed",
                 borderColor: "divider",

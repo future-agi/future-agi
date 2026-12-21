@@ -1819,18 +1819,34 @@ class ClickHouseFilterBuilder:
         return self._candidate_filter(span_column)
 
     def _candidate_trace_filter(self, column: str = "trace_id") -> str:
-        """Scope trace-membership reads for either trace or span candidates."""
+        """Scope trace-membership reads for either trace or span candidates.
+
+        Span candidates resolve to their traces through a spans subquery keyed
+        on the span id. The spans table's ``id`` and ``trace_id`` are both
+        ``String`` (``002_spans_v2.sql`` and the legacy ``schema.py`` table),
+        so ``toString`` changed no value on them; it only hid ``id`` from
+        ``idx_id`` and ``trace_id`` from ``idx_trace_id`` and the sorting key.
+        Each annotation-candidate residual therefore read the project's whole
+        retained span history. Both are compared bare here, as the trace-mode
+        ``_candidate_filter`` already does. Every other outer column keeps the
+        cast: the trace-tags ``id`` and the saved-tags ``entity_id`` are not
+        this table's ``trace_id``.
+        """
 
         if self.candidate_ids_param is None:
             return ""
         if self.query_mode == self.QUERY_MODE_TRACE:
             return self._candidate_filter(column)
+        if column == "trace_id":
+            outer_column, selected = "trace_id", "trace_id"
+        else:
+            outer_column, selected = f"toString({column})", "toString(trace_id)"
         return (
-            f" AND toString({column}) IN ("
-            f"SELECT toString(trace_id) FROM {self.table} "
+            f" AND {outer_column} IN ("
+            f"SELECT {selected} FROM {self.table} "
             f"WHERE {self._project_scope_predicate()} "
             f"AND is_deleted = 0 "
-            f"AND toString(id) IN %({self.candidate_ids_param})s "
+            f"AND id IN %({self.candidate_ids_param})s "
             "GROUP BY trace_id)"
         )
 

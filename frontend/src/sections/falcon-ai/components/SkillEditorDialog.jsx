@@ -228,7 +228,7 @@ export default function SkillEditorDialog({ open, skill, onClose, onSaved }) {
                 <Box sx={{ display: "flex", alignItems: "center", mr: 1 }}>
                   <Iconify
                     icon={form.icon.trim() || DEFAULT_ICON}
-                    width={20}
+                    width={18}
                     sx={{ color: "text.secondary" }}
                   />
                 </Box>
@@ -295,7 +295,7 @@ export default function SkillEditorDialog({ open, skill, onClose, onSaved }) {
               deleting ? (
                 <CircularProgress size={16} />
               ) : (
-                <Iconify icon="solar:trash-bin-trash-linear" width={20} />
+                <Iconify icon="solar:trash-bin-trash-linear" width={18} />
               )
             }
             sx={{ mr: "auto" }}

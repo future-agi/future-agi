@@ -91,6 +91,7 @@ from model_hub.constants import (
 from model_hub.db_routing import DATABASE_FOR_DATASET_LIST
 from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import (
+    EXCLUDED_SCENARIO_SOURCES,
     BooleanChoices,
     CellStatus,
     DatasetSourceChoices,
@@ -4727,48 +4728,65 @@ class GetColumnDetailView(APIView):
 
             include_prompt = request.GET.get("include_prompt", False)
             source = request.GET.get("source", None)
+            for_scenario = str(request.GET.get("for_scenario", "")).lower() == "true"
 
             # Get column configuration
             if dataset:
                 column_order = dataset.column_order or []
-                if source is not None and str(source).strip() != "":
-                    resolved_source = _resolve_source_choice(source)
-                    if resolved_source is None:
-                        return self._gm.bad_request(f"Invalid source: {source}")
-                    sources = [resolved_source]
-                else:
-                    if not include_prompt or str(include_prompt).lower() == "false":
-                        sources = [SourceChoices.OTHERS.value]
-                    else:
-                        sources = [
-                            SourceChoices.OTHERS.value,
-                            SourceChoices.RUN_PROMPT.value,
-                        ]
-                columns = Column.no_workspace_objects.filter(
-                    dataset=dataset,
-                    id__in=column_order,
-                    deleted=False,
-                    source__in=sources,
-                ).order_by(
-                    Case(
-                        *[
-                            When(id=uuid.UUID(col_id), then=Value(idx))
-                            for idx, col_id in enumerate(column_order)
-                        ],
-                        default=Value(len(column_order)),
-                        output_field=IntegerField(),
-                    )
+                order_case = Case(
+                    *[
+                        When(id=uuid.UUID(col_id), then=Value(idx))
+                        for idx, col_id in enumerate(column_order)
+                    ],
+                    default=Value(len(column_order)),
+                    output_field=IntegerField(),
                 )
-                column_config = []
-
-                for column in columns:
-                    column_config.append(
+                if for_scenario:
+                    columns = (
+                        Column.no_workspace_objects.filter(
+                            dataset=dataset,
+                            deleted=False,
+                        )
+                        .exclude(source__in=EXCLUDED_SCENARIO_SOURCES)
+                        .order_by(order_case)
+                    )
+                    column_config = [
+                        {
+                            "id": str(column.id),
+                            "name": column.name,
+                            "data_type": column.data_type,
+                            "source": column.source,
+                        }
+                        for column in columns
+                    ]
+                else:
+                    if source is not None and str(source).strip() != "":
+                        resolved_source = _resolve_source_choice(source)
+                        if resolved_source is None:
+                            return self._gm.bad_request(f"Invalid source: {source}")
+                        sources = [resolved_source]
+                    else:
+                        if not include_prompt or str(include_prompt).lower() == "false":
+                            sources = [SourceChoices.OTHERS.value]
+                        else:
+                            sources = [
+                                SourceChoices.OTHERS.value,
+                                SourceChoices.RUN_PROMPT.value,
+                            ]
+                    columns = Column.no_workspace_objects.filter(
+                        dataset=dataset,
+                        id__in=column_order,
+                        deleted=False,
+                        source__in=sources,
+                    ).order_by(order_case)
+                    column_config = [
                         {
                             "id": str(column.id),
                             "name": column.name,
                             "data_type": column.data_type,
                         }
-                    )
+                        for column in columns
+                    ]
             elif exp_dataset:
                 try:
                     experiment = _scoped_experiment_for_dataset(request, exp_dataset)
@@ -12307,22 +12325,17 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
         try:
             # Replace variables in condition with actual values
             if isinstance(condition, str) and re.search(r"\{{.*?\}}", condition):
+                from model_hub.views.dynamic_columns import AddApiColumnView
+
                 matches = re.findall(r"\{{(.*?)\}}", condition)
                 for match in matches:
                     try:
-                        cell = Cell.objects.get(column__id=match, row=row)
-                        value = cell.value
-                        if value:
-                            try:
-                                json_data = json.loads(value)
-                                value = json.dumps(
-                                    json_data
-                                )  # Keep JSON data as string for evaluation
-                            except json.JSONDecodeError:
-                                value = str(value).strip().lower()
+                        resolved_value = AddApiColumnView._resolve_cell_value(
+                            match, row
+                        )
                         condition = condition.replace(
                             f"{{{{{match}}}}}",
-                            str(cell.value) if cell.value is not None else "",
+                            str(resolved_value) if resolved_value is not None else "",
                         )
                     except Exception as e:
                         logger.error(f"Error replacing variable in condition: {str(e)}")
@@ -14486,13 +14499,13 @@ class DuplicateRowsView(APIView):
                 return self._gm.not_found("Dataset not found")
 
             # Get max order to append new rows at the end
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-created_at").first()
+            last_order = (
+                Row.all_objects.filter(dataset=dataset)
+                .order_by("-order")
+                .values_list("order", flat=True)
+                .first()
             )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            max_order = -1 if last_order is None else last_order
 
             new_rows = []
             new_cells = []
@@ -17255,14 +17268,18 @@ class GetCompareEvalsListView(APIView):
 
             user_evals = user_evals.filter(normalize_search_for_name(search_text))
 
-        # Count occurrences of eval names across datasets
-        eval_name_count = defaultdict(int)
+        # Track distinct datasets per eval name so duplicate metric rows or
+        # repeated dataset_ids do not drop shared evaluations from the list.
+        unique_dataset_ids = set(dataset_ids)
+        eval_datasets_by_name = defaultdict(set)
         for eval in user_evals:
-            eval_name_count[eval.name] += 1
+            eval_datasets_by_name[eval.name].add(str(eval.dataset_id))
 
-        # Identify eval names present in all datasets
+        # Identify eval names present in all requested datasets
         common_eval_names = {
-            name for name, count in eval_name_count.items() if count == len(dataset_ids)
+            name
+            for name, ds_ids in eval_datasets_by_name.items()
+            if unique_dataset_ids.issubset(ds_ids)
         }
 
         # Filter evaluations to only those with common names (in memory)

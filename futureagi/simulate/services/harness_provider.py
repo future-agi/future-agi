@@ -31,9 +31,11 @@ from django.core.exceptions import (
 from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
+from minio.error import MinioException
 from rest_framework import status
 from rest_framework.response import Response
 from temporalio.exceptions import TemporalError
+from urllib3.exceptions import HTTPError as StorageTransportError
 
 from simulate.credential_validation import (
     filter_user_environment_names,
@@ -68,6 +70,7 @@ from simulate.services.prebuild_gate import (
     PREBUILD_SKIP_DIRS,
 )
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.private_storage import PrivateStorageConfigurationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -8710,7 +8713,32 @@ class HostedHarnessProvider:
             )
 
         def store(files, paths, name):
-            stored = store_source_archive(organization, files, paths, name)
+            # Storage outages and misconfiguration answer 503 JSON, not Django's HTML 500.
+            # Log only type and S3 code: storage errors carry URLs and bucket names.
+            try:
+                stored = store_source_archive(organization, files, paths, name)
+            except PrivateStorageConfigurationError as exc:
+                logger.error(
+                    "source_upload_storage_misconfigured error_type=%s",
+                    type(exc).__name__,
+                )
+                raise HostedHarnessError(
+                    "storage_configuration_error",
+                    "File storage isn't configured correctly. Contact your administrator.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                ) from exc
+            except (MinioException, StorageTransportError) as exc:
+                logger.error(
+                    "source_upload_storage_unavailable error_type=%s code=%s",
+                    type(exc).__name__,
+                    getattr(exc, "code", None),
+                )
+                raise HostedHarnessError(
+                    "storage_unavailable",
+                    "Couldn't save the uploaded source because file storage is unavailable. Try again.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    retryable=True,
+                ) from exc
             # Not for the client.
             stored.pop("source_fingerprint")
             return stored
@@ -9022,6 +9050,25 @@ class SandboxHarnessProvider:
             )
         return {key: value for key, value in flat.items() if value is not None}
 
+    @staticmethod
+    def _resolve_github_commit_sha(
+        data: dict[str, Any],
+        *,
+        organization_id: Any,
+        workspace_id: Any,
+    ) -> dict[str, Any]:
+        """Resolve a GitHub source's ref to a full commit SHA before forwarding to
+        the sandbox server, which requires ``github_commit_sha`` at intake."""
+        source = data.get("source")
+        if not isinstance(source, dict) or source.get("kind") != "github":
+            return data
+        if str(source.get("commit_sha") or "").strip():
+            return data
+        from simulate.services.agent_versions import branch_head_of
+
+        resolved_sha = branch_head_of(organization_id, workspace_id, source)
+        return {**data, "source": {**source, "commit_sha": resolved_sha}}
+
     def create(self, request) -> Response:
         from simulate.services.harness_credentials import (
             request_scope,
@@ -9031,6 +9078,7 @@ class SandboxHarnessProvider:
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
+        from simulate.services.hosted_harness import HostedHarnessError
 
         organization, workspace = request_scope(request)
         if organization is None:
@@ -9041,9 +9089,17 @@ class SandboxHarnessProvider:
         refused = _refuse_browser_on_sandbox(request.validated_data)
         if refused is not None:
             return refused
-        environment_values = self._extract_environment_values(request.validated_data)
+        try:
+            payload_data = self._resolve_github_commit_sha(
+                request.validated_data,
+                organization_id=organization.id,
+                workspace_id=getattr(workspace, "id", None),
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        environment_values = self._extract_environment_values(payload_data)
         if environment_values:
-            agent = request.validated_data.get("agent")
+            agent = payload_data.get("agent")
             if isinstance(agent, dict) and agent.get("secret_refs"):
                 agent["secret_refs"] = {
                     alias: ref
@@ -9052,7 +9108,7 @@ class SandboxHarnessProvider:
                 }
         try:
             payload = self._flatten_source(
-                request.validated_data, environment_values=environment_values
+                payload_data, environment_values=environment_values
             )
             result = self._client().submit(payload)
             job_id = self._job_id(result)
@@ -9112,25 +9168,42 @@ class SandboxHarnessProvider:
         return Response([job for job in jobs or [] if self._job_id(job) in owned])
 
     def preflight(self, request) -> Response:
+        from simulate.services.harness_credentials import request_scope
         from simulate.services.harness_sandbox import (
             HarnessSandboxRejected,
             HarnessSandboxUnavailable,
         )
+        from simulate.services.hosted_harness import HostedHarnessError
 
         # The check reads the submitted values through refs the sandbox server can
         # resolve; they are for this check only, so the rows go once it answers.
         minted: list = []
         refused = _refuse_browser_on_sandbox(request.validated_data)
-        if refused is None:
-            try:
-                refused = _mint_sandbox_values(request, minted)
-            except Exception:
-                _remove_minted_values(minted)
-                raise
         if refused is not None:
             return refused
+        organization, workspace = request_scope(request)
         try:
-            payload = self._flatten_source(request.validated_data)
+            resolved_data = self._resolve_github_commit_sha(
+                request.validated_data,
+                organization_id=getattr(organization, "id", None),
+                workspace_id=getattr(workspace, "id", None),
+            )
+        except HostedHarnessError as exc:
+            return Response(exc.as_dict(), status=exc.status_code)
+        try:
+            refused = _mint_sandbox_values(request, minted)
+        except Exception:
+            _remove_minted_values(minted)
+            raise
+        if refused is not None:
+            return refused
+        payload_data = (
+            {**request.validated_data, "source": resolved_data["source"]}
+            if "source" in resolved_data
+            else request.validated_data
+        )
+        try:
+            payload = self._flatten_source(payload_data)
             report = self._client().preflight(payload)
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -9142,7 +9215,7 @@ class SandboxHarnessProvider:
             )
         finally:
             _remove_minted_values(minted)
-        return Response(_sandbox_preflight_body(request.validated_data, report))
+        return Response(_sandbox_preflight_body(payload_data, report))
 
     def retrieve(self, request, pk) -> Response:
         if (getattr(request, "validated_query_data", None) or {}).get(

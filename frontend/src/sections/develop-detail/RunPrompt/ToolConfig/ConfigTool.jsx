@@ -62,7 +62,7 @@ const ConfigTool = ({ control, fieldName = "config.tools" }) => {
           variant="outlined"
           startIcon={
             <SvgColor
-              width={20}
+              width={18}
               sx={{
                 color: "text.secondary",
               }}
@@ -120,7 +120,7 @@ const ConfigTool = ({ control, fieldName = "config.tools" }) => {
           variant="outlined"
           startIcon={
             <SvgColor
-              width={20}
+              width={18}
               sx={{
                 color: "text.secondary",
               }}
@@ -168,8 +168,8 @@ const ConfigTool = ({ control, fieldName = "config.tools" }) => {
           <Tooltip title="Define the config for your function" arrow>
             <SvgColor
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 color: "text.primary",
               }}
               src="/assets/icons/ic_info.svg"

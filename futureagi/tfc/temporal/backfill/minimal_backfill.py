@@ -1608,6 +1608,17 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
     return out
 
 
+# Retries for the staging-table drop. After these the drop gives up: on a
+# failed or cancelled run the original error still ends the run, and an operator
+# drops the table by hand.
+DROP_MAPPING_RETRY_POLICY = RetryPolicy(
+    initial_interval=timedelta(seconds=2),
+    backoff_coefficient=2.0,
+    maximum_interval=timedelta(minutes=1),
+    maximum_attempts=5,
+)
+
+
 @activity.defn(name="vapi-drop-observability-mapping")
 def drop_observability_mapping(run_id: str, shard: int = 0) -> None:
     from tracer.services.clickhouse.client import get_clickhouse_client
@@ -1692,6 +1703,7 @@ class VapiMinimalBackfillWorkflow:
     def __init__(self) -> None:
         self.paused = False
         self.cancelled = False
+        self.mapping_dropped = False
         self.progress: dict[str, Any] = {"state": "starting"}
 
     @workflow.signal
@@ -1726,12 +1738,40 @@ class VapiMinimalBackfillWorkflow:
                 args=[inp.run_id, inp.shard],
                 task_queue="backfill",
                 start_to_close_timeout=timedelta(minutes=2),
+                # Bounded: with Temporal's default (unlimited) retries, a drop that
+                # keeps failing (ClickHouse down, an invalid run_id) would keep the
+                # run Running forever instead of ending with its own error.
+                retry_policy=DROP_MAPPING_RETRY_POLICY,
             )
+        self.mapping_dropped = True
 
     @workflow.run
     async def run(self, inp: VapiBackfillInput) -> VapiBackfillResult:
         if inp.source not in {"simulation", "observability"}:
             raise ValueError("invalid source")
+        try:
+            return await self._run_batches(inp)
+        except workflow.ContinueAsNewError:
+            # The next run carries on with the same staging table.
+            raise
+        except BaseException:
+            # A batch that failed after its retries, a cancel through Temporal
+            # (CancelledError) or any other exit still drops this run's staging
+            # table; nothing else removes it. run_id and shard never change
+            # across the run, so the input names the table.
+            if not self.mapping_dropped:
+                try:
+                    await self._cleanup(inp)
+                except Exception:  # noqa: BLE001 - keep the original failure
+                    # The bounded drop retries are used up; the operator drops
+                    # backfill_mapping_<run_id>_<shard> by hand.
+                    workflow.logger.warning(
+                        "vapi backfill: could not drop the staging table",
+                        extra={"run_id": inp.run_id, "shard": inp.shard},
+                    )
+            raise
+
+    async def _run_batches(self, inp: VapiBackfillInput) -> VapiBackfillResult:
         state = inp
         batches_in_history = 0
         self.progress = {

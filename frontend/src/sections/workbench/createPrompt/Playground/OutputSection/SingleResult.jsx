@@ -20,7 +20,7 @@ import { useSingleImageViewContext } from "src/sections/develop-detail/Common/Si
 import {
   shouldRenderAsJson,
   shouldRenderAsImage,
-  isValidUrl,
+  getValidImageSrc,
 } from "src/utils/utils";
 import {
   PROMPT_RESULT_TYPE_INPUT_CH,
@@ -170,21 +170,25 @@ const SingleResult = ({
     const renderOutput = () => {
       // Image output takes priority
       if (isImageOutput) {
-        if (text && !isValidUrl(text)) {
-          return (
-            <Typography
-              component={"pre"}
-              sx={{
-                wordWrap: "break-word",
-                whiteSpace: "pre-wrap",
-                overflow: "hidden",
-              }}
-              typography={"m3"}
-              fontWeight={"fontWeightRegular"}
-            >
-              {text}
-            </Typography>
-          );
+        const imageSrc = getValidImageSrc(text);
+        if (!imageSrc) {
+          if (typeof text === "string" && text.trim()) {
+            return (
+              <Typography
+                component={"pre"}
+                sx={{
+                  wordWrap: "break-word",
+                  whiteSpace: "pre-wrap",
+                  overflow: "hidden",
+                }}
+                typography={"m3"}
+                fontWeight={"fontWeightRegular"}
+              >
+                {text}
+              </Typography>
+            );
+          }
+          return null;
         }
 
         return (
@@ -196,11 +200,11 @@ const SingleResult = ({
             }}
           >
             <GridIcon
-              src={text}
+              src={imageSrc}
               alt="Generated image"
               onClick={(e) => {
                 e.stopPropagation();
-                setImageUrl?.(text);
+                setImageUrl?.(imageSrc);
               }}
               sx={{
                 cursor: "pointer",
@@ -354,8 +358,8 @@ const SingleResult = ({
               >
                 <SvgColor
                   sx={{
-                    height: 16,
-                    width: 16,
+                    height: 14,
+                    width: 14,
                     color: selectedVersion?.is_draft
                       ? "divider"
                       : "text.primary",
@@ -401,8 +405,8 @@ const SingleResult = ({
               >
                 <SvgColor
                   sx={{
-                    height: 16,
-                    width: 16,
+                    height: 14,
+                    width: 14,
                     color: selectedVersion?.is_draft
                       ? "divider"
                       : "text.primary",

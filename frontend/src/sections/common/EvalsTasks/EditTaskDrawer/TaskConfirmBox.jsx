@@ -39,7 +39,7 @@ const RadioOption = ({
         sx={{
           color: "text.primary",
           fontWeight: 600,
-          fontSize: "12px",
+          fontSize: "11px",
           ml: 0.5,
         }}
       >
@@ -50,7 +50,7 @@ const RadioOption = ({
       sx={{
         color: "text.disabled",
         fontWeight: 400,
-        fontSize: "12px",
+        fontSize: "11px",
         ml: 4,
         marginTop: "-6px",
       }}
@@ -134,7 +134,7 @@ export default function TaskConfirmDialog({
               color: "text.primary",
               padding: 0,
               mt: 2.8,
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 500,
               mb: 1.2,
             }}

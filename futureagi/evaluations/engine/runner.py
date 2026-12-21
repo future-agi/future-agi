@@ -13,6 +13,7 @@ Callers handle their own:
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,6 +31,62 @@ from evaluations.engine.params import prepare_run_params
 from evaluations.engine.registry import get_eval_class
 
 logger = structlog.get_logger(__name__)
+
+
+_REQUIRED_COST_KEYS = {"total_cost", "prompt_cost", "completion_cost"}
+_REQUIRED_TOKEN_USAGE_KEYS = {
+    "total_tokens",
+    "prompt_tokens",
+    "completion_tokens",
+}
+_OPTIONAL_TOKEN_USAGE_KEYS = {
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+}
+
+
+def _valid_cost_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
+def _valid_token_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _sanitize_cost_payload(payload: Any) -> dict | None:
+    if not isinstance(payload, dict) or not _REQUIRED_COST_KEYS.issubset(
+        payload.keys()
+    ):
+        return None
+    if not all(_valid_cost_number(payload[key]) for key in _REQUIRED_COST_KEYS):
+        return None
+
+    sanitized = {key: payload[key] for key in _REQUIRED_COST_KEYS}
+    pricing_source = payload.get("pricing_source")
+    if isinstance(pricing_source, str):
+        sanitized["pricing_source"] = pricing_source
+    return sanitized
+
+
+def _sanitize_token_usage_payload(payload: Any) -> dict | None:
+    if not isinstance(payload, dict) or not _REQUIRED_TOKEN_USAGE_KEYS.issubset(
+        payload.keys()
+    ):
+        return None
+    if not all(_valid_token_count(payload[key]) for key in _REQUIRED_TOKEN_USAGE_KEYS):
+        return None
+
+    sanitized = {key: payload[key] for key in _REQUIRED_TOKEN_USAGE_KEYS}
+    for key in _OPTIONAL_TOKEN_USAGE_KEYS:
+        value = payload.get(key)
+        if _valid_token_count(value):
+            sanitized[key] = value
+    return sanitized
 
 
 @dataclass
@@ -99,8 +156,8 @@ class EvalResult:
     end_time: float | None = None
     duration: float | None = None
 
-    # Cost tracking (populated from the evaluator instance post-run so callers
-    # can emit billing events without having to hold the instance themselves).
+    # Cost tracking (prefer valid, complete response-level fields; fall back to
+    # evaluator instance fields for compatibility).
     cost: dict | None = None
     token_usage: dict | None = None
     # The evaluator that ran, for callers that bill by evaluator type: a Jev
@@ -174,6 +231,45 @@ def _protect_runtime_verdict(value, response, eval_template):
         return "Failed"
 
     return value
+
+
+def _resolve_effective_multi_choice(
+    eval_instance: Any,
+    eval_template: Any,
+    request: EvalRequest | None = None,
+    *,
+    runtime_config: dict[str, Any] | None = None,
+    config_overrides: dict[str, Any] | None = None,
+) -> bool:
+    """Resolve effective multi_choice matching instance creation."""
+    for attr in ("_multi_choice", "multi_choice"):
+        val = getattr(eval_instance, attr, None)
+        if isinstance(val, bool):
+            return val
+    effective_runtime_config = (
+        runtime_config
+        if runtime_config is not None
+        else (request.runtime_config if request is not None else None)
+    )
+    run_config = (
+        effective_runtime_config.get("run_config")
+        if isinstance(effective_runtime_config, dict)
+        else None
+    )
+    if isinstance(run_config, dict):
+        run_mc = run_config.get("multi_choice")
+        if isinstance(run_mc, bool):
+            return run_mc
+    effective_overrides = (
+        config_overrides
+        if config_overrides is not None
+        else (request.config_overrides if request is not None else None)
+    )
+    if isinstance(effective_overrides, dict):
+        override_mc = effective_overrides.get("multi_choice")
+        if isinstance(override_mc, bool):
+            return override_mc
+    return bool(getattr(eval_template, "multi_choice", False))
 
 
 def run_eval(request: EvalRequest) -> EvalResult:
@@ -339,10 +435,15 @@ def run_eval(request: EvalRequest) -> EvalResult:
     response["duration"] = end_time - start_time
 
     formatter = getattr(eval_instance, "format_result", None)
+    effective_multi_choice = _resolve_effective_multi_choice(
+        eval_instance, eval_template, request
+    )
     value = (
         formatter(response, eval_template)
         if callable(formatter)
-        else format_eval_value(response, eval_template)
+        else format_eval_value(
+            response, eval_template, multi_choice=effective_multi_choice
+        )
     )
     if request.protect_runtime:
         value = _protect_runtime_verdict(value, response, eval_template)
@@ -354,6 +455,17 @@ def run_eval(request: EvalRequest) -> EvalResult:
         output_type=response.get("output"),
         duration=round(response["duration"], 3),
     )
+
+    response_cost = _sanitize_cost_payload(response.get("cost"))
+    response_token_usage = _sanitize_token_usage_payload(response.get("token_usage"))
+    cost: dict | None
+    token_usage: dict | None
+    if response_cost is not None and response_token_usage is not None:
+        cost = response_cost
+        token_usage = response_token_usage
+    else:
+        cost = getattr(eval_instance, "cost", None)
+        token_usage = getattr(eval_instance, "token_usage", None)
 
     return EvalResult(
         value=value,
@@ -368,7 +480,7 @@ def run_eval(request: EvalRequest) -> EvalResult:
         start_time=start_time,
         end_time=end_time,
         duration=end_time - start_time,
-        cost=getattr(eval_instance, "cost", None),
-        token_usage=getattr(eval_instance, "token_usage", None),
+        cost=cost,
+        token_usage=token_usage,
         evaluator=eval_instance,
     )

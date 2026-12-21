@@ -82,7 +82,7 @@ export default function RowActionsMenu({
       sx={{ typography: "s2" }}
     >
       <ListItemIcon sx={ICON_SX}>
-        <Iconify icon="solar:play-linear" width={16} />
+        <Iconify icon="solar:play-linear" width={14} />
       </ListItemIcon>
       <ListItemText
         primary={runLabel}
@@ -108,7 +108,7 @@ export default function RowActionsMenu({
         sx={{ typography: "s2" }}
       >
         <ListItemIcon sx={ICON_SX}>
-          <Iconify icon="solar:arrow-right-linear" width={16} />
+          <Iconify icon="solar:arrow-right-linear" width={14} />
         </ListItemIcon>
         <ListItemText
           primary={ROW_ACTION_LABEL.open}
@@ -139,7 +139,7 @@ export default function RowActionsMenu({
             sx={{ typography: "s2" }}
           >
             <ListItemIcon sx={ICON_SX}>
-              <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+              <Iconify icon="solar:trash-bin-trash-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               primary={ROW_ACTION_LABEL.delete}

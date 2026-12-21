@@ -29,7 +29,7 @@ import { validateDag } from "src/sections/common/EvalTypes/dagModel";
 import useDagInputs from "../dag/useDagInputs";
 import DagPathSteps from "src/sections/common/EvalTypes/DagPathSteps";
 
-const fieldSx = { "& .MuiInputBase-root": { fontSize: "13px" } };
+const fieldSx = { "& .MuiInputBase-root": { fontSize: "12px" } };
 const cellText = (v) => {
   const x = v && typeof v === "object" && "cell_value" in v ? v.cell_value : v;
   return x == null ? "" : typeof x === "string" ? x : JSON.stringify(x);

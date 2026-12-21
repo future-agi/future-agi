@@ -44,7 +44,7 @@ const RowMoreMenu = ({ items, canEdit }) => {
         onClick={run(item.onClick, anchor)}
       >
         <ListItemIcon>
-          <Iconify icon={icon} width={18} />
+          <Iconify icon={icon} width={16} />
         </ListItemIcon>
         <ListItemText
           primary={label}

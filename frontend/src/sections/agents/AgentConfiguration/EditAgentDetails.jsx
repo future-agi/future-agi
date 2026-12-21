@@ -460,33 +460,88 @@ const EditAgentDetails = ({
                 !isLiveKitProvider(selectedProvider)
               }
             >
+              <FormTextFieldV2
+                control={control}
+                fieldName="assistantId"
+                placeholder="asst_xxx"
+                required={
+                  (!isSourceAgent && observabilityEnabled) || keysRequired
+                }
+                label="Assistant ID"
+                fullWidth
+                size="small"
+                disabled={isPending}
+                error={errors && !!errors.assistantId?.message}
+                helperText={errors && errors.assistantId?.message}
+                sx={{
+                  "& .MuiInputLabel-root": {
+                    fontWeight: 500,
+                  },
+                }}
+                onChange={(e) => {
+                  trigger("assistantId");
+                  const value = e.target.value;
+                  if (apiKey && value && hasProvider) {
+                    debouncedMutate({
+                      api_key: apiKey,
+                      assistant_id: value,
+                      provider: selectedProvider,
+                      agent_id: agentDefinitionId,
+                    });
+                  }
+                }}
+              />
+            </ShowComponent>
+            <ShowComponent
+              condition={
+                selectedProvider !== "others" &&
+                !isLiveKitProvider(selectedProvider)
+              }
+            >
+              <FormSearchSelectFieldControl
+                control={control}
+                fieldName="authenticationMethod"
+                label="Authentication Method"
+                placeholder="Select authentication method"
+                size="small"
+                fullWidth
+                sx={{
+                  "& .MuiInputLabel-root": {
+                    fontWeight: 500,
+                  },
+                }}
+                options={AUTH_METHODS_BY_PROVIDER[selectedProvider] || []}
+                required={!isSourceAgent && observabilityEnabled}
+              />
+            </ShowComponent>
+            <ShowComponent
+              condition={
+                selectedProvider !== "others" &&
+                !isLiveKitProvider(selectedProvider)
+              }
+            >
               <Stack direction={"column"} gap={0.75}>
                 <Stack direction={"row"} alignItems={"center"} gap={2}>
                   <FormTextFieldV2
                     control={control}
-                    fieldName="assistantId"
-                    placeholder="asst_xxx"
+                    fieldName="apiKey"
+                    fieldType="password"
+                    placeholder="Enter API key"
+                    label="Provider API Key"
                     required={
                       (!isSourceAgent && observabilityEnabled) || keysRequired
                     }
-                    label="Assistant ID"
+                    error={errors && !!errors.apiKey?.message}
+                    helperText={errors && errors.apiKey?.message}
                     fullWidth
                     size="small"
-                    disabled={isPending}
-                    error={errors && !!errors.assistantId?.message}
-                    helperText={errors && errors.assistantId?.message}
-                    sx={{
-                      "& .MuiInputLabel-root": {
-                        fontWeight: 500,
-                      },
-                    }}
                     onChange={(e) => {
-                      trigger("assistantId");
+                      trigger("apiKey");
                       const value = e.target.value;
-                      if (apiKey && value && hasProvider) {
+                      if (assistantId && value && hasProvider) {
                         debouncedMutate({
-                          api_key: apiKey,
-                          assistant_id: value,
+                          api_key: value,
+                          assistant_id: assistantId,
                           provider: selectedProvider,
                           agent_id: agentDefinitionId,
                         });
@@ -532,8 +587,8 @@ const EditAgentDetails = ({
                       src="/assets/icons/ic_refresh.svg"
                       sx={{
                         animation: `${spin} 1s linear infinite`,
-                        width: "16px",
-                        height: "16px",
+                        width: "14px",
+                        height: "14px",
                       }}
                     />
                     <Typography
@@ -556,7 +611,7 @@ const EditAgentDetails = ({
                   >
                     <SvgColor
                       src="/assets/icons/ic_success_fill.svg"
-                      sx={{ width: 16, height: 16, color: "status.success.fg" }}
+                      sx={{ width: 14, height: 14, color: "status.success.fg" }}
                     />
                     <Typography
                       typography={"s3"}
@@ -567,61 +622,6 @@ const EditAgentDetails = ({
                   </Box>
                 </ShowComponent>
               </Stack>
-            </ShowComponent>
-            <ShowComponent
-              condition={
-                selectedProvider !== "others" &&
-                !isLiveKitProvider(selectedProvider)
-              }
-            >
-              <FormSearchSelectFieldControl
-                control={control}
-                fieldName="authenticationMethod"
-                label="Authentication Method"
-                placeholder="Select authentication method"
-                size="small"
-                fullWidth
-                sx={{
-                  "& .MuiInputLabel-root": {
-                    fontWeight: 500,
-                  },
-                }}
-                options={AUTH_METHODS_BY_PROVIDER[selectedProvider] || []}
-                required={!isSourceAgent && observabilityEnabled}
-              />
-            </ShowComponent>
-            <ShowComponent
-              condition={
-                selectedProvider !== "others" &&
-                !isLiveKitProvider(selectedProvider)
-              }
-            >
-              <FormTextFieldV2
-                control={control}
-                fieldName="apiKey"
-                fieldType="password"
-                placeholder="Enter API key"
-                label="Provider API Key"
-                required={
-                  (!isSourceAgent && observabilityEnabled) || keysRequired
-                }
-                error={errors && !!errors.apiKey?.message}
-                helperText={errors && errors.apiKey?.message}
-                fullWidth
-                size="small"
-                onChange={(e) => {
-                  trigger("apiKey");
-                  const value = e.target.value;
-                  if (assistantId && value && hasProvider) {
-                    debouncedMutate({
-                      api_key: value,
-                      assistant_id: assistantId,
-                      provider: selectedProvider,
-                      agent_id: agentDefinitionId,
-                    });
-                  }
-                }}
-              />
             </ShowComponent>
           </ShowComponent>
           {/* LiveKit-specific fields */}

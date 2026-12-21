@@ -171,7 +171,7 @@ const KeySection = ({ setCurrentLabel }) => {
             sx={{ color: "common.white" }}
             startIcon={
               <SvgColor
-                width={16}
+                width={14}
                 sx={{ mt: -0.5 }}
                 src={"/assets/icons/ic_delete.svg"}
               />

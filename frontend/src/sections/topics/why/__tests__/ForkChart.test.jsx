@@ -1706,7 +1706,7 @@ describe("Eval breaks and the expected note", () => {
       expect(line.strokeDashArray).toBe(2);
       expect(line.borderColor).toBe(theme.palette.text.tertiary);
       expect(line.label.style.color).toBe(theme.palette.text.tertiary);
-      expect(line.label.style.fontSize).toBe("11px");
+      expect(line.label.style.fontSize).toBe("10px");
       expect(countWords(line.label.text)).toBeLessThanOrEqual(2);
     });
 

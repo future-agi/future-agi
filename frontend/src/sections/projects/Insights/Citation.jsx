@@ -391,7 +391,7 @@ export function MoreRefs({ refs }) {
               component="li"
               role="presentation"
               disableSticky
-              sx={{ typography: "s3", lineHeight: "28px" }}
+              sx={{ typography: "s3", lineHeight: "25px" }}
             >
               {listTitle}
             </ListSubheader>

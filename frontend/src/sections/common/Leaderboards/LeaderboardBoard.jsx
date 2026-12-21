@@ -375,8 +375,8 @@ export default function LeaderboardBoard({ id }) {
             component="h1"
             sx={{
               ...dsTypography.title_md,
-              fontSize: 15,
-              lineHeight: "22px",
+              fontSize: 14,
+              lineHeight: "20px",
               fontWeight: 600,
               color: "text.primary",
               overflowWrap: "anywhere",
@@ -455,7 +455,7 @@ export default function LeaderboardBoard({ id }) {
               data-testid="leaderboard-edit"
               onClick={() => openEdit("name")}
             >
-              <Iconify icon="solar:pen-linear" width={18} />
+              <Iconify icon="solar:pen-linear" width={16} />
             </IconButton>
           ) : (
             <Button
@@ -463,7 +463,7 @@ export default function LeaderboardBoard({ id }) {
               variant="outlined"
               data-testid="leaderboard-edit"
               onClick={() => openEdit("name")}
-              startIcon={<Iconify icon="solar:pen-linear" width={16} />}
+              startIcon={<Iconify icon="solar:pen-linear" width={14} />}
             >
               Edit
             </Button>
@@ -475,14 +475,14 @@ export default function LeaderboardBoard({ id }) {
               onClick={share}
               data-testid="leaderboard-copy-link"
             >
-              <Iconify icon="solar:link-linear" width={18} />
+              <Iconify icon="solar:link-linear" width={16} />
             </IconButton>
           ) : (
             <Button
               size="small"
               variant="outlined"
               onClick={share}
-              startIcon={<Iconify icon="solar:link-linear" width={16} />}
+              startIcon={<Iconify icon="solar:link-linear" width={14} />}
               data-testid="leaderboard-copy-link"
             >
               {BOARD_LINK_LABEL}
@@ -495,7 +495,7 @@ export default function LeaderboardBoard({ id }) {
             data-testid="leaderboard-more-actions"
             onClick={(e) => setMenuAnchor(e.currentTarget)}
           >
-            <Iconify icon="solar:menu-dots-bold" width={18} />
+            <Iconify icon="solar:menu-dots-bold" width={16} />
           </IconButton>
           <Menu
             anchorEl={menuAnchor}
@@ -528,7 +528,7 @@ export default function LeaderboardBoard({ id }) {
               }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                <Iconify icon="solar:trash-bin-trash-linear" width={14} />
               </ListItemIcon>
               <ListItemText>Delete</ListItemText>
             </MenuItem>

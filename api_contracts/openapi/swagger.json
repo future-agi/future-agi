@@ -9373,6 +9373,78 @@
                 }
             ]
         },
+        "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/": {
+            "post": {
+                "operationId": "agent-playground_graphs_versions_nodes_test_run",
+                "summary": "POST /graphs/{pk}/versions/{version_id}/nodes/{node_id}/test/",
+                "description": "Runs the node's registered runner with caller-supplied (possibly\nunsaved) configuration and sample inputs, and returns its output.\n\nThis never persists anything: it does not write to Node.config,\ncreate a GraphExecution/ExecutionData record, or otherwise affect\nthe saved workflow. It works regardless of version status (draft or\nactive) since nothing is mutated.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/NodeRead"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/NodeRead"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agent-playground"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "node_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": {
             "patch": {
                 "operationId": "agent-playground_graphs_versions_ports_partial_update",
@@ -104599,7 +104671,8 @@
                             "type": "string",
                             "maxLength": 512,
                             "minLength": 1
-                        }
+                        },
+                        "collectionFormat": "multi"
                     },
                     {
                         "name": "budget_credits",
@@ -123642,63 +123715,26 @@
         "/simulate/scenarios/get-columns/": {
             "get": {
                 "operationId": "simulate_scenarios_get-columns_list",
-                "summary": "List scenarios",
-                "description": "Returns a paginated list of scenarios for the user's organization.",
+                "summary": "Get multi-dataset column configs",
+                "description": "Returns column configurations for multiple scenarios.",
                 "parameters": [
                     {
-                        "name": "search",
+                        "name": "scenarios",
                         "in": "query",
-                        "required": false,
+                        "description": "JSON array of scenario UUIDs",
+                        "required": true,
                         "type": "string",
-                        "default": ""
-                    },
-                    {
-                        "name": "agent_definition_id",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid",
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "agent_type",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1,
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "page",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "default": 1,
-                        "minimum": 1
-                    },
-                    {
-                        "name": "limit",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "maximum": 5000,
-                        "minimum": 1
+                        "minLength": 1
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScenarioListResponse"
+                            "$ref": "#/definitions/ScenarioMultiDatasetResponse"
                         }
                     },
-                    "404": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ScenarioErrorResponse"
-                        }
-                    },
-                    "500": {
+                    "400": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ScenarioErrorResponse"
@@ -128786,6 +128822,54 @@
             },
             "parameters": []
         },
+        "/tracer/dashboard/import/": {
+            "post": {
+                "operationId": "tracer_dashboard_import_dashboard",
+                "description": "Import a versioned dashboard JSON definition into the active workspace.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/DashboardExportPayload"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DashboardDetailResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/tracer/dashboard/metrics/": {
             "get": {
                 "operationId": "tracer_dashboard_metrics",
@@ -129688,6 +129772,51 @@
                 "tags": [
                     "tracer"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/tracer/dashboard/{id}/export/": {
+            "get": {
+                "operationId": "tracer_dashboard_export",
+                "description": "Export a workspace dashboard and its widgets as versioned JSON.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DashboardExportResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -208047,7 +208176,8 @@
                         "type": "string",
                         "minLength": 1
                     },
-                    "default": []
+                    "default": [],
+                    "maxItems": 40
                 },
                 "example_trajectories": {
                     "type": "array",
@@ -208197,7 +208327,8 @@
                     "items": {
                         "type": "string",
                         "minLength": 1
-                    }
+                    },
+                    "maxItems": 40
                 },
                 "trigger_phrases": {
                     "type": "array",
@@ -212213,6 +212344,211 @@
                 }
             }
         },
+        "QueueExportReview": {
+            "required": [
+                "requires_review",
+                "status",
+                "notes",
+                "reviewed_at",
+                "reviewed_by_id",
+                "reviewed_by_name",
+                "reviewed_by_email"
+            ],
+            "type": "object",
+            "properties": {
+                "requires_review": {
+                    "title": "Requires review",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "notes": {
+                    "title": "Notes",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "reviewed_at": {
+                    "title": "Reviewed at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reviewed_by_id": {
+                    "title": "Reviewed by id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reviewed_by_name": {
+                    "title": "Reviewed by name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "reviewed_by_email": {
+                    "title": "Reviewed by email",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "QueueExportAnnotation": {
+            "required": [
+                "label_id",
+                "label_name",
+                "value",
+                "notes",
+                "annotator_id",
+                "annotator_name",
+                "annotator_email",
+                "score_source",
+                "created_at",
+                "updated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "label_id": {
+                    "title": "Label id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label_name": {
+                    "title": "Label name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "notes": {
+                    "title": "Notes",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "annotator_id": {
+                    "title": "Annotator id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "annotator_name": {
+                    "title": "Annotator name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "annotator_email": {
+                    "title": "Annotator email",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "QueueExportRow": {
+            "required": [
+                "item_id",
+                "source_type",
+                "source_id",
+                "status",
+                "order",
+                "review",
+                "item_notes",
+                "annotations",
+                "annotation_metrics",
+                "evals",
+                "source"
+            ],
+            "type": "object",
+            "properties": {
+                "item_id": {
+                    "title": "Item id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "order": {
+                    "title": "Order",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "review": {
+                    "$ref": "#/definitions/QueueExportReview"
+                },
+                "item_notes": {
+                    "title": "Item notes",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "annotations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueueExportAnnotation"
+                    }
+                },
+                "annotation_metrics": {
+                    "title": "Annotation metrics",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "evals": {
+                    "title": "Evals",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            }
+        },
         "QueueExportAnnotationsResponse": {
             "required": [
                 "result"
@@ -212227,7 +212563,7 @@
                 "result": {
                     "type": "array",
                     "items": {
-                        "type": "object"
+                        "$ref": "#/definitions/QueueExportRow"
                     }
                 }
             }
@@ -217208,6 +217544,16 @@
                 "config": {
                     "title": "Config",
                     "type": "object"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "failed",
+                        "failed_only"
+                    ],
+                    "default": "all"
                 }
             }
         },
@@ -218740,6 +219086,11 @@
                 },
                 "data_type": {
                     "title": "Data type",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "source": {
+                    "title": "Source",
                     "type": "string",
                     "x-nullable": true
                 }
@@ -288020,6 +288371,11 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "can_settle_connector": {
+                    "title": "Can settle connector",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "source": {
                     "$ref": "#/definitions/AgentVersionSource"
                 },
@@ -288425,6 +288781,11 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "can_settle_connector": {
+                    "title": "Can settle connector",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "created_at": {
                     "title": "Created at",
@@ -289333,6 +289694,11 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "can_settle_connector": {
+                    "title": "Can settle connector",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "created_at": {
                     "title": "Created at",
@@ -299011,6 +299377,11 @@
             "properties": {
                 "name": {
                     "title": "Name",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "scenario_key": {
+                    "title": "Scenario key",
                     "type": "string",
                     "maxLength": 255
                 },
@@ -330289,6 +330660,13 @@
                     "type": "string",
                     "maxLength": 2000,
                     "minLength": 1
+                },
+                "cause": {
+                    "title": "Cause",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -340526,6 +340904,14 @@
                     "type": "string",
                     "format": "uuid"
                 },
+                "selected_column_ids": {
+                    "description": "Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
                 "kind": {
                     "title": "Kind",
                     "type": "string",
@@ -340700,6 +341086,18 @@
                     "enum": [
                         "processing"
                     ],
+                    "readOnly": true
+                }
+            }
+        },
+        "ScenarioMultiDatasetResponse": {
+            "type": "object",
+            "properties": {
+                "column_configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScenarioResponse"
+                    },
                     "readOnly": true
                 }
             }
@@ -348361,6 +348759,24 @@
                     "additionalProperties": {
                         "type": "integer"
                     }
+                },
+                "trials_by_cause": {
+                    "title": "Trials by cause",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "minLength": 1
+                        }
+                    }
+                },
+                "not_applicable_trials": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -353064,6 +353480,175 @@
                 }
             }
         },
+        "DashboardWidgetExport": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "position": {
+                    "title": "Position",
+                    "type": "integer",
+                    "default": 0,
+                    "minimum": 0
+                },
+                "width": {
+                    "title": "Width",
+                    "type": "integer",
+                    "default": 12,
+                    "maximum": 12,
+                    "minimum": 1
+                },
+                "height": {
+                    "title": "Height",
+                    "type": "integer",
+                    "default": 4,
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "query_config": {
+                    "title": "Query config",
+                    "type": "object",
+                    "default": {}
+                },
+                "chart_config": {
+                    "title": "Chart config",
+                    "type": "object",
+                    "default": {}
+                }
+            },
+            "additionalProperties": false
+        },
+        "DashboardExportDashboard": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string",
+                    "default": ""
+                },
+                "widgets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/DashboardWidgetExport"
+                    },
+                    "default": []
+                }
+            },
+            "additionalProperties": false
+        },
+        "DashboardExportPayload": {
+            "required": [
+                "schema_version",
+                "dashboard"
+            ],
+            "type": "object",
+            "properties": {
+                "schema_version": {
+                    "title": "Schema version",
+                    "type": "integer"
+                },
+                "exported_at": {
+                    "title": "Exported at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "dashboard": {
+                    "$ref": "#/definitions/DashboardExportDashboard"
+                }
+            },
+            "additionalProperties": false
+        },
+        "DashboardDetail": {
+            "required": [
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "workspace": {
+                    "title": "Workspace",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "created_by": {
+                    "$ref": "#/definitions/User"
+                },
+                "updated_by": {
+                    "$ref": "#/definitions/User"
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "widgets": {
+                    "title": "Widgets",
+                    "type": "string",
+                    "readOnly": true
+                }
+            }
+        },
+        "DashboardDetailResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DashboardDetail"
+                }
+            }
+        },
         "DashboardMetricCatalogItem": {
             "required": [
                 "name",
@@ -354943,56 +355528,19 @@
             },
             "additionalProperties": false
         },
-        "DashboardDetail": {
+        "DashboardExportResponse": {
             "required": [
-                "name"
+                "result"
             ],
             "type": "object",
             "properties": {
-                "id": {
-                    "title": "Id",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
                 },
-                "name": {
-                    "title": "Name",
-                    "type": "string",
-                    "maxLength": 255,
-                    "minLength": 1
-                },
-                "description": {
-                    "title": "Description",
-                    "type": "string"
-                },
-                "workspace": {
-                    "title": "Workspace",
-                    "type": "string",
-                    "format": "uuid",
-                    "readOnly": true
-                },
-                "created_by": {
-                    "$ref": "#/definitions/User"
-                },
-                "updated_by": {
-                    "$ref": "#/definitions/User"
-                },
-                "created_at": {
-                    "title": "Created at",
-                    "type": "string",
-                    "format": "date-time",
-                    "readOnly": true
-                },
-                "updated_at": {
-                    "title": "Updated at",
-                    "type": "string",
-                    "format": "date-time",
-                    "readOnly": true
-                },
-                "widgets": {
-                    "title": "Widgets",
-                    "type": "string",
-                    "readOnly": true
+                "result": {
+                    "$ref": "#/definitions/DashboardExportPayload"
                 }
             }
         },
