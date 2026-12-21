@@ -8,6 +8,7 @@ import IconButton from "@mui/material/IconButton";
 import InputAdornment from "@mui/material/InputAdornment";
 import Link from "@mui/material/Link";
 import MenuItem from "@mui/material/MenuItem";
+import Skeleton from "@mui/material/Skeleton";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -59,17 +60,36 @@ export default function ConnectTab({ gatewayId }) {
   const generated = useMemo(() => {
     if (!slug || !baseUrl) return { rows: [] };
     try {
-      return { rows: clientInstalls(baseUrl, slug, { clientOAuth: !clientOAuthOff }) };
+      return {
+        rows: clientInstalls(baseUrl, slug, { clientOAuth: !clientOAuthOff }),
+      };
     } catch (error) {
       return { rows: [], error: error.message };
     }
   }, [slug, baseUrl, clientOAuthOff]);
   if (!virtualServers) return null;
   if (isLoading)
-    return <Typography typography="s2">Loading virtual servers…</Typography>;
+    return (
+      <Box
+        role="status"
+        aria-label="Loading virtual servers"
+        sx={{ display: "flex", flexDirection: "column", gap: 2, maxWidth: 800 }}
+      >
+        <Skeleton variant="rounded" height={32} />
+        <Skeleton variant="rounded" height={32} />
+        <Skeleton variant="rounded" height={96} />
+      </Box>
+    );
   if (isError)
     return (
-      <Alert severity="error" action={<Button variant="outlined" onClick={refetch}>Try again</Button>}>
+      <Alert
+        severity="error"
+        action={
+          <Button variant="outlined" onClick={refetch}>
+            Try again
+          </Button>
+        }
+      >
         Could not load this organization&apos;s gateway configuration.
       </Alert>
     );
@@ -77,13 +97,17 @@ export default function ConnectTab({ gatewayId }) {
     return (
       <GatewayEmptyState
         title="Create a virtual server first"
-        description={canCreateKey
-          ? "Choose the tools and access rules on the Virtual servers tab, then return here for client setup."
-          : "Ask an Owner or Admin to create a virtual server and give your key access, then return here for client setup."}
+        description={
+          canCreateKey
+            ? "Choose the tools and access rules on the Virtual servers tab, then return here for client setup."
+            : "Ask an Owner or Admin to create a virtual server and give your key access, then return here for client setup."
+        }
         actionLabel="Create virtual server"
-        onAction={canCreateKey
-          ? () => navigate(`${paths.dashboard.gateway.mcp}?tab=virtual`)
-          : undefined}
+        onAction={
+          canCreateKey
+            ? () => navigate(`${paths.dashboard.gateway.mcp}?tab=virtual`)
+            : undefined
+        }
       />
     );
   if (generated.error) return <Alert severity="error">{generated.error}</Alert>;
@@ -96,10 +120,9 @@ export default function ConnectTab({ gatewayId }) {
     );
   const requestedRow =
     generated.rows.find((item) => item.id === client) || generated.rows[0];
-  const row =
-    requestedRow?.oauthUnavailable
-      ? generated.rows.find((item) => !item.oauthUnavailable) || requestedRow
-      : requestedRow;
+  const row = requestedRow?.oauthUnavailable
+    ? generated.rows.find((item) => !item.oauthUnavailable) || requestedRow
+    : requestedRow;
   const copySnippet = async () => {
     try {
       await navigator.clipboard.writeText(row.snippet);
@@ -123,9 +146,9 @@ export default function ConnectTab({ gatewayId }) {
       )}
       {clientOAuthOff && (
         <Alert severity="info">
-          Browser OAuth sign-in is disabled on this gateway
-          (client_oauth: false). Use a scoped gateway API key (Recommended), or
-          ask an administrator to enable MCP client OAuth on the gateway.
+          Browser OAuth sign-in is disabled on this gateway (client_oauth:
+          false). Use a scoped gateway API key (recommended), or ask an
+          administrator to enable MCP client OAuth on the gateway.
         </Alert>
       )}
       <TextField
@@ -159,7 +182,7 @@ export default function ConnectTab({ gatewayId }) {
             disabled={Boolean(item.oauthUnavailable)}
           >
             {item.oauthUnavailable
-              ? `${item.name} (Requires client OAuth)`
+              ? `${item.name} (requires client OAuth)`
               : item.name}
           </MenuItem>
         ))}
@@ -176,9 +199,7 @@ export default function ConnectTab({ gatewayId }) {
           readOnly: true,
           sx: {
             fontFamily: GATEWAY_MONO,
-            fontSize: 11,
             alignItems: "flex-start",
-            bgcolor: "background.neutral",
           },
           endAdornment: (
             <InputAdornment position="end" sx={{ mt: 0.5 }}>
@@ -208,25 +229,6 @@ export default function ConnectTab({ gatewayId }) {
             Open in {row.name}
           </Button>
         )}
-        {canCreateKey ? (
-          <Link
-            component={RouterLink}
-            to={`${paths.dashboard.gateway.keys}?create=1`}
-            underline="always"
-            typography="s1"
-          >
-            Create key
-          </Link>
-        ) : (
-          <Link
-            component={RouterLink}
-            to={paths.dashboard.gateway.keys}
-            underline="always"
-            typography="s1"
-          >
-            View existing keys
-          </Link>
-        )}
         <Button
           component={RouterLink}
           to={`${paths.dashboard.gateway.mcp}?tab=playground`}
@@ -234,27 +236,67 @@ export default function ConnectTab({ gatewayId }) {
         >
           Try a tool
         </Button>
-        <Link
-          component={RouterLink}
-          to={paths.dashboard.skills}
-          underline="always"
-          typography="s1"
+      </Box>
+      <Box>
+        <SectionTitle title="Next steps" component="h3" />
+        <Box
+          component="ul"
+          sx={{
+            m: 0,
+            mt: 0.5,
+            pl: 2.5,
+            display: "flex",
+            flexDirection: "column",
+            gap: 0.5,
+          }}
         >
-          Use in Agent Skills
-        </Link>
-        {row.docs && (
-          <Link
-            href={row.docs}
-            target="_blank"
-            rel="noopener noreferrer"
-            underline="always"
-            typography="s1"
-            sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
-          >
-            Client documentation
-            <Iconify icon="solar:arrow-right-up-linear" width={14} />
-          </Link>
-        )}
+          <li>
+            {canCreateKey ? (
+              <Link
+                component={RouterLink}
+                to={`${paths.dashboard.gateway.keys}?create=1`}
+                underline="always"
+                typography="s1"
+              >
+                Create key
+              </Link>
+            ) : (
+              <Link
+                component={RouterLink}
+                to={paths.dashboard.gateway.keys}
+                underline="always"
+                typography="s1"
+              >
+                View existing keys
+              </Link>
+            )}
+          </li>
+          <li>
+            <Link
+              component={RouterLink}
+              to={paths.dashboard.skills}
+              underline="always"
+              typography="s1"
+            >
+              Use in Agent Skills
+            </Link>
+          </li>
+          {row.docs && (
+            <li>
+              <Link
+                href={row.docs}
+                target="_blank"
+                rel="noopener noreferrer"
+                underline="always"
+                typography="s1"
+                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
+              >
+                Client documentation
+                <Iconify icon="solar:arrow-right-up-linear" width={14} />
+              </Link>
+            </li>
+          )}
+        </Box>
       </Box>
       {!canCreateKey && (
         <Typography typography="s2" color="text.secondary">

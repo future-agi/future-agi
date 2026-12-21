@@ -126,6 +126,7 @@ function DeveloperDetails({ children }) {
         aria-controls={panelId}
         aria-expanded={expanded}
         size="small"
+        variant="outlined"
         onClick={() => setExpanded((open) => !open)}
         endIcon={
           <GatewayIcon
@@ -511,7 +512,11 @@ function EnabledToolCallDrawer({
       </GatewayDetailDrawer>
       {traceId && (
         <Suspense
-          fallback={<Typography role="status">Loading trace…</Typography>}
+          fallback={
+            <Box role="status" aria-label="Loading trace">
+              <Skeleton variant="rectangular" height={120} />
+            </Box>
+          }
         >
           <TraceDetailDrawer
             open

@@ -84,13 +84,13 @@ describe("PlaygroundTab recovery", () => {
     Object.assign(query, { data: undefined, isError: true });
     const view = renderMcp(<PlaygroundTab gatewayId="gw-1" />);
     expect(screen.queryByText("No tools to run")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Retry tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledOnce();
     expect(testMutate).not.toHaveBeenCalled();
     Object.assign(query, { data: TOOLS, isError: false });
     view.rerender(<PlaygroundTab gatewayId="gw-1" />);
     expect(screen.getByRole("combobox", { name: "Tool" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry tools" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("labels a retained list stale and keeps arguments while retrying", () => {
@@ -106,7 +106,7 @@ describe("PlaygroundTab recovery", () => {
     expect(screen.getByRole("combobox", { name: "Tool" })).toHaveValue(
       "crm-tools__find_account",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Retry tools" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(screen.getByLabelText("Arguments (JSON)")).toHaveValue(
       '{"query":"keep me"}',
     );
@@ -116,7 +116,7 @@ describe("PlaygroundTab recovery", () => {
   it("does not mistake a stale empty list for a successful empty response", () => {
     Object.assign(query, { data: [], isError: true });
     renderMcp(<PlaygroundTab gatewayId="gw-1" />);
-    expect(screen.getByRole("button", { name: "Retry tools" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
     expect(screen.queryByText("No tools to run")).toBeNull();
   });
 
@@ -124,7 +124,7 @@ describe("PlaygroundTab recovery", () => {
     query.data = [];
     renderMcp(<PlaygroundTab gatewayId="gw-1" />);
     expect(screen.getByText("No tools to run")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry tools" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
   it("keeps runtime-off distinct and issues no retry or tool call", () => {
@@ -133,7 +133,7 @@ describe("PlaygroundTab recovery", () => {
     expect(
       screen.getByText(/Live MCP operations are unavailable/),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry tools" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(screen.queryByText("No tools to run")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
     expect(testMutate).not.toHaveBeenCalled();
@@ -415,10 +415,11 @@ describe("PlaygroundTab", () => {
         "/dashboard/gateway/mcp?tab=playground&tool=support-tools__search_docs",
     });
     fireEvent.click(screen.getByRole("button", { name: "Run" }));
-    expect(
-      await screen.findByText("Operator guard, pre: pass"),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Operator guard, post: pass")).toBeInTheDocument();
+    // The guard results are label / value rows, not status chips.
+    const pre = await screen.findByText("Operator guard, pre");
+    expect(pre.nextSibling).toHaveTextContent("pass");
+    const post = screen.getByText("Operator guard, post");
+    expect(post.nextSibling).toHaveTextContent("pass");
     expect(
       screen.getByText(
         /organization's MCP guardrails are not applied on this gateway/i,

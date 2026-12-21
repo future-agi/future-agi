@@ -144,9 +144,7 @@ function capability(clientOAuth, coreMcp = true) {
 // on. The MCP-on rule leaves that bar unchanged, so the
 // core-MCP-off cases keep this check.
 function expectNoClients() {
-  expect(
-    screen.queryByRole("tab", { name: /^(Manage MCP clients|MCP clients)$/ }),
-  ).toBeNull();
+  expect(screen.queryByRole("tab", { name: /^MCP clients$/ })).toBeNull();
   expect(screen.queryByRole("heading", { name: "MCP clients" })).toBeNull();
   expect(MCPClientsTab).not.toHaveBeenCalled();
   expect(axios.get).not.toHaveBeenCalled();
@@ -157,7 +155,6 @@ function expectClientsOff() {
   const tab = screen.getByRole("tab", { name: "MCP clients" });
   expect(tab).toBeEnabled();
   expect(tab).not.toHaveAttribute("aria-disabled");
-  expect(screen.queryByRole("tab", { name: "Manage MCP clients" })).toBeNull();
 }
 // A link to MCP clients lands on the open MCP clients tab, not Overview.
 function expectClientsLinkOff() {
@@ -255,7 +252,7 @@ describe("client OAuth deployment switch", () => {
   it("enabled: core-MCP-off manage action opens real grants", async () => {
     capability(true, false);
     mount();
-    fireEvent.click(screen.getByRole("tab", { name: "Manage MCP clients" }));
+    fireEvent.click(screen.getByRole("tab", { name: "MCP clients" }));
     await expectClientsLoaded();
   });
 });

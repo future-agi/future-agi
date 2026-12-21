@@ -250,15 +250,22 @@ describe("live served tools", () => {
     );
   });
   it.each([
-    [null, "Loading served tools"],
-    [new Error("offline"), "Served tools could not be loaded"],
-    [[], "No tools served"],
-  ])("shows an honest pending, error or empty state", async (value, label) => {
-    served = value;
-    panel();
-    expect(await screen.findByText(label)).toBeInTheDocument();
-    expect(screen.queryByText("Served tools (4)")).not.toBeInTheDocument();
-  });
+    [null, "Loading served tools", "label"],
+    [new Error("offline"), /Served tools could not be loaded/, "text"],
+    [[], "No tools served", "text"],
+  ])(
+    "shows an honest pending, error or empty state",
+    async (value, label, by) => {
+      served = value;
+      panel();
+      expect(
+        await (by === "label"
+          ? screen.findByLabelText(label)
+          : screen.findByText(label)),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Served tools (4)")).not.toBeInTheDocument();
+    },
+  );
   it("keeps the tools stored when the app was added explicitly separate from live tools", async () => {
     renderMcp(
       <AccessControl
@@ -405,7 +412,7 @@ describe("the default endpoint of a new organization", () => {
     expect(screen.queryByText("No tools served")).not.toBeInTheDocument();
     await userEvent
       .setup()
-      .click(screen.getByRole("button", { name: "Open Virtual servers" }));
+      .click(screen.getByRole("button", { name: "Open virtual servers" }));
     expect(screen.getByLabelText("Location")).toHaveTextContent(
       `${paths.dashboard.gateway.mcp}?tab=virtual`,
     );
@@ -437,7 +444,7 @@ describe("the default endpoint of a new organization", () => {
       screen.queryByText("No tools on the default endpoint yet"),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Open Virtual servers" }),
+      screen.queryByRole("button", { name: "Open virtual servers" }),
     ).not.toBeInTheDocument();
   });
 
@@ -459,7 +466,7 @@ describe("the default endpoint of a new organization", () => {
     expect(screen.getByText(NO_VIRTUAL_SERVERS)).toBeInTheDocument();
     expect(screen.queryByText(NEXT_STEP)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Open Virtual servers" }),
+      screen.queryByRole("button", { name: "Open virtual servers" }),
     ).not.toBeInTheDocument();
   });
 });
@@ -514,7 +521,7 @@ describe("a catalog connector's server on Org default", () => {
         screen.queryByText("No tools on the default endpoint yet"),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "Open Virtual servers" }),
+        screen.getByRole("button", { name: "Open virtual servers" }),
       ).toBeInTheDocument();
     },
   );
@@ -549,7 +556,7 @@ describe("a catalog connector's server on Org default", () => {
       );
       expect(screen.queryByText(NOT_ON_ORG_DEFAULT)).not.toBeInTheDocument();
       expect(
-        screen.getByRole("button", { name: "Open Virtual servers" }),
+        screen.getByRole("button", { name: "Open virtual servers" }),
       ).toBeInTheDocument();
     },
   );
@@ -599,7 +606,7 @@ describe("a catalog connector's server on Org default", () => {
       expect(await screen.findByText(NO_VIRTUAL_SERVERS)).toBeInTheDocument();
       expect(screen.queryByText(NOT_ON_ORG_DEFAULT)).not.toBeInTheDocument();
       expect(
-        screen.queryByRole("button", { name: "Open Virtual servers" }),
+        screen.queryByRole("button", { name: "Open virtual servers" }),
       ).not.toBeInTheDocument();
     },
   );
