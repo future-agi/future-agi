@@ -15,7 +15,7 @@ import sys
 import uuid
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import structlog
@@ -23,7 +23,7 @@ import structlog.testing
 from django.core.exceptions import SynchronousOnlyOperation
 from django.db import InterfaceError, OperationalError
 from redis.exceptions import ConnectionError as RedisConnectionError
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from accounts.models import Organization
@@ -35,8 +35,9 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from simulate.models import Scenarios
-from tfc.temporal.simulate import activities, usage_precheck
+from tfc.temporal.simulate import activities, usage_precheck, workflows
 from tfc.temporal.simulate.types import (
+    AddColumnsWorkflowInput,
     AddScenarioColumnsInput,
     GenerateColumnDataInput,
     GenerateSyntheticDataInput,
@@ -439,6 +440,50 @@ class TestTheAsyncActivities:
             == 2 * 2
         )
 
+    def test_the_cleanup_activity_ends_what_no_generation_will_fill(
+        self, half_made_columns
+    ):
+        data = half_made_columns
+
+        _run_activity(activities.end_unfinished_columns_activity, data.input)
+
+        assert not Column.objects.filter(
+            dataset=data.dataset, status=StatusType.RUNNING.value
+        ).exists()
+        assert set(
+            Column.objects.filter(id__in=[c.id for c in data.new]).values_list(
+                "status", flat=True
+            )
+        ) == {StatusType.FAILED.value}
+        assert set(
+            Cell.objects.filter(column__in=data.new).values_list("status", flat=True)
+        ) == {CellStatus.ERROR.value}
+        assert Column.objects.get(id=data.old.id).status == StatusType.COMPLETED.value
+        assert set(
+            Cell.objects.filter(column=data.old).values_list("status", flat=True)
+        ) == {CellStatus.PASS.value}
+
+    def test_the_cleanup_activity_keeps_a_column_a_workflow_finished(
+        self, half_made_columns
+    ):
+        data = half_made_columns
+        finished = data.new[0]
+        Column.objects.filter(id=finished.id).update(status=StatusType.COMPLETED.value)
+        Cell.objects.filter(column=finished).update(
+            value="generated", status=CellStatus.PASS.value
+        )
+
+        _run_activity(activities.end_unfinished_columns_activity, data.input)
+
+        assert Column.objects.get(id=finished.id).status == StatusType.COMPLETED.value
+        assert set(
+            Cell.objects.filter(column=finished).values_list("status", flat=True)
+        ) == {CellStatus.PASS.value}
+
+    def test_the_cleanup_activity_is_registered_with_the_worker(self):
+        assert activities.end_unfinished_columns_activity in activities.ALL_ACTIVITIES
+        assert "end_unfinished_columns_activity" in activities.__all__
+
     def test_a_store_outage_fails_adding_columns(
         self, monkeypatch, settings, add_columns_input
     ):
@@ -661,3 +706,103 @@ class TestTheActivitiesFile:
         assert "Exception" not in names
         assert "BaseException" not in names
         assert set(names) == {"ImportError"}
+
+
+# ---------------------------------------------------------------------------
+# The add-columns workflow ends what its activity left behind
+# ---------------------------------------------------------------------------
+
+
+def _workflow_input():
+    return AddColumnsWorkflowInput(
+        dataset_id="dataset-1",
+        scenario_id="scenario-1",
+        columns_info=[{"name": "tone", "data_type": "text"}],
+        column_ids=["col-1"],
+    )
+
+
+def _run_workflow(execute_activity, patched=True):
+    with (
+        patch.object(workflows.workflow, "execute_activity", execute_activity),
+        patch.object(workflows.workflow, "patched", return_value=patched),
+    ):
+        return asyncio.run(
+            workflows.AddScenarioColumnsWorkflow().run(_workflow_input())
+        )
+
+
+def _activity_error():
+    return ActivityError(
+        "cleanup failed",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="worker",
+        activity_type="end_unfinished_columns_activity",
+        activity_id="2",
+        retry_state=None,
+    )
+
+
+class TestTheWorkflowEndsWhatTheActivityLeft:
+    def test_a_failed_activity_is_followed_by_the_cleanup_and_the_same_error(self):
+        calls = []
+
+        async def execute_activity(name, activity_input, **kwargs):
+            calls.append((name, activity_input, kwargs))
+            if name == "add_scenario_columns_activity":
+                raise RuntimeError("redis is down")
+
+        with pytest.raises(RuntimeError, match="redis is down"):
+            _run_workflow(execute_activity)
+
+        assert [c[0] for c in calls] == [
+            "add_scenario_columns_activity",
+            "end_unfinished_columns_activity",
+        ]
+        assert calls[1][1].dataset_id == "dataset-1"
+        assert calls[1][1].column_ids == ["col-1"]
+        # The cleanup is its own short activity, not part of the 12-hour attempt
+        assert calls[1][2]["start_to_close_timeout"].total_seconds() == 120
+
+    def test_a_workflow_that_succeeds_runs_no_cleanup(self):
+        execute_activity = AsyncMock(return_value=None)
+
+        result = _run_workflow(execute_activity)
+
+        assert result.status == "COMPLETED"
+        assert [c.args[0] for c in execute_activity.await_args_list] == [
+            "add_scenario_columns_activity"
+        ]
+
+    def test_a_cleanup_that_fails_does_not_replace_the_activitys_error(self):
+        async def execute_activity(name, activity_input, **kwargs):
+            if name == "add_scenario_columns_activity":
+                raise RuntimeError("redis is down")
+            raise _activity_error()
+
+        with pytest.raises(RuntimeError, match="redis is down"):
+            _run_workflow(execute_activity)
+
+    def test_a_run_started_before_the_cleanup_existed_replays_as_it_did(self):
+        execute_activity = AsyncMock(side_effect=RuntimeError("redis is down"))
+
+        with pytest.raises(RuntimeError, match="redis is down"):
+            _run_workflow(execute_activity, patched=False)
+
+        assert execute_activity.await_count == 1
+
+    def test_the_cleanup_runs_after_the_activity_not_during_its_retries(self):
+        """The activity's own retry policy is unchanged; the cleanup is outside it."""
+        kwargs_seen = {}
+
+        async def execute_activity(name, activity_input, **kwargs):
+            kwargs_seen[name] = kwargs
+            if name == "add_scenario_columns_activity":
+                raise RuntimeError("redis is down")
+
+        with pytest.raises(RuntimeError):
+            _run_workflow(execute_activity)
+
+        retry = kwargs_seen["add_scenario_columns_activity"]["retry_policy"]
+        assert retry.maximum_attempts == 3

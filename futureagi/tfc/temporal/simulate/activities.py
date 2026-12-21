@@ -859,12 +859,14 @@ async def persist_column_cells_activity(
         )
 
 
-def _end_refused_columns(dataset_id: str, column_ids: list[str]) -> None:
-    """End the new columns and their cells after the usage check refused them.
+def _end_unfinished_columns(dataset_id: str, column_ids: list[str]) -> None:
+    """End the new columns and their cells that no generation is going to fill.
 
-    The view creates them as Running before it starts the workflow, and a refusal
-    stops the activity before the task that would end them. A database error in
-    one step is logged and does not stop the other.
+    The view creates them as Running before it starts the workflow. When the
+    activity stops before the task that would end them (a usage refusal, or an
+    outage that used up the retries) nothing else will. Only columns and cells
+    still running are touched. A database error in one step is logged and does
+    not stop the other.
     """
     from django.db import Error as DjangoDBError
 
@@ -880,6 +882,16 @@ def _end_refused_columns(dataset_id: str, column_ids: list[str]) -> None:
         ).update(status=StatusType.FAILED.value)
     except DjangoDBError:
         logger.exception("usage_refusal_cleanup_failed", step="fail the new columns")
+
+
+@activity.defn
+async def end_unfinished_columns_activity(input: AddScenarioColumnsInput) -> None:
+    """Run by the add-columns workflow once its activity has failed for good."""
+    from tfc.telemetry import otel_sync_to_async
+
+    await otel_sync_to_async(_end_unfinished_columns, thread_sensitive=False)(
+        input.dataset_id, input.column_ids
+    )
 
 
 @activity.defn
@@ -920,7 +932,7 @@ async def add_scenario_columns_activity(
         if not usage_check.allowed:
             # The view made the new columns and their cells Running; nothing else
             # will end them now
-            await otel_sync_to_async(_end_refused_columns, thread_sensitive=False)(
+            await otel_sync_to_async(_end_unfinished_columns, thread_sensitive=False)(
                 input.dataset_id, input.column_ids
             )
             raise ApplicationError(usage_check.reason, non_retryable=True)
@@ -5445,6 +5457,7 @@ ALL_ACTIVITIES = [
     generate_scenario_rows_activity,
     # Add Columns (uses complete add_scenario_columns_task function)
     add_scenario_columns_activity,
+    end_unfinished_columns_activity,
     # Legacy Add Columns activities (kept for backwards compatibility)
     setup_columns_activity,
     generate_column_data_activity,
@@ -5482,6 +5495,7 @@ __all__ = [
     "generate_scenario_rows_activity",
     # Add Columns Activity
     "add_scenario_columns_activity",
+    "end_unfinished_columns_activity",
     # Legacy Add Columns Activities
     "setup_columns_activity",
     "generate_column_data_activity",
