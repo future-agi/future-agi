@@ -4,9 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-pytest.importorskip("ee.turing.client")
-
-from ee.turing.client import TuringClient  # noqa: E402
+TuringClient = pytest.importorskip("ee.turing.client").TuringClient
 
 UNKNOWN = {
     "total_cost": None,
