@@ -1170,10 +1170,14 @@ def _append_persona_dataset_rows(dataset, personas, *, columns=None):
                 )
                 if value
             }
+        scenario_key = str(persona.get("scenario_key") or "").strip()
+        row_metadata = {"scenario_name": persona.get("scenario_name") or ""}
+        if scenario_key:
+            row_metadata["scenario_key"] = scenario_key
         row = Row(
             dataset=dataset,
             order=start_order + offset,
-            metadata={"scenario_name": persona.get("scenario_name") or ""},
+            metadata=row_metadata,
         )
         rows.append(row)
     Row.objects.bulk_create(rows)
@@ -1307,7 +1311,10 @@ def _grouped_selector_metadata(
     dataset_id = scenario.dataset_id
     rows = (
         {
-            str(row.id): (row.metadata or {}).get("scenario_name")
+            str(row.id): (
+                (row.metadata or {}).get("scenario_key")
+                or (row.metadata or {}).get("scenario_name")
+            )
             for row in Row.objects.filter(
                 dataset_id=dataset_id, dataset__deleted=False, deleted=False
             ).order_by("order", "id")
@@ -1317,8 +1324,10 @@ def _grouped_selector_metadata(
     )
     keys = [str(selector.get("scenario_key") or "").strip() for selector in selectors]
     saved = (
-        run_test.executions.filter(
-            scenario_ids=[scenario_id], execution_metadata__alk_grouped_binding=True
+        TestExecution._base_manager.filter(
+            run_test_id=run_test.id,
+            scenario_ids=[scenario_id],
+            execution_metadata__alk_grouped_binding=True,
         )
         .order_by("created_at", "id")
         .values_list("execution_metadata__harness_executions", flat=True)
