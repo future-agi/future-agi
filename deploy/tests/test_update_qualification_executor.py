@@ -160,6 +160,52 @@ class TransactionPathTests(unittest.TestCase):
         driver.recover.assert_called_once_with(error)
         self.assertFalse(held[0])
 
+    def _failing_forward(self, error, *, sample=None):
+        driver = object.__new__(q.QualificationRehearsal)
+        events = []
+        @contextmanager
+        def failing_start():
+            raise error
+            yield
+        driver.locks = nullcontext
+        driver.forward_budget = nullcontext
+        driver.running_target = failing_start
+        driver.record = mock.Mock()
+        driver._collect_diagnostics = mock.Mock(
+            side_effect=sample or (lambda: events.append('sample')))
+        driver.recover = mock.Mock(side_effect=lambda exc: events.append('restore'))
+        with self.assertRaises(type(error)) as caught:
+            driver.run_forward_and_failure()
+        self.assertIs(caught.exception, error)
+        driver.recover.assert_called_once_with(error)
+        return driver, events
+
+    def test_a_forward_error_samples_the_candidate_once_before_the_restore(self):
+        # The periodic samples can be 30 s old when the candidate fails; the
+        # restore then replaces its containers, so this is the last chance.
+        for error in (p.RehearsalError('synthetic forward failure'), RuntimeError('readiness_failed')):
+            with self.subTest(error=type(error).__name__):
+                _, events = self._failing_forward(error)
+                self.assertEqual(events, ['sample', 'restore'])
+
+    def test_an_interrupt_restores_without_a_last_sample(self):
+        from deploy.update.apply import Interrupted
+        for error in (Interrupted('SIGTERM'), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                driver, events = self._failing_forward(error)
+                driver._collect_diagnostics.assert_not_called()
+                self.assertEqual(events, ['restore'])
+
+    def test_a_failed_last_sample_neither_hides_the_error_nor_stops_the_restore(self):
+        from deploy.update.apply import Interrupted
+        for raised in (RuntimeError('docker unreachable'), Interrupted('SIGTERM')):
+            with self.subTest(raised=type(raised).__name__):
+                def sample(raised=raised):
+                    raise raised
+                driver, events = self._failing_forward(p.RehearsalError('forward failed'), sample=sample)
+                driver._collect_diagnostics.assert_called_once_with()
+                self.assertEqual(events, ['restore'])
+
     def test_forward_budget_is_restored_before_recovery_even_on_failure(self):
         driver = object.__new__(q.QualificationRehearsal)
         driver.runner = SimpleNamespace(deadline=100)
