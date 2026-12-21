@@ -2588,4 +2588,16 @@ describe("AddProviderDialog provider limit bounds", () => {
     expect(config.max_concurrent).toBe(12);
     expect(config.conn_pool_size).toBe(20);
   });
+
+  it("commits a typed unlisted model ID on save even without pressing Enter", async () => {
+    renderEditDialog({ models: ["gpt-4o"] });
+    const combobox = await screen.findByRole("combobox");
+    await userEvent.type(combobox, "ft:gpt-4o:acme:custom-v1");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o", "ft:gpt-4o:acme:custom-v1"]);
+  });
 });

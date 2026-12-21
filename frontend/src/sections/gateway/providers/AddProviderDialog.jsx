@@ -1249,7 +1249,27 @@ const AddProviderDialog = ({
       )
         config.conn_pool_size = saved.conn_pool_size;
     }
-    if (models.length > 0) config.models = models;
+    // Commit a typed unlisted model ID (e.g. a fine-tune or deployment alias)
+    // when the user clicks Save without pressing Enter, while ignoring leftover
+    // search text that still matches listed options.
+    const pendingInput = modelInput.trim();
+    const pendingManualModels =
+      pendingInput &&
+      filterModelIds(autocompleteOptions, {
+        inputValue: pendingInput,
+        getOptionLabel: (option) => option,
+      }).length === 0
+        ? splitModelTokens(pendingInput)
+        : [];
+    const modelsToSave =
+      pendingManualModels.length > 0
+        ? Array.from(new Set([...models, ...pendingManualModels]))
+        : models;
+    if (pendingManualModels.length > 0) {
+      setModels(modelsToSave);
+      setModelInput("");
+    }
+    if (modelsToSave.length > 0) config.models = modelsToSave;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     const maxConcurrentTrimmed = String(maxConcurrent ?? "").trim();
     if (maxConcurrentTrimmed) {
