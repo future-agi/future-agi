@@ -8,13 +8,14 @@ import {
   TextField,
   Switch,
   FormControlLabel,
-  Paper,
-  Alert,
+  Checkbox,
+  FormControl,
+  FormGroup,
+  FormLabel,
   MenuItem,
   Chip,
   IconButton,
   Button,
-  Divider,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import {
@@ -122,17 +123,20 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
   return (
     <Box>
       {confirmation}
-      <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:bell-linear" width={22} />
-        <Typography variant="h6">Alerting</Typography>
-      </Stack>
+      <Typography variant="m3" component="h3" sx={{ mb: 1 }}>
+        Alerting
+      </Typography>
 
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Configure per-organization alert rules and notification channels. A rule
-        fires when its metric over the window meets the condition, sends its
-        severity to each channel, then waits its cooldown (default{" "}
+      <Typography
+        variant="s1"
+        color="text.secondary"
+        component="p"
+        sx={{ mb: 2 }}
+      >
+        A rule fires when its metric over the window meets the condition, sends
+        its severity to each channel, then waits its cooldown (default{" "}
         {DEFAULT_ALERT_COOLDOWN}) before it can fire again.
-      </Alert>
+      </Typography>
 
       <FormControlLabel
         control={
@@ -148,39 +152,30 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
       {config.enabled && (
         <Stack spacing={3}>
           {/* ===== CHANNELS ===== */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
-            <Stack
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              sx={{ mb: 2 }}
-            >
-              <Typography variant="subtitle1" fontWeight="600">
-                Notification channels
-              </Typography>
-            </Stack>
+          <Box>
+            <Typography variant="m3" component="h4" sx={{ mb: 1 }}>
+              Notification channels
+            </Typography>
 
             {channels.length === 0 && (
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              <Typography variant="s1" color="text.secondary" sx={{ mb: 2 }}>
                 No channels configured. Add webhook or Slack channels to receive
                 alerts.
               </Typography>
             )}
 
             {channels.map((ch, idx) => (
-              <Paper key={idx} variant="outlined" sx={{ p: 1.5, mb: 1 }}>
+              <Box
+                key={idx}
+                sx={{ py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+              >
                 <Stack
                   direction="row"
                   spacing={1.5}
                   alignItems="center"
                   flexWrap="wrap"
                 >
-                  <Chip
-                    label={ch.name}
-                    size="small"
-                    color="primary"
-                    variant="outlined"
-                  />
+                  <Chip label={ch.name} size="small" variant="outlined" />
                   <TextField
                     select
                     size="small"
@@ -231,7 +226,6 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                       />
                     ))}
                   <IconButton
-                    sx={{ color: "status.danger.fg" }}
                     size="small"
                     aria-label={`Remove alert channel ${ch.name || idx + 1}`}
                     onClick={() => handleRemoveChannel(idx)}
@@ -239,13 +233,13 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                     <Icon icon="solar:trash-bin-trash-linear" width={16} />
                   </IconButton>
                 </Stack>
-              </Paper>
+              </Box>
             ))}
 
             <Stack direction="row" spacing={1} sx={{ mt: 1 }}>
               <TextField
                 size="small"
-                placeholder="Channel name"
+                label="Channel name"
                 value={newChannelName}
                 onChange={(e) => setNewChannelName(e.target.value)}
                 onKeyDown={(e) => {
@@ -260,23 +254,22 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                 size="small"
                 variant="outlined"
                 onClick={handleAddChannel}
+                sx={{ alignSelf: "flex-end" }}
               >
                 Add channel
               </Button>
             </Stack>
-          </Paper>
-
-          <Divider />
+          </Box>
 
           {/* ===== RULES ===== */}
-          <Paper variant="outlined" sx={{ p: 2 }}>
+          <Box>
             <Stack
               direction="row"
               justifyContent="space-between"
               alignItems="center"
               sx={{ mb: 2 }}
             >
-              <Typography variant="subtitle1" fontWeight="600">
+              <Typography variant="m3" component="h4">
                 Alert rules
               </Typography>
               <Button
@@ -290,14 +283,18 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
             </Stack>
 
             {rules.length === 0 && (
-              <Typography variant="body2" color="text.secondary">
+              <Typography variant="s1" color="text.secondary">
                 No alert rules defined. Add rules to trigger alerts based on
                 metrics.
               </Typography>
             )}
 
             {rules.map((rule, idx) => (
-              <Paper key={idx} variant="outlined" sx={{ p: 1.5, mb: 1.5 }}>
+              <Box
+                key={idx}
+                data-testid="alert-rule-row"
+                sx={{ py: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+              >
                 <Stack spacing={1.5}>
                   <Stack
                     direction="row"
@@ -409,7 +406,6 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                       ))}
                     </TextField>
                     <IconButton
-                      sx={{ color: "status.danger.fg" }}
                       size="small"
                       aria-label={`Remove alert rule ${rule.name || idx + 1}`}
                       onClick={() => handleRemoveRule(idx)}
@@ -419,44 +415,39 @@ const AlertingConfigTab = ({ alerting, onChange }) => {
                   </Stack>
 
                   {channels.length > 0 && (
-                    <Stack
-                      direction="row"
-                      spacing={0.5}
-                      alignItems="center"
-                      flexWrap="wrap"
-                    >
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        sx={{ mr: 1 }}
-                      >
-                        Notify:
-                      </Typography>
-                      {channels.map((ch) => (
-                        <Chip
-                          key={ch.name}
-                          label={ch.name}
-                          size="small"
-                          color={
-                            (rule.channels || []).includes(ch.name)
-                              ? "primary"
-                              : "default"
-                          }
-                          variant={
-                            (rule.channels || []).includes(ch.name)
-                              ? "filled"
-                              : "outlined"
-                          }
-                          onClick={() => handleToggleRuleChannel(idx, ch.name)}
-                          sx={{ cursor: "pointer" }}
-                        />
-                      ))}
-                    </Stack>
+                    <FormControl component="fieldset" variant="standard">
+                      <FormLabel component="legend">
+                        <Typography variant="s3" color="text.secondary">
+                          Notify
+                        </Typography>
+                      </FormLabel>
+                      <FormGroup row>
+                        {channels.map((ch) => (
+                          <FormControlLabel
+                            key={ch.name}
+                            control={
+                              <Checkbox
+                                size="small"
+                                checked={(rule.channels || []).includes(
+                                  ch.name,
+                                )}
+                                onChange={() =>
+                                  handleToggleRuleChannel(idx, ch.name)
+                                }
+                              />
+                            }
+                            label={
+                              <Typography variant="s1">{ch.name}</Typography>
+                            }
+                          />
+                        ))}
+                      </FormGroup>
+                    </FormControl>
                   )}
                 </Stack>
-              </Paper>
+              </Box>
             ))}
-          </Paper>
+          </Box>
         </Stack>
       )}
     </Box>

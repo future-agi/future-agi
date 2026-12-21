@@ -157,16 +157,10 @@ const FallbackChainEditor = ({
             }
             sx={{ ml: "auto" }}
           >
-            <Glyph name="delete" sx={{ color: "error.main" }} />
+            <Glyph name="delete" sx={{ color: "text.secondary" }} />
           </IconButton>
         )}
       </Stack>
-      {!atLimit && (
-        <Typography variant="caption" color="text.secondary">
-          Choose a model, then select Add fallback to append it. Only added
-          models are saved.
-        </Typography>
-      )}
       <FallbackChainWarning
         fallbacks={fallbacks}
         onTrim={() =>

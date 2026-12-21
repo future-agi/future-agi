@@ -4,13 +4,20 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
+import ListItemIcon from "@mui/material/ListItemIcon";
+import ListItemText from "@mui/material/ListItemText";
+import Menu from "@mui/material/Menu";
+import MenuItem from "@mui/material/MenuItem";
 import Stack from "@mui/material/Stack";
 import Switch from "@mui/material/Switch";
-import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
+import ContentSkeleton from "src/components/content-skeleton";
+import Iconify from "src/components/iconify";
 
+import ConfirmDialog from "../components/ConfirmDialog";
 import EventTime from "../components/EventTime";
 import { GatewayEmptyState, GatewayGrid } from "../components/frame";
 import EmailAlertDialog from "./EmailAlertDialog";
@@ -39,7 +46,7 @@ Cell.propTypes = { children: PropTypes.node };
 function NameCell({ data }) {
   return (
     <Stack justifyContent="center" sx={{ height: 1, minWidth: 0 }}>
-      <Typography typography="s2" fontWeight="fontWeightMedium" noWrap>
+      <Typography typography="s1" fontWeight="fontWeightMedium" noWrap>
         {data.name}
       </Typography>
       <Typography typography="s3" color="text.secondary" noWrap>
@@ -94,24 +101,13 @@ function RecipientsCell({ value }) {
       title={list.join(", ")}
     >
       {shown.map((email) => (
-        <Box
+        <Chip
           key={email}
-          component="span"
-          sx={{
-            px: 0.75,
-            py: 0.125,
-            borderRadius: "4px",
-            border: 1,
-            borderColor: "divider",
-            typography: "s3",
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            minWidth: 0,
-          }}
-        >
-          {email}
-        </Box>
+          size="small"
+          variant="outlined"
+          label={email}
+          sx={{ minWidth: 0 }}
+        />
       ))}
       {list.length > shown.length && (
         <Typography
@@ -142,40 +138,47 @@ function ActiveCell({ data, context }) {
 }
 ActiveCell.propTypes = { data: PropTypes.object, context: PropTypes.object };
 
-// Send test delivers one email to the alert's recipients through its stored
-// provider now, without spending its cooldown; Edit and Delete change it.
+// One ⋯ menu per row. Send test delivers one email to the alert's
+// recipients through its stored provider now, without spending its
+// cooldown; Edit and Delete change it (Delete asks first).
 function RowActions({ data, context }) {
+  const [anchor, setAnchor] = useState(null);
+  const close = () => setAnchor(null);
+  const run = (fn) => () => {
+    close();
+    fn(data);
+  };
   return (
-    <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
-      <Button
+    <Cell>
+      <IconButton
         size="small"
-        variant="outlined"
-        onClick={() => context.onTest(data)}
-        disabled={context.testing}
-        aria-label={`Send a test email for ${data.name}`}
-        sx={{ whiteSpace: "nowrap" }}
+        aria-label={`Actions for ${data.name}`}
+        aria-haspopup="menu"
+        onClick={(event) => setAnchor(event.currentTarget)}
       >
-        Send test
-      </Button>
-      <Tooltip title="Edit">
-        <IconButton
-          size="small"
-          aria-label={`Edit ${data.name}`}
-          onClick={() => context.onEdit(data)}
-        >
-          <Glyph name="edit" />
-        </IconButton>
-      </Tooltip>
-      <Tooltip title="Delete">
-        <IconButton
-          size="small"
-          aria-label={`Delete ${data.name}`}
-          onClick={() => context.onDelete(data)}
-        >
-          <Glyph name="delete" />
-        </IconButton>
-      </Tooltip>
-    </Stack>
+        <Iconify icon="solar:menu-dots-bold" width={16} />
+      </IconButton>
+      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={close}>
+        <MenuItem onClick={run(context.onTest)} disabled={context.testing}>
+          <ListItemIcon>
+            <Iconify icon="solar:letter-linear" width={16} />
+          </ListItemIcon>
+          <ListItemText>Send test</ListItemText>
+        </MenuItem>
+        <MenuItem onClick={run(context.onEdit)}>
+          <ListItemIcon>
+            <Iconify icon="solar:pen-linear" width={16} />
+          </ListItemIcon>
+          <ListItemText>Edit</ListItemText>
+        </MenuItem>
+        <MenuItem onClick={run(context.onDelete)}>
+          <ListItemIcon>
+            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+          </ListItemIcon>
+          <ListItemText>Delete</ListItemText>
+        </MenuItem>
+      </Menu>
+    </Cell>
   );
 }
 RowActions.propTypes = { data: PropTypes.object, context: PropTypes.object };
@@ -222,8 +225,9 @@ const COLUMNS = [
   {
     colId: "actions",
     headerName: "",
-    minWidth: 200,
-    flex: 0.8,
+    width: 56,
+    minWidth: 56,
+    maxWidth: 56,
     sortable: false,
     resizable: false,
     cellRenderer: RowActions,
@@ -234,12 +238,19 @@ const COLUMNS = [
 // events to its recipients through its email provider, at most once per
 // cooldown. Add one, switch it on or off, edit it, send a test or delete it.
 export default function EmailAlertsCard() {
-  const { data: alerts = [], isLoading } = useEmailAlerts();
+  const {
+    data: alerts = [],
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = useEmailAlerts();
   const { mutate: updateAlert } = useUpdateEmailAlert();
   const { mutate: deleteAlert } = useDeleteEmailAlert();
   const { mutate: testAlert, isPending: testing } = useTestEmailAlert();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAlert, setEditingAlert] = useState(null);
+  const [deleting, setDeleting] = useState(null);
   // The list says whether a Temporal worker is there to send event emails;
   // without one, events are queued but no email goes out.
   const noWorker = alerts.some(
@@ -274,11 +285,12 @@ export default function EmailAlertsCard() {
   return (
     <>
       <SettingsPanel
-        sx={{ borderRadius: "8px", p: 2 }}
+        flat
         title="Email alerts"
         description="Emails your team gets when budgets, errors, guardrails or thresholds fire on this gateway."
         testId="gateway-email-alerts"
         actions={
+          !isError &&
           (isLoading || alerts.length > 0) && (
             <Button
               size="small"
@@ -303,12 +315,26 @@ export default function EmailAlertsCard() {
             the default queue are running.
           </Alert>
         )}
-        {isLoading && (
-          <Typography typography="s2" color="text.secondary">
-            Loading...
-          </Typography>
+        {isLoading && <ContentSkeleton rows={3} label="Loading email alerts" />}
+        {!isLoading && isError && (
+          <Alert
+            severity="error"
+            action={
+              <Button
+                size="small"
+                variant="outlined"
+                color="inherit"
+                onClick={() => refetch?.()}
+              >
+                Try again
+              </Button>
+            }
+          >
+            {getGatewayAuthenticationErrorMessage(error) ||
+              "Couldn't load email alerts."}
+          </Alert>
         )}
-        {!isLoading && alerts.length === 0 && (
+        {!isLoading && !isError && alerts.length === 0 && (
           <GatewayEmptyState
             icon="settings"
             actionLabel="Add alert"
@@ -317,7 +343,7 @@ export default function EmailAlertsCard() {
             description="Set up email alerts to get notified about budget overages, errors, guardrail triggers, and more."
           />
         )}
-        {!isLoading && alerts.length > 0 && (
+        {!isLoading && !isError && alerts.length > 0 && (
           <GatewayGrid
             rowData={alerts}
             columnDefs={COLUMNS}
@@ -332,11 +358,24 @@ export default function EmailAlertsCard() {
               onEdit: openDialog,
               onToggle: (alert) =>
                 updateAlert({ id: alert.id, is_active: !alert.is_active }),
-              onDelete: (alert) => deleteAlert(alert.id),
+              onDelete: setDeleting,
             }}
           />
         )}
       </SettingsPanel>
+
+      <ConfirmDialog
+        open={Boolean(deleting)}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => {
+          deleteAlert(deleting.id);
+          setDeleting(null);
+        }}
+        title="Delete email alert?"
+        message={`"${deleting?.name || ""}" stops sending emails. This can't be undone.`}
+        confirmLabel="Delete"
+        confirmColor="error"
+      />
 
       <EmailAlertDialog
         open={dialogOpen}

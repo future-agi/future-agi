@@ -17,6 +17,7 @@ import { useGatewayContext } from "../context/useGatewayContext";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useConfigPatch } from "../hooks/useConfigPatch";
 import { useOrgConfig } from "../providers/hooks/useOrgConfig";
+import { NamedInRefusalChip, REFUSAL_HIGHLIGHT_SX } from "./RefusalHighlight";
 import { SettingsPanel } from "./ui";
 import {
   DENY_LISTS,
@@ -47,7 +48,7 @@ function ToolPolicyState({ toolPolicy }) {
       : "strip";
   return (
     <Typography
-      typography="s2"
+      typography="s1"
       color="text.secondary"
       data-testid="tool-policy-state"
     >
@@ -131,31 +132,18 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
       ref={ref}
       data-testid={`deny-list-${listKey}`}
       data-highlighted={focused ? "true" : undefined}
-      sx={
-        focused
-          ? { outline: 2, outlineColor: "primary.main", borderRadius: 2 }
-          : undefined
-      }
+      sx={focused ? REFUSAL_HIGHLIGHT_SX : undefined}
     >
       <SettingsPanel
         title={meta.title}
         description={DESCRIPTIONS[listKey]}
-        actions={
-          focused ? (
-            <Chip
-              size="small"
-              color="primary"
-              label="Named in the refusal"
-              variant="outlined"
-            />
-          ) : null
-        }
+        actions={focused ? <NamedInRefusalChip /> : null}
       >
         {listKey === "tool_policy.deny" && (
           <ToolPolicyState toolPolicy={config?.tool_policy} />
         )}
         {entries.length === 0 ? (
-          <Typography typography="s2" color="text.secondary">
+          <Typography typography="s1" color="text.secondary">
             {meta.empty}
           </Typography>
         ) : (
@@ -188,8 +176,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                   />
                   <Button
                     size="small"
-                    variant="contained"
-                    color="primary"
+                    variant="outlined"
                     onClick={saveEdit}
                     disabled={save.isPending}
                   >
@@ -197,6 +184,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                   </Button>
                   <Button
                     size="small"
+                    color="inherit"
                     onClick={() => {
                       setEditing(null);
                       setEditError(null);
@@ -210,7 +198,6 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                   <Chip
                     size="small"
                     variant="outlined"
-                    color="error"
                     label={entry}
                     data-testid={`deny-chip-${listKey}-${entry}`}
                     data-highlighted={
@@ -221,7 +208,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                     }
                     sx={
                       focused && focusItem === entry
-                        ? { outline: 2, outlineColor: "primary.main" }
+                        ? REFUSAL_HIGHLIGHT_SX
                         : undefined
                     }
                   />
@@ -242,7 +229,6 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
                         size="small"
                         aria-label={`Remove ${entry}`}
                         disabled={save.isPending}
-                        sx={{ color: "status.danger.fg" }}
                         onClick={() => setRemoving(entry)}
                       >
                         <Icon icon="solar:trash-bin-trash-linear" width={14} />
@@ -284,7 +270,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
             </Button>
           </Stack>
         ) : (
-          <Typography typography="s2" color="text.secondary">
+          <Typography typography="s1" color="text.secondary">
             {gatewayAdminWhere(meta.adminAction, DENY_RULES_PLACE)}
           </Typography>
         )}
@@ -293,6 +279,7 @@ function DenyListPanel({ listKey, config, focused, focusItem, canEdit, save }) {
           title={`Remove ${removing ?? "entry"}?`}
           message="The list is saved right away."
           confirmLabel="Remove"
+          confirmColor="error"
           onClose={() => setRemoving(null)}
           onConfirm={remove}
         />
@@ -317,7 +304,7 @@ DenyListPanel.propTypes = {
 // entry, the refusal named.
 export default function DenyListPanels({ focusList, focusItem }) {
   const { canEdit } = useGatewayAdmin();
-  const { data: config, isLoading, error } = useOrgConfig();
+  const { data: config, isLoading, error, refetch } = useOrgConfig();
   const save = useConfigPatch({
     action: "Saving the deny list",
     successMessage: "Deny list saved",
@@ -334,8 +321,20 @@ export default function DenyListPanels({ focusList, focusItem }) {
   }
   if (error) {
     return (
-      <Alert severity="error">
-        Couldn&apos;t read the deny lists. Try again in a moment.
+      <Alert
+        severity="error"
+        action={
+          <Button
+            size="small"
+            variant="outlined"
+            color="inherit"
+            onClick={() => refetch?.()}
+          >
+            Try again
+          </Button>
+        }
+      >
+        Couldn&apos;t read the deny lists.
       </Alert>
     );
   }

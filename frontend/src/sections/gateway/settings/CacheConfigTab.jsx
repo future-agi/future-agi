@@ -98,7 +98,7 @@ const CacheConfigTab = ({
       <Stack spacing={2}>
         <GatewayCacheSetupNotice gatewayCacheEnabled={gatewayCacheEnabled} />
         <Stack spacing={0.25}>
-          <Typography typography="s1" fontWeight="fontWeightMedium">
+          <Typography typography="m3" component="h3">
             Response cache
           </Typography>
           <Typography typography="s2" color="text.secondary">

@@ -12,7 +12,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { QueryClientContext } from "@tanstack/react-query";
 
-import SvgColor from "src/components/svg-color";
+import { Icon } from "@iconify/react";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
 import useMetadataValues from "../logs/hooks/useMetadataValues";
 import { Glyph } from "../settings/ui";
@@ -289,6 +289,7 @@ function FilterFields({
           </Typography>
           <Button
             size="small"
+            variant="outlined"
             startIcon={<Glyph name="add" />}
             sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
             onClick={() => setRows((r) => [...r, { key: "", text: "" }])}
@@ -297,9 +298,16 @@ function FilterFields({
           </Button>
         </Stack>
         {rows.map((row, index) => (
-          <Stack key={index} direction="row" spacing={1} sx={{ mt: 1 }}>
+          <Stack
+            key={index}
+            direction="row"
+            spacing={1}
+            alignItems="flex-end"
+            sx={{ mt: 1 }}
+          >
             <TextField
               size="small"
+              label={index === 0 ? "Metadata key" : undefined}
               placeholder="Metadata key"
               value={row.key}
               onChange={(e) => setRow(index, "key", e.target.value)}
@@ -308,6 +316,7 @@ function FilterFields({
             />
             <TextField
               size="small"
+              label={index === 0 ? "Values" : undefined}
               placeholder="Values"
               value={row.text}
               onChange={(e) => setRow(index, "text", e.target.value)}
@@ -321,10 +330,10 @@ function FilterFields({
               aria-label={`Remove metadata filter ${index + 1}`}
               onClick={() => removeRow(index)}
             >
-              <SvgColor
-                src="/assets/icons/ic_delete.svg"
+              <Icon
+                icon="solar:trash-bin-trash-linear"
+                width={16}
                 aria-hidden
-                sx={{ width: 16, height: 16 }}
               />
             </IconButton>
           </Stack>
@@ -332,7 +341,7 @@ function FilterFields({
       </Box>
 
       <Box>
-        <Typography typography="s2" fontWeight={500}>
+        <Typography typography="m3" component="h4">
           Status class
         </Typography>
         {statusNote && (
@@ -421,7 +430,7 @@ function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
         spacing={1}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Typography typography="s1" fontWeight={500}>
+          <Typography typography="m3" component="h3">
             Filters
           </Typography>
           <Typography
@@ -437,6 +446,7 @@ function FiltersPanel({ value, onChange, subject, statusNote, keys, suggest }) {
         </Box>
         <Button
           size="small"
+          variant="outlined"
           sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
           onClick={() => {
             toggled.current = true;

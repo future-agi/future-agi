@@ -50,7 +50,7 @@ describe("Batch jobs: what they are, and when submission is off", () => {
     expect(screen.getByText(OFF)).toBeInTheDocument();
     expect(
       screen.getByText(
-        "No batch jobs submitted in this view. Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version); you can still open a job by its ID.",
+        "Batch submission is off on this deployment, or its gateway runs as a cluster without a shared Redis store (batch jobs need a single gateway replica, or a cluster whose replicas share a Redis store, in this version); you can still open a job by its ID.",
       ),
     ).toBeInTheDocument();
     await user.type(

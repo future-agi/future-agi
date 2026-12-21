@@ -10,7 +10,6 @@ import {
   ToggleButton,
   Collapse,
   Divider,
-  Alert,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 // Mutations use the same Owner/Admin gate as the save action. Disclosure
@@ -81,7 +80,7 @@ const ConfigSection = ({
             <Iconify
               icon={icon}
               width={18}
-              sx={{ color: "primary.main", flexShrink: 0 }}
+              sx={{ color: "text.secondary", flexShrink: 0 }}
             />
             <Stack minWidth={0}>
               <Typography variant="subtitle2">{title}</Typography>
@@ -389,11 +388,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         useFlexGap
         gap={1}
       >
-        <Typography
-          variant="subtitle1"
-          component="h3"
-          sx={{ fontSize: 13, fontWeight: 600 }}
-        >
+        <Typography typography="m3" component="h3">
           Model fallback chains
         </Typography>
         <Button
@@ -414,15 +409,16 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         </Typography>
       )}
 
-      {fallbackEntries.length === 0 && (
-        <Section variant="panel" className="MuiCard-root">
-          <Box sx={{ textAlign: "center" }}>
-            <Typography variant="body2" color="text.secondary">
-              No fallback chains configured. Add one to define model fallback
-              behavior.
-            </Typography>
-          </Box>
-        </Section>
+      {fallbackEntries.length === 0 ? (
+        <Typography typography="s1" color="text.secondary">
+          No fallback chains configured. Add one to define model fallback
+          behavior.
+        </Typography>
+      ) : (
+        <Typography typography="s1" color="text.secondary">
+          Choose a model, then select Add fallback to append it. Only added
+          models are saved.
+        </Typography>
       )}
 
       {fallbackEntries.map(([primary, fbs]) => (
@@ -440,11 +436,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       ))}
 
       <Divider sx={{ my: 1 }} />
-      <Typography
-        variant="subtitle1"
-        component="h3"
-        sx={{ fontSize: 13, fontWeight: 600 }}
-      >
+      <Typography typography="m3" component="h3">
         Advanced routing
       </Typography>
 
@@ -545,12 +537,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     alignItems="center"
                     flexWrap="wrap"
                   >
-                    <Chip
-                      label={name}
-                      size="small"
-                      color="primary"
-                      variant="outlined"
-                    />
+                    <Chip label={name} size="small" variant="outlined" />
                     <TextField
                       size="small"
                       type="number"
@@ -606,7 +593,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                       <Iconify
                         icon="solar:trash-bin-trash-linear"
                         width={16}
-                        color="error.main"
+                        color="text.secondary"
                       />
                     </IconButton>
                   </Stack>
@@ -730,6 +717,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     </Typography>
                     <Slider
                       size="small"
+                      aria-label={`${label} weight`}
                       value={Number(signalWeights[key] ?? defaultVal)}
                       min={0}
                       max={1}
@@ -792,7 +780,6 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={p}
                     size="small"
-                    color="success"
                     variant="outlined"
                     onDelete={() =>
                       handleRemoveFromList("allowed_providers", i)
@@ -803,7 +790,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               <Stack direction="row" spacing={1}>
                 <TextField
                   size="small"
-                  placeholder="Provider name"
+                  label="Provider name"
                   value={newAllowed}
                   onChange={(e) => setNewAllowed(e.target.value)}
                   onKeyDown={(e) => {
@@ -852,7 +839,6 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={p}
                     size="small"
-                    color="error"
                     variant="outlined"
                     onDelete={() => handleRemoveFromList("deny_providers", i)}
                   />
@@ -861,7 +847,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               <Stack direction="row" spacing={1}>
                 <TextField
                   size="small"
-                  placeholder="Provider name"
+                  label="Provider name"
                   value={newDenied}
                   onChange={(e) => setNewDenied(e.target.value)}
                   onKeyDown={(e) => {
@@ -892,11 +878,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
       </ConfigSection>
 
       <Divider sx={{ my: 1 }} />
-      <Typography
-        variant="subtitle1"
-        component="h3"
-        sx={{ fontSize: 13, fontWeight: 600 }}
-      >
+      <Typography typography="m3" component="h3">
         Reliability and advanced
       </Typography>
 
@@ -987,7 +969,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               </Stack>
 
               <Typography variant="body2" fontWeight={500}>
-                Trigger on Status Codes
+                Trigger on status codes
               </Typography>
               <Stack direction="row" spacing={0.5} flexWrap="wrap">
                 {(
@@ -999,7 +981,6 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={code}
                     size="small"
-                    color="error"
                     variant="outlined"
                     onDelete={() => handleRemoveCBStatusCode(i)}
                   />
@@ -1009,7 +990,8 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                 <TextField
                   size="small"
                   type="number"
-                  placeholder="Status code (e.g. 429)"
+                  label="Status code"
+                  helperText="e.g. 429"
                   value={newCBStatusCode}
                   onChange={(e) => setNewCBStatusCode(e.target.value)}
                   onKeyDown={(e) => {
@@ -1145,7 +1127,6 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                     key={i}
                     label={code}
                     size="small"
-                    color="warning"
                     variant="outlined"
                     onDelete={() => handleRemoveRetryStatusCode(i)}
                   />
@@ -1155,7 +1136,8 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                 <TextField
                   size="small"
                   type="number"
-                  placeholder="Status code (e.g. 429, 500)"
+                  label="Status code"
+                  helperText="e.g. 429, 500"
                   value={newRetryStatusCode}
                   onChange={(e) => setNewRetryStatusCode(e.target.value)}
                   onKeyDown={(e) => {
@@ -1186,11 +1168,11 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
         icon="solar:clock-circle-linear"
       >
         <Stack spacing={2}>
-          <Alert severity="info" variant="outlined" sx={{ mb: 1 }}>
+          <Typography typography="s1" color="text.secondary">
             Override the default request timeout for specific models. Useful for
             models that require longer processing (e.g. vision, code
             generation).
-          </Alert>
+          </Typography>
 
           {Object.keys(modelTimeouts).length === 0 && (
             <Typography variant="body2" color="text.secondary">
@@ -1205,12 +1187,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
               spacing={1.5}
               alignItems="center"
             >
-              <Chip
-                label={model}
-                size="small"
-                color="primary"
-                variant="outlined"
-              />
+              <Chip label={model} size="small" variant="outlined" />
               <Typography variant="body2" color="text.secondary">
                 {timeout}
               </Typography>
@@ -1222,7 +1199,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                 <Iconify
                   icon="solar:trash-bin-trash-linear"
                   width={16}
-                  color="error.main"
+                  color="text.secondary"
                 />
               </IconButton>
             </Stack>
@@ -1246,7 +1223,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
             <TextField
               size="small"
               label="Timeout"
-              placeholder="e.g. 60s, 2m"
+              helperText="e.g. 60s, 2m"
               value={newTimeoutValue}
               onChange={(e) => setNewTimeoutValue(e.target.value)}
               onKeyDown={(e) => {

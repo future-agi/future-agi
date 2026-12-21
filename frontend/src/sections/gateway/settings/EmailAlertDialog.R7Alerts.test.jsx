@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "src/utils/test-utils";
+import { fireEvent, render, screen, within } from "src/utils/test-utils";
 import userEvent from "@testing-library/user-event";
 import EmailAlertDialog from "./EmailAlertDialog";
 import EmailAlertsCard from "./EmailAlertsCard";
@@ -51,7 +51,7 @@ describe("EmailAlertDialog (R7 alerts)", () => {
     mockAlerts.data = [];
   });
 
-  it("offers the six produced events and states when each is sent", () => {
+  it("offers the six produced events and states when each is sent", async () => {
     render(<EmailAlertDialog open onClose={vi.fn()} />);
 
     for (const label of EVENT_LABELS) {
@@ -60,12 +60,18 @@ describe("EmailAlertDialog (R7 alerts)", () => {
     // Both halves of the dedupe (contract K1): a refusal that names its budget
     // level is sent once per level and period, one that does not (the gateway
     // before R7-BUDGET) once per error code per UTC day.
+    // The full timing sits in the info tip.
+    fireEvent.mouseOver(
+      screen.getByRole("button", { name: "When alert events send" }),
+    );
     expect(
-      screen.getByText(
+      await screen.findByText(
         /once per budget level per budget period, or, when the gateway does not name the level, once per error code per UTC day\./i,
       ),
     ).toBeInTheDocument();
-    expect(screen.getByText(/checked every minute/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/checked every minute/i).length).toBeGreaterThan(
+      0,
+    );
   });
 
   it("states the cooldown: one email per window, later events in the next email", () => {

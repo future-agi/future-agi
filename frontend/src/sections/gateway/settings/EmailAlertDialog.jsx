@@ -11,10 +11,14 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControl,
   FormControlLabel,
+  FormLabel,
+  IconButton,
   MenuItem,
   Stack,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
@@ -110,6 +114,10 @@ const PROVIDER_OPTIONS = [
   { value: "resend", label: "Resend" },
   { value: "smtp", label: "SMTP" },
 ];
+
+// Full timing detail behind the info tip under the event checkboxes.
+const EVENT_TIMING_DETAIL =
+  "Error occurred, Guardrail triggered and Budget exceeded are sent when the gateway logs the request; Budget exceeded is sent once per budget level per budget period, or, when the gateway does not name the level, once per error code per UTC day. Error rate spike, Latency spike and Cost threshold are checked every minute against your gateway's request logs, and sent again after each cooldown while the threshold is still crossed.";
 
 export default function EmailAlertDialog({ open, onClose, alert }) {
   const isEdit = Boolean(alert);
@@ -314,9 +322,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
       fullWidth
     >
       <DialogTitle>
-        <Typography fontWeight={600}>
-          {isEdit ? "Edit email alert" : "New email alert"}
-        </Typography>
+        {isEdit ? "Edit email alert" : "New email alert"}
       </DialogTitle>
 
       <DialogContent dividers>
@@ -328,7 +334,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
             size="small"
             fullWidth
             required
-            placeholder="e.g. Production Error Alerts"
+            placeholder="e.g. Production error alerts"
           />
 
           <Autocomplete
@@ -359,17 +365,13 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
             )}
           />
 
-          <Box>
-            <Typography
-              sx={{
-                typography: "s2",
-                fontWeight: 500,
-                mb: 1,
-                color: "text.primary",
-              }}
+          <FormControl component="fieldset" variant="standard">
+            <FormLabel
+              component="legend"
+              sx={{ typography: "m3", color: "text.primary", mb: 1 }}
             >
               Alert events
-            </Typography>
+            </FormLabel>
             <Stack spacing={0.5}>
               {EVENT_OPTIONS.map((opt) => (
                 <FormControlLabel
@@ -381,28 +383,27 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                       onChange={() => toggleEvent(opt.value)}
                     />
                   }
-                  label={
-                    <Typography sx={{ typography: "s2" }}>
-                      {opt.label}
-                    </Typography>
-                  }
+                  label={<Typography typography="s1">{opt.label}</Typography>}
                 />
               ))}
             </Stack>
-            <Typography
-              sx={{ typography: "s3", color: "text.secondary", mt: 0.5 }}
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={0.5}
+              sx={{ mt: 0.5 }}
             >
-              Error occurred, Guardrail triggered and Budget exceeded are sent
-              when the gateway logs the request; Budget exceeded is sent once
-              per budget level per budget period, or, when the gateway does not
-              name the level, once per error code per UTC day.
-            </Typography>
-            <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-              Error rate spike, Latency spike and Cost threshold are checked
-              every minute against your gateway&apos;s request logs, and sent
-              again after each cooldown while the threshold is still crossed.
-            </Typography>
-          </Box>
+              <Typography typography="s3" color="text.secondary">
+                Request events send when the request is logged; spikes and cost
+                are checked every minute.
+              </Typography>
+              <Tooltip title={EVENT_TIMING_DETAIL}>
+                <IconButton size="small" aria-label="When alert events send">
+                  <Iconify icon="solar:info-circle-linear" width={14} />
+                </IconButton>
+              </Tooltip>
+            </Stack>
+          </FormControl>
 
           <NotificationFilters
             key={`${alert?.id ?? "new"}-${open}`}
@@ -415,12 +416,10 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           {shownThresholds.length > 0 && (
             <Box>
               <Typography
-                sx={{
-                  typography: "s2",
-                  fontWeight: 500,
-                  mb: 1,
-                  color: "text.primary",
-                }}
+                component="h3"
+                typography="m3"
+                color="text.primary"
+                sx={{ mb: 1 }}
               >
                 Thresholds
               </Typography>
@@ -460,7 +459,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           {(provider === "sendgrid" || provider === "resend") && (
             <Stack spacing={2}>
               <TextField
-                label="API Key"
+                label="API key"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 size="small"
@@ -482,7 +481,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           {provider === "smtp" && (
             <Stack spacing={2}>
               <TextField
-                label="SMTP Host"
+                label="SMTP host"
                 value={smtpHost}
                 onChange={(e) => setSmtpHost(e.target.value)}
                 size="small"
@@ -491,7 +490,7 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                 placeholder="smtp.gmail.com"
               />
               <TextField
-                label="SMTP Port"
+                label="SMTP port"
                 value={smtpPort}
                 onChange={(e) => setSmtpPort(Number(e.target.value))}
                 size="small"
