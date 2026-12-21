@@ -93,3 +93,11 @@ export const getSyntheticActionErrorMessage = (error, fallback) => {
   }
   return message;
 };
+
+export const isSyntheticGenerationCanceled = (error) =>
+  Boolean(
+    error &&
+      (error.code === "ERR_CANCELED" ||
+        error.name === "CanceledError" ||
+        error.name === "AbortError"),
+  );

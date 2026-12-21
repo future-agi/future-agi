@@ -30,6 +30,7 @@ import PropTypes from "prop-types";
 import {
   getSyntheticActionErrorMessage,
   getSyntheticDefaultValues,
+  isSyntheticGenerationCanceled,
   sanitizeSyntheticColumn,
 } from "./CreateSyntheticData/common";
 import { syntheticDataEventFields } from "./syntheticDataEventFields";
@@ -193,17 +194,27 @@ const CreateSyntheticDataView = ({
     modalSubmitRef.current?.(optionState);
   }, []);
 
+  const abortControllerRef = useRef(null);
+
+  useEffect(
+    () => () => {
+      abortControllerRef.current?.abort();
+    },
+    [],
+  );
+
+  const handleStopGeneration = useCallback(() => {
+    abortControllerRef.current?.abort();
+  }, []);
+
   const { mutate: createSyntheticData, isPending } = useMutation({
     mutationFn: (data) => {
-      // these commented code is required when we are working for single dataset.
-      // if (datasetId) {
-      //   return axios.post(
-      //     endpoints.develop.addSyntheticDataset(datasetId),
-      //     data,
-      //   );
-      // } else {
-      return axios.post(endpoints.develop.createSyntheticDataset, data);
-      // }
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      return axios.post(endpoints.develop.createSyntheticDataset, data, {
+        signal: controller.signal,
+      });
     },
     onSuccess: (res) => {
       const data = res?.data?.result?.data;
@@ -221,6 +232,12 @@ const CreateSyntheticDataView = ({
     },
     meta: { errorHandled: true },
     onError: (error) => {
+      if (isSyntheticGenerationCanceled(error)) {
+        enqueueSnackbar("Synthetic data generation stopped.", {
+          variant: "info",
+        });
+        return;
+      }
       enqueueSnackbar(
         getSyntheticActionErrorMessage(
           error,
@@ -229,13 +246,20 @@ const CreateSyntheticDataView = ({
         { variant: "error" },
       );
     },
+    onSettled: () => {
+      abortControllerRef.current = null;
+    },
   });
 
   const { mutate: updateSyntheticData, isPending: isUpdating } = useMutation({
     mutationFn: (data) => {
+      abortControllerRef.current?.abort();
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
       return axios.put(
         endpoints.develop.updateSyntheticDataset(dataset),
         data.payload,
+        { signal: controller.signal },
       );
     },
     onSuccess: (res) => {
@@ -259,6 +283,12 @@ const CreateSyntheticDataView = ({
     },
     meta: { errorHandled: true },
     onError: (error) => {
+      if (isSyntheticGenerationCanceled(error)) {
+        enqueueSnackbar("Synthetic data generation stopped.", {
+          variant: "info",
+        });
+        return;
+      }
       enqueueSnackbar(
         getSyntheticActionErrorMessage(
           error,
@@ -266,6 +296,9 @@ const CreateSyntheticDataView = ({
         ),
         { variant: "error" },
       );
+    },
+    onSettled: () => {
+      abortControllerRef.current = null;
     },
   });
 
@@ -523,6 +556,7 @@ const CreateSyntheticDataView = ({
                   editMode={editMode}
                   handleNextTab={handleTabChange}
                   isPending={isPending || isUpdating}
+                  onStop={handleStopGeneration}
                 />
               )}
             </Box>
@@ -547,6 +581,7 @@ const CreateSyntheticDataView = ({
         onClose={() => setOpenDatasetCreateOptions(false)}
         onAction={handleDatasetCreateOptionAction}
         isLoading={isPending || isUpdating}
+        onStop={handleStopGeneration}
       />
     </>
   );
