@@ -23,6 +23,9 @@ flows/annotations/catalog-score-lifecycle.parts.ts	factory extraContext=browser	
 flows/annotations/catalog-score-lifecycle.spec.ts	binding browser,page,request,actor,probe	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	send request.post expiredSnooze	1	reviewed first-hop expression
+flows/annotations/queue-export.spec.ts	factory anonymous=browser	1	browser; not an API context
+flows/annotations/queue-export.spec.ts	factory secondContext=browser	1	browser; not an API context
+flows/annotations/queue-export.spec.ts	factory secondRequest=pwRequest	1	ApiClient
 flows/annotations/session-score-lifecycle.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post link	1	reviewed first-hop expression
