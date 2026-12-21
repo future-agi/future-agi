@@ -40,6 +40,11 @@ _TOMBSTONE_TRACE_CHUNK = 1000
 _TOMBSTONE_TASK_TRACES = 5000
 # How long a request waits for Temporal to accept a tombstone task.
 _QUEUE_TIMEOUT_SECONDS = 5
+# Membership pages one session tombstone run reads per session id before it
+# hands the rest to a retry. This bounds traces per run, not spans: a page's
+# traces are tombstoned with no span cap, so a very large session can still
+# run past the activity time limit.
+_SESSION_TOMBSTONE_PAGES = 20
 
 
 def span_dual_write_enabled():
@@ -235,6 +240,105 @@ def tombstone_trace_spans(project_id, trace_ids):
                 error_type=type(exc).__name__,
             )
             raise RuntimeError("span tombstones were not written") from None
+    return written
+
+
+def retire_session_spans_on_commit(project_id, session_ids):
+    """After a CH-only session delete commits, queue tombstones for its traces.
+
+    Only the CH-only (collector) session delete calls this; the PG session
+    delete keeps its flag-gated ``retire_trace_spans_on_commit``. A CH-only
+    session has no PG ``TraceSession`` and its delete soft-deletes no PG
+    trace, so without tombstones the deleted session stays in the
+    span-derived reads (list, count, export). Hence this is not gated on the
+    span dual-write flag, only on ClickHouse being configured. Every live
+    ClickHouse trace of the session is tombstoned, including one that also
+    has a PG ``Trace`` row stamped with the session id (that row is left as
+    it is). As with traces, the commit callback only queues
+    ``tombstone_session_spans_task``: membership is read and tombstones are
+    written in the retried worker, never on the request.
+    """
+    from tracer.services.clickhouse.v2 import collector_tombstones
+
+    if not collector_tombstones.clickhouse_reads_enabled():
+        return
+    ids = list(dict.fromkeys(str(sid) for sid in session_ids if sid))
+    if not ids:
+        return
+    project = str(project_id)
+
+    def retire():
+        from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+        try:
+            tombstone_session_spans_task.apply_async(
+                args=[project, ids],
+                dispatch_timeout_seconds=_QUEUE_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:  # noqa: BLE001 - best-effort; the PG delete stands
+            log.error(
+                "session_span_tombstone_not_queued",
+                n_sessions=len(ids),
+                error_type=type(exc).__name__,
+            )
+
+    transaction.on_commit(retire)
+
+
+def tombstone_session_spans(project_id, session_ids):
+    """Tombstone every live ClickHouse span of the traces in these sessions.
+
+    The body of ``tombstone_session_spans_task``. Each id is widened to its
+    ``trace_session_id_remap`` group (collector spans may carry a new id while
+    the session was deleted under its survivor id). Membership is the public
+    session delete's (``clickhouse_session_trace_ids``), read a page of
+    ``_TOMBSTONE_TASK_TRACES`` at a time; tombstoned traces drop out of the
+    next page. A full page that repeats the previous one (a lagging replica)
+    or a session still holding traces after ``_SESSION_TOMBSTONE_PAGES``
+    pages raises, so the worker retries later and continues where it stopped.
+    Failures are logged with counts and the error class only and raised
+    without their message. Returns the number of tombstones written.
+    """
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.public_query.session_traces import (
+        clickhouse_session_trace_ids,
+    )
+
+    ids = list(dict.fromkeys(str(sid) for sid in session_ids if sid))
+    written = 0
+    try:
+        with get_reader() as reader:
+            groups = reader.remap_groups("trace_session_id_remap", ids)
+        # The members of every touched group: the survivor and its aliases.
+        survivors = {groups.get(sid, sid) for sid in ids}
+        aliases = {raw for raw, survivor in groups.items() if survivor in survivors}
+        members = sorted(set(ids) | aliases)
+        for session_id in members:
+            previous: list[str] = []
+            for _ in range(_SESSION_TOMBSTONE_PAGES):
+                trace_ids = sorted(
+                    clickhouse_session_trace_ids(
+                        project_id, session_id, _TOMBSTONE_TASK_TRACES
+                    )
+                )
+                if not trace_ids:
+                    break
+                if trace_ids == previous:
+                    raise RuntimeError("session tombstones are not visible yet")
+                written += tombstone_trace_spans(project_id, trace_ids)
+                if len(trace_ids) < _TOMBSTONE_TASK_TRACES:
+                    break
+                previous = trace_ids
+            else:
+                raise RuntimeError("session still holds traces")
+    except Exception as exc:  # noqa: BLE001 - raised again without the message
+        log.warning(
+            "session_span_tombstone_failed",
+            n_sessions=len(ids),
+            n_spans=written,
+            error_type=type(exc).__name__,
+        )
+        raise RuntimeError("session span tombstones were not written") from None
     return written
 
 
