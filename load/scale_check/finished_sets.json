@@ -212,7 +212,6 @@
       "failed": [{ "check": "HostedHarnessJob.state", "values": ["failed"] }],
       "reaped": [
         { "name": "HostedHarnessAttempt.superseded", "check": "HostedHarnessAttempt.state", "values": ["superseded"] },
-        { "name": "HostedHarnessConversationLease.expired", "check": "HostedHarnessConversationLease.state", "values": ["expired"] },
         { "name": "HostedHarnessJob.requeued", "check": "HostedHarnessJob.state", "values": "any", "and": "t.current_attempt_number > 1" }
       ]
     },
@@ -223,7 +222,13 @@
     },
     "j3": {
       "terminal": [{ "check": "Scenarios.status", "values": "finished" }],
-      "failed": [{ "check": "Scenarios.status", "values": ["Failed", "Error"] }],
+      "failed": [
+        {
+          "check": "Scenarios.status",
+          "values": "finished",
+          "and": "t.status IN ('Failed', 'Error') OR EXISTS (SELECT 1 FROM model_hub_column c WHERE c.dataset_id = t.dataset_id AND c.deleted IS NOT TRUE AND c.status = 'Failed')"
+        }
+      ],
       "reaped": []
     },
     "j4": {

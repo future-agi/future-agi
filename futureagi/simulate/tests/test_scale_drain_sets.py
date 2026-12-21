@@ -142,7 +142,7 @@ def _seed_call_execution(org, user, workspace, value):
     )
 
 
-def _seed_scenario(org, user, workspace, value):
+def _seed_scenario(org, user, workspace, value, dataset=None):
     from simulate.models import Scenarios
 
     return Scenarios.objects.create(
@@ -151,6 +151,7 @@ def _seed_scenario(org, user, workspace, value):
         organization=org,
         workspace=workspace,
         status=value,
+        dataset=dataset,
     )
 
 
@@ -169,7 +170,7 @@ def _dataset(org, user):
     )
 
 
-def _seed_column(org, user, workspace, value, dataset=None):
+def _seed_column(org, user, workspace, value, dataset=None, deleted=False):
     from model_hub.models.choices import DataTypeChoices, SourceChoices
     from model_hub.models.develop_dataset import Column
 
@@ -179,7 +180,16 @@ def _seed_column(org, user, workspace, value, dataset=None):
         source=SourceChoices.RUN_PROMPT.value,
         dataset=dataset or _dataset(org, user),
         status=value,
+        deleted=deleted,
     )
+
+
+def _generated_scenario(org, user, workspace, scenario_status, column_statuses):
+    """A dataset scenario and the columns its row and column generation left on its dataset."""
+    dataset = _dataset(org, user)
+    for status in column_statuses:
+        _seed_column(org, user, workspace, status, dataset)
+    return _seed_scenario(org, user, workspace, scenario_status, dataset)
 
 
 # Journey 4 reads three tables whose rows are written by the investigation worker. These tests
@@ -296,6 +306,73 @@ def _seed_investigation_attempt(org, user, workspace, value):
 def _seed_investigation_report(org, user, workspace, value):
     return _investigation(
         org, workspace, _project(org, workspace), grouping_status=value
+    )
+
+
+# Journey 1 reads the hosted-harness tables. These rows carry only what their constraints need.
+
+
+def _hosted_job(org, workspace, state="completed", attempt_number=1):
+    import uuid
+
+    from django.utils import timezone
+
+    from simulate.models.hosted_harness import HostedHarnessJob
+
+    return HostedHarnessJob.no_workspace_objects.create(
+        organization=org,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=str(uuid.uuid4()),
+        request_digest="sha256:" + "0" * 64,
+        schema_version="v1",
+        payload={},
+        state=state,
+        current_attempt_number=attempt_number,
+        seed=1,
+        scenario_count=1,
+        artifact_level="summary",
+        max_artifact_bytes=1,
+        deadline_at=timezone.now(),
+    )
+
+
+def _hosted_attempt(job, state="completed", number=1):
+    from django.utils import timezone
+
+    from simulate.models.hosted_harness import HostedHarnessAttempt
+
+    return HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=number,
+        token_hash="0" * 64,
+        fence_hash="0" * 64,
+        expires_at=timezone.now(),
+        state=state,
+    )
+
+
+def _control_chat_lease(org, workspace, state):
+    """A job's control-only chat lease, as the attempt cleanup leaves a deleted chat's."""
+    from django.utils import timezone
+
+    from simulate.models.hosted_harness import (
+        HostedHarnessConversation,
+        HostedHarnessConversationLease,
+    )
+
+    job = _hosted_job(org, workspace)
+    chat = HostedHarnessConversation.no_workspace_objects.create(
+        job=job, organization=org, workspace=workspace
+    )
+    return HostedHarnessConversationLease.no_workspace_objects.create(
+        conversation=chat,
+        control_only=True,
+        provider_ref="sandbox-1",
+        state=state,
+        token_hash="0" * 64,
+        fence_hash="0" * 64,
+        expires_at=timezone.now(),
     )
 
 
@@ -522,3 +599,96 @@ def test_a_j4_job_that_has_not_finished_is_in_flight_and_not_a_failure(
 
     assert snapshot["failed_count"] == 0
     assert snapshot["in_flight"] == 2
+
+
+@pytest.mark.django_db
+def test_a_j3_scenario_whose_generation_failed_counts_as_a_failure_though_it_says_completed(
+    organization, user, workspace
+):
+    """Add-rows and add-columns mark the dataset's columns Failed and leave the scenario's own
+    status alone, so a run in which every generation failed must not read as clean."""
+    _generated_scenario(
+        organization, user, workspace, "Completed", ["Failed", "Failed"]
+    )
+    _generated_scenario(organization, user, workspace, "Completed", ["Completed"])
+
+    snapshot = drain.collect("j3", [str(organization.id)], _DatabaseFetch())
+
+    assert snapshot["total_terminal"] == 2
+    assert snapshot["failed_count"] == 1
+    assert snapshot["in_flight"] == 0
+
+
+@pytest.mark.django_db
+def test_a_j3_scenario_counts_once_however_it_failed(organization, user, workspace):
+    _generated_scenario(organization, user, workspace, "Failed", ["Failed", "Failed"])
+    _generated_scenario(organization, user, workspace, "Error", [])
+    _generated_scenario(organization, user, workspace, "Completed", ["Failed"])
+
+    snapshot = drain.collect("j3", [str(organization.id)], _DatabaseFetch())
+
+    assert snapshot["total_terminal"] == 3
+    assert snapshot["failed_count"] == 3
+
+
+@pytest.mark.django_db
+def test_a_j3_failed_column_does_not_count_when_it_is_deleted_or_not_the_scenarios(
+    organization, user, workspace
+):
+    dataset = _dataset(organization, user)
+    _seed_column(organization, user, workspace, "Failed", dataset, deleted=True)
+    _seed_scenario(organization, user, workspace, "Completed", dataset)
+    # Another dataset's failed column is another scenario's problem.
+    _generated_scenario(organization, user, workspace, "Completed", [])
+    _seed_column(organization, user, workspace, "Failed")
+    # A scenario with no dataset has no columns to read.
+    _seed_scenario(organization, user, workspace, "Completed")
+
+    snapshot = drain.collect("j3", [str(organization.id)], _DatabaseFetch())
+
+    assert snapshot["total_terminal"] == 3
+    assert snapshot["failed_count"] == 0
+
+
+@pytest.mark.django_db
+def test_a_j3_scenario_still_running_is_not_yet_a_failure(
+    organization, user, workspace
+):
+    _generated_scenario(organization, user, workspace, "Running", ["Failed"])
+
+    snapshot = drain.collect("j3", [str(organization.id)], _DatabaseFetch())
+
+    assert snapshot["failed_count"] == 0
+    assert snapshot["total_terminal"] == 0
+    # The scenario is in flight; its failed column is a finished column.
+    assert snapshot["in_flight"] == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("state", ["expired", "released"])
+def test_a_control_chat_lease_that_ended_normally_is_not_reaped(
+    state, organization, workspace
+):
+    """Attempt cleanup ends a deleted chat's lease as expired. The state cannot tell that from a
+    lease the sweeper reaped, so it must not feed the reaped rate."""
+    _control_chat_lease(organization, workspace, state)
+
+    snapshot = drain.collect("j1", [str(organization.id)], _DatabaseFetch())
+
+    assert snapshot["reaped_count"] == 0
+    assert snapshot["in_flight"] == 0
+
+
+@pytest.mark.django_db
+def test_a_j1_superseded_attempt_and_a_requeued_job_are_still_reaped(
+    organization, workspace
+):
+    first = _hosted_job(organization, workspace, attempt_number=2)
+    _hosted_attempt(first, state="superseded", number=1)
+    _hosted_attempt(first, state="completed", number=2)
+    _hosted_job(organization, workspace, attempt_number=1)
+
+    snapshot = drain.collect("j1", [str(organization.id)], _DatabaseFetch())
+
+    assert snapshot["reaped_count"] == 2
+    assert snapshot["total_terminal"] == 2

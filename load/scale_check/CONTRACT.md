@@ -118,13 +118,24 @@ An existing baseline is only replaced with `--replace`.
     failed report that a completed one replaced is not the job's outcome.
 11. The cleanup check only watches attempts that hold a sandbox (`provider_ref` set); an attempt
     superseded before it launched one has nothing to clean up.
+12. Journey 3's failed count is scenarios, one each: a scenario that ended `Failed` or `Error`, or
+    whose dataset holds a `Failed` column that is not deleted. Add-rows and add-columns generation
+    mark the columns `Failed` and leave the scenario's own status alone, so the status alone would
+    let a run in which every generation failed pass. Error cells are not read: both failure paths
+    mark the columns too, and a cell scan would read every cell of every dataset on each poll.
+13. Journey 1's reaped count is superseded attempts and requeued jobs. A conversation lease that
+    ended is not counted: attempt cleanup ends a deleted chat's lease as `expired`, the same state
+    the sweeper writes, and no code writes `released`, so the state cannot say which happened. The
+    lease check still has to drain.
 
 ## What is unproven until the scale stack exists
 
 The queries are proven against the real schema by
 `futureagi/simulate/tests/test_scale_drain_sets.py`: every query runs on the real tables, and the
 state checks of the J2, J3 and J4 tables are seeded with real rows, including the J4 rows the
-worker leaves stale, superseded, failed and cancelled. The J1 and J7 tables are only run empty.
+worker leaves stale, superseded, failed and cancelled, the J3 columns generation leaves failed, and
+the J1 reaped counts (superseded attempt, requeued job, ended control-chat lease). The other J1
+checks and the J7 tables are only run empty.
 Not yet run against a live stack: the psql runner, the Temporal, Kafka and collector readers (each needs an
 entry in the drain config's `infra_commands`; an unconfigured one stops the adapter rather than
 reading zero), mock-daytona's `GET /_debug/sandboxes` shape (a JSON list, or an object with `count`),

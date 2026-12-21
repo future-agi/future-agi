@@ -120,6 +120,34 @@ class SetsFile(unittest.TestCase):
             with self.subTest(part=part):
                 self.assertIn(part, text)
 
+    def test_the_j3_failed_count_has_one_row_per_scenario_and_reads_its_failed_columns(
+        self,
+    ):
+        items = SETS["work"]["j3"]["failed"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["check"], "Scenarios.status")
+        self.assertEqual(items[0]["values"], "finished")
+        text = items[0]["and"]
+        for part in (
+            "t.status IN ('Failed', 'Error')",
+            "model_hub_column",
+            "c.dataset_id = t.dataset_id",
+            "c.status = 'Failed'",
+            "c.deleted IS NOT TRUE",
+        ):
+            with self.subTest(part=part):
+                self.assertIn(part, text)
+
+    def test_a_lease_that_ended_is_not_counted_as_reaped(self):
+        # Attempt cleanup ends a deleted chat's lease as expired, the same state the sweeper
+        # writes, so the state alone cannot say which happened.
+        names = [item.get("name") for item in SETS["work"]["j1"]["reaped"]]
+        self.assertEqual(
+            names, ["HostedHarnessAttempt.superseded", "HostedHarnessJob.requeued"]
+        )
+        for item in SETS["work"]["j1"]["reaped"]:
+            self.assertNotEqual(item["check"], "HostedHarnessConversationLease.state")
+
     def test_the_conversation_lease_check_covers_control_only_leases(self):
         self.assertIn(
             "control_only",
@@ -261,8 +289,7 @@ class Collect(unittest.TestCase):
             "work.terminal.0": 900,
             "work.failed.0": 7,
             "work.reaped.0": 2,
-            "work.reaped.1": 1,
-            "work.reaped.2": 3,
+            "work.reaped.1": 4,
         }
         out = drain.collect("j1", [ORG_A], FakeFetch(counts, {"default": 0}))
         self.assertEqual(out["total_terminal"], 900)
@@ -511,7 +538,7 @@ class Edges(unittest.TestCase):
         with self.assertRaises(drain.DrainError):
             drain.validate_sets(bad)
         bad = json.loads(json.dumps(SETS))
-        bad["work"]["j1"]["reaped"][2]["and"] = "1=1 -- x"
+        bad["work"]["j1"]["reaped"][1]["and"] = "1=1 -- x"
         with self.assertRaises(drain.DrainError):
             drain.validate_sets(bad)
 
