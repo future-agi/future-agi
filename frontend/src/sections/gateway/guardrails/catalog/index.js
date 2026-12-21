@@ -1,3 +1,4 @@
+export { MODEL_GUARDRAIL_CHECKS } from "./modelChecks";
 // Every check an org can turn on, with what the console needs to know about
 // it: kind (built in, Future AGI, partner), the stage the gateway runs it at
 // and the settings it needs. Plain data plus small readers.

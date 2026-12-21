@@ -1902,7 +1902,7 @@ def test_save_routes_look_up_in_their_own_organizations_slots(
             "name": "azure-content-safety",
             "config": {
                 "enabled": True,
-                "config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"},
+                "config": {"endpoint": CUSTOM_ENDPOINT},
             },
         },
         format="json",
@@ -1947,7 +1947,10 @@ def test_update_guardrail_looks_each_host_up_once(push, auth_client, user, looke
             "name": "azure-content-safety",
             "config": {
                 "enabled": True,
-                "config": {"endpoint": CUSTOM_ENDPOINT, "api_key": "test-key"},
+                "config": {
+                    "endpoint": CUSTOM_ENDPOINT,
+                    "api_key": "${AZURE_CONTENT_SAFETY_KEY}",
+                },
             },
         },
         format="json",

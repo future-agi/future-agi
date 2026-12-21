@@ -43,10 +43,11 @@ import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 import { isOrgConfigTabHidden } from "../shell/page-status";
 import { editorTabId, editorTabsFor } from "./orgConfigTabs";
 import ProviderConfigTab from "./ProviderConfigTab";
-import { enabledChecksMissingCredentials } from "../guardrails/catalog";
-import GuardrailConfigTab, {
+import {
   MODEL_GUARDRAIL_CHECKS,
-} from "./GuardrailConfigTab";
+  enabledChecksMissingCredentials,
+} from "../guardrails/catalog";
+import GuardrailConfigTab from "./GuardrailConfigTab";
 import RoutingConfigTab from "./RoutingConfigTab";
 import CacheConfigTab from "./CacheConfigTab";
 import { cacheSemanticThresholdInvalid } from "./semanticThreshold";
