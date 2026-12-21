@@ -77,11 +77,16 @@ EXAMPLES_KEEP_S = 60 * 60
 ESTIMATE_DAYS = 30
 
 
-def _start_lens_backfill(project_id: str, organization_id: str, lens_id: str) -> str:
+def _start_lens_backfill(
+    project_id: str, organization_id: str, lens_id: str, restart: bool = False
+) -> str:
+    """Starts a grouping's sort; ``restart`` ends one still running."""
     from tfc.temporal.topics.starters import start_lens_backfill
     from tracer.views.topics.enable import settled
 
-    started = settled(start_lens_backfill(project_id, organization_id, lens_id))
+    started = settled(
+        start_lens_backfill(project_id, organization_id, lens_id, restart=restart)
+    )
     # settled() hands back the starter's own result, a str.
     return cast(str, started)
 

@@ -656,23 +656,185 @@ def test_a_new_lens_counts_its_whole_30_days_on_the_first_page(
     assert recent["total"] == 3
     assert older["unit_ids"] == ["u1", "u3"]
     assert older["total"] == 0
-    # The workflow's total is the sum of each window's first page.
-    total = recent["total"] + older["total"]
-    done = [1, 3]
-    assert [round(100 * d / total) for d in done] == [33, 100]
 
 
 def test_a_grouping_switched_off_gets_no_more_pages(observe_project, config, store):
+    """No units, and the page keeps its place: if the grouping is back on
+    before the progress step stops the sort, the page is read again rather
+    than the rest of the window skipped."""
     now = _plan_sort(config, enabled=False)
     fact = store.upsert_fact(observe_project, "sessions", "u0")
     fact.lens_readings = {"want": {}}
     fact.started_at = now - timedelta(hours=1)
+    ask = {"project_id": str(observe_project.id), "window": "recent", "lens": "plan"}
 
-    page = enable.run_backfill_ids(
-        {"project_id": str(observe_project.id), "window": "recent", "lens": "plan"}
-    )
+    first = enable.run_backfill_ids(ask)
+    later = enable.run_backfill_ids({**ask, "after": 200})
 
-    assert page == {"unit_ids": [], "next_after": None, "total": 0}
+    assert first == {"unit_ids": [], "next_after": 0, "total": 1}
+    assert later["unit_ids"] == []
+    assert later["next_after"] == 200
+
+
+# ─── A grouping's sort, driven end to end ────────────────────────────────────
+class SortRun:
+    """Runs a grouping's sort (``_sort``) with the real page and progress
+    steps over the real facts store, a unit to a page; the drain writes the
+    grouping's reading and finishing is recorded. ``before``/``after`` map a
+    page number to what happens just before or just after it is read."""
+
+    def __init__(self, project, monkeypatch):
+        self.project = project
+        self.pages = 0
+        self.before: dict = {}
+        self.after: dict = {}
+        self.seen: list[tuple[int, int]] = []
+        self.finished = False
+        monkeypatch.setattr(enable, "PAGE_LIMIT", 1)
+        monkeypatch.setattr(enable.workflow, "execute_activity", self.execute)
+
+    def _drain(self, unit_ids):
+        from tracer.services.topics import store as facts
+
+        for unit_id in unit_ids:
+            fact = facts.facts(self.project, unit_ids={unit_id}).first()
+            readings = {**(fact.lens_readings or {}), "plan": {"answer": "y"}}
+            facts.upsert_fact(self.project, "sessions", unit_id, lens_readings=readings)
+
+    def _progress(self, step):
+        result = enable.run_progress(step)
+        config = TopicConfig.objects.get(project=self.project)
+        entry = config.backfill_progress["lenses"]["plan"]
+        self.seen.append((entry["done"], entry.get("total")))
+        return result
+
+    async def execute(self, name, arg, **kwargs):
+        from asgiref.sync import sync_to_async
+
+        if name == "topics_enable_discover":
+            return {"sampled": 0}
+        if name == "topics_enable_backfill_ids":
+            self.pages += 1
+            if self.pages in self.before:
+                await sync_to_async(self.before[self.pages])()
+            page = await sync_to_async(enable.run_backfill_ids)(arg)
+            if self.pages in self.after:
+                await sync_to_async(self.after[self.pages])()
+            return page
+        if name == "topics_drain_batch":
+            await sync_to_async(self._drain)(arg["unit_ids"])
+            return {}
+        if name == "topics_enable_progress":
+            return await sync_to_async(self._progress)(arg)
+        if name == "topics_enable_finish":
+            self.finished = True
+            return {}
+        raise AssertionError(name)
+
+    def run(self) -> dict:
+        from asgiref.sync import async_to_sync
+
+        return async_to_sync(enable._sort)({"project_id": str(self.project.id)}, "plan")
+
+    def unread(self) -> list[str]:
+        from tracer.services.topics import store as facts
+
+        return sorted(
+            facts.facts(self.project, unit="sessions")
+            .exclude(lens_readings__has_key="plan")
+            .values_list("unit_id", flat=True)
+        )
+
+
+def _read(project, now, ages: dict, plan=()):
+    from tracer.services.topics import store as facts
+
+    for unit_id, age in ages.items():
+        readings = {"want": {"answer": "x"}}
+        if unit_id in plan:
+            readings["plan"] = {"answer": "y"}
+        facts.upsert_fact(
+            project,
+            "sessions",
+            unit_id,
+            started_at=now - age,
+            lens_readings=readings,
+        )
+
+
+def _switch_plan(project, enabled: bool):
+    def switch():
+        config = TopicConfig.objects.get(project=project)
+        config.lenses = [
+            "want",
+            {"id": "plan", "question": "Which plan?", "enabled": enabled},
+        ]
+        config.save(update_fields=["lenses"])
+
+    return switch
+
+
+def test_a_grouping_sort_progress_never_goes_backwards(
+    observe_project, config, monkeypatch
+):
+    """Over both windows, with a unit that already has the reading: the
+    total is the whole 30 days from the first step, so the progress only
+    rises and reaches 100% only once every unit is read."""
+    now = _plan_sort(config)
+    hour, day = timedelta(hours=1), timedelta(days=1)
+    ages = {
+        "u0": hour,
+        "u1": 2 * hour,
+        "u2": 3 * hour,
+        "u5": 4 * hour,
+        "u3": 10 * day,
+        "u4": 12 * day,
+    }
+    _read(observe_project, now, ages, plan={"u5"})
+    run = SortRun(observe_project, monkeypatch)
+
+    assert run.run()["status"] == "live"
+
+    assert run.finished
+    assert run.unread() == []
+    assert run.seen[0] == (1, 5)
+    shares = [done / total for done, total in run.seen]
+    assert shares == sorted(shares)
+    first_full = shares.index(1.0)
+    assert all(done == 5 for done, _ in run.seen[first_full:])
+
+
+def test_a_grouping_switched_off_and_on_between_steps_sorts_the_rest(
+    observe_project, config, monkeypatch
+):
+    """Switched off as a page is read and back on before its progress step:
+    the sort goes on from that page, so no unit of the window is skipped."""
+    now = _plan_sort(config)
+    hour = timedelta(hours=1)
+    _read(observe_project, now, {"u0": hour, "u1": 2 * hour, "u2": 3 * hour})
+    run = SortRun(observe_project, monkeypatch)
+    run.before[2] = _switch_plan(observe_project, False)
+    run.after[2] = _switch_plan(observe_project, True)
+
+    assert run.run()["status"] == "live"
+
+    assert run.unread() == []
+    assert run.seen[-1] == (3, 3)
+
+
+def test_a_grouping_switched_off_mid_sort_stops_there(
+    observe_project, config, monkeypatch
+):
+    now = _plan_sort(config)
+    hour = timedelta(hours=1)
+    _read(observe_project, now, {"u0": hour, "u1": 2 * hour, "u2": 3 * hour})
+    run = SortRun(observe_project, monkeypatch)
+    run.before[2] = _switch_plan(observe_project, False)
+
+    assert run.run()["status"] == "stopped"
+
+    assert not run.finished
+    assert run.unread() == ["u1", "u2"]
 
 
 def test_progress_stops_a_grouping_switched_off_meanwhile(observe_project, config):

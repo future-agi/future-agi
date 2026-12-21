@@ -850,19 +850,22 @@ def run_backfill_ids(input: dict) -> dict:
     limit = max(1, min(int(input.get("limit") or PAGE_LIMIT), PAGE_LIMIT))
     unit = _unit(config, project)
     if lens:
-        if lens_off(config.lenses, lens):
-            # Switched off meanwhile: nothing more to sort (the progress
-            # step that follows stops the sort).
-            return {"unit_ids": [], "next_after": None, "total": 0}
         # The whole 30 days are counted with this week's first page, so the
         # progress never reaches 100% on this week and then falls back once
         # days 8-30 are counted.
         counted = (
             _window(0, WINDOW_DAYS, end=end) if window_name == WINDOW_NAMES[0] else None
         )
-        return _lens_page(
+        page = _lens_page(
             project, unit, lens, window, input.get("after"), limit, counted
         )
+        if lens_off(config.lenses, lens):
+            # Switched off meanwhile: no units to sort, and the page keeps
+            # its place. The progress step that follows stops the sort; if
+            # the grouping is back on by then, this page is read again
+            # rather than the rest of the window skipped.
+            return {**page, "unit_ids": [], "next_after": int(input.get("after") or 0)}
+        return page
     store: ModuleType | None
     try:
         from tracer.services.topics import store as facts_store

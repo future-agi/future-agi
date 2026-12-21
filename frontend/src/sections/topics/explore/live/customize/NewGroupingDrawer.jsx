@@ -196,8 +196,9 @@ export default function NewGroupingDrawer({
   // The read Group by started as it opened, when it did: the same window.
   const [picksScope] = useState(() => picksRead(projectId));
   const split = useLiveRead("suggestions", picksScope);
-  // The attribute picks are on their way: places hold them meanwhile, so
-  // the picks don't move once they come.
+  // The attribute picks are on their way: two places (the most there can
+  // be) hold them meanwhile, so the picks above don't move when they come;
+  // a place no pick fills closes.
   const picksPending = split.isLoading;
   const picks = [
     ...groupingPicks(split.data, touched ? pick : null),
