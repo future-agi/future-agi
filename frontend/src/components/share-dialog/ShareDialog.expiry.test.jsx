@@ -100,7 +100,7 @@ describe("ShareDialog link expiration control", () => {
 
   it("displays an existing server expires_at timestamp", () => {
     mocks.useGetSharedLinks.mockReturnValue({
-      data: [{ ...activeLink, expires_at: "2027-01-15T00:00:00Z" }],
+      data: [{ ...activeLink, expires_at: "2099-01-15T00:00:00Z" }],
       isLoading: false,
       isError: false,
       dataUpdatedAt: 1000,
@@ -110,10 +110,10 @@ describe("ShareDialog link expiration control", () => {
     renderDialog();
     const select = screen.getByLabelText("Link expiration");
     expect(select).toHaveValue("custom");
-    expect(screen.getAllByText("Expires Jan 15, 2027").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Expires Jan 15, 2099").length).toBeGreaterThan(0);
   });
 
-  it("patches expires_at when selecting a preset and updates after server confirmation", () => {
+  it("patches expires_at when selecting a preset and updates after server confirmation", async () => {
     updateMutate.mockImplementation((payload, { onSuccess }) => {
       onSuccess({
         data: { result: { ...activeLink, expires_at: payload.expires_at } },
@@ -121,8 +121,9 @@ describe("ShareDialog link expiration control", () => {
     });
 
     renderDialog();
-    const before = Date.now();
     const select = screen.getByLabelText("Link expiration");
+    await waitFor(() => expect(select).toBeEnabled());
+    const before = Date.now();
     fireEvent.change(select, { target: { value: "7d" } });
 
     expect(updateMutate).toHaveBeenCalledTimes(1);
@@ -135,8 +136,8 @@ describe("ShareDialog link expiration control", () => {
     expect(select).toHaveValue("7d");
   });
 
-  it("patches expires_at: null when clearing an existing expiration", () => {
-    const expiringLink = { ...activeLink, expires_at: "2027-01-15T00:00:00Z" };
+  it("patches expires_at: null when clearing an existing expiration", async () => {
+    const expiringLink = { ...activeLink, expires_at: "2099-01-15T00:00:00Z" };
     mocks.useGetSharedLinks.mockReturnValue({
       data: [expiringLink],
       isLoading: false,
@@ -150,6 +151,7 @@ describe("ShareDialog link expiration control", () => {
 
     renderDialog();
     const select = screen.getByLabelText("Link expiration");
+    await waitFor(() => expect(select).toBeEnabled());
     fireEvent.change(select, { target: { value: "never" } });
 
     expect(updateMutate).toHaveBeenCalledWith(
@@ -167,6 +169,7 @@ describe("ShareDialog link expiration control", () => {
 
     renderDialog();
     const select = screen.getByLabelText("Link expiration");
+    await waitFor(() => expect(select).toBeEnabled());
     fireEvent.change(select, { target: { value: "30d" } });
 
     await waitFor(() => {
@@ -175,6 +178,62 @@ describe("ShareDialog link expiration control", () => {
         "Couldn't confirm the expiration change. Showing the current setting.",
         { variant: "warning" },
       );
+    });
+  });
+
+  it("allows creating a fresh share link for a non-trace resource when existing link has expired", async () => {
+    const expiredLink = {
+      ...activeLink,
+      id: "link-expired",
+      expires_at: "2020-01-15T00:00:00Z",
+    };
+    const freshLink = {
+      ...activeLink,
+      id: "link-fresh",
+      token: "tok-fresh",
+      expires_at: null,
+    };
+    const freshCreateAsync = vi.fn().mockResolvedValue({
+      data: { result: freshLink },
+    });
+    const expiredRefetch = vi.fn().mockResolvedValue({
+      data: [expiredLink],
+      isSuccess: true,
+    });
+
+    mocks.useGetSharedLinks.mockReturnValue({
+      data: [expiredLink],
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      dataUpdatedAt: 1000,
+      refetch: expiredRefetch,
+    });
+    mocks.useCreateSharedLink.mockReturnValue({
+      mutate: vi.fn(),
+      mutateAsync: freshCreateAsync,
+      isPending: false,
+      data: null,
+    });
+
+    renderDialog();
+
+    const createBtn = await screen.findByRole("button", {
+      name: /create new link/i,
+    });
+    expect(createBtn).toBeEnabled();
+    fireEvent.click(createBtn);
+
+    await waitFor(() => {
+      expect(freshCreateAsync).toHaveBeenCalledWith({
+        resource_type: "dashboard",
+        resource_id: "dash-1",
+        access_type: "restricted",
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByLabelText("Link expiration")).toBeEnabled();
     });
   });
 });

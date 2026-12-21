@@ -326,12 +326,23 @@ export default function useShareLink({
     [retryBusy, createMutation, refetch, generation],
   );
 
+  const allLinksExpired = useMemo(() => {
+    if (!Array.isArray(links) || links.length === 0) return false;
+    return links.every(
+      (l) =>
+        Boolean(l?.is_active) &&
+        !l?.revoked_at &&
+        Boolean(l?.expires_at) &&
+        !isLinkActive(l),
+    );
+  }, [links]);
+
   const loading = linksLoading || creating || verifying;
   const blocked =
     loading || linksError || createError || retryBusy || lifecycleBusy;
   const canCreateFresh = Boolean(
     open &&
-      resourceType === "trace" &&
+      (resourceType === "trace" || allLinksExpired) &&
       resourceId &&
       !shareLink &&
       !blocked &&
@@ -345,8 +356,9 @@ export default function useShareLink({
   const lifecycle = async (operation) => {
     if (
       !open ||
-      resourceType !== "trace" ||
-      (operation === "create" ? !canCreateFresh : !shareLink) ||
+      (operation === "create"
+        ? !canCreateFresh
+        : resourceType !== "trace" || !shareLink) ||
       operationRef.current.has(contextKey)
     )
       return;
@@ -467,8 +479,9 @@ export default function useShareLink({
     };
   } else if (linkUnavailable) {
     notice = {
-      message:
-        "This share link is no longer active. Recheck to see the current state.",
+      message: allLinksExpired
+        ? "This share link has expired. Create a new link to share again."
+        : "This share link is no longer active. Recheck to see the current state.",
       action: "Recheck",
     };
   }

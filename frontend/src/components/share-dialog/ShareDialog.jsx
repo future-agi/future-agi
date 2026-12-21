@@ -529,6 +529,18 @@ const ShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             </Stack>
           )}
 
+          {resourceType !== "trace" && !shareLink && link.canCreateFresh && (
+            <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={aclBusy}
+                onClick={() => link.createFresh()}
+              >
+                Create new link
+              </Button>
+            </Stack>
+          )}
           {resourceType === "trace" && (
             <Stack spacing={1} sx={{ mb: 2 }}>
               {shareLink && !shareUrl && (
