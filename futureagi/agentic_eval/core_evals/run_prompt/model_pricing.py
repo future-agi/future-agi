@@ -643,6 +643,12 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
+def pricing_now() -> datetime:
+    """The pricing clock's current instant, for a caller that keeps the
+    instant its prices were read at and reads them there again later."""
+    return _utcnow()
+
+
 def _pricing_instant(at: datetime | None) -> datetime:
     if at is None:
         return _utcnow()
@@ -702,6 +708,12 @@ def _has_numeric_pricing(pricing: dict) -> bool:
     )
 
 
+# Provider names the gateway files under another table prefix
+# (agentcc-gateway/internal/modeldb providerDBPrefixes): a name under one is
+# that seller's own, priced at the table prefix's rows, as the gateway does.
+_SCHEDULE_PREFIX_ALIASES = {"google": "gemini", "vertex": "vertex_ai"}
+
+
 def _schedule_key(model_name: str, resolved_name: str) -> str | None:
     """The schedule key whose rows price ``model_name``, else None.
 
@@ -710,12 +722,14 @@ def _schedule_key(model_name: str, resolved_name: str) -> str | None:
     takes the rows of that prefix's own spelling when the schedule lists one
     (``vertex_ai/gemini-3.8-flash`` resolving to the gemini/ entry), and
     otherwise keeps the catalogue price: a schedule row is the named seller's
-    own price, and "groq/" or "github_copilot/" have none.
+    own price, and "groq/" or "github_copilot/" have none. The gateway's
+    "google/" and "vertex/" count as "gemini/" and "vertex_ai/".
     """
     requested = _normalize_model_name(model_name)
     if "/" not in requested:
         return resolved_name
     prefix = requested.split("/", 1)[0]
+    prefix = _SCHEDULE_PREFIX_ALIASES.get(prefix, prefix)
     resolved = _normalize_model_name(resolved_name)
     if "/" not in resolved:
         return None
@@ -786,6 +800,29 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
             if per_1m_field in pricing:
                 pricing[per_1m_field] = _per_1m(rates[row_field])
     return pricing
+
+
+def price_changes(model_name: str) -> tuple[datetime, ...]:
+    """The instants at which ``model_name``'s scheduled price rows begin, in
+    order: its price is the catalogue's before the first, and each row's from
+    its own start (inclusive) to the next. Empty for a model priced only from
+    the catalogue.
+
+    Found as get_model_pricing finds the rows (a model the catalogue lacks is
+    looked up by its exact id, as scheduled_rates does), so a caller summing
+    usage over time can price each stretch at an instant inside it.
+    """
+    from evaluations.decision_models import is_decision_model
+
+    if is_decision_model(model_name):
+        return ()
+    resolved = _catalogue_pricing(model_name)
+    key: str | None = (
+        model_name if resolved is None else _schedule_key(model_name, resolved[0])
+    )
+    if key is None:
+        return ()
+    return tuple(start for start, _rates in _PRICE_SCHEDULE.get(key, ()))
 
 
 def list_available_models(
