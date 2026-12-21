@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0202_authoring_gateway_meter"),
+        ("simulate", "0203_rl_session_weighted_reward"),
     ]
 
     operations = [

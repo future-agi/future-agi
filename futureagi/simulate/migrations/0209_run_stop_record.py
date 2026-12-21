@@ -8,7 +8,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("simulate", "0207_hostedharnessjob_run_group_index"),
+        ("simulate", "0208_hostedharnessjob_run_group_index"),
     ]
 
     operations = [
