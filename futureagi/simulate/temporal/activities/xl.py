@@ -572,10 +572,7 @@ def _extract_provider_transcript_lines(call_execution, provider, is_outbound):
                 if not isinstance(content, str) or not content.strip():
                     continue
                 raw_role = (
-                    entry.get("role")
-                    or entry.get("speaker")
-                    or entry.get("user")
-                    or ""
+                    entry.get("role") or entry.get("speaker") or entry.get("user") or ""
                 )
                 speaker_role = _normalize_provider_speaker_role(raw_role)
                 if speaker_role is None:

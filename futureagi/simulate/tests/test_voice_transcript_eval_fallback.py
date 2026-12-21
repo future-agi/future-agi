@@ -41,7 +41,9 @@ def test_vapi_artifact_messages_populate_transcript_when_rows_missing():
             }
         }
     )
-    with patch("simulate.temporal.activities.xl.with_speakers", side_effect=lambda q: q):
+    with patch(
+        "simulate.temporal.activities.xl.with_speakers", side_effect=lambda q: q
+    ):
         data = _build_transcript_data(call)
 
     assert "Hello, how can I help?" in data["transcript"]
@@ -61,7 +63,9 @@ def test_retell_transcript_with_tool_calls_populates_when_rows_missing():
             }
         }
     )
-    with patch("simulate.temporal.activities.xl.with_speakers", side_effect=lambda q: q):
+    with patch(
+        "simulate.temporal.activities.xl.with_speakers", side_effect=lambda q: q
+    ):
         data = _build_transcript_data(call)
 
     assert "Welcome to support." in data["transcript"]
@@ -77,7 +81,9 @@ def test_bland_concatenated_transcript_string_fallback():
             }
         }
     )
-    with patch("simulate.temporal.activities.xl.with_speakers", side_effect=lambda q: q):
+    with patch(
+        "simulate.temporal.activities.xl.with_speakers", side_effect=lambda q: q
+    ):
         data = _build_transcript_data(call)
 
     assert "Checking my balance" in data["transcript"]
@@ -85,7 +91,9 @@ def test_bland_concatenated_transcript_string_fallback():
 
 def test_empty_provider_call_data_keeps_transcript_empty():
     call = _make_voice_call(provider_call_data={})
-    with patch("simulate.temporal.activities.xl.with_speakers", side_effect=lambda q: q):
+    with patch(
+        "simulate.temporal.activities.xl.with_speakers", side_effect=lambda q: q
+    ):
         data = _build_transcript_data(call)
 
     assert data["transcript"] == ""
