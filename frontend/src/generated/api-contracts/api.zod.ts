@@ -3559,6 +3559,7 @@ export const agentPlaygroundGraphsVersionsNodesCreateBodyPositionDefault = {};
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPromptTemplateResponseFormatDefault = `text`;
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPromptTemplateSavePromptVersionDefault =
   false;
+export const agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault = {};
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPortsItemKeyMax = 100;
 
 export const agentPlaygroundGraphsVersionsNodesCreateBodyPortsItemDisplayNameMax = 100;
@@ -3673,6 +3674,9 @@ export const AgentPlaygroundGraphsVersionsNodesCreateBody = zod.object({
         ),
     })
     .optional(),
+  config: zod
+    .looseObject({})
+    .default(agentPlaygroundGraphsVersionsNodesCreateBodyConfigDefault),
   ports: zod
     .array(
       zod.object({
@@ -3749,6 +3753,7 @@ export const AgentPlaygroundGraphsVersionsNodesReadResponse = zod.object({
     .optional()
     .describe('UI coordinates {"x": 0, "y": 0}'),
   node_template_id: zod.guid().optional(),
+  node_template_name: zod.string().min(1).optional(),
   ref_graph_version_id: zod.guid().optional(),
   ref_graph_name: zod.string().min(1).optional(),
   ref_graph_id: zod.guid().optional(),
@@ -3904,6 +3909,7 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateBody = zod.object({
         ),
     })
     .optional(),
+  config: zod.looseObject({}).optional(),
   ref_graph_version_id: zod.guid().optional(),
   input_mappings: zod
     .array(
@@ -4072,6 +4078,7 @@ export const AgentPlaygroundGraphsVersionsNodesPartialUpdateResponse =
           ),
       })
       .optional(),
+    config: zod.looseObject({}).optional(),
     ref_graph_version_id: zod.guid().optional(),
     input_mappings: zod
       .array(
@@ -4185,6 +4192,7 @@ export const AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsResponse =
           .optional()
           .describe('UI coordinates {"x": 0, "y": 0}'),
         node_template_id: zod.guid().optional(),
+        node_template_name: zod.string().min(1).optional(),
         ref_graph_version_id: zod.guid().optional(),
         ref_graph_name: zod.string().min(1).optional(),
         ref_graph_id: zod.guid().optional(),
@@ -6066,6 +6074,11 @@ live key has no stored hash (the gateway cannot load it, so it is not in
 ``result``) the marker is left out; an error response never carries it.
 The payload and completeness marker use the same primary-database rows.
 
+``versions`` maps the gateway ID of each key in ``result`` to its
+``sync_version``, which the database raises with every change to what the
+gateway loads. A gateway that reads it keeps a key it holds at a higher
+version rather than load an older row; one that predates it ignores it.
+
 Authenticated by admin token (not user JWT).
  */
 export const AgentccApiKeysBulkListQueryParams = zod.object({
@@ -6118,6 +6131,12 @@ export const AgentccApiKeysBulkListResponse = zod.object({
     .optional()
     .describe(
       "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+    ),
+  versions: zod
+    .record(zod.string(), zod.number().min(1))
+    .optional()
+    .describe(
+      "The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row.",
     ),
 });
 
@@ -22876,6 +22895,52 @@ export const ModelHubAnnotationQueuesExportFieldsResponse = zod.object({
     ),
   }),
 });
+
+/**
+ * Status of a background export, carrying the link once it is ready.
+ */
+export const ModelHubAnnotationQueuesExportJobParams = zod.object({
+  id: zod.guid().describe("A UUID string identifying this annotation queue."),
+  job_id: zod.string(),
+});
+
+export const modelHubAnnotationQueuesExportJobResponseStatusDefault = true;
+
+export const ModelHubAnnotationQueuesExportJobResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesExportJobResponseStatusDefault),
+  result: zod.object({
+    job_id: zod.guid(),
+    queue_id: zod.guid(),
+    status: zod.string().min(1),
+    export_format: zod.string().min(1),
+    item_count: zod.union([zod.number(), zod.null()]),
+    file_url: zod.union([zod.string().min(1), zod.null()]),
+    file_name: zod.union([zod.string().min(1), zod.null()]),
+    error: zod.union([zod.string().min(1), zod.null()]),
+    created_at: zod.iso.datetime({ offset: true }),
+    started_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+    finished_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+  }),
+});
+
+/**
+ * Stream a private export only while this user can still read its queue.
+ */
+export const ModelHubAnnotationQueuesExportJobsExportDownloadParams =
+  zod.object({
+    id: zod.guid().describe("A UUID string identifying this annotation queue."),
+    job_id: zod.string(),
+  });
+
+export const ModelHubAnnotationQueuesExportJobsExportDownloadQueryParams =
+  zod.object({
+    token: zod.string(),
+  });
+
+export const ModelHubAnnotationQueuesExportJobsExportDownloadResponse =
+  zod.instanceof(File);
 
 /**
  * Export queue items to a dataset using a user-editable column mapping.
@@ -157166,6 +157231,28 @@ export const TracerDashboardPartialUpdateResponse = zod.object({
 
 export const TracerDashboardDeleteParams = zod.object({
   id: zod.string(),
+});
+
+/**
+ * Used by the frontend when a dashboard 404s in the current workspace
+so it can auto-switch to the correct workspace instead of showing
+"Dashboard not found".
+ * @summary Return the workspace that owns this dashboard, if the user has access.
+ */
+export const TracerDashboardResolveWorkspaceParams = zod.object({
+  id: zod.string(),
+});
+
+export const tracerDashboardResolveWorkspaceResponseStatusDefault = true;
+
+export const TracerDashboardResolveWorkspaceResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerDashboardResolveWorkspaceResponseStatusDefault),
+  result: zod.object({
+    workspace_id: zod.guid(),
+    workspace_name: zod.string(),
+  }),
 });
 
 export const TracerDatasetListQueryParams = zod.object({

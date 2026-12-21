@@ -82,7 +82,7 @@ async function openEvaluateMenu(page: Page, projectId: string): Promise<Locator>
   await page.getByRole('button', { name: 'Evaluate', exact: true }).click();
   const items = page.getByRole('menu').getByRole('menuitem');
   await ui(items).toHaveText(ACTIONS);
-  // Exactly the Enterprise actions carry the mark; Add evaluators does not.
+  // Exactly the Enterprise actions carry the mark; Add evaluators and Score analytics do not.
   await ui(items.filter({ has: page.getByText(ENTERPRISE, { exact: true }) })).toHaveText(LOCKED_ACTIONS);
   return items;
 }

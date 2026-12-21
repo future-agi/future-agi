@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -388,7 +389,32 @@ func (h *KeyHandlers) RevokeKey(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(`{"status":"revoked"}`))
 }
 
-// UpdateKey handles PUT /-/keys/{key_id}.
+// syncVersion reads the control plane's version of the key an update is for,
+// from the request's sync_version query parameter. It travels as a parameter,
+// not in the body: a gateway that predates versions refuses an unknown body
+// field but ignores an unknown parameter. With none, as from a control plane
+// that predates versions, the update is unversioned (0). One that is present
+// must be a single whole number of 1 or more.
+func syncVersion(r *http.Request) (int64, bool) {
+	values, ok := r.URL.Query()["sync_version"]
+	if !ok {
+		return 0, true
+	}
+	if len(values) != 1 {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(values[0], 10, 64)
+	if err != nil || v < 1 {
+		return 0, false
+	}
+	return v, true
+}
+
+// UpdateKey handles PUT /-/keys/{key_id}, with sync_version, the control
+// plane's version of the key, as an optional query parameter. A versioned
+// update applies only when it is newer than the version this gateway holds
+// for the key, and answers with the key as kept either way (see
+// auth.KeyStore.UpdateVersioned).
 func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	if !h.requireAdmin(w, r) {
 		return
@@ -397,6 +423,11 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 	keyID := r.URL.Query().Get("key_id")
 	if keyID == "" {
 		models.WriteError(w, models.ErrBadRequest("missing_key_id", "key_id is required"))
+		return
+	}
+	version, ok := syncVersion(r)
+	if !ok {
+		models.WriteError(w, models.ErrBadRequest("invalid_sync_version", "sync_version must be a whole number of 1 or more"))
 		return
 	}
 
@@ -418,7 +449,7 @@ func (h *KeyHandlers) UpdateKey(w http.ResponseWriter, r *http.Request) {
 		}
 		mode = *req.MetadataEnforcement
 	}
-	key, err := h.keyStore.Update(keyID, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
+	key, err := h.keyStore.UpdateVersioned(keyID, version, req.Name, req.Owner, req.Models, req.Providers, req.Metadata, mode)
 	var reserved *auth.ReservedMetadataError
 	switch {
 	case errors.As(err, &reserved):

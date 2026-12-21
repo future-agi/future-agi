@@ -2568,6 +2568,8 @@ export const CreateNodeApiType = {
 
 export type CreateNodeApiPosition = { [key: string]: unknown };
 
+export type CreateNodeApiConfig = { [key: string]: unknown };
+
 /**
  * Type of content item
  */
@@ -2731,6 +2733,7 @@ export interface CreateNodeApi {
   position?: CreateNodeApiPosition;
   source_node_id?: string;
   prompt_template?: PromptTemplateDataApi;
+  config?: CreateNodeApiConfig;
   ports?: PortCreateApi[];
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -2809,6 +2812,8 @@ export interface NodeReadApi {
   /** UI coordinates {"x": 0, "y": 0} */
   readonly position?: NodeReadApiPosition;
   readonly node_template_id?: string;
+  /** @minLength 1 */
+  readonly node_template_name?: string;
   readonly ref_graph_version_id?: string;
   /** @minLength 1 */
   readonly ref_graph_name?: string;
@@ -2821,6 +2826,8 @@ export interface NodeReadApi {
 
 export type UpdateNodeApiPosition = { [key: string]: unknown };
 
+export type UpdateNodeApiConfig = { [key: string]: unknown };
+
 export interface UpdateNodeApi {
   /**
    * @minLength 1
@@ -2829,6 +2836,7 @@ export interface UpdateNodeApi {
   name?: string;
   position?: UpdateNodeApiPosition;
   prompt_template?: PromptTemplateDataApi;
+  config?: UpdateNodeApiConfig;
   ref_graph_version_id?: string;
   /** List of input mappings from port display_name to source reference */
   input_mappings?: InputMappingApi[];
@@ -3418,6 +3426,11 @@ export interface AgentccAPIKeyApi {
   readonly updated_at?: string;
 }
 
+/**
+ * The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row.
+ */
+export type APIKeyBulkResponseApiVersions = { [key: string]: number };
+
 export type APIKeyBulkItemApiKeyType =
   (typeof APIKeyBulkItemApiKeyType)[keyof typeof APIKeyBulkItemApiKeyType];
 
@@ -3465,6 +3478,8 @@ export interface APIKeyBulkResponseApi {
   complete?: boolean;
   /** Primary-key cursor for the next page when limit is provided and more live keys remain. */
   next_after_id?: string;
+  /** The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row. */
+  versions?: APIKeyBulkResponseApiVersions;
 }
 
 export type AgentccErrorResponseApiType =
@@ -12951,6 +12966,27 @@ export interface QueueExportFieldsResponseApi {
   result: QueueExportFieldsResultApi;
 }
 
+export interface QueueExportJobResultApi {
+  job_id: string;
+  queue_id: string;
+  /** @minLength 1 */
+  status: string;
+  /** @minLength 1 */
+  export_format: string;
+  item_count: number | null;
+  file_url: string | null;
+  file_name: string | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface QueueExportJobResponseApi {
+  status?: boolean;
+  result: QueueExportJobResultApi;
+}
+
 export interface QueueExportColumnMappingApi {
   field?: string;
   id?: string;
@@ -12985,6 +13021,18 @@ export type QueueExportAnnotationsResponseApiResultItem = {
 export interface QueueExportAnnotationsResponseApi {
   status?: boolean;
   result: QueueExportAnnotationsResponseApiResultItem[];
+}
+
+export interface QueueExportScheduledResponseApi {
+  /** @minLength 1 */
+  status: string;
+  job_id: string;
+  /** @minLength 1 */
+  workflow_id: string;
+  /** @minLength 1 */
+  export_format: string;
+  /** @minLength 1 */
+  message: string;
 }
 
 export interface QueueHardDeleteRequestApi {
@@ -69714,6 +69762,16 @@ export interface DashboardDetailApi {
   readonly widgets?: string;
 }
 
+export interface DashboardResolveWorkspaceApi {
+  workspace_id: string;
+  workspace_name: string;
+}
+
+export interface DashboardResolveWorkspaceResponseApi {
+  status?: boolean;
+  result: DashboardResolveWorkspaceApi;
+}
+
 export type ObserveDatasetApiModelType =
   (typeof ObserveDatasetApiModelType)[keyof typeof ObserveDatasetApiModelType];
 
@@ -94559,6 +94617,10 @@ export const ModelHubAnnotationQueuesForSourceSourceType = {
   trace: "trace",
   trace_session: "trace_session",
 } as const;
+
+export type ModelHubAnnotationQueuesExportJobsExportDownloadParams = {
+  token: string;
+};
 
 export type ModelHubAnnotationQueuesExportAnnotationsParams = {
   export_format?: ModelHubAnnotationQueuesExportAnnotationsExportFormat;

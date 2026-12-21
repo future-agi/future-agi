@@ -48,6 +48,7 @@ services:
       - slots-clickhouse-data:/var/lib/clickhouse
       - ${SLOTS_CLICKHOUSE_STORAGE_CONFIG:-./futureagi/.ci/clickhouse-storage-policy.xml}:/etc/clickhouse-server/config.d/storage-policy.xml:ro
       - ${SLOTS_CLICKHOUSE_TEST_CONFIG:-./futureagi/.ci/clickhouse-test-config.xml}:/etc/clickhouse-server/config.d/test-overrides.xml:ro
+      - ../../deploy/clickhouse/config.d/zz-access-control.xml:/etc/clickhouse-server/config.d/zz-access-control.xml:ro
     ulimits:
       nofile: {soft: 262144, hard: 262144}
     networks: [slots]

@@ -11092,7 +11092,7 @@
         "/agentcc/api-keys/bulk/": {
             "get": {
                 "operationId": "agentcc_api-keys_bulk_list",
-                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds, so an empty list means it holds none. While a\nlive key has no stored hash (the gateway cannot load it, so it is not in\n``result``) the marker is left out; an error response never carries it.\nThe payload and completeness marker use the same primary-database rows.\n\nAuthenticated by admin token (not user JWT).",
+                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds, so an empty list means it holds none. While a\nlive key has no stored hash (the gateway cannot load it, so it is not in\n``result``) the marker is left out; an error response never carries it.\nThe payload and completeness marker use the same primary-database rows.\n\n``versions`` maps the gateway ID of each key in ``result`` to its\n``sync_version``, which the database raises with every change to what the\ngateway loads. A gateway that reads it keeps a key it holds at a higher\nversion rather than load an older row; one that predates it ignores it.\n\nAuthenticated by admin token (not user JWT).",
                 "parameters": [
                     {
                         "name": "limit",
@@ -29389,6 +29389,156 @@
                 }
             ]
         },
+        "/model-hub/annotation-queues/{id}/export-jobs/{job_id}/": {
+            "get": {
+                "operationId": "model-hub_annotation-queues_export_job",
+                "description": "Status of a background export, carrying the link once it is ready.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/QueueExportJobResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this annotation queue.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                },
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/model-hub/annotation-queues/{id}/export-jobs/{job_id}/download/": {
+            "get": {
+                "operationId": "model-hub_annotation-queues_export-jobs_export_download",
+                "description": "Stream a private export only while this user can still read its queue.",
+                "parameters": [
+                    {
+                        "name": "token",
+                        "in": "query",
+                        "required": true,
+                        "type": "string"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Export file",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "model-hub"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "description": "A UUID string identifying this annotation queue.",
+                    "required": true,
+                    "type": "string",
+                    "format": "uuid"
+                },
+                {
+                    "name": "job_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/model-hub/annotation-queues/{id}/export-to-dataset/": {
             "post": {
                 "operationId": "model-hub_annotation-queues_export_to_dataset",
@@ -29493,10 +29643,10 @@
                             "$ref": "#/definitions/QueueExportAnnotationsResponse"
                         }
                     },
-                    "413": {
+                    "202": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ApiTextErrorResponse"
+                            "$ref": "#/definitions/QueueExportScheduledResponse"
                         }
                     },
                     "503": {
@@ -129344,6 +129494,46 @@
                 }
             ]
         },
+        "/tracer/dashboard/{id}/resolve-workspace/": {
+            "get": {
+                "operationId": "tracer_dashboard_resolve_workspace",
+                "summary": "Return the workspace that owns this dashboard, if the user has access.",
+                "description": "Used by the frontend when a dashboard 404s in the current workspace\nso it can auto-switch to the correct workspace instead of showing\n\"Dashboard not found\".",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/DashboardResolveWorkspaceResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/tracer/dataset/": {
             "get": {
                 "operationId": "tracer_dataset_list",
@@ -179680,6 +179870,11 @@
                 "prompt_template": {
                     "$ref": "#/definitions/PromptTemplateData"
                 },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "default": {}
+                },
                 "ports": {
                     "type": "array",
                     "items": {
@@ -179804,6 +179999,13 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "node_template_name": {
+                    "title": "Node template name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "ref_graph_version_id": {
                     "title": "Ref graph version id",
                     "type": "string",
@@ -179864,6 +180066,11 @@
                 },
                 "prompt_template": {
                     "$ref": "#/definitions/PromptTemplateData"
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object",
+                    "x-nullable": true
                 },
                 "ref_graph_version_id": {
                     "title": "Ref graph version id",
@@ -181931,6 +182138,15 @@
                     "type": "string",
                     "format": "uuid",
                     "x-nullable": true
+                },
+                "versions": {
+                    "title": "Versions",
+                    "description": "The sync_version of each key in result, by its id. The version rises with every change to what the gateway loads of the key; the gateway keeps a key it holds at a higher version rather than load an older row.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "minimum": 1
+                    }
                 }
             }
         },
@@ -212031,6 +212247,100 @@
                 }
             }
         },
+        "QueueExportJobResult": {
+            "required": [
+                "job_id",
+                "queue_id",
+                "status",
+                "export_format",
+                "item_count",
+                "file_url",
+                "file_name",
+                "error",
+                "created_at",
+                "started_at",
+                "finished_at"
+            ],
+            "type": "object",
+            "properties": {
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "queue_id": {
+                    "title": "Queue id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "export_format": {
+                    "title": "Export format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "item_count": {
+                    "title": "Item count",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "file_url": {
+                    "title": "File url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "file_name": {
+                    "title": "File name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "started_at": {
+                    "title": "Started at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "QueueExportJobResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/QueueExportJobResult"
+                }
+            }
+        },
         "QueueExportColumnMapping": {
             "type": "object",
             "properties": {
@@ -212146,6 +212456,43 @@
                     "items": {
                         "type": "object"
                     }
+                }
+            }
+        },
+        "QueueExportScheduledResponse": {
+            "required": [
+                "status",
+                "job_id",
+                "workflow_id",
+                "export_format",
+                "message"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "job_id": {
+                    "title": "Job id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "workflow_id": {
+                    "title": "Workflow id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "export_format": {
+                    "title": "Export format",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
                 }
             }
         },
@@ -354752,6 +355099,40 @@
                     "title": "Widgets",
                     "type": "string",
                     "readOnly": true
+                }
+            }
+        },
+        "DashboardResolveWorkspace": {
+            "required": [
+                "workspace_id",
+                "workspace_name"
+            ],
+            "type": "object",
+            "properties": {
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "workspace_name": {
+                    "title": "Workspace name",
+                    "type": "string"
+                }
+            }
+        },
+        "DashboardResolveWorkspaceResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean",
+                    "default": true
+                },
+                "result": {
+                    "$ref": "#/definitions/DashboardResolveWorkspace"
                 }
             }
         },

@@ -30,7 +30,7 @@ from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, has_no_workspace_access
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.constants.dashboard import eval_snapshot_semantics
@@ -49,6 +49,7 @@ from tracer.serializers.dashboard import (
     DashboardQueryApiResponseSerializer,
     DashboardReadFilterQuerySerializer,
     DashboardRefreshQuerySerializer,
+    DashboardResolveWorkspaceResponseSerializer,
     DashboardSampleOptInSerializer,
     DashboardSerializer,
     DashboardWidgetSerializer,
@@ -6448,6 +6449,84 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
 
         return self._gm.success_response({"agents": result})
+
+    @validated_request(
+        responses={
+            200: DashboardResolveWorkspaceResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="resolve-workspace")
+    def resolve_workspace(self, request, pk=None):
+        """Return the workspace that owns this dashboard, if the user has access.
+
+        Used by the frontend when a dashboard 404s in the current workspace
+        so it can auto-switch to the correct workspace instead of showing
+        "Dashboard not found".
+        """
+        # A request that authentication marked as having no workspace seat in
+        # the organization reads no workspace rows, so it cannot learn which
+        # workspace owns a dashboard either.
+        if has_no_workspace_access(request):
+            return self._gm.not_found("Dashboard not found")
+
+        try:
+            dashboard = Dashboard.no_workspace_objects.select_related(
+                "workspace",
+            ).get(pk=pk, deleted=False)
+        except Dashboard.DoesNotExist:
+            return self._gm.not_found("Dashboard not found")
+
+        workspace = dashboard.workspace
+
+        # A dashboard can outlive its workspace's active state; switching the
+        # user into a deleted or inactive workspace would strand them there.
+        if workspace.deleted or not workspace.is_active:
+            return self._gm.not_found("Dashboard not found")
+
+        # Verify the requesting user belongs to the same organization.
+        # A user in org A should not be able to probe dashboards in org B.
+        # Fall back to the user's own organization when the request-scoped
+        # attribute is missing so the boundary is always enforced.
+        from accounts.utils import get_request_organization
+
+        org = getattr(request, "organization", None) or get_request_organization(
+            request
+        )
+        # Fail closed: without a resolved organization there is no boundary to
+        # check against, so answer not-found rather than skip the check.
+        if org is None or workspace.organization_id != org.id:
+            return self._gm.not_found("Dashboard not found")
+
+        # Check if user has access to this workspace (membership or global role).
+        from accounts.models.workspace import WorkspaceMembership
+
+        has_access = WorkspaceMembership.no_workspace_objects.filter(
+            workspace=workspace,
+            user=request.user,
+            is_active=True,
+        ).exists()
+
+        if not has_access:
+            # An organization-wide role (Owner/Admin) reaches every workspace
+            # of the organization without a workspace seat.
+            from accounts.utils import resolve_org_role
+            from tfc.constants.roles import RolePermissions
+
+            org_role = resolve_org_role(request.user, workspace.organization)
+            has_access = bool(
+                org_role and org_role in RolePermissions.GLOBAL_ACCESS_ROLES
+            )
+
+        if not has_access:
+            return self._gm.not_found("Dashboard not found")
+
+        return self._gm.success_response(
+            {
+                "workspace_id": str(workspace.id),
+                "workspace_name": workspace.display_name or workspace.name,
+            }
+        )
 
 
 class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
