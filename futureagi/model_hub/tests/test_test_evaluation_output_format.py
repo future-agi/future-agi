@@ -133,6 +133,10 @@ def test_run_eval_func_test_mode_formats_configured_output_type(
             return_value=fake_runner,
         ),
         patch(
+            "model_hub.views.utils.evals._resolve_preview_examples_for_run",
+            return_value=None,
+        ),
+        patch(
             "model_hub.views.utils.evals._get_api_call_type",
             return_value="eval_llm",
         ),
