@@ -1,3 +1,4 @@
+/* eslint-disable react/prop-types */
 import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, fireEvent, waitFor } from "@testing-library/react";
@@ -90,8 +91,13 @@ vi.mock("src/components/FromSearchSelectField", () => ({
   },
 }));
 
-vi.mock("src/sections/develop-detail/Common/FieldSelection", () => ({
-  default: ({ field, allColumns, control, handleCreateLabel }) => {
+vi.mock("src/sections/develop-detail/Common/FieldSelection", () => {
+  function MockFieldSelection({
+    field,
+    allColumns,
+    control,
+    handleCreateLabel,
+  }) {
     const { field: ctrl } = useController({
       name: `config.mapping.${field}`,
       control,
@@ -121,8 +127,9 @@ vi.mock("src/sections/develop-detail/Common/FieldSelection", () => ({
         )}
       </div>
     );
-  },
-}));
+  }
+  return { default: MockFieldSelection };
+});
 
 function renderModal(props = {}) {
   const client = new QueryClient({
@@ -294,7 +301,14 @@ describe("ExistingDatasetModal fresh columns and preserved mappings", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
-    const { getByTestId, getByPlaceholderText, getByRole, rerender } = render(
+    const {
+      getByTestId,
+      getByPlaceholderText,
+      queryByPlaceholderText,
+      getByRole,
+      findByRole,
+      rerender,
+    } = render(
       <QueryClientProvider client={client}>
         <ExistingDatasetModal
           open={true}
@@ -331,6 +345,7 @@ describe("ExistingDatasetModal fresh columns and preserved mappings", () => {
       expect(h.refetchTarget).toHaveBeenCalled();
       expect(getByTestId("value-Notes").textContent).toBe("t-created");
       expect(getByTestId("options-Notes").textContent).toContain("Created Notes");
+      expect(queryByPlaceholderText("Enter column name")).not.toBeInTheDocument();
     });
 
     // Server returns the created column id under a renamed name; server name wins.
@@ -366,7 +381,7 @@ describe("ExistingDatasetModal fresh columns and preserved mappings", () => {
       { id: "t-2", name: "Custom Target" },
     ];
     fireEvent.click(getByRole("button", { name: "Cancel" }));
-    fireEvent.click(getByRole("button", { name: "Confirm" }));
+    fireEvent.click(await findByRole("button", { name: "Confirm" }));
     expect(onClose).toHaveBeenCalled();
 
     rerender(
