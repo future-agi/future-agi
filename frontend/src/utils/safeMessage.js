@@ -6,7 +6,7 @@
 export const SAFE_MESSAGE_MAX_LENGTH = 240;
 
 export const INTERNAL_ERROR_MARKERS =
-  /DB::|ClickHouse|Stack\s*trace|Traceback|Code:\s*\d+|maximum:\s*\d+|elapsed\s+\d+|\bUnknown field\b/i;
+  /DB::|ClickHouse|Stack\s*trace|Traceback|Code:\s*\d+|maximum:\s*\d+|elapsed\s+\d+/i;
 // Query text as the ORM and query builders print it (upper-case SELECT), or a
 // lower-case "select *". Case-sensitive on purpose: user-facing messages such
 // as "Please select a supported model" say "select" in prose and must still

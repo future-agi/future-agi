@@ -16,10 +16,10 @@ import SvgColor from "../../../../components/svg-color";
 import PropTypes from "prop-types";
 import EachColumnSummary from "../CreateSyntheticData/Summary/EachColumnSummary";
 import {
+  getSyntheticActionErrorMessage,
   sanitizeSyntheticConfigPayload,
   transformColumnPayload,
 } from "../CreateSyntheticData/common";
-import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
@@ -306,7 +306,7 @@ export default function SyntheticSummaryDrawer() {
     meta: { errorHandled: true },
     onError: (error) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(
+        getSyntheticActionErrorMessage(
           error,
           "Could not regenerate synthetic dataset. Please try again.",
         ),

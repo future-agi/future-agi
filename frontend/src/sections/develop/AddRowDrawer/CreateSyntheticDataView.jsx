@@ -28,6 +28,7 @@ import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import PropTypes from "prop-types";
 
 import {
+  getSyntheticActionErrorMessage,
   getSyntheticDefaultValues,
   sanitizeSyntheticColumn,
 } from "./CreateSyntheticData/common";
@@ -36,7 +37,6 @@ import CreateSyntheticDatasetOptionModal from "./EditSyntheticData/CreateSynthet
 import { useEditSyntheticDataStore } from "./EditSyntheticData/state";
 import { useDatasetOriginStore } from "../../develop-detail/states";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
-import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 
 const allTabList = [
   { label: "Add details", value: "addDetails", status: "active" },
@@ -222,7 +222,7 @@ const CreateSyntheticDataView = ({
     meta: { errorHandled: true },
     onError: (error) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(
+        getSyntheticActionErrorMessage(
           error,
           "Could not create synthetic dataset. Check the form and try again.",
         ),
@@ -260,7 +260,7 @@ const CreateSyntheticDataView = ({
     meta: { errorHandled: true },
     onError: (error) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(
+        getSyntheticActionErrorMessage(
           error,
           "Could not update synthetic dataset. Check the form and try again.",
         ),

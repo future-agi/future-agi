@@ -1,3 +1,5 @@
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+
 export const getSyntheticDefaultValues = (editData) => {
   return {
     name: editData?.dataset?.name ?? "",
@@ -68,12 +70,26 @@ export const sanitizeSyntheticConfigPayload = (
       ? config.columns.map((col) => sanitizeSyntheticColumn(col))
       : [],
   };
-  const kbId = config?.kb_id ?? config?.kbId;
-  if (kbId) {
+  const hasKbId =
+    config && (Object.hasOwn(config, "kb_id") || Object.hasOwn(config, "kbId"));
+  const kbId = hasKbId
+    ? config.kb_id !== undefined
+      ? config.kb_id
+      : config.kbId
+    : undefined;
+  if (kbId !== undefined) {
     payload.kb_id = kbId;
   }
   if (regenerate) {
     payload.regenerate = true;
   }
   return payload;
+};
+
+export const getSyntheticActionErrorMessage = (error, fallback) => {
+  const message = getSafeActionErrorMessage(error, fallback);
+  if (/\bUnknown field\b/i.test(message)) {
+    return fallback;
+  }
+  return message;
 };

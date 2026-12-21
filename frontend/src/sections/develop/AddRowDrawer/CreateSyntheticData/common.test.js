@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import {
+  getSyntheticActionErrorMessage,
   getSyntheticDefaultValues,
   sanitizeSyntheticColumn,
   sanitizeSyntheticConfigPayload,
@@ -189,6 +189,6 @@ describe("synthetic dataset unknown-field error message handling", () => {
     const fallback =
       "Could not create synthetic dataset. Check the form and try again.";
 
-    expect(getSafeActionErrorMessage(error, fallback)).toBe(fallback);
+    expect(getSyntheticActionErrorMessage(error, fallback)).toBe(fallback);
   });
 });
