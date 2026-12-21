@@ -410,6 +410,43 @@ def eval_pass_fail_label_expr(score_col: str, output_str_col: str) -> str:
     return f"if({eval_pass_expr(score_col, output_str_col)}, 'Passed', 'Failed')"
 
 
+def _json_string_array_label_expr(json_args: str) -> str:
+    """Join non-empty JSON string array elements with ', '."""
+    return (
+        "arrayStringConcat("
+        "arrayFilter(x -> notEmpty(x), "
+        "arrayMap(c -> if(JSONType(c) = 'String', JSONExtractString(c), ''), "
+        f"JSONExtractArrayRaw({json_args}))), ', ')"
+    )
+
+
+def eval_choice_label_expr(output_str_col: str) -> str:
+    """Return a readable breakdown label for a CHOICE/CHOICES eval row.
+
+    Structured evals store a JSON object such as ``{"score": 0.5, "choice":
+    "Partial"}`` or ``{"score": 0.5, "choices": ["A", "B"]}`` in
+    ``eval_output_str``. Extract the choice label instead of emitting the raw
+    JSON blob while preserving legacy bare labels and JSON string arrays.
+    """
+    nested_choices = _json_string_array_label_expr(f"{output_str_col}, 'choices'")
+    bare_choices = _json_string_array_label_expr(output_str_col)
+    return (
+        "multiIf("
+        f"JSONType({output_str_col}, 'choice') = 'String' "
+        f"AND notEmpty(JSONExtractString({output_str_col}, 'choice')), "
+        f"JSONExtractString({output_str_col}, 'choice'), "
+        f"JSONType({output_str_col}, 'choices') = 'Array', "
+        f"if(empty({nested_choices}), '(not set)', {nested_choices}), "
+        f"JSONType({output_str_col}) = 'Array', "
+        f"if(empty({bare_choices}), '(not set)', {bare_choices}), "
+        f"JSONHas({output_str_col}, 'choice') "
+        f"OR JSONHas({output_str_col}, 'choices'), "
+        "'(not set)', "
+        f"empty({output_str_col}), '(not set)', "
+        f"{output_str_col})"
+    )
+
+
 def eval_fail_expr(score_col: str, output_str_col: str) -> str:
     """SQL predicate: this eval row reads as a fail."""
     return (
@@ -2497,9 +2534,7 @@ class DashboardQueryBuilder:
                             "e.eval_score", "e.eval_output_str"
                         )
                     elif bd_output_type in ("CHOICE", "CHOICES"):
-                        bd_expr = (
-                            "if(e.eval_output_str = '', '(not set)', e.eval_output_str)"
-                        )
+                        bd_expr = eval_choice_label_expr("e.eval_output_str")
                     else:
                         bd_expr = (
                             "if(e.eval_score = 0, '(not set)', "
@@ -2514,10 +2549,13 @@ class DashboardQueryBuilder:
                         )
                         bd_expr = f"if({not_matched}, '(not set)', {label_expr})"
                     elif bd_output_type in ("CHOICE", "CHOICES"):
+                        label_expr = eval_choice_label_expr(
+                            f"{ev_alias}.eval_output_str"
+                        )
                         bd_expr = (
                             f"if({not_matched} OR "
                             f"{ev_alias}.eval_output_str = '', '(not set)', "
-                            f"{ev_alias}.eval_output_str)"
+                            f"{label_expr})"
                         )
                     else:
                         bd_expr = (
@@ -4291,9 +4329,8 @@ class DashboardQueryBuilder:
                     )
                     val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 elif output_type in ("CHOICE", "CHOICES"):
-                    val_expr = (
-                        f"if({not_matched}, '(not set)', {alias}.eval_output_str)"
-                    )
+                    label_expr = eval_choice_label_expr(f"{alias}.eval_output_str")
+                    val_expr = f"if({not_matched}, '(not set)', {label_expr})"
                 else:
                     # SCORE: show as percentage
                     val_expr = (
