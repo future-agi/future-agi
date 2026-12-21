@@ -275,24 +275,21 @@ class ErrorClusteringDB:
                 detail.location_spans or []
             )
 
-            # Update affected traces using junction table. Use the trace id,
-            # not ``analysis.trace``: a ClickHouse-only trace has no PG row.
-            trace_id = detail.analysis.trace_id
+            # Use trace_id directly; ClickHouse-only traces have no PG row.
+            tid = detail.analysis.trace_id
 
             # Prepare junction entries for bulk creation
             junction_entries = []
             if detail.location_spans:
                 # Create entries for each span
                 junction_entries = [
-                    ErrorClusterTraces(
-                        cluster=cluster, trace_id=trace_id, span_id=span_id
-                    )
+                    ErrorClusterTraces(cluster=cluster, trace_id=tid, span_id=span_id)
                     for span_id in detail.location_spans
                 ]
             else:
                 # Create entry for trace without specific span
                 junction_entries = [
-                    ErrorClusterTraces(cluster=cluster, trace_id=trace_id, span=None)
+                    ErrorClusterTraces(cluster=cluster, trace_id=tid, span=None)
                 ]
 
             # Bulk create with ignore_conflicts to handle duplicates
@@ -460,8 +457,7 @@ class ErrorClusteringDB:
             h = hashlib.md5(base.encode(), usedforsecurity=False).hexdigest()[:8]
             cluster_id = f"K-{h.upper()}"
 
-            # Get error details. No join to ``analysis__trace``: an inner join
-            # would drop details of ClickHouse-only traces (no PG Trace row).
+            # Omit analysis__trace join so CH-only traces are not dropped.
             details = TraceErrorDetail.objects.filter(
                 id__in=error_detail_pks
             ).select_related("analysis")
