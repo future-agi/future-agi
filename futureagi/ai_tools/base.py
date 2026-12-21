@@ -203,6 +203,8 @@ class BaseTool(ABC):
     description: str
     category: str
     input_model: ClassVar[type[PydanticBaseModel]] = EmptyInput
+    # Wall-clock seconds an agent gives this tool; None uses the caller default.
+    timeout_seconds: ClassVar[float | None] = None
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
