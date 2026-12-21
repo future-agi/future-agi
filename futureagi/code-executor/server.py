@@ -1513,12 +1513,6 @@ class HealthResource:
             return
         resp.media = {
             "status": "ok",
-            "nsjail": NSJAIL_AVAILABLE,
-            "python": PYTHON_PATH,
-            "node": NODE_PATH,
-            # Configured policy; execution refuses if it cannot be installed.
-            "egress_ports": _egress_ports(),
-            "network_isolated": NSJAIL_AVAILABLE and not _allow_network_setting(),
             "token_configured": bool(API_TOKEN),
         }
 
