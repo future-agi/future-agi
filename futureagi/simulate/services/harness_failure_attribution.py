@@ -495,6 +495,7 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
         "surface_mismatch",
     ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+    "capability_lost": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
 
