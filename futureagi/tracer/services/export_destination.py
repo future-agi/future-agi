@@ -144,6 +144,49 @@ def private_policy_is_enforced(existing, policy):
     return ours <= statements and all(effect == "Deny" for effect, *_ in statements)
 
 
+# Grantees that make an ACL public: anyone, or any holder of any account.
+_PUBLIC_ACL_GROUPS = (
+    "http://acs.amazonaws.com/groups/global/AllUsers",
+    "http://acs.amazonaws.com/groups/global/AuthenticatedUsers",
+)
+
+
+def default_private_policy_is_kept(existing):
+    """True when a bucket relies on default privacy: no policy, or denies only.
+
+    The bundled VersityGW refuses the signed-read-only deny (it accepts no
+    s3:signatureversion condition) and applies a bucket policy to unsigned
+    requests only, so its export bucket stays private by having nothing that
+    grants. Any Allow, public or not, grants more than that and is refused.
+    """
+    if existing is None:
+        return True
+    try:
+        statements = _policy_statements(existing)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return all(effect == "Deny" for effect, *_ in statements)
+
+
+def acl_is_public(acl_xml):
+    """True when a bucket ACL grants anything to AllUsers or AuthenticatedUsers.
+
+    Unparseable ACLs count as public: the caller refuses rather than trust them.
+    """
+    import xml.etree.ElementTree as ET
+
+    try:
+        root = ET.fromstring(acl_xml)
+    except ET.ParseError:
+        return True
+    for element in root.iter():
+        if element.tag.rsplit("}", 1)[-1] != "URI":
+            continue
+        if (element.text or "").strip() in _PUBLIC_ACL_GROUPS:
+            return True
+    return False
+
+
 class ExportDestination(ABC):
     @abstractmethod
     def write(self, path: str, content: bytes | BinaryIO) -> None:
@@ -166,6 +209,11 @@ class StorageExportDestination(ExportDestination):
     This dedicated bucket is managed exclusively by exports. A deny on unsigned
     reads protects even an accidental public ACL; the general storage helper's
     public-bucket initialization must never be called here.
+
+    The bundled VersityGW (Standalone) refuses that deny's s3:signatureversion
+    condition. There the bucket keeps its default privacy instead: no policy
+    is written, and an existing policy that grants anything or an ACL that
+    grants to AllUsers or AuthenticatedUsers refuses the export.
     """
 
     # Buckets whose signed-read-only policy this process set or verified.
@@ -197,6 +245,7 @@ class StorageExportDestination(ExportDestination):
     def write(self, path: str, content: bytes | BinaryIO) -> None:
         from minio.error import S3Error
 
+        from tfc.utils import storage_client
         from tfc.utils.storage_client import get_storage_client
 
         bucket = self._bucket(path)
@@ -234,16 +283,23 @@ class StorageExportDestination(ExportDestination):
                         existing = None
                     except (OSError, ConnectionError) as exc:
                         raise _PolicyUnreadable(exc) from None
-                # Never replace an operator's unrelated policy or adopt a bucket
-                # with existing grants. Fail before uploading.
-                if existing is not None and not private_policy_is_enforced(
-                    existing, policy
-                ):
-                    raise ValueError("Unexpected export bucket policy")
-                if existing is None or _policy_statements(
-                    existing
-                ) == _policy_statements(policy):
-                    client.set_bucket_policy(bucket, json.dumps(policy))
+                if storage_client.BUNDLED_VERSITYGW:
+                    # Default-private bucket, checked: nothing may grant reads.
+                    if not default_private_policy_is_kept(existing):
+                        raise ValueError("Unexpected export bucket policy")
+                    if acl_is_public(self._bucket_acl(client, bucket)):
+                        raise ValueError("Public export bucket ACL")
+                else:
+                    # Never replace an operator's unrelated policy or adopt a
+                    # bucket with existing grants. Fail before uploading.
+                    if existing is not None and not private_policy_is_enforced(
+                        existing, policy
+                    ):
+                        raise ValueError("Unexpected export bucket policy")
+                    if existing is None or _policy_statements(
+                        existing
+                    ) == _policy_statements(policy):
+                        client.set_bucket_policy(bucket, json.dumps(policy))
                 self._policy_enforced_buckets.add(bucket)
             except _PolicyUnreadable as unreadable:
                 # Some providers let the export identity write a bucket policy
@@ -267,6 +323,13 @@ class StorageExportDestination(ExportDestination):
             content_type=self._content_type(path),
             metadata=metadata or None,
         )
+
+    @staticmethod
+    def _bucket_acl(client, bucket) -> bytes:
+        """The bucket's ACL document (GetBucketAcl); the Minio client has no
+        public call for it, so it goes through the client's signed request."""
+        response = client._execute("GET", bucket, query_params={"acl": ""})
+        return response.data
 
     def _content_type(self, path: str) -> str:
         return "text/csv" if path.endswith(".csv") else "application/vnd.apache.parquet"
