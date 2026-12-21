@@ -1,6 +1,7 @@
 """Tests for collector_grants_enabled() resolution and backend enforcement."""
 
 import uuid
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -338,6 +339,10 @@ def test_observability_provider_viewset_update_refuses_reenable_but_allows_disab
     monkeypatch,
 ):
     view = ObservabilityProviderViewSet()
+    monkeypatch.setattr(
+        "tracer.views.observability_provider.transaction.atomic",
+        nullcontext,
+    )
     monkeypatch.setattr(
         "tracer.views.observability_provider._environment_managed_refusal",
         lambda _inst: None,
