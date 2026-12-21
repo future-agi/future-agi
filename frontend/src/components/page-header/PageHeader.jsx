@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Box, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { dsTypography } from "src/theme/ds-tokens";
+import { stockSize, useStockDensity } from "src/theme/stock-density";
 
 // Adapted from Vel 05a5f9f77a. One title, one description, one primary action.
 export default function PageHeader({
@@ -15,6 +16,7 @@ export default function PageHeader({
   titleProps,
   sx,
 }) {
+  const stock = useStockDensity();
   return (
     <Stack
       direction={{ xs: "column", sm: "row" }}
@@ -42,8 +44,8 @@ export default function PageHeader({
               {...titleProps}
               sx={{
                 ...dsTypography.title_md,
-                fontSize: 14,
-                lineHeight: "20px",
+                fontSize: stockSize(15, 14),
+                lineHeight: stockSize("22px", "20px"),
                 fontWeight: 600,
                 color: "text.primary",
                 overflowWrap: "anywhere",
@@ -62,7 +64,7 @@ export default function PageHeader({
                 >
                   <Iconify
                     icon="solar:info-circle-linear"
-                    width={13}
+                    width={stock ? 14 : 13}
                     sx={{ color: "text.secondary" }}
                   />
                 </Box>
@@ -74,7 +76,8 @@ export default function PageHeader({
             <Typography
               sx={{
                 ...dsTypography.body_sm,
-                lineHeight: "18px",
+                fontSize: stockSize(12, dsTypography.body_sm.fontSize),
+                lineHeight: stockSize("20px", "18px"),
                 color: "text.tertiary",
               }}
             >

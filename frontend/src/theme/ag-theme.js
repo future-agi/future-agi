@@ -1,6 +1,10 @@
 import { themeQuartz, iconSetMaterial } from "ag-grid-community";
 import { dsPalette } from "./ds-tokens";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "./sizes";
+import {
+  ROW_HEIGHT as STOCK_ROW_HEIGHT,
+  TABLE_HEADER_HEIGHT as STOCK_TABLE_HEADER_HEIGHT,
+} from "./stock-density/sizes";
 
 // ----------------------------------------------------------------------
 // AG Grid params, derived from the Future AGI Design System palette so grids
@@ -11,7 +15,7 @@ import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "./sizes";
 
 const FONT = "Inter, ui-sans-serif, system-ui, sans-serif";
 
-function core(mode) {
+function core(mode, { stock = false } = {}) {
   const p = dsPalette(mode);
   const dark = mode === "dark";
   return {
@@ -20,19 +24,18 @@ function core(mode) {
       accentColor: p.border.focus,
       browserColorScheme: dark ? "dark" : "light",
       fontFamily: FONT,
-      // Design system table: values 12/18, headers 11/500 (label-sm).
-      fontSize: "11px",
-      // Cell padding at 80% of the 8px step.
-      spacing: 6,
-      // Icons and checkboxes at 90%, like the rest of the UI (AG Grid default 16).
-      iconSize: 14,
+      // Design system table: values 12/18 (11px compact), headers 11/500 (10px compact).
+      fontSize: stock ? "12px" : "11px",
+      // Cell padding at 80% of the 8px step and icons/checkboxes at 90%
+      // when compact; stock leaves AG Grid defaults (spacing 8, iconSize 16).
+      ...(stock ? {} : { spacing: 6, iconSize: 14 }),
       foregroundColor: p.text.primary,
       backgroundColor: p.background.paper,
       cellTextColor: p.text.secondary,
       borderColor: p.border.subtle,
       headerBackgroundColor: p.background.paper,
       headerTextColor: p.text.subtitle,
-      headerFontSize: "10px",
+      headerFontSize: stock ? "11px" : "10px",
       headerFontWeight: 500,
       selectedRowBackgroundColor: p.action.selected,
       rowHoverColor: p.action.hover,
@@ -48,8 +51,9 @@ function core(mode) {
   };
 }
 
-function gridParams(mode) {
-  const { p, base } = core(mode);
+function gridParams(mode, options = {}) {
+  const { p, base } = core(mode, options);
+  const { stock = false } = options;
   return {
     ...base,
     advancedFilterBuilderColumnPillColor: p.background.muted,
@@ -60,8 +64,10 @@ function gridParams(mode) {
     headerColumnBorder: false,
     wrapperBorder: false,
     chromeBackgroundColor: p.background.paper,
-    headerHeight: TABLE_HEADER_HEIGHT.default,
-    rowHeight: ROW_HEIGHT.default,
+    headerHeight: stock
+      ? STOCK_TABLE_HEADER_HEIGHT.default
+      : TABLE_HEADER_HEIGHT.default,
+    rowHeight: stock ? STOCK_ROW_HEIGHT.default : ROW_HEIGHT.default,
   };
 }
 
@@ -119,8 +125,10 @@ export const AG_THEME_OVERRIDES = {
 // Mode-aware factory functions
 // ----------------------------------------------------------------------
 
-export function getAgTheme(mode) {
-  return themeQuartz.withPart(iconSetMaterial).withParams(gridParams(mode));
+export function getAgTheme(mode, options) {
+  return themeQuartz
+    .withPart(iconSetMaterial)
+    .withParams(gridParams(mode, options));
 }
 
 export function getAgThemeWithoutGrid(mode) {

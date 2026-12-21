@@ -1,6 +1,7 @@
 import React, { createContext, forwardRef, useContext, useMemo } from "react";
 import merge from "lodash/merge";
 import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
 import {
   createTheme,
   ThemeProvider as MuiThemeProvider,
@@ -81,9 +82,28 @@ export function StockDensity({ children }) {
     [outer, themeContrast],
   );
 
+  // Nested <StockDensity> already sits inside the stock body1 typography scope.
+  if (outer.stockDensity) {
+    return (
+      <StockDensityContext.Provider value>
+        <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+      </StockDensityContext.Provider>
+    );
+  }
+
   return (
     <StockDensityContext.Provider value>
-      <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+      <MuiThemeProvider theme={theme}>
+        <Box
+          data-stock-density-scope=""
+          sx={{
+            display: "contents",
+            ...theme.typography.body1,
+          }}
+        >
+          {children}
+        </Box>
+      </MuiThemeProvider>
     </StockDensityContext.Provider>
   );
 }

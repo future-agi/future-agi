@@ -6,8 +6,10 @@ import Iconify from "src/components/iconify";
 import { copyToClipboard } from "src/utils/utils";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { primaryFont } from "src/theme/typography";
+import { useStockDensity } from "src/theme/stock-density";
 
 const InstructionCodeCopy = ({ text, language, onCopy }) => {
+  const stock = useStockDensity();
   const onCopyClick = () => {
     copyToClipboard(text);
     enqueueSnackbar("Copied to clipboard", { variant: "success" });
@@ -26,7 +28,7 @@ const InstructionCodeCopy = ({ text, language, onCopy }) => {
       <SyntaxHighlighter
         useInlineStyles={false}
         customStyle={{
-          fontSize: "11px",
+          fontSize: stock ? "12px" : "11px",
           borderRadius: "8px",
           textAlign: "left",
           border: "1px solid var(--border-default)",

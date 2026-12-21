@@ -11,6 +11,10 @@ import DataTable from "src/components/data-table/DataTable";
 import { spacing as compactSpacing } from "src/theme/spacing";
 import { typography as compactTypography } from "src/theme/typography";
 import DatasetListSkeleton from "src/sections/develop/DatasetListSkeleton";
+import PageHeader from "src/components/page-header/PageHeader";
+import StatusBadge from "src/components/status-badge/StatusBadge";
+import { useAgThemeWith } from "src/hooks/use-ag-theme";
+import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 
 import { StockDensity, stockSize, useStockDensity, withStockDensity } from "..";
 import { typography as stockTypography } from "../typography";
@@ -87,6 +91,121 @@ describe("StockDensity", () => {
     renderApp(<DatasetListSkeleton bars={3} />);
     const column = screen.getByRole("status").parentElement;
     expect(getComputedStyle(column).paddingLeft).toBe("8px");
+  });
+
+  it("carries stock body1 typography to its subtree via a display: contents wrapper", () => {
+    const { container } = renderApp(
+      <StockDensity>
+        <StockDensity>
+          <span data-testid="plain-text">hello</span>
+        </StockDensity>
+      </StockDensity>,
+    );
+    const scopes = container.querySelectorAll("[data-stock-density-scope]");
+    expect(scopes).toHaveLength(1);
+    const scopeStyle = getComputedStyle(scopes[0]);
+    expect(scopeStyle.display).toBe("contents");
+    expect(scopeStyle.fontSize).toBe(stockTypography.body1.fontSize);
+    expect(scopeStyle.lineHeight).toBe(stockTypography.body1.lineHeight);
+  });
+
+  it("gives useAgThemeWith dev AG Grid params inside StockDensity", () => {
+    let outsideTheme;
+    let insideTheme;
+    function AgProbe({ onTheme }) {
+      const agTheme = useAgThemeWith(AG_THEME_OVERRIDES.noHeaderBorder);
+      onTheme(agTheme);
+      return null;
+    }
+    AgProbe.propTypes = { onTheme: PropTypes.func.isRequired };
+
+    renderApp(
+      <>
+        <AgProbe
+          onTheme={(t) => {
+            outsideTheme = t;
+          }}
+        />
+        <StockDensity>
+          <AgProbe
+            onTheme={(t) => {
+              insideTheme = t;
+            }}
+          />
+        </StockDensity>
+      </>,
+    );
+
+    const outsideParams = outsideTheme._getModeParams().$default;
+    const insideParams = insideTheme._getModeParams().$default;
+    expect(outsideParams.headerHeight).toBe(28);
+    expect(outsideParams.rowHeight).toBe(32);
+    expect(outsideParams.fontSize).toBe("11px");
+    expect(outsideParams.headerFontSize).toBe("10px");
+    expect(outsideParams.spacing).toBe(6);
+    expect(outsideParams.iconSize).toBe(14);
+
+    expect(insideParams.headerHeight).toBe(32);
+    expect(insideParams.rowHeight).toBe(36);
+    expect(insideParams.fontSize).toBe("12px");
+    expect(insideParams.headerFontSize).toBe("11px");
+    expect(insideParams.spacing).toBe(8);
+    expect(insideParams.iconSize).toBe(16);
+  });
+
+  it("keeps PageHeader and StatusBadge at stock sizes inside StockDensity", () => {
+    renderApp(
+      <>
+        <div data-testid="compact-area">
+          <PageHeader
+            title="Compact Title"
+            description="Compact desc"
+            actions={<StatusBadge status="syncing" label="Compact badge" />}
+          />
+        </div>
+        <StockDensity>
+          <div data-testid="stock-area">
+            <PageHeader
+              title="Stock Title"
+              description="Stock desc"
+              actions={<StatusBadge status="syncing" label="Stock badge" />}
+            />
+          </div>
+        </StockDensity>
+      </>,
+    );
+
+    expect(getComputedStyle(screen.getByText("Compact Title")).fontSize).toBe(
+      "14px",
+    );
+    expect(getComputedStyle(screen.getByText("Compact Title")).lineHeight).toBe(
+      "20px",
+    );
+    expect(getComputedStyle(screen.getByText("Compact desc")).lineHeight).toBe(
+      "18px",
+    );
+    expect(getComputedStyle(screen.getByText("Compact badge")).fontSize).toBe(
+      "11px",
+    );
+
+    expect(getComputedStyle(screen.getByText("Stock Title")).fontSize).toBe(
+      "15px",
+    );
+    expect(getComputedStyle(screen.getByText("Stock Title")).lineHeight).toBe(
+      "22px",
+    );
+    expect(getComputedStyle(screen.getByText("Stock desc")).fontSize).toBe(
+      "12px",
+    );
+    expect(getComputedStyle(screen.getByText("Stock desc")).lineHeight).toBe(
+      "20px",
+    );
+    expect(getComputedStyle(screen.getByText("Stock badge")).fontSize).toBe(
+      "12px",
+    );
+    expect(getComputedStyle(screen.getByText("Stock badge")).lineHeight).toBe(
+      "16px",
+    );
   });
 });
 

@@ -91,7 +91,7 @@ const handoffBack = (seed) => {
 const ALL = "all";
 // The least a size choice's skeleton fills (padding, title row and its
 // one-line cost); the hidden reserve row sets the real height.
-const CHOICE_CARD_HEIGHT = 64;
+const CHOICE_CARD_HEIGHT = 56;
 // A size choice's least width, and the gap between two.
 const CHOICE_CARD_MIN_WIDTH = 240;
 const CHOICE_GAP = 1.25;

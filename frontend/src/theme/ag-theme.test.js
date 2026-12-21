@@ -68,3 +68,23 @@ describe.each(["light", "dark"])("AG Grid checkboxes in %s", (mode) => {
     });
   });
 });
+
+describe("getAgTheme stock density option", () => {
+  it("returns compact params by default and dev stock params when stock is true", () => {
+    const compact = getAgTheme("light").params;
+    expect(compact.fontSize).toBe("11px");
+    expect(compact.headerFontSize).toBe("10px");
+    expect(compact.spacing).toBe(6);
+    expect(compact.iconSize).toBe(14);
+    expect(compact.headerHeight).toBe(28);
+    expect(compact.rowHeight).toBe(32);
+
+    const stock = getAgTheme("light", { stock: true }).params;
+    expect(stock.fontSize).toBe("12px");
+    expect(stock.headerFontSize).toBe("11px");
+    expect(stock.spacing).toBeUndefined();
+    expect(stock.iconSize).toBeUndefined();
+    expect(stock.headerHeight).toBe(32);
+    expect(stock.rowHeight).toBe(36);
+  });
+});

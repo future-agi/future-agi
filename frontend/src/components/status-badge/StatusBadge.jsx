@@ -4,6 +4,7 @@ import { Box, Typography } from "@mui/material";
 import { keyframes, useTheme } from "@mui/material/styles";
 import { runStatusOf, statusColors, STATUS_ROLES } from "src/utils/runStatus";
 import { dsRadius, dsTypography } from "src/theme/ds-tokens";
+import { stockSize } from "src/theme/stock-density";
 
 // Adapted from Vel 05a5f9f77a: one role map, never color alone.
 const pulse = keyframes`0%, 100% { opacity: 1; } 50% { opacity: .35; }`;
@@ -121,8 +122,8 @@ export default function StatusBadge({
         noWrap
         sx={{
           ...(dotOnly ? dsTypography.body_sm : dsTypography.label_sm),
-          fontSize: 11,
-          lineHeight: "14px",
+          fontSize: stockSize(12, 11),
+          lineHeight: stockSize("16px", "14px"),
           fontWeight: dotOnly ? 400 : 500,
           color: "inherit",
         }}

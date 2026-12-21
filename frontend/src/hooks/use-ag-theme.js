@@ -7,8 +7,11 @@ import {
 } from "src/theme/ag-theme";
 
 export function useAgTheme() {
-  const { palette } = useTheme();
-  return useMemo(() => getAgTheme(palette.mode), [palette.mode]);
+  const { palette, stockDensity } = useTheme();
+  return useMemo(
+    () => getAgTheme(palette.mode, { stock: Boolean(stockDensity) }),
+    [palette.mode, stockDensity],
+  );
 }
 
 export function useAgThemeWithoutGrid() {
