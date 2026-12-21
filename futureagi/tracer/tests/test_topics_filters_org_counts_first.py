@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 from datetime import timedelta
+from typing import Any
 
 import pytest
 from django.core.cache import cache
@@ -180,7 +181,7 @@ def _in_thread(answers: dict, name: str) -> threading.Thread:
 def held(reads, monkeypatch):
     """The Observe read held open until the test lets it go, and each
     request that waits for another's read."""
-    state = {
+    state: dict[str, Any] = {
         "started": threading.Event(),
         "release": threading.Event(),
         "waits": [],
