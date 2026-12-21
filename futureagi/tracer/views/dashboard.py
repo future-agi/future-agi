@@ -39,8 +39,12 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.models.project import Project
 from tracer.serializers.dashboard import (
+    DASHBOARD_EXPORT_SCHEMA_VERSION,
     DashboardCreateUpdateSerializer,
+    DashboardDetailResponseSerializer,
     DashboardDetailSerializer,
+    DashboardExportPayloadSerializer,
+    DashboardExportResponseSerializer,
     DashboardFilterValuesQuerySerializer,
     DashboardFilterValuesResponseSerializer,
     DashboardMetricsCatalogQuerySerializer,
@@ -6518,6 +6522,103 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                 "workspace_id": str(workspace.id),
                 "workspace_name": workspace.display_name or workspace.name,
             }
+        )
+
+    @validated_request(
+        responses={
+            200: DashboardExportResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            404: ApiErrorResponseSerializer,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="export")
+    def export(self, request, pk=None):
+        """Export a workspace dashboard and its widgets as versioned JSON."""
+        try:
+            instance = self.get_object()
+        except Http404:
+            return self._gm.not_found("Dashboard not found.")
+
+        widgets = instance.widgets.filter(deleted=False).order_by(
+            "position", "created_at"
+        )
+        exported_widgets = [
+            {
+                "name": widget.name,
+                "description": widget.description,
+                "position": widget.position,
+                "width": widget.width,
+                "height": widget.height,
+                "query_config": stored_dashboard_query_for_read(
+                    deepcopy(widget.query_config or {})
+                ),
+                "chart_config": deepcopy(widget.chart_config or {}),
+            }
+            for widget in widgets
+        ]
+        payload = {
+            "schema_version": DASHBOARD_EXPORT_SCHEMA_VERSION,
+            "exported_at": timezone.now().isoformat(),
+            "dashboard": {
+                "name": instance.name,
+                "description": instance.description,
+                "widgets": exported_widgets,
+            },
+        }
+        return self._gm.success_response(payload)
+
+    @validated_request(
+        request_serializer=DashboardExportPayloadSerializer,
+        responses={
+            201: DashboardDetailResponseSerializer,
+            400: ApiErrorResponseSerializer,
+            403: ApiErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=False, methods=["post"], url_path="import")
+    def import_dashboard(self, request):
+        """Import a versioned dashboard JSON definition into the active workspace."""
+        workspace = getattr(request, "workspace", None)
+        if workspace is None or has_no_workspace_access(request):
+            return self._gm.forbidden_response(
+                "An active workspace is required to import a dashboard."
+            )
+
+        dashboard_data = request.validated_data["dashboard"]
+        widgets_data = dashboard_data.get("widgets", [])
+
+        with transaction.atomic():
+            dashboard = Dashboard.objects.create(
+                workspace=workspace,
+                name=dashboard_data["name"],
+                description=dashboard_data.get("description", ""),
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            if widgets_data:
+                DashboardWidget.objects.bulk_create(
+                    [
+                        DashboardWidget(
+                            dashboard=dashboard,
+                            name=widget_data["name"],
+                            description=widget_data.get("description", ""),
+                            position=widget_data.get("position", index),
+                            width=widget_data.get("width", 12),
+                            height=widget_data.get("height", 4),
+                            query_config=deepcopy(widget_data.get("query_config", {})),
+                            chart_config=deepcopy(widget_data.get("chart_config", {})),
+                            created_by=request.user,
+                        )
+                        for index, widget_data in enumerate(widgets_data)
+                    ]
+                )
+
+        response_serializer = DashboardDetailSerializer(
+            dashboard, context={"request": request}
+        )
+        return self._gm.success_response(
+            response_serializer.data, status=status.HTTP_201_CREATED
         )
 
 
