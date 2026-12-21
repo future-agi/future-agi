@@ -33,7 +33,7 @@ from .chat_simulator import (
 )
 from .code_archive import CodeArchive
 from .component_evaluation import ComponentEvaluation
-from .env_hub import EnvHubEntry, EnvHubVersion
+from .env_hub import EnvHubEntry, EnvHubEvalCard, EnvHubReplay, EnvHubVersion
 from .eval_config import SimulateEvalConfig, SimulateEvalConfigRemovedKeys
 from .eval_result_store import SimulateEvalResult
 from .evidence_import import (
@@ -160,6 +160,8 @@ __all__ = [
     "BenchmarkTaskSelectionMode",
     "ComponentEvaluation",
     "EnvHubEntry",
+    "EnvHubEvalCard",
+    "EnvHubReplay",
     "EnvHubVersion",
     "HarnessBenchmarkImport",
     "HarnessPrivateBenchmarkListing",

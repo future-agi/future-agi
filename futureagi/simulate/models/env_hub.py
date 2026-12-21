@@ -51,6 +51,13 @@ class UnknownLicenseSpdx(models.TextChoices):
     NOASSERTION = "NOASSERTION", "No assertion"
 
 
+class EnvHubReplayOutcome(models.TextChoices):
+    COMPLETE = "complete", "Complete"
+    STEP_LIMIT = "step_limit", "Step limit"
+    GRADING_ERROR = "grading_error", "Grading error"
+    CANCELLED = "cancelled", "Cancelled"
+
+
 class EnvHubEntry(BaseModel):
     Visibility = EnvHubVisibility
     Status = EnvHubEntryStatus
@@ -251,3 +258,102 @@ class EnvHubVersion(BaseModel):
 
     def __str__(self) -> str:
         return f"{self.entry_id}@{self.version}"
+
+
+class EnvHubEvalCard(BaseModel):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    version = models.ForeignKey(
+        EnvHubVersion, on_delete=models.CASCADE, related_name="eval_cards"
+    )
+    evaluation = models.ForeignKey(
+        "simulate.RlEvaluation",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    baseline = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="comparisons",
+    )
+    model_label = models.CharField(max_length=255)
+    mean = models.FloatField(null=True, blank=True)
+    ci95_low = models.FloatField(null=True, blank=True)
+    ci95_high = models.FloatField(null=True, blank=True)
+    delta = models.FloatField(null=True, blank=True)
+    delta_low = models.FloatField(null=True, blank=True)
+    delta_high = models.FloatField(null=True, blank=True)
+    graded = models.PositiveIntegerField(default=0)
+    planned = models.PositiveIntegerField(default=0)
+    document = models.JSONField(default=dict, blank=True)
+    published_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    published_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "simulate_env_hub_eval_card"
+        indexes = [
+            models.Index(
+                fields=["version", "-published_at"],
+                name="idx_envhub_evalcard_ver_pub",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.version_id}:{self.model_label}"
+
+
+class EnvHubReplay(BaseModel):
+    Outcome = EnvHubReplayOutcome
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    version = models.ForeignKey(
+        EnvHubVersion, on_delete=models.CASCADE, related_name="replays"
+    )
+    session = models.ForeignKey(
+        "simulate.RlSession",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    task_id = models.CharField(max_length=255)
+    outcome = models.CharField(max_length=32, choices=Outcome.choices)
+    # Nullable: an ungraded session has reward=None, never 0.0.
+    reward = models.FloatField(null=True, blank=True)
+    document = models.JSONField(default=dict, blank=True)
+    media_key = models.CharField(max_length=1024, blank=True, default="")
+    published_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    published_at = models.DateTimeField(null=True, blank=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "simulate_env_hub_replay"
+        indexes = [
+            models.Index(
+                fields=["version", "-published_at"],
+                name="idx_envhub_replay_ver_pub",
+            ),
+            models.Index(
+                fields=["version", "task_id"],
+                name="idx_envhub_replay_ver_task",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.version_id}:{self.task_id}"

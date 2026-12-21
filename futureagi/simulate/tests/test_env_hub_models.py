@@ -1,18 +1,27 @@
-"""Model and database constraint tests for EnvHubEntry and EnvHubVersion."""
+"""Model and database constraint tests for EnvHub registry and evidence models."""
 
 from __future__ import annotations
 
+import uuid
+from datetime import timedelta
+
 import pytest
-from django.db import IntegrityError, transaction
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, migrations, transaction
+from django.db.migrations.loader import MigrationLoader
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
 from omega_hub.models import Publisher
 from simulate.models import (
     EnvHubEntry,
+    EnvHubEvalCard,
+    EnvHubReplay,
     EnvHubVersion,
     HarnessEnvironmentRelease,
     HarnessSuiteRelease,
+    RlEvaluation,
+    RlSession,
 )
 
 pytestmark = pytest.mark.django_db
@@ -457,3 +466,313 @@ def test_publisher_protect_and_version_set_null_relations(public_entry, publishe
     fork.refresh_from_db()
     assert public_entry.latest_version is None
     assert fork.parent_version is None
+
+
+def _create_rl_evaluation(organization, workspace) -> RlEvaluation:
+    return RlEvaluation.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-eval-01",
+        env_name="retail@retail_base",
+        target_key="release:retail-suite",
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=30,
+        total=30,
+        graded=30,
+        passed=24,
+        failed=6,
+        request_digest="eval-request-digest",
+        release={
+            "environment": {"name": "retail", "digest": ENVIRONMENT_DIGEST},
+            "suite": {"name": "retail-suite", "digest": SUITE_DIGEST},
+        },
+    )
+
+
+def _create_rl_session(organization, workspace) -> RlSession:
+    now = timezone.now()
+    return RlSession.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        sandbox_token="tok-replay-test",
+        last_seen_at=now,
+        expires_at=now + timedelta(minutes=15),
+        task="train-001",
+        state=RlSession.State.CLOSED,
+        finished_at=now,
+        reward=1.0,
+        grading={"graded": True, "ended": "complete"},
+    )
+
+
+def _create_publisher_user(organization):
+    user_model = get_user_model()
+    return user_model.objects.create_user(
+        email=f"evidence-pub-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Evidence Publisher",
+        organization=organization,
+    )
+
+
+def test_eval_card_and_replay_table_names_fields_and_choices():
+    assert EnvHubEvalCard._meta.db_table == "simulate_env_hub_eval_card"
+    assert EnvHubReplay._meta.db_table == "simulate_env_hub_replay"
+
+    eval_card_fields = {field.name for field in EnvHubEvalCard._meta.get_fields()}
+    assert {
+        "id",
+        "version",
+        "evaluation",
+        "baseline",
+        "model_label",
+        "mean",
+        "ci95_low",
+        "ci95_high",
+        "delta",
+        "delta_low",
+        "delta_high",
+        "graded",
+        "planned",
+        "document",
+        "published_by",
+        "published_at",
+        "withdrawn_at",
+    }.issubset(eval_card_fields)
+
+    replay_fields = {field.name for field in EnvHubReplay._meta.get_fields()}
+    assert {
+        "id",
+        "version",
+        "session",
+        "task_id",
+        "outcome",
+        "reward",
+        "document",
+        "media_key",
+        "published_by",
+        "published_at",
+        "withdrawn_at",
+    }.issubset(replay_fields)
+
+    assert EnvHubReplay.Outcome.values == [
+        "complete",
+        "step_limit",
+        "grading_error",
+        "cancelled",
+    ]
+
+
+def test_eval_card_nullable_baseline_delta_and_incomplete_scores(public_entry, user):
+    version = EnvHubVersion.objects.create(**_version_kwargs(public_entry))
+    published_at = timezone.now()
+
+    ungraded_card = EnvHubEvalCard.objects.create(
+        version=version,
+        model_label="qwen3-8b-ungraded",
+    )
+    ungraded_card.refresh_from_db()
+    assert ungraded_card.evaluation is None
+    assert ungraded_card.baseline is None
+    assert ungraded_card.mean is None
+    assert ungraded_card.ci95_low is None
+    assert ungraded_card.ci95_high is None
+    assert ungraded_card.delta is None
+    assert ungraded_card.delta_low is None
+    assert ungraded_card.delta_high is None
+    assert ungraded_card.graded == 0
+    assert ungraded_card.planned == 0
+    assert ungraded_card.document == {}
+    assert ungraded_card.published_by is None
+    assert ungraded_card.published_at is None
+    assert ungraded_card.withdrawn_at is None
+
+    baseline_card = EnvHubEvalCard.objects.create(
+        version=version,
+        model_label="qwen3-8b-base",
+        mean=0.62,
+        ci95_low=0.54,
+        ci95_high=0.70,
+        graded=30,
+        planned=30,
+        document={"schema_version": "futureagi.eval-card.v1"},
+        published_by=user,
+        published_at=published_at,
+    )
+    trained_card = EnvHubEvalCard.objects.create(
+        version=version,
+        baseline=baseline_card,
+        model_label="qwen3-8b-rl",
+        mean=0.84,
+        ci95_low=0.77,
+        ci95_high=0.91,
+        delta=0.22,
+        delta_low=0.14,
+        delta_high=0.30,
+        graded=30,
+        planned=30,
+        document={"schema_version": "futureagi.eval-card.v1", "paired": True},
+        published_by=user,
+        published_at=published_at,
+    )
+
+    assert set(version.eval_cards.values_list("pk", flat=True)) == {
+        ungraded_card.pk,
+        baseline_card.pk,
+        trained_card.pk,
+    }
+    assert list(baseline_card.comparisons.values_list("pk", flat=True)) == [
+        trained_card.pk
+    ]
+
+
+def test_eval_card_set_null_on_evaluation_baseline_and_published_by(
+    public_entry, organization, workspace
+):
+    version = EnvHubVersion.objects.create(**_version_kwargs(public_entry))
+    evaluation = _create_rl_evaluation(organization, workspace)
+    publisher_user = _create_publisher_user(organization)
+    published_at = timezone.now()
+
+    baseline_card = EnvHubEvalCard.objects.create(
+        version=version,
+        model_label="qwen3-8b-base",
+        mean=0.60,
+        ci95_low=0.50,
+        ci95_high=0.70,
+        graded=30,
+        planned=30,
+        published_by=publisher_user,
+        published_at=published_at,
+    )
+    comparison_card = EnvHubEvalCard.objects.create(
+        version=version,
+        evaluation=evaluation,
+        baseline=baseline_card,
+        model_label="qwen3-8b-rl",
+        mean=0.80,
+        ci95_low=0.72,
+        ci95_high=0.88,
+        delta=0.20,
+        delta_low=0.10,
+        delta_high=0.30,
+        graded=30,
+        planned=30,
+        document={"schema_version": "futureagi.eval-card.v1"},
+        published_by=publisher_user,
+        published_at=published_at,
+    )
+
+    RlEvaluation.all_objects.filter(pk=evaluation.pk).delete()
+    EnvHubEvalCard.all_objects.filter(pk=baseline_card.pk).delete()
+    get_user_model()._base_manager.filter(pk=publisher_user.pk).delete()
+
+    comparison_card.refresh_from_db()
+    assert comparison_card.evaluation is None
+    assert comparison_card.baseline is None
+    assert comparison_card.published_by is None
+    assert comparison_card.mean == 0.80
+    assert comparison_card.delta == 0.20
+    assert comparison_card.document == {"schema_version": "futureagi.eval-card.v1"}
+
+
+def test_eval_card_cascades_when_version_deleted(public_entry):
+    version = EnvHubVersion.objects.create(**_version_kwargs(public_entry))
+    card = EnvHubEvalCard.objects.create(
+        version=version,
+        model_label="qwen3-8b-base",
+        mean=0.75,
+        graded=27,
+        planned=30,
+    )
+
+    EnvHubVersion.all_objects.filter(pk=version.pk).delete()
+
+    assert not EnvHubEvalCard.all_objects.filter(pk=card.pk).exists()
+
+
+def test_replay_nullable_reward_defaults_and_graded_row(public_entry, user):
+    version = EnvHubVersion.objects.create(**_version_kwargs(public_entry))
+    published_at = timezone.now()
+
+    ungraded_replay = EnvHubReplay.objects.create(
+        version=version,
+        task_id="train-001",
+        outcome=EnvHubReplay.Outcome.GRADING_ERROR,
+    )
+    ungraded_replay.refresh_from_db()
+    assert ungraded_replay.session is None
+    assert ungraded_replay.reward is None
+    assert ungraded_replay.reward != 0.0
+    assert ungraded_replay.document == {}
+    assert ungraded_replay.media_key == ""
+    assert ungraded_replay.published_by is None
+    assert ungraded_replay.published_at is None
+    assert ungraded_replay.withdrawn_at is None
+
+    graded_replay = EnvHubReplay.objects.create(
+        version=version,
+        task_id="train-002",
+        outcome=EnvHubReplay.Outcome.COMPLETE,
+        reward=1.0,
+        document={"steps": [{"tool": "refund", "ok": True}]},
+        media_key="harness-releases/env-hub/replays/train-002.mp4",
+        published_by=user,
+        published_at=published_at,
+    )
+    graded_replay.refresh_from_db()
+    assert graded_replay.reward == 1.0
+    assert graded_replay.media_key == "harness-releases/env-hub/replays/train-002.mp4"
+    assert set(version.replays.values_list("pk", flat=True)) == {
+        ungraded_replay.pk,
+        graded_replay.pk,
+    }
+
+
+def test_replay_set_null_on_session_and_published_by_and_cascade_on_version(
+    public_entry, organization, workspace
+):
+    version = EnvHubVersion.objects.create(**_version_kwargs(public_entry))
+    session = _create_rl_session(organization, workspace)
+    publisher_user = _create_publisher_user(organization)
+
+    replay = EnvHubReplay.objects.create(
+        version=version,
+        session=session,
+        task_id="train-001",
+        outcome=EnvHubReplay.Outcome.COMPLETE,
+        reward=0.9,
+        document={"steps": []},
+        media_key="harness-releases/env-hub/replays/train-001.mp4",
+        published_by=publisher_user,
+        published_at=timezone.now(),
+    )
+
+    RlSession.all_objects.filter(pk=session.pk).delete()
+    get_user_model()._base_manager.filter(pk=publisher_user.pk).delete()
+
+    replay.refresh_from_db()
+    assert replay.session is None
+    assert replay.published_by is None
+    assert replay.task_id == "train-001"
+    assert replay.reward == 0.9
+
+    EnvHubVersion.all_objects.filter(pk=version.pk).delete()
+    assert not EnvHubReplay.all_objects.filter(pk=replay.pk).exists()
+
+
+def test_evidence_migration_has_no_runpython_and_single_leaf():
+    loader = MigrationLoader(None, ignore_no_migrations=True)
+    assert loader.graph.leaf_nodes("simulate") == [
+        ("simulate", "0204_env_hub_evidence")
+    ]
+
+    migration = loader.disk_migrations[("simulate", "0204_env_hub_evidence")]
+    assert ("simulate", "0203_env_hub_registry") in migration.dependencies
+    assert not any(
+        isinstance(operation, (migrations.RunPython, migrations.RunSQL))
+        for operation in migration.operations
+    )
