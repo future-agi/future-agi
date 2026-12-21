@@ -43,8 +43,10 @@ def test_distributed_compose_defines_secrets_init_and_shared_volume():
     assert "secrets-data" in compose["volumes"]
 
     init_svc = compose["services"]["secrets-init"]
-    assert init_svc["entrypoint"] == ["python", "-m", "tfc.utils.compose_secrets"]
-    assert init_svc["command"] == [SECRET_KEY_FILE_PATH]
+    assert init_svc["image"] == "alpine:3.21"
+    assert init_svc["user"] == "0:0"
+    assert init_svc["entrypoint"] == ["/bin/sh", "-ec"]
+    assert SECRET_KEY_FILE_PATH in init_svc["command"][0]
     assert "secrets-data:/run/futureagi-secrets" in init_svc["volumes"]
     assert init_svc["restart"] == "no"
 

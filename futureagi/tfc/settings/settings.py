@@ -34,6 +34,7 @@ from tfc.settings.runtime_setting_specs import (
 from tfc.settings.skill_load_via import (
     parse_skill_load_via_denylist as _parse_skill_load_via_denylist,
 )
+from tfc.utils.compose_secrets import load_secret_key as _load_secret_key
 
 configure_structlog()
 
@@ -682,8 +683,6 @@ REST_FRAMEWORK = {
 # SECRET_KEY — explicit env var wins; otherwise read SECRET_KEY_FILE (used by
 # Distributed compose's shared secrets volume); finally fall back to the
 # sentinel default so non-local environments bail out loudly.
-from tfc.utils.compose_secrets import load_secret_key as _load_secret_key
-
 _DEFAULT_SECRET_KEY = "django-insecure-<default-SECRET_KEY-replace-in-production>"
 SECRET_KEY = _load_secret_key(default=_DEFAULT_SECRET_KEY)
 

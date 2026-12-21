@@ -300,21 +300,33 @@ services:
   # Generate persistent internal secrets once on the shared secrets-data volume
   # so backend, workers, and bootstrap jobs never share a static dev key.
   secrets-init:
-    <<: &backend-bootstrap
-      # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
-      # x-release-please-end
-      working_dir: /app/backend
-      restart: "no"
-    entrypoint: ["python", "-m", "tfc.utils.compose_secrets"]
-    command: ["/run/futureagi-secrets/secret_key"]
+    image: alpine:3.21
+    user: "0:0"
+    restart: "no"
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        if [ ! -s /run/futureagi-secrets/secret_key ]; then
+          od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > /run/futureagi-secrets/.secret_key.tmp
+          printf '\n' >> /run/futureagi-secrets/.secret_key.tmp
+          chmod 644 /run/futureagi-secrets/.secret_key.tmp
+          mv -f /run/futureagi-secrets/.secret_key.tmp /run/futureagi-secrets/secret_key
+        fi
+        chmod 755 /run/futureagi-secrets
+        chmod 644 /run/futureagi-secrets/secret_key
     volumes:
       - secrets-data:/run/futureagi-secrets
 
   # One dependency graph for cold installs and restarts. Failed jobs retain
   # their state and block dependants; they are never automatically restarted.
   postgres-schema-bootstrap:
-    <<: *backend-bootstrap
+    <<: &backend-bootstrap
+      # x-release-please-start-version
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+      # x-release-please-end
+      working_dir: /app/backend
+      restart: "no"
     environment:
       <<: *backend-env
       SERVICE_TYPE: bootstrap
