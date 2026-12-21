@@ -2208,6 +2208,5 @@ def test_get_columns_route_uses_dedicated_view_with_multi_dataset_query_serializ
     )
     assert list_schema.get("query_serializer") is ScenarioFilterSerializer
     assert (
-        columns_schema.get("query_serializer")
-        is ScenarioMultiDatasetFilterSerializer
+        columns_schema.get("query_serializer") is ScenarioMultiDatasetFilterSerializer
     )
