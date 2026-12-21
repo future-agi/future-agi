@@ -258,7 +258,7 @@ class BaseModel(models.Model):
     def delete(self, using=None, keep_parents=False):
         self.deleted = True
         self.deleted_at = timezone.now()
-        self.save(update_fields=["deleted", "deleted_at", "updated_at"])
+        self.save()
 
     @classmethod
     def get_current_context(cls):

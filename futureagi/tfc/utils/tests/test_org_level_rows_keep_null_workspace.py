@@ -50,8 +50,7 @@ def _make_user(org):
     suffix = uuid.uuid4().hex[:8]
     return User.objects.create(
         email=f"user-{suffix}@example.com",
-        first_name="Test",
-        last_name="User",
+        name="Test User",
         organization=org,
         is_active=True,
     )
@@ -141,6 +140,7 @@ def test_kb_viewset_destroy_preserves_null_workspace():
     assert refreshed.workspace_id is None
 
 
+@pytest.mark.django_db(transaction=True)
 def test_remove_kb_files_preserves_null_workspace_on_success_and_error():
     org, ws = _make_org_and_workspace()
     kb_ok = KnowledgeBaseFile.all_objects.create(
