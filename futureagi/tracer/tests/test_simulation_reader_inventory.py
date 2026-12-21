@@ -3851,6 +3851,9 @@ def operator_tooling(module):
         or module == "tracer.services.clickhouse.v2.trajectory_preflight"
         # Benchmarks, run by hand against a disposable test database.
         or module.startswith("tracer.benchmarks.")
+        # The Vapi recording backfill workflow: only the backfill_vapi_minimal
+        # command starts it, and only the Temporal worker registry imports it.
+        or module == "tfc.temporal.backfill.minimal_backfill"
     )
 
 
