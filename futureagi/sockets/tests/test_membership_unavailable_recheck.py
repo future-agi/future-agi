@@ -121,7 +121,11 @@ def test_subscribe_after_unavailable_membership_read_waits_for_fresh_read():
         finally:
             await socket.disconnect()
 
-    with patch("sockets.membership.time", clock.module), membership:
+    with (
+        patch("sockets.membership.time", clock.module),
+        patch("sockets.consumer.time", clock.module),
+        membership,
+    ):
         asyncio.run(run())
 
 
@@ -180,6 +184,7 @@ def test_saml_subscribe_after_unavailable_read_waits_for_fresh_read():
     with (
         credential.patch(),
         patch("sockets.membership.time", clock.module),
+        patch("sockets.consumer.time", clock.module),
         patch("sockets.membership.template_workspace_access", guarded_access),
     ):
         asyncio.run(run())
