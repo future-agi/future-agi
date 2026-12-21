@@ -2959,7 +2959,7 @@ class AgentEvaluator:
         tools and instructions, runs the multi-turn loop, and returns the result.
         """
         # Import here to avoid circular imports
-        from ee.falcon_ai.agent import AgentLoop
+        from ee.agent_runtime import AgentLoop
 
         # Build tool context from stored org/workspace
         tool_context = self._build_tool_context()
@@ -3720,29 +3720,29 @@ class AgentEvaluator:
         from ai_tools.base import ToolContext
 
         if not self.organization_id:
-            return ToolContext(user=None, organization=None, workspace=None)
+            return ToolContext.unauthenticated()
 
         try:
             org = Organization.objects.get(id=self.organization_id)
         except (Organization.DoesNotExist, ValueError, TypeError):
-            return ToolContext(user=None, organization=None, workspace=None)
+            return ToolContext.unauthenticated()
 
         user = None
         if self.user_id:
             candidate = User.objects.filter(id=self.user_id, is_active=True).first()
             if candidate is None or not candidate.can_access_organization(org):
-                return ToolContext(user=None, organization=None, workspace=None)
+                return ToolContext.unauthenticated()
             user = candidate
 
         workspace = None
         if self.workspace_id:
             if user is None:
-                return ToolContext(user=None, organization=None, workspace=None)
+                return ToolContext.unauthenticated()
             workspace = Workspace.no_workspace_objects.filter(
                 id=self.workspace_id, organization=org, is_active=True
             ).first()
             if workspace is None or not user.can_access_workspace(workspace):
-                return ToolContext(user=None, organization=None, workspace=None)
+                return ToolContext.unauthenticated()
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 

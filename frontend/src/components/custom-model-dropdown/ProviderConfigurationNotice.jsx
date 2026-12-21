@@ -19,7 +19,7 @@ const ProviderConfigurationNotice = ({ message }) => {
     >
       <Iconify
         icon="solar:danger-triangle-linear"
-        width={16}
+        width={14}
         aria-hidden
         sx={{ flexShrink: 0, mt: 0.125 }}
       />

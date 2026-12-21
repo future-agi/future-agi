@@ -50,7 +50,7 @@ const CallChatSOPOption = ({ control }) => {
           >
             <SvgColor
               src="/assets/icons/components/ic_script.svg"
-              sx={{ width: "24px", height: "24px", color: "primary.main" }}
+              sx={{ width: "22px", height: "22px", color: "primary.main" }}
             />
             <Box>
               <Typography
@@ -74,7 +74,7 @@ const CallChatSOPOption = ({ control }) => {
           >
             <SvgColor
               src="/assets/icons/ic_delete.svg"
-              sx={{ width: "16px", height: "16px", color: "text.primary" }}
+              sx={{ width: "14px", height: "14px", color: "text.primary" }}
             />
           </IconButton>
         </Box>
@@ -88,7 +88,7 @@ const CallChatSOPOption = ({ control }) => {
           uploadIcon={
             <SvgColor
               src="/assets/icons/components/ic_script.svg"
-              sx={{ width: "32px", height: "32px", color: "primary.main" }}
+              sx={{ width: "29px", height: "29px", color: "primary.main" }}
             />
           }
           heading="Call/Chat SOP"

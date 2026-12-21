@@ -1103,14 +1103,14 @@ export default function RunTraceTable({
           startIcon={
             <Iconify
               icon="mage:filter"
-              width={15}
+              width={14}
               sx={{ color: panelCount ? "text.primary" : "text.subtitle" }}
             />
           }
           endIcon={
             <Iconify
               icon="solar:alt-arrow-down-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.subtitle" }}
             />
           }
@@ -1377,7 +1377,7 @@ export default function RunTraceTable({
                         >
                           <Iconify
                             icon="solar:menu-dots-vertical-linear"
-                            width={16}
+                            width={14}
                             sx={{ color: "text.subtitle" }}
                           />
                         </IconButton>

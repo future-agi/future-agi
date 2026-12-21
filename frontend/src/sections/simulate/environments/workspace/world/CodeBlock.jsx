@@ -36,7 +36,7 @@ export default function CodeBlock({ file, code, children, bodyRef }) {
       >
         <Iconify
           icon="solar:file-text-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.tertiary", flexShrink: 0 }}
         />
         <Typography
@@ -59,7 +59,7 @@ export default function CodeBlock({ file, code, children, bodyRef }) {
           >
             <Iconify
               icon="solar:copy-linear"
-              width={12}
+              width={11}
               sx={{ color: "text.tertiary" }}
             />
           </IconButton>

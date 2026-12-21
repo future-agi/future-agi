@@ -4251,6 +4251,7 @@ class FailureCause(StrEnum):
     VOICE_AGENT_NEVER_ANSWERED = "voice_agent_never_answered"
     VOICE_AGENT_NEVER_SPOKE = "voice_agent_never_spoke"
     TOOL_NOT_BOUND = "tool_not_bound"
+    CAPABILITY_LOST = "capability_lost"
 
 
 # Why a candidate failed real-runtime validation, as the harness names it. The only failure

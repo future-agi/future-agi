@@ -46515,6 +46515,8 @@ export interface ALKSimulateProvisionPersonaApi {
   /** @maxLength 255 */
   name?: string;
   /** @maxLength 255 */
+  scenario_key?: string;
+  /** @maxLength 255 */
   scenario_name?: string;
   /** @maxLength 255 */
   role?: string;
@@ -64241,6 +64243,10 @@ export interface ScenarioCreateResponseApi {
   readonly message?: string;
   scenario?: ScenarioResponseApi;
   readonly status?: ScenarioCreateResponseApiStatus;
+}
+
+export interface ScenarioMultiDatasetResponseApi {
+  readonly column_configs?: readonly ScenarioResponseApi[];
 }
 
 export type ScenarioDetailResponseApiScenarioType =
@@ -102194,21 +102200,11 @@ export type SimulateScenariosListParams = {
 };
 
 export type SimulateScenariosGetColumnsListParams = {
-  search?: string;
-  agent_definition_id?: string;
   /**
+   * JSON array of scenario UUIDs
    * @minLength 1
    */
-  agent_type?: string;
-  /**
-   * @minimum 1
-   */
-  page?: number;
-  /**
-   * @minimum 1
-   * @maximum 5000
-   */
-  limit?: number;
+  scenarios: string;
 };
 
 export type SimulateTestExecutionsReadParams = {

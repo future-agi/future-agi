@@ -78,7 +78,7 @@ export function Toggle({ on, onClick, children, disabled }) {
       {/* The tick keeps its space when off, so the button never changes width on click. */}
       <Iconify
         icon="solar:check-read-linear"
-        width={14}
+        width={13}
         sx={{ visibility: on ? "visible" : "hidden" }}
       />
       {children}
@@ -243,7 +243,7 @@ export function CopyLink({ url }) {
       >
         <Iconify
           icon={copied ? "solar:check-read-linear" : "solar:link-linear"}
-          width={14}
+          width={13}
         />
       </IconButton>
     </Tooltip>

@@ -27,6 +27,11 @@ from simulate.services.harness_scenario_lifecycle import (
 )
 from simulate.services.harness_versioning.assembly import bundle_key, certify_enabled
 from simulate.services.harness_versioning.locked_versions import select_split
+from simulate.services.harness_versioning.pair_exclusions import (
+    exclusion_warning,
+    pair_exclusions,
+    refuse_excluded_scenarios,
+)
 from simulate.services.harness_versioning.read import (
     _agent_label,
     _label,
@@ -354,11 +359,18 @@ def run_warnings(
             )
         )
     agent_version = pins.agent_version
+    exclusions = pair_exclusions(environment, pins=pins)
+    if (excluded_warn := exclusion_warning(exclusions, hidden=hidden_keys)) is not None:
+        warnings.append(excluded_warn)
     warnings.extend(
         _not_measured_warnings(
             environment_version,
             suite_version,
-            [key for key, view in lifecycle.items() if runnable(view)],
+            [
+                key
+                for key, view in lifecycle.items()
+                if runnable(view) and key not in exclusions
+            ],
             agent_version.id if agent_version is not None else None,
         )
     )
@@ -566,11 +578,14 @@ def preview_run(
     pins = resolve_run_pins(environment, picks=picks)
     # The run would be refused, so the preview is too.
     refuse_unpaired_pins(environment, pins)
+    exclusions = pair_exclusions(environment, pins=pins)
     locked_version = None
     if split is not None:
         selection = select_split(environment, pins, split, scenario_keys)
         locked_version = selection.locked_version
         scenario_keys = selection.scenario_keys
+    elif scenario_keys is not None:
+        refuse_excluded_scenarios(scenario_keys, exclusions, ignore=hidden)
     composition_selection: dict[str, Any] | None = None
     if (composition := composition_of(environment)) is not None:
         # Ready releases don't use authored readiness. Their binding proof is the
@@ -647,6 +662,7 @@ def preview_run(
     if scenario_keys is not None:
         selected_count = len([key for key in scenario_keys if key not in hidden])
     else:
+        omitted = set(hidden) | set(exclusions)
         doc_scenarios = _version_scenarios(
             environment, _version_documents(environment, pins)
         )
@@ -655,12 +671,12 @@ def preview_run(
                 [
                     key
                     for one in doc_scenarios
-                    if (key := scenario_key(one)) and key not in hidden
+                    if (key := scenario_key(one)) and key not in omitted
                 ]
             )
         else:
             selected_count = environment.scenario_registrations.exclude(
-                scenario_key__in=hidden
+                scenario_key__in=omitted
             ).count()
     voice = _resolve_scenario_modality(environment, {}) == "voice"
     try:

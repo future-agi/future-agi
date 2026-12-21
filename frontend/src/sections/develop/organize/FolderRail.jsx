@@ -72,9 +72,12 @@ function RailRow({
           pr: menuRoom ? 3.5 : 1,
           minHeight: 30,
           gap: 0.75,
+          // DS selection is a neutral tint, not the brand purple MUI defaults to.
+          "&.Mui-selected, &.Mui-selected:hover, &.Mui-selected.Mui-focusVisible":
+            { bgcolor: "action.selected" },
         }}
       >
-        <Iconify icon={icon} width={16} sx={{ color: "text.secondary" }} />
+        <Iconify icon={icon} width={14} sx={{ color: "text.secondary" }} />
         <Typography component="span" typography="s2" noWrap>
           {label}
         </Typography>
@@ -173,7 +176,7 @@ export default function FolderRail({
                     color: "text.secondary",
                   }}
                 >
-                  <Iconify icon="solar:menu-dots-linear" width={16} />
+                  <Iconify icon="solar:menu-dots-linear" width={14} />
                 </IconButton>
               ) : null
             }

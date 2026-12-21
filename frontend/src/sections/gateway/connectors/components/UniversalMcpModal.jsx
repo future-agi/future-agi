@@ -327,7 +327,7 @@ export default function UniversalMcpModal({
                   ? alpha(theme.palette.common.white, 0.04)
                   : alpha(theme.palette.grey[500], 0.08),
                 color: "text.primary",
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -402,7 +402,7 @@ export default function UniversalMcpModal({
                 flex: 1,
                 minWidth: 0,
                 fontFamily: GATEWAY_MONO,
-                fontSize: 13,
+                fontSize: 12,
                 color: "text.primary",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
@@ -423,7 +423,7 @@ export default function UniversalMcpModal({
                       ? "solar:check-circle-bold"
                       : "solar:copy-linear"
                   }
-                  width={15}
+                  width={14}
                 />
               }
               onClick={() => copyText("url", mcpUrl)}
@@ -642,7 +642,7 @@ export default function UniversalMcpModal({
                       >
                         <Iconify
                           icon={item.icon}
-                          width={16}
+                          width={14}
                           color={selected ? "primary.main" : "text.secondary"}
                         />
                         <Typography
@@ -744,7 +744,7 @@ export default function UniversalMcpModal({
                       ? "solar:check-circle-bold"
                       : "solar:copy-linear"
                   }
-                  width={15}
+                  width={14}
                 />
               }
               onClick={() => copyText("snippet", snippet)}
@@ -779,7 +779,7 @@ export default function UniversalMcpModal({
               m: 0,
               p: 1.75,
               fontFamily: GATEWAY_MONO,
-              fontSize: 12,
+              fontSize: 11,
               lineHeight: 1.6,
               overflowX: "auto",
               bgcolor: "background.neutral",

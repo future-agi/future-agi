@@ -137,7 +137,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
               }
               disabled={zoom <= 1}
             >
-              <Iconify icon="solar:magnifier-zoom-out-linear" width={18} />
+              <Iconify icon="solar:magnifier-zoom-out-linear" width={16} />
             </IconButton>
             <Button
               size="small"
@@ -159,7 +159,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
               }
               disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
             >
-              <Iconify icon="solar:magnifier-zoom-in-linear" width={18} />
+              <Iconify icon="solar:magnifier-zoom-in-linear" width={16} />
             </IconButton>
           </Stack>
         ) : null}
@@ -172,7 +172,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
             target="_blank"
             rel="noreferrer"
             startIcon={
-              <Iconify icon="solar:square-top-down-linear" width={16} />
+              <Iconify icon="solar:square-top-down-linear" width={14} />
             }
             sx={{ typography: "s2" }}
           >
@@ -190,7 +190,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
       >
         {many ? (
           <IconButton aria-label="Previous" onClick={() => go(-1)}>
-            <Iconify icon="solar:alt-arrow-left-linear" width={24} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={22} />
           </IconButton>
         ) : null}
         {item.kind === "image" ? (
@@ -231,7 +231,7 @@ export default function MediaLightbox({ open, items, index = 0, onClose }) {
         )}
         {many ? (
           <IconButton aria-label="Next" onClick={() => go(1)}>
-            <Iconify icon="solar:alt-arrow-right-linear" width={24} />
+            <Iconify icon="solar:alt-arrow-right-linear" width={22} />
           </IconButton>
         ) : null}
       </Stack>

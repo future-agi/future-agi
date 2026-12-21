@@ -24,6 +24,10 @@ import {
 import useDialogGeneration from "./useDialogGeneration";
 import useShareLink from "./useShareLink";
 import useShareAccess from "./useShareAccess";
+import useShareExpiry, {
+  EXPIRY_PRESETS,
+  formatExpiryLabel,
+} from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
 import { ShareDialogFrame } from "./ShareDialogFrame";
 
@@ -84,33 +88,33 @@ const AccessOption = ({
     >
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: selected ? "primary.main" : iconColor }}
       />
     </Box>
     <Box sx={{ flex: 1 }}>
-      <Typography sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 500, color: "text.primary" }}>
         {label}
       </Typography>
       <Typography
-        sx={{ fontSize: 12, color: "text.disabled", lineHeight: "14px" }}
+        sx={{ fontSize: 11, color: "text.disabled", lineHeight: "13px" }}
       >
         {description}
       </Typography>
     </Box>
     {pending ? (
-      <Typography sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}>
+      <Typography sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}>
         Updating…
       </Typography>
     ) : selected && unconfirmed ? (
-      <Typography sx={{ fontSize: 12, color: "text.disabled", flexShrink: 0 }}>
+      <Typography sx={{ fontSize: 11, color: "text.disabled", flexShrink: 0 }}>
         Last confirmed
       </Typography>
     ) : (
       selected && (
         <Iconify
           icon="solar:check-circle-bold"
-          width={20}
+          width={18}
           sx={{ color: "primary.main", flexShrink: 0 }}
         />
       )
@@ -139,6 +143,13 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
   );
   const link = useShareLink({ open, resourceType, resourceId, generation });
   const access = useShareAccess({
+    shareLink: link.shareLink,
+    linksUpdatedAt: link.linksUpdatedAt,
+    linkBlocked: link.blocked,
+    refetch: link.refetch,
+    generation,
+  });
+  const expiry = useShareExpiry({
     shareLink: link.shareLink,
     linksUpdatedAt: link.linksUpdatedAt,
     linkBlocked: link.blocked,
@@ -181,8 +192,12 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
     generation,
   });
 
-  const notice = link.notice || access.notice;
-  const handleRetry = () => link.retry(access.clearUnknown);
+  const notice = link.notice || access.notice || expiry.notice;
+  const handleRetry = () =>
+    link.retry(() => {
+      access.clearUnknown();
+      expiry.clearUnknown();
+    });
 
   const addAccessMutation = useAddSharedLinkAccess();
   const removeAccessMutation = useRemoveSharedLinkAccess();
@@ -402,12 +417,12 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             >
               <Iconify
                 icon="solar:share-linear"
-                width={16}
+                width={14}
                 sx={{ color: "primary.main" }}
               />
             </Box>
             <Typography
-              sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}
             >
               Share
             </Typography>
@@ -431,12 +446,12 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           >
             <Iconify
               icon="solar:link-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             {loading || !shareUrl ? (
               <Typography
-                sx={{ flex: 1, fontSize: 12, color: "text.disabled" }}
+                sx={{ flex: 1, fontSize: 11, color: "text.disabled" }}
               >
                 {link.generating
                   ? "Generating share link..."
@@ -472,7 +487,7 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               startIcon={
                 <Iconify
                   icon={copied ? "solar:check-linear" : "solar:copy-linear"}
-                  width={14}
+                  width={13}
                 />
               }
               sx={{
@@ -498,7 +513,7 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               aria-live="polite"
               sx={{ mt: -1, mb: 2 }}
             >
-              <Typography sx={{ flex: 1, fontSize: 12, color: "warning.dark" }}>
+              <Typography sx={{ flex: 1, fontSize: 11, color: "warning.dark" }}>
                 {notice.message}
               </Typography>
               {notice.action && (
@@ -515,6 +530,18 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             </Stack>
           )}
 
+          {resourceType !== "trace" && !shareLink && link.canCreateFresh && (
+            <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
+              <Button
+                variant="outlined"
+                size="small"
+                disabled={aclBusy}
+                onClick={() => link.createFresh()}
+              >
+                Create new link
+              </Button>
+            </Stack>
+          )}
           {resourceType === "trace" && (
             <Stack spacing={1} sx={{ mb: 2 }}>
               {shareLink && !shareUrl && (
@@ -592,7 +619,7 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
           {/* ── Access Mode ───────────────────── */}
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.disabled",
               mb: 1,
@@ -627,10 +654,68 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             />
           </Stack>
 
+          {/* ── Link Expiration ───────────────── */}
+          <Stack
+            direction="row"
+            alignItems="center"
+            justifyContent="space-between"
+            spacing={1.5}
+            sx={{ mb: 2 }}
+          >
+            <Box>
+              <Typography
+                sx={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  color: "text.disabled",
+                  textTransform: "none",
+                  letterSpacing: "0.5px",
+                }}
+              >
+                Link expiration
+              </Typography>
+              <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+                {expiry.pending
+                  ? "Updating…"
+                  : formatExpiryLabel(expiry.confirmedExpiresAt)}
+              </Typography>
+            </Box>
+            <TextField
+              select
+              size="small"
+              value={expiry.selectedValue}
+              disabled={!shareLinkReady || !expiry.ready}
+              onChange={(e) => expiry.changeExpiry(e.target.value)}
+              SelectProps={{
+                native: true,
+                inputProps: { "aria-label": "Link expiration" },
+              }}
+              sx={{
+                minWidth: 140,
+                "& .MuiInputBase-root": {
+                  fontSize: 12,
+                  borderRadius: "8px",
+                  bgcolor: "background.paper",
+                },
+              }}
+            >
+              {expiry.selectedValue === "custom" && (
+                <option value="custom" disabled>
+                  {formatExpiryLabel(expiry.confirmedExpiresAt)}
+                </option>
+              )}
+              {EXPIRY_PRESETS.map((preset) => (
+                <option key={preset.value} value={preset.value}>
+                  {preset.label}
+                </option>
+              ))}
+            </TextField>
+          </Stack>
+
           {/* ── Invite People ─────────────────── */}
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.disabled",
               mb: 1,
@@ -650,14 +735,14 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               onKeyDown={handleKeyDown}
               InputProps={{
                 sx: {
-                  fontSize: 12,
+                  fontSize: 11,
                   borderRadius: "8px",
                   bgcolor: "background.paper",
                 },
                 startAdornment: (
                   <Iconify
                     icon="solar:letter-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled", mr: 0.75 }}
                   />
                 ),
@@ -688,10 +773,10 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               sx={{ my: 1 }}
             >
               <Box sx={{ flex: 1 }}>
-                <Typography sx={{ fontSize: 12 }}>
+                <Typography sx={{ fontSize: 11 }}>
                   {pendingInvite.email}
                 </Typography>
-                <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+                <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                   {pendingInvite.unknown
                     ? "Invitation not confirmed"
                     : "Pending invitation"}
@@ -714,7 +799,7 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
               spacing={1}
               role="status"
             >
-              <Typography sx={{ fontSize: 12, color: "warning.dark" }}>
+              <Typography sx={{ fontSize: 11, color: "warning.dark" }}>
                 {"Couldn't load people with access."}
               </Typography>
               <Button
@@ -740,7 +825,7 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
             >
               <Typography
                 sx={{
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 600,
                   color: "text.disabled",
                   textTransform: "none",
@@ -781,7 +866,7 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                         alignItems: "center",
                         justifyContent: "center",
                         color: "white",
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                       }}
                     >
@@ -790,14 +875,14 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                     <Box>
                       <Typography
                         sx={{
-                          fontSize: 12,
+                          fontSize: 11,
                           color: "text.primary",
-                          lineHeight: "16px",
+                          lineHeight: "14px",
                         }}
                       >
                         {entry.email}
                       </Typography>
-                      <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+                      <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                         {removingId === entry.id
                           ? "Removing access…"
                           : "Can view"}
@@ -813,7 +898,7 @@ const TracerShareDialog = ({ open, onClose, resourceType, resourceId }) => {
                         disabled={!shareLinkReady || aclBusy}
                         sx={{ opacity: 0.4, "&:hover": { opacity: 1 } }}
                       >
-                        <Iconify icon="solar:close-linear" width={14} />
+                        <Iconify icon="solar:close-linear" width={13} />
                       </IconButton>
                     </span>
                   </Tooltip>

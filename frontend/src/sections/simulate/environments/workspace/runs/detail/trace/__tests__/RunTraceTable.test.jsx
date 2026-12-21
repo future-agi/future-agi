@@ -1551,7 +1551,11 @@ describe("RunTraceTable", () => {
         };
       });
     };
-    const VOICE_ONLY = ["AI interruptions", "Stop latency"];
+    const VOICE_ONLY = [
+      "AI interruptions",
+      "Stop latency",
+      "Background noise",
+    ];
     const headers = () =>
       VOICE_ONLY.map((name) => screen.queryByRole("columnheader", { name }));
     const pickerItems = async (user) => {

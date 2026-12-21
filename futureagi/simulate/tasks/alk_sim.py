@@ -53,6 +53,7 @@ from simulate.services.scoring_status import (
     settle_run,
 )
 from simulate.types import CallWorkersRead
+from simulate.utils.recording_visibility import call_recordings_kept
 from tfc.logging.temporal import try_activity_info
 from tfc.temporal.drop_in import temporal_activity
 from tfc.utils.storage_client import server_reachable_url
@@ -226,7 +227,15 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
         if is_cua:
             csat_score = _score_from_cua_evidence(call, evidence=cua_evidence)
         else:
-            csat_score = _score_from_recording(call)
+            recording_url = _recording_url_to_score(call)
+            if not recording_url and not _build_transcript_text(call):
+                _set_csat_state(call, "skipped", REASON_CSAT_NO_EVIDENCE)
+                logger.info(
+                    "alk_csat_skipped_no_evidence", call_execution_id=str(call.id)
+                )
+                settle_run(call.test_execution_id)
+                return
+            csat_score = _score_from_recording(call, recording_url)
             if csat_score is None:
                 csat_score = _score_from_transcript(call)
         if csat_score is None:
@@ -717,16 +726,34 @@ def _score_from_cua_evidence(
     return score
 
 
-def _score_from_recording(call: CallExecution) -> float | None:
-    """Priority-1 CSAT via audio-native AgentEvaluator (turing_large).
+def _recording_url_to_score(call: CallExecution) -> str | None:
+    """The call's ``recording_url``, or None where its run keeps no recordings
+    (``call_recordings_kept``), so such a run's audio is never fetched or scored.
 
-    Runs only when the SDK supplied a public ``recording_url`` — otherwise
-    the transcript-text path is used.
+    The run is asked only when the call has a recording; a lookup that fails
+    raises so the task's normal error handler records and settles on the last
+    attempt.
     """
     if not call.recording_url:
         return None
+    if not call_recordings_kept(call):
+        return None
+    return call.recording_url
+
+
+def _score_from_recording(
+    call: CallExecution, recording_url: str | None
+) -> float | None:
+    """Priority-1 CSAT via audio-native AgentEvaluator (turing_large).
+
+    Runs only on a ``recording_url`` from ``_recording_url_to_score`` (one the
+    SDK supplied, on a run that keeps recordings) — otherwise the
+    transcript-text path is used.
+    """
+    if not recording_url:
+        return None
     # Addressed for a server-side fetch; an unreachable URL is sniffed as text and scored as a link.
-    score = _run_agent_csat(server_reachable_url(call.recording_url))
+    score = _run_agent_csat(server_reachable_url(recording_url))
     if score is None:
         logger.warning("alk_csat_recording_failed", call_execution_id=str(call.id))
     return score

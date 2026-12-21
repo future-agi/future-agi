@@ -773,7 +773,7 @@ export default function RunDetail({
                 ? "solar:play-circle-linear"
                 : "solar:add-circle-linear"
             }
-            width={15}
+            width={14}
           />
         }
       >
@@ -792,10 +792,10 @@ export default function RunDetail({
         onClick={(event) => setExportMenuAnchor(event.currentTarget)}
         disabled={!access.canEdit || live || exporting}
         startIcon={
-          <Iconify icon="solar:download-minimalistic-linear" width={15} />
+          <Iconify icon="solar:download-minimalistic-linear" width={14} />
         }
         endIcon={
-          <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+          <Iconify icon="solar:alt-arrow-down-linear" width={13} />
         }
       >
         {exporting ? "Exporting…" : "Export"}
@@ -811,7 +811,7 @@ export default function RunDetail({
     >
       <MenuItem onClick={() => exportResults("csv")}>
         <ListItemIcon>
-          <Iconify icon="solar:document-text-linear" width={16} />
+          <Iconify icon="solar:document-text-linear" width={14} />
         </ListItemIcon>
         <ListItemText
           {...EXPORT_MENU_TEXT_PROPS}
@@ -822,7 +822,7 @@ export default function RunDetail({
       {showTrajectoryExports && (
         <MenuItem onClick={() => exportResults("rlds_jsonl")}>
           <ListItemIcon>
-            <Iconify icon="solar:database-linear" width={16} />
+            <Iconify icon="solar:database-linear" width={14} />
           </ListItemIcon>
           <ListItemText
             {...EXPORT_MENU_TEXT_PROPS}
@@ -834,7 +834,7 @@ export default function RunDetail({
       {showTrajectoryExports && (
         <MenuItem onClick={() => exportResults("sft_jsonl")}>
           <ListItemIcon>
-            <Iconify icon="solar:chat-square-code-linear" width={16} />
+            <Iconify icon="solar:chat-square-code-linear" width={14} />
           </ListItemIcon>
           <ListItemText
             {...EXPORT_MENU_TEXT_PROPS}
@@ -857,7 +857,7 @@ export default function RunDetail({
             variant="outlined"
             size="small"
             disabled={!access.canRun || live || resume.isPending}
-            startIcon={<Iconify icon="solar:play-linear" width={15} />}
+            startIcon={<Iconify icon="solar:play-linear" width={14} />}
             onClick={() => resume.mutate()}
           >
             {resume.isPending ? "Resuming…" : "Resume"}
@@ -876,7 +876,7 @@ export default function RunDetail({
             ]),
           )
         }
-        startIcon={<Iconify icon="solar:chart-2-linear" width={15} />}
+        startIcon={<Iconify icon="solar:chart-2-linear" width={14} />}
       >
         Compare with original run
       </Button>
@@ -966,7 +966,7 @@ export default function RunDetail({
               setFixLaunching(true);
             }}
             startIcon={
-              <Iconify icon="solar:magic-stick-3-linear" width={15} />
+              <Iconify icon="solar:magic-stick-3-linear" width={14} />
             }
           >
             Run Epoch
@@ -1018,7 +1018,7 @@ export default function RunDetail({
                 debugChecking ? (
                   <CircularProgress size={14} color="inherit" />
                 ) : (
-                  <Iconify icon="solar:magnifer-linear" width={15} />
+                  <Iconify icon="solar:magnifer-linear" width={14} />
                 )
               }
             >
@@ -1121,7 +1121,7 @@ export default function RunDetail({
             >
               <Iconify
                 icon="solar:alt-arrow-left-linear"
-                width={18}
+                width={16}
                 sx={{ color: "text.subtitle" }}
               />
             </IconButton>
@@ -1407,7 +1407,7 @@ export default function RunDetail({
               <Alert
                 severity="warning"
                 data-testid="run-capacity-queue-notice"
-                icon={<Iconify icon="solar:clock-circle-linear" width={18} />}
+                icon={<Iconify icon="solar:clock-circle-linear" width={16} />}
                 sx={{ mx: 2, mt: 1.5, flexShrink: 0 }}
               >
                 <Box
@@ -1477,7 +1477,7 @@ export default function RunDetail({
                   ? "solar:danger-triangle-linear"
                   : "solar:stop-circle-linear"
               }
-              width={16}
+              width={14}
             />
           }
           sx={{
@@ -1678,7 +1678,7 @@ export default function RunDetail({
                   size="small"
                   onClick={() => setLaunching(true)}
                   startIcon={
-                    <Iconify icon="solar:magic-stick-3-linear" width={15} />
+                    <Iconify icon="solar:magic-stick-3-linear" width={14} />
                   }
                 >
                   Launch optimization

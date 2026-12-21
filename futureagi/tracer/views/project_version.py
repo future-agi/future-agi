@@ -308,7 +308,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
         project_id = self.request.query_params.get("project_id")
         search_name = self.request.query_params.get("search_name", "")
-        deleted = self.request.query_params.get("deleted", False)
+        deleted_param = self.request.query_params.get("deleted", "false")
+        is_deleted = str(deleted_param).strip().lower() == "true"
 
         if search_name:
             query_Set = query_Set.filter(name__icontains=search_name)
@@ -316,8 +317,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         if project_id:
             query_Set = query_Set.filter(project_id=project_id)
 
-        if deleted:
-            query_Set = query_Set.filter(deleted=deleted)
+        query_Set = query_Set.filter(deleted=is_deleted)
 
         return query_Set
 
@@ -406,6 +406,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             base_query = (
                 ObservationSpan.objects.using("default")
                 .filter(project=project)
+                .exclude(project_version_id__isnull=True)
                 .values("project_version_id")
                 .annotate(
                     avg_latency_ms=Coalesce(
@@ -548,13 +549,29 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
-            for obj in base_query:
-                sum = 0
+            rows = list(base_query)
+            version_ids = [
+                obj["project_version_id"]
+                for obj in rows
+                if obj.get("project_version_id") is not None
+            ]
+            versions_by_id = ProjectVersion.objects.filter(
+                id__in=version_ids,
+                project=project,
+            ).in_bulk()
+            versions_to_update = []
+
+            for obj in rows:
+                pv_id = obj["project_version_id"]
+                project_version = versions_by_id.get(pv_id)
+                if project_version is None:
+                    continue
+                total_score = 0
                 for key, value in parsed_config.items():
                     if key == "avg_latency_ms":
-                        sum -= obj["avg_latency_ms"] * value
+                        total_score -= obj["avg_latency_ms"] * value
                     elif key == "avg_cost":
-                        sum += obj["avg_cost"] * value
+                        total_score += obj["avg_cost"] * value
                     else:
                         if "**" in key:
                             key_parts = key.split("**")
@@ -566,7 +583,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                                 and isinstance(req_obj, dict)
                                 and choice in req_obj
                             ):
-                                sum += req_obj[choice]["score"] * value
+                                total_score += req_obj[choice]["score"] * value
                         else:
                             req_obj = obj.get(f"metric_{key}")
                             if (
@@ -574,16 +591,16 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                                 and isinstance(req_obj, dict)
                                 and "score" in req_obj
                             ):
-                                sum += req_obj["score"] * value
+                                total_score += req_obj["score"] * value
 
-                # Update the project version with the calculated sum
-                project_version = ProjectVersion.objects.get(
-                    id=obj["project_version_id"],
-                    project=project,
+                project_version.avg_eval_score = total_score
+                versions_to_update.append(project_version)
+                result[project_version.id] = total_score
+
+            if versions_to_update:
+                ProjectVersion.objects.bulk_update(
+                    versions_to_update, ["avg_eval_score"]
                 )
-                project_version.avg_eval_score = sum
-                project_version.save(update_fields=["avg_eval_score"])
-                result[project_version.id] = sum
 
             if not result:
                 return self._gm.bad_request("No project versions found for project")
@@ -612,10 +629,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     current_rank += 1
 
             winner_id = sorted_versions[0][0]
-            winner = ProjectVersion.objects.get(
-                id=winner_id,
-                project=project,
+            winner = next(
+                (pv for pv in versions_to_update if str(pv.id) == winner_id),
+                None,
             )
+            if winner is None:
+                winner = ProjectVersion.objects.get(
+                    id=winner_id,
+                    project=project,
+                )
 
             try:
                 project_version_winner_qs = ProjectVersionWinner.objects.get(

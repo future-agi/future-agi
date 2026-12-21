@@ -195,7 +195,7 @@ function StopRunButton({
           onClick={() => {
             if (!isDisabled) setConfirming(true);
           }}
-          startIcon={<Iconify icon="solar:stop-circle-linear" width={12} />}
+          startIcon={<Iconify icon="solar:stop-circle-linear" width={11} />}
           sx={{
             flexShrink: 0,
             whiteSpace: "nowrap",

@@ -164,7 +164,7 @@ const FieldSelection = ({
               {!check && (
                 <Iconify
                   icon="solar:lock-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.disabled", flexShrink: 0 }}
                 />
               )}
@@ -173,7 +173,7 @@ const FieldSelection = ({
           <ShowComponent condition={!rest?.hideFieldColumns}>
             <Iconify
               icon="solar:arrow-right-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
           </ShowComponent>
@@ -236,7 +236,7 @@ const FieldSelection = ({
                           {option.kind ? (
                             <Iconify
                               icon={kindIcon(option.kind)}
-                              width={14}
+                              width={13}
                               sx={{ color: "text.secondary", flexShrink: 0 }}
                             />
                           ) : null}
@@ -248,7 +248,7 @@ const FieldSelection = ({
                               noWrap
                               sx={
                                 option.kind
-                                  ? { fontFamily: "monospace", fontSize: 13 }
+                                  ? { fontFamily: "monospace", fontSize: 12 }
                                   : undefined
                               }
                             >

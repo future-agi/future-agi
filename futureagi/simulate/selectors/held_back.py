@@ -407,6 +407,10 @@ CAUSE_WORDS = {
         "Your agent started and answered, so this isn't a start-up problem. "
         "Change the unbindable tools to a shape the world can bind, then build again."
     ),
+    FailureCause.CAPABILITY_LOST: (
+        "Stopped — a capability this run needed was lost during the run, "
+        "not because of an agent failure. Run it again."
+    ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
         "We couldn't run this agent version in its environment. "
@@ -672,7 +676,7 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         "total": total,
         "trials": int(metadata.get("trials") or 0),
         "held_back_pass_rate": rate,
-        "limited_validation": cases < HELD_BACK_VERIFIED_MIN,
+        "limited_validation": 0 < cases < HELD_BACK_VERIFIED_MIN,
         "held_back_by": "lock" if lock is not None else "sample",
         "locked_version": (
             locked_version_ref(locked_version_id, *lock) if lock is not None else None
