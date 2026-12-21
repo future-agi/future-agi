@@ -134,6 +134,9 @@ const modelErrorText = (failure) =>
     ? FAILURE_TEXT.agent_reading_model_error
     : `${FAILURE_TEXT.agent_reading_model_error} Try Retry read.`);
 
+export const CHECK_FAILED_FALLBACK =
+  "Check failed without returning a detail. Try Retry to check again.";
+
 export const failureText = (failure) => {
   if (!failure) return "";
   if (failure.code === "agent_reading_model_error") {
