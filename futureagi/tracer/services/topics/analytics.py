@@ -52,6 +52,9 @@ COMPARE_EARLIER = {"prev7": " last week", "prev30": ", 30 days before"}
 RELEASE_PREFIX = "release:"
 RELEASE_LOOKBACK = timedelta(days=30)
 DAILY_DAYS = 14
+# The days the window totals also count units in (``_fact_totals``): All
+# projects' rolling week of bars.
+TOTALS_DAYS = 7
 # A copy is keyed by the newest read and the topics (``topics_stamp``), so
 # its life only bounds what neither catches; the page says counts update
 # about every 10 minutes.
@@ -1587,14 +1590,32 @@ def measure_over(facts, agg_measure: str) -> float | None:
     return measures.from_aggregates(agg_measure, row)
 
 
-def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
+def _week_days(end: datetime) -> list[tuple[datetime, datetime]]:
+    """The TOTALS_DAYS whole 24-hour spans ending at ``end``."""
+    start = end - timedelta(days=TOTALS_DAYS)
+    return [
+        (start + timedelta(days=index), start + timedelta(days=index + 1))
+        for index in range(TOTALS_DAYS)
+    ]
+
+
+def _fact_totals(
+    facts, agg_measure: str | None, lens: str, end: datetime | None = None
+) -> dict:
     """One read of the window's facts for the overview's totals: how many
     units, the measure over all of them, the units the falls-short lens
     found no problem in, and how many felt each way (lens feel). The same
     numbers ``facts.count()``, ``measures.value`` and the two grouped reads
-    gave, in one pass."""
+    gave, in one pass. With ``end``, also the units in each of the
+    TOTALS_DAYS whole days ending there (``"days"``, oldest first), which
+    All projects' row draws, in the same pass."""
     count_if = measures.count_if
     annotations: dict = {"_units": Count("id")}
+    days = _week_days(end) if end is not None else []
+    for index, (since, until) in enumerate(days):
+        annotations[f"_day{index}"] = Count(
+            "id", filter=Q(started_at__gte=since, started_at__lt=until)
+        )
     if derived_parts(agg_measure):
         annotations.update(_rate_counts(""))
     elif agg_measure:
@@ -1611,7 +1632,7 @@ def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
             annotations[f"_feel_{feeling}"] = count_if(Q(feeling=feeling))
     row = facts.order_by().aggregate(**annotations)
     _derive([row], agg_measure, units="_units")
-    return {
+    totals: dict = {
         "matched": int(row.get("_units") or 0),
         "measure": measures.from_aggregates(agg_measure, row) if agg_measure else None,
         "clean": int(row.get("_clean") or 0),
@@ -1629,6 +1650,9 @@ def _fact_totals(facts, agg_measure: str | None, lens: str) -> dict:
             if derived_parts(agg_measure)
         },
     }
+    if days:
+        totals["days"] = [int(row.get(f"_day{i}") or 0) for i in range(len(days))]
+    return totals
 
 
 def window_signal_rates(totals: dict, lens: str) -> dict | None:
@@ -1661,7 +1685,7 @@ def window_totals(
     derivable = bool(derived_parts(agg_measure))
 
     def compute() -> dict:
-        return _fact_totals(facts, agg_measure, lens)
+        return _fact_totals(facts, agg_measure, lens, end=window[1])
 
     if stamp is None:
         totals = compute()

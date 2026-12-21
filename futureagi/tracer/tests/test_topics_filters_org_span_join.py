@@ -1,0 +1,447 @@
+"""All projects' 14 days under a hub filter, joined from its two weeks (E21).
+
+A filter read with the Sessions grid's count statement keeps a session
+through a root span that started in the window and whose trace matches, each
+span on its own. The 14 days' ids are then exactly the week's and the week
+before's together, so the page joins them rather than reading ClickHouse a
+third time (the longest of its reads, 125,000 ids on the demo), and its rows'
+reads start once the two weeks are in. Anything that can't be shown to tile
+is read as before.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from django.core.cache import cache
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from tracer.services import instant_eval_rows as rows_service
+from tracer.services.topics import org_overview, scope
+from tracer.tests import test_topics_filters_split_2_scope as scope_tests
+from tracer.tests import test_topics_org_admin_1_org_overview as org_tests
+from tracer.tests._topics import live
+
+reads = scope_tests.reads
+MODEL = scope_tests.MODEL
+CountBuilder = scope_tests.CountBuilder
+
+END = datetime(2026, 12, 21, tzinfo=UTC)
+WEEK = (END - timedelta(days=7), END)
+BEFORE = (END - timedelta(days=14), END - timedelta(days=7))
+SPAN = (END - timedelta(days=14), END)
+PROJECT = SimpleNamespace(id="p1")
+real_matching = scope.matching_unit_ids
+
+# The grid's count statement as it reads a Model filter: the window bounds
+# the root spans' start, once each; the trace's match reads no time.
+TILE_SQL = (
+    "\n  SELECT count(DISTINCT trace_session_id) AS total\n"
+    "  FROM (SELECT trace_session_id FROM spans WHERE project_id = %(project_id)s"
+    " AND start_time >= fromUnixTimestamp64Micro(%(start_date_us)s, 'UTC')"
+    " AND start_time < fromUnixTimestamp64Micro(%(end_date_us)s, 'UTC')"
+    " AND trace_id IN (SELECT trace_id FROM spans WHERE model IN %(col_1)s))"
+    "\n  SETTINGS max_threads = 4"
+)
+# The same, with a part of the filter read over the window too.
+TIMED_SQL = TILE_SQL.replace(
+    "model IN %(col_1)s",
+    "model IN %(col_1)s AND start_time >= fromUnixTimestamp64Micro("
+    "%(start_date_us)s, 'UTC')",
+)
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+def tiled(ids, cls=scope.UnitIds, **kwargs):
+    found = cls(ids, **kwargs)
+    found.tiles = True
+    return found
+
+
+def lean_reads(monkeypatch, sql=TILE_SQL, rids=("r-0", "r-1")):
+    """The grid's count statement as the builder, ClickHouse answering
+    ``rids``: what was asked."""
+    asked = []
+
+    def ch(statement, params):
+        asked.append(statement)
+        return [{"rid": rid} for rid in rids]
+
+    monkeypatch.setattr(
+        rows_service, "_builder", lambda *a, **k: (CountBuilder(sql), "id")
+    )
+    monkeypatch.setattr(rows_service, "_ch", ch)
+    return asked
+
+
+# ─── Which reads tile ────────────────────────────────────────────────────────
+def test_a_read_bounding_only_its_root_spans_start_tiles():
+    assert scope._tiles(TILE_SQL) is True
+
+
+def test_a_read_bounding_anything_else_by_time_does_not_tile():
+    assert scope._tiles(TIMED_SQL) is False
+    # Without the root spans' window, or with another time of its own.
+    assert scope._tiles(scope_tests.COUNT_SQL) is False
+    assert scope._tiles(TILE_SQL + " AND x > %(time_from)s") is False
+
+
+def test_a_lean_read_is_marked_as_tiling_and_kept_so(reads, monkeypatch):
+    asked = lean_reads(monkeypatch)
+    found = real_matching("p1", "sessions", [MODEL], WEEK)
+    again = real_matching("p1", "sessions", [MODEL], WEEK)
+
+    assert found == again == {"r-0", "r-1"}
+    assert found.tiles is True and again.tiles is True
+    assert len(asked) == 1
+
+
+def test_a_read_through_the_list_does_not_tile(reads):
+    found = real_matching("p1", "sessions", [MODEL], WEEK)
+    assert found == {"row-1"}
+    assert found.tiles is False
+
+
+def test_reads_tile_tells_from_the_statement_it_would_send(reads, monkeypatch):
+    asked = lean_reads(monkeypatch)
+    assert scope.reads_tile("p1", "sessions", [MODEL], SPAN) is True
+    assert asked == []
+    assert scope.reads_tile("p1", "traces", [MODEL], SPAN) is False
+    assert scope.reads_tile("p1", "sessions", [], SPAN) is False
+    lean_reads(monkeypatch, sql=TIMED_SQL)
+    assert scope.reads_tile("p1", "sessions", [MODEL], SPAN) is False
+
+
+def test_reads_tile_is_false_when_it_cannot_be_told(reads, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("builder away")
+
+    monkeypatch.setattr(rows_service, "_builder", broken)
+    assert scope.reads_tile("p1", "sessions", [MODEL], SPAN) is False
+    # A filter on the sessions' totals reads through the list.
+    monkeypatch.setattr(
+        rows_service,
+        "_builder",
+        lambda *a, **k: (CountBuilder(TILE_SQL, having=True), "id"),
+    )
+    assert scope.reads_tile("p1", "sessions", [MODEL], SPAN) is False
+
+
+# ─── Joining the two weeks ───────────────────────────────────────────────────
+def test_two_weeks_that_tile_are_the_14_days_and_kept_as_their_read(reads):
+    joined = scope.joined_unit_ids(
+        "p1",
+        "sessions",
+        [MODEL],
+        SPAN,
+        [(BEFORE, tiled({"a", "both"})), (WEEK, tiled({"b", "both"}))],
+    )
+
+    assert joined == {"a", "b", "both"}
+    assert joined.tiles is True
+    assert not isinstance(joined, scope.AllUnits)
+    # The 14 days' own read finds it: no read at all.
+    again = real_matching("p1", "sessions", [MODEL], SPAN)
+    assert again == joined
+    assert reads["picks"] == []
+
+
+def test_every_unit_of_both_weeks_is_every_unit_of_the_14_days():
+    every = scope.joined_unit_ids(
+        "p1",
+        "sessions",
+        [MODEL],
+        SPAN,
+        [
+            (BEFORE, tiled({"a"}, scope.AllUnits, window=BEFORE)),
+            (WEEK, tiled({"b"}, scope.AllUnits, window=WEEK)),
+        ],
+    )
+    assert isinstance(every, scope.AllUnits)
+    assert every.window == SPAN
+    some = scope.joined_unit_ids(
+        "p1",
+        "sessions",
+        [MODEL],
+        SPAN,
+        [(BEFORE, tiled({"a"}, scope.AllUnits, window=BEFORE)), (WEEK, tiled({"b"}))],
+    )
+    assert some == {"a", "b"}
+    assert not isinstance(some, scope.AllUnits)
+
+
+def test_parts_that_do_not_tile_are_not_joined():
+    # One week read through the list.
+    assert (
+        scope.joined_unit_ids(
+            "p1",
+            "sessions",
+            [MODEL],
+            SPAN,
+            [(BEFORE, tiled({"a"})), (WEEK, scope.UnitIds({"b"}))],
+        )
+        is None
+    )
+    # A gap, or parts short of the window.
+    gap = (BEFORE[0], BEFORE[1] - timedelta(hours=1))
+    assert (
+        scope.joined_unit_ids(
+            "p1",
+            "sessions",
+            [MODEL],
+            SPAN,
+            [(gap, tiled({"a"})), (WEEK, tiled({"b"}))],
+        )
+        is None
+    )
+    assert (
+        scope.joined_unit_ids("p1", "sessions", [MODEL], SPAN, [(WEEK, tiled({"b"}))])
+        is None
+    )
+    # Nothing narrows.
+    assert (
+        scope.joined_unit_ids(
+            "p1", "sessions", [], SPAN, [(BEFORE, tiled({"a"})), (WEEK, tiled({"b"}))]
+        )
+        is None
+    )
+
+
+def test_parts_that_overlap_still_join():
+    # A window off the whole minute: the week before, rounded up, runs a
+    # minute into the week, rounded down. A session kept in both is one.
+    end = END + timedelta(seconds=20)
+    week = (end - timedelta(days=7), end)
+    before = (end - timedelta(days=14), end - timedelta(days=7))
+    joined = scope.joined_unit_ids(
+        "p1",
+        "sessions",
+        [MODEL],
+        (end - timedelta(days=14), end),
+        [(before, tiled({"a", "both"})), (week, tiled({"b", "both"}))],
+    )
+    assert joined == {"a", "b", "both"}
+
+
+def test_too_many_joined_are_left_to_the_14_days_own_read(monkeypatch):
+    monkeypatch.setattr(scope, "MAX_MATCHED", 2)
+    assert (
+        scope.joined_unit_ids(
+            "p1",
+            "sessions",
+            [MODEL],
+            SPAN,
+            [(BEFORE, tiled({"a", "b"})), (WEEK, tiled({"c"}))],
+        )
+        is None
+    )
+
+
+# ─── The page's spans ────────────────────────────────────────────────────────
+def _asking(monkeypatch, answer):
+    asked = []
+
+    def matching(project_id, unit, filters, window, limit=None):
+        asked.append(window)
+        return answer(window)
+
+    monkeypatch.setattr(scope, "matching_unit_ids", matching)
+    return asked
+
+
+def test_the_page_joins_the_14_days_from_the_two_weeks_when_they_tile(
+    reads, monkeypatch
+):
+    asked = _asking(
+        monkeypatch, lambda window: tiled({"a"} if window == WEEK else {"b"})
+    )
+    monkeypatch.setattr(scope, "reads_tile", lambda *args: True)
+
+    now, before = org_overview._scopes(None, PROJECT, "sessions", [MODEL], WEEK, BEFORE)
+
+    assert (now, before) == ({"a"}, {"b"})
+    assert asked == [WEEK, BEFORE]
+    # The series, the card and the sparklines find the 14 days kept.
+    assert real_matching("p1", "sessions", [MODEL], SPAN) == {"a", "b"}
+    assert reads["picks"] == []
+
+
+def test_the_page_reads_the_14_days_beside_the_weeks_when_they_do_not_tile(
+    monkeypatch,
+):
+    asked = _asking(monkeypatch, lambda window: tiled({"a"}))
+    monkeypatch.setattr(scope, "reads_tile", lambda *args: False)
+    org_overview._scopes(None, PROJECT, "sessions", [MODEL], WEEK, BEFORE)
+    assert asked == [WEEK, BEFORE, SPAN]
+
+    # A compare window that is not the week before is never joined.
+    told = []
+    monkeypatch.setattr(scope, "reads_tile", lambda *args: told.append(1) or True)
+    asked.clear()
+    month = (WEEK[0] - timedelta(days=30), WEEK[0])
+    org_overview._scopes(None, PROJECT, "sessions", [MODEL], WEEK, month)
+    assert asked == [WEEK, month, SPAN]
+    assert told == []
+
+
+def test_weeks_that_turn_out_not_to_tile_read_the_14_days_after_them(
+    monkeypatch,
+):
+    # Kept from before, without the mark: the 14 days are read after all.
+    asked = _asking(monkeypatch, lambda window: scope.UnitIds({"a"}))
+    monkeypatch.setattr(scope, "reads_tile", lambda *args: True)
+    org_overview._scopes(None, PROJECT, "sessions", [MODEL], WEEK, BEFORE)
+    assert asked == [WEEK, BEFORE, SPAN]
+
+
+# ─── The lists and the card read lean under a filter ────────────────────────
+def _reads_of(contexts, leans):
+    def topic_rows(
+        project,
+        lens,
+        *,
+        window,
+        compare,
+        measure_id,
+        unit_ids,
+        filters=None,
+        prev_unit_ids=None,
+        _context=None,
+    ):
+        contexts[lens] = dict(_context or {})
+        return []
+
+    def cards(
+        project,
+        lens,
+        *,
+        window,
+        compare,
+        measure_id,
+        unit_ids,
+        filters,
+        _lean=False,
+    ):
+        leans.append(_lean)
+        return {"hero_id": None, "cards": []}
+
+    return SimpleNamespace(
+        analytics=SimpleNamespace(topic_rows=topic_rows),
+        changes=SimpleNamespace(cards=cards),
+    )
+
+
+def test_under_a_filter_both_lists_and_the_card_read_lean():
+    contexts, leans = {}, []
+    mods = _reads_of(contexts, leans)
+
+    calls, _ = org_overview._topic_reads(
+        PROJECT,
+        None,
+        window=WEEK,
+        compare="prev7",
+        filters=[MODEL],
+        matching={"a"},
+        previous_ids={"b"},
+        mods=mods,
+        want_context={},
+    )
+    for name in ("want", "short", "card"):
+        calls[name]()
+    assert contexts["want"]["lean"] is True
+    assert contexts["short"]["lean"] is True
+    assert leans == [True]
+
+    contexts.clear()
+    leans.clear()
+    calls, _ = org_overview._topic_reads(
+        PROJECT,
+        None,
+        window=WEEK,
+        compare="prev7",
+        filters=[],
+        matching=None,
+        previous_ids=None,
+        mods=mods,
+        want_context={},
+    )
+    for name in ("want", "short", "card"):
+        calls[name]()
+    assert "lean" not in contexts["want"] and "lean" not in contexts["short"]
+    assert leans == [False]
+
+
+@pytest.mark.django_db
+def test_lean_cards_read_their_list_lean_and_others_in_full(
+    observe_project, monkeypatch
+):
+    from tracer.services.topics import analytics, changes
+
+    live(observe_project)
+    contexts = []
+
+    def topic_rows(project, lens, *, _context=None, **kwargs):
+        contexts.append(dict(_context or {}))
+        return []
+
+    monkeypatch.setattr(analytics, "topic_rows", topic_rows)
+    monkeypatch.setattr(
+        analytics,
+        "window_totals",
+        lambda *args, **kwargs: {"matched": 1, "measure": 1.0, "counts": {}},
+    )
+    for lean in (True, False):
+        cache.clear()
+        found = changes.cards(
+            observe_project,
+            "want",
+            window=WEEK,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids={"s-0"},
+            filters=[MODEL],
+            **({"_lean": True} if lean else {}),
+        )
+        assert found == {"hero_id": None, "cards": []}
+    assert [context.get("lean") for context in contexts] == [True, None]
+
+
+def test_a_rows_reads_all_start_at_once():
+    seen = []
+
+    def prefetch(calls, *, workers=None):
+        seen.append((len(calls), workers))
+        for call in calls:
+            call()
+
+    mods = SimpleNamespace(analytics=SimpleNamespace(prefetch=prefetch))
+    calls = {name: (lambda name=name: name.upper()) for name in "abcdef"}
+
+    assert org_overview._at_once(mods, calls) == {n: n.upper() for n in "abcdef"}
+    assert seen == [(6, 6)]
+
+
+# ─── Topics reading more units than the filter keeps ────────────────────────
+@pytest.mark.django_db
+def test_topics_reading_more_units_is_counted_only_past_the_matches(
+    observe_project,
+):
+    live(observe_project)
+    for index in range(4):
+        org_tests._fact(observe_project, f"s-{index}", END - timedelta(hours=1 + index))
+    pid = str(observe_project.id)
+
+    with CaptureQueriesContext(connection) as queries:
+        assert scope._read_more_than(pid, "sessions", WEEK, 2) is True
+    [count] = [q["sql"] for q in queries.captured_queries if "COUNT(" in q["sql"]]
+    assert "LIMIT 3" in count
+    assert scope._read_more_than(pid, "sessions", WEEK, 4) is False

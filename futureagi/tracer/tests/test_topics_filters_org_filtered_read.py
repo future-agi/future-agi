@@ -317,6 +317,45 @@ def test_the_week_before_is_read_off_its_totals(
     assert [call[0] for call in stamped.totals_calls] == [START_END]
 
 
+def test_the_rows_bars_come_off_the_totals_when_they_carry_them(
+    auth_client, observe_project, stamped, monkeypatch
+):
+    live(observe_project)
+    _fact(observe_project, "s-0", END - timedelta(hours=1))
+    days = [0, 1, 0, 2, 0, 3, 4]
+    stamped.totals = {
+        (START, END): {**_totals(10, 5), "days": days},
+        PREVIOUS: _totals(0, 0),
+    }
+    monkeypatch.setattr(scope, "matching_unit_ids", lambda *args, **kwargs: None)
+
+    def no_second_pass(facts, end):
+        raise AssertionError("the bars were read again")
+
+    monkeypatch.setattr(org_overview, "_daily", no_second_pass)
+    [row] = _result(auth_client.get(URL, query()))["projects"]
+    assert row["daily"] == days
+
+    # A copy kept before the totals carried them: read by themselves.
+    assert org_overview._totals_days(_totals(1, 1)) is None
+    assert org_overview._totals_days({"days": [1, 2]}) is None
+    assert org_overview._totals_days(None) is None
+
+
+def test_the_window_totals_count_the_days_as_the_rows_bars_do(observe_project):
+    live(observe_project)
+    for index, hours in enumerate((1, 2, 30, 50, 100, 170)):
+        _fact(observe_project, f"s-{index}", END - timedelta(hours=hours))
+    facts = store.facts(observe_project, unit="sessions", window=(START, END))
+
+    totals = analytics.window_totals(
+        observe_project, "want", "sessions", (START, END), None, None
+    )
+
+    assert totals["days"] == org_overview._daily(facts, END)
+    assert sum(totals["days"]) == totals["matched"] == 5
+
+
 def test_outcomes_are_counted_when_the_totals_do_not_add_up(
     auth_client, observe_project, stamped, monkeypatch
 ):
@@ -331,7 +370,10 @@ def test_outcomes_are_counted_when_the_totals_do_not_add_up(
 
 
 # ─── What the rows read under a filter ───────────────────────────────────────
-def test_falls_short_is_read_lean_under_a_filter_and_want_in_full(
+# What users want was read in full: its users and its daily series, which
+# neither the row nor the hero card shows (the card's series is read by
+# itself), so both lists are read lean under a filter now.
+def test_both_lists_are_read_lean_under_a_filter(
     auth_client, observe_project, stamped, monkeypatch
 ):
     live(observe_project)
@@ -345,11 +387,12 @@ def test_falls_short_is_read_lean_under_a_filter_and_want_in_full(
 
     _result(auth_client.get(URL, _filtered()))
     assert stamped.contexts["short"].get("lean") is True
-    assert "lean" not in stamped.contexts["want"]
+    assert stamped.contexts["want"].get("lean") is True
 
     stamped.contexts.clear()
     _result(auth_client.get(URL, query()))
     assert "lean" not in stamped.contexts["short"]
+    assert "lean" not in stamped.contexts["want"]
 
 
 def test_the_cards_series_is_read_beside_the_rows_and_draws_the_sparklines(
