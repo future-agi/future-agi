@@ -8,6 +8,7 @@ provider, or a saved JSON credential sent under a different teacher model.
 """
 
 import re
+import socket
 from unittest.mock import Mock
 
 import pytest
@@ -16,6 +17,19 @@ pytestmark = [pytest.mark.unit, pytest.mark.requires_ee]
 
 pytest.importorskip("optuna")  # Optional agent-optimizer extras.
 pytest.importorskip("gepa")
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host == "llm.example.test":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
+
 
 SYNTHETIC_KEY = "sk-synthetic-not-a-real-key"
 SYNTHETIC_JSON = {"api_key": SYNTHETIC_KEY, "api_base": "https://llm.example.test/v1"}

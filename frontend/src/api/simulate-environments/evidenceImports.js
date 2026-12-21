@@ -11,6 +11,11 @@ import {
 } from "src/generated/api-contracts/api.zod";
 import { refreshDrafts, refreshFollowers } from "./versions";
 import { designNotSaved, isDesignEnvId } from "./designEnvironment";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // Observe sessions or calls or dataset rows frozen as evidence for an
 // environment's tests, or transcripts a person added, and the review that
@@ -66,6 +71,12 @@ export const evidenceImportsKey = (envId) => [
   "harness-evidence-imports",
   envId,
 ];
+// Which sources (Observe ids, dataset rows) the environment already added or
+// drafted: the prefix every such read sits under, refreshed after each write.
+export const importedSourcesKey = (envId) => [
+  "harness-evidence-imported-sources",
+  envId,
+];
 const refreshImports = (queryClient, envId) => {
   queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
   queryClient.invalidateQueries({
@@ -77,9 +88,7 @@ const refreshImports = (queryClient, envId) => {
   queryClient.invalidateQueries({
     queryKey: ["harness-evidence-failing-cases", envId],
   });
-  queryClient.invalidateQueries({
-    queryKey: ["harness-evidence-imported-sources", envId],
-  });
+  queryClient.invalidateQueries({ queryKey: importedSourcesKey(envId) });
 };
 // Every import review of the environment: one import's change can move another's
 // cases, as a discard or a Reject that makes another import's copy the case to
@@ -331,17 +340,33 @@ export function useAddEvidenceCases(envId, importId) {
 // Poll while any import is still drafting so the Scenarios bar reflects
 // completion or blocks without waiting for a tab switch or reload.
 export function useEvidenceImports(envId) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT &&
+      event.environment_id === String(envId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: evidenceImportsKey(envId) });
+    },
+  });
+
   return useQuery({
     queryKey: evidenceImportsKey(envId),
     queryFn: ({ signal }) => listEvidenceImports(envId, { signal }),
-    enabled: Boolean(envId),
+    enabled: isEnabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     retry: false,
     refetchInterval: (query) =>
-      Array.isArray(query.state.data) &&
-      query.state.data.some((item) => item.status === "drafting")
-        ? REVIEW_POLL_MS
-        : false,
+      fallbackRefetchInterval(query, {
+        active:
+          Array.isArray(query.state.data) &&
+          query.state.data.some((item) => item.status === "drafting"),
+        baseMs: REVIEW_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }

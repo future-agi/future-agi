@@ -7,10 +7,13 @@ from unittest.mock import Mock, patch, sentinel
 
 import pytest
 from asgiref.sync import ThreadSensitiveContext
+from django.urls import resolve as django_resolve
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from accounts.authentication import APIKeyAuthentication
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.no_workspace_access import request_url_name
 from accounts.tests._api_key_tenant import user_key_tenant
 from mcp_server.api_executor import APIExecutionError, MCPRequestContext, executor
 from mcp_server.generated_registry import registry
@@ -249,3 +252,123 @@ def test_executor_passes_typed_metadata_span_attribute_filters_unchanged(
     assert params["attr_key_1"] == key
     assert params["attr_2"] == bound_value
     assert type(params["attr_2"]) is type(bound_value)
+
+
+def _workspace_viewer(organization, workspace):
+    """Create a user whose only workspace membership is read-only Viewer."""
+    from accounts.models.user import User
+    from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    viewer = User.objects.create_user(
+        email=f"mcp-viewer-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Viewer",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=viewer,
+        organization=organization,
+        defaults={
+            "role": OrganizationRoles.MEMBER_VIEW_ONLY,
+            "level": Level.VIEWER,
+            "is_active": True,
+        },
+    )
+    WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=viewer,
+        workspace=workspace,
+        defaults={
+            "role": OrganizationRoles.WORKSPACE_VIEWER,
+            "level": Level.WORKSPACE_VIEWER,
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    return viewer
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("key", ["refund requested", "refund%20requested"])
+def test_executor_resolves_same_decoded_path_as_request_gate(
+    monkeypatch, user, workspace, key
+):
+    env_id = str(uuid.uuid4())
+    tool = registry.get("list_scenario_revisions")
+    context = MCPRequestContext(user, user.organization, workspace)
+    resolved_paths: list[str] = []
+    gate_paths: list[str] = []
+    gate_view_names: list[str | None] = []
+    resolved_view_names: list[str | None] = []
+    captured_kwargs: dict[str, object] = {}
+
+    def spy_resolve(path: str):
+        resolved_paths.append(path)
+        match = django_resolve(path)
+        resolved_view_names.append(match.view_name)
+
+        def stub_view(request, *args, **kwargs):
+            captured_kwargs.update(kwargs)
+            return Response({"result": {"ok": True}})
+
+        match.func = stub_view
+        return match
+
+    original_set_workspace = APIKeyAuthentication._set_workspace_context
+
+    def spy_gate(self, request, auth_user):
+        gate_paths.append(request.path)
+        gate_view_names.append(request_url_name(request))
+        return original_set_workspace(self, request, auth_user)
+
+    monkeypatch.setattr("mcp_server.api_executor.resolve", spy_resolve)
+    monkeypatch.setattr(APIKeyAuthentication, "_set_workspace_context", spy_gate)
+
+    result = executor.execute_sync(tool, {"id": env_id, "key": key}, context)
+
+    expected_path = (
+        f"/simulate/api/harness-environments/{env_id}/scenarios/{key}/revisions/"
+    )
+    assert result == {"ok": True}
+    assert resolved_paths == [expected_path]
+    assert gate_paths == [expected_path]
+    assert gate_view_names == resolved_view_names
+    assert resolved_view_names[0] is not None
+    assert captured_kwargs["key"] == key
+
+
+@pytest.mark.django_db
+def test_executor_rejects_encoded_slash_in_write_path_parameter(user, workspace):
+    from model_hub.views.prompt_template import PromptTemplateViewSet
+
+    viewer = _workspace_viewer(user.organization, workspace)
+    context = MCPRequestContext(viewer, user.organization, workspace)
+    tool = registry.get("update_prompt_template")
+    arguments = {
+        "id": "x/model-hub/annotation-queues/q1/items/assign",
+        "name": "updated",
+    }
+    with patch.object(
+        PromptTemplateViewSet,
+        "partial_update",
+        return_value=Response({"result": {"ok": True}}),
+    ) as partial_update:
+        with pytest.raises(APIExecutionError) as exc_info:
+            executor.execute_sync(tool, arguments, context)
+
+    assert exc_info.value.status_code == 400
+    partial_update.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_executor_rejects_encoded_slash_targeting_subroute(user, workspace):
+    tool = registry.get("get_prompt_template")
+    context = MCPRequestContext(user, user.organization, workspace)
+    with patch("mcp_server.api_executor.resolve") as mock_resolve:
+        with pytest.raises(APIExecutionError) as exc_info:
+            executor.execute_sync(tool, {"id": f"{uuid.uuid4()}/versions"}, context)
+
+    assert exc_info.value.status_code == 400
+    mock_resolve.assert_not_called()

@@ -1,0 +1,27 @@
+schema: "connector-manifest/v1#app"
+id: new-relic
+version: 1.0.1
+name: New Relic
+description: "Observability data: entities, NRQL queries, alerts and dashboards."
+vendor:
+  name: New Relic
+  domains: [newrelic.com]
+eeCategory: developer
+group: other
+categories: [developer, observability]
+tags: [apm, logs, alerts, dashboards]
+docsUrl: https://docs.newrelic.com/docs/agentic-ai/mcp/setup/
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#1CE783" d="M8.0015 14.3091v7.384L12.0008 24V12.0008L1.6078 5.9996v4.6167ZM12.0008 0 2.8232 5.2976 6.8209 7.606l5.1799-2.9893 6.3936 3.6913v7.384l-5.1783 2.9908v4.6167l9.176-5.2991V5.9996Z"/></svg>'
+  color: '#1CE783'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/newrelic.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.newrelic.com/docs/agentic-ai/mcp/setup/
+    fetchedAt: 2026-11-11

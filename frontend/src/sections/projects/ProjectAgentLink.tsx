@@ -37,6 +37,7 @@ import { sourceLabel } from "src/sections/agent-playground/connected/connectedAg
 import {
   type ConnectedAgentRow,
   type LinkedAgentRef,
+  MANAGED_BY_ENVIRONMENT_REASON,
   isLinkableAgent,
   rankAgentsForProject,
 } from "./projectAgentMatch";
@@ -274,8 +275,9 @@ function LinkAgentPickerDialog({
                     ? "Linked to this project"
                     : `Linked to ${agent.observeProject.name}`
                   : "No tracing project yet";
-                const notLinkableReason =
-                  agent.agentKind === "hosted"
+                const notLinkableReason = agent.managedByEnvironment
+                  ? MANAGED_BY_ENVIRONMENT_REASON
+                  : agent.agentKind === "hosted"
                     ? "Hosted — turn on observability on its page"
                     : "Link from the agent's page";
                 const meta = linkable
@@ -364,7 +366,7 @@ function LinkAgentPickerDialog({
                             ? "solar:check-circle-bold"
                             : "solar:circle-linear"
                         }
-                        width={16}
+                        width={14}
                         sx={{
                           color: selected ? "primary.main" : "text.disabled",
                           flexShrink: 0,
@@ -499,7 +501,7 @@ export default function ProjectAgentLink({
       >
         <Iconify
           icon="solar:link-minimalistic-2-linear"
-          width={14}
+          width={13}
           sx={{ flexShrink: 0 }}
         />
         <Box component="span" sx={{ flexShrink: 0 }}>
@@ -539,7 +541,7 @@ export default function ProjectAgentLink({
       >
         <Iconify
           icon="solar:link-broken-minimalistic-linear"
-          width={14}
+          width={13}
           sx={{ flexShrink: 0 }}
         />
         <Box component="span">Agent: not linked</Box>

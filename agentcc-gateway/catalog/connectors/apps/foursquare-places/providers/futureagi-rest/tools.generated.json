@@ -1,0 +1,606 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.foursquare.com/developer/reference/places-api-overview",
+    "sha256": "f070d9a026a467fa3d60409ef57db80f6f348630f41b5551bf42fa8ac01e1510"
+  },
+  "tools": [
+    {
+      "name": "list_fsq_places",
+      "title": "List Foursquare Places fsq places",
+      "description": "Retrieve a paginated list of fsq places from Foursquare Places.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fsq places per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fsq_place",
+      "title": "Get Foursquare Places fsq place",
+      "description": "Fetch full details for one Foursquare Places fsq place by fsq_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/search/{fsq_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare Places fsq place identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fsq_places",
+      "title": "Search Foursquare Places fsq places",
+      "description": "Search and filter Foursquare Places fsq places by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fsq places"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_place_photos",
+      "title": "List Foursquare Places place photos",
+      "description": "Retrieve a paginated list of place photos from Foursquare Places.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/{fsq_id}/photos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare 24-char venue ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum place photos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_place_photo",
+      "title": "Get Foursquare Places place photo",
+      "description": "Fetch full details for one Foursquare Places place photo by photo_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/{fsq_id}/photos/{photo_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare 24-char venue ID"
+          },
+          "photo_id": {
+            "type": "string",
+            "description": "Foursquare Places place photo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id",
+          "photo_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_place_tips",
+      "title": "List Foursquare Places place tips",
+      "description": "Retrieve a paginated list of place tips from Foursquare Places.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/{fsq_id}/tips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare venue ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum place tips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_place_tip",
+      "title": "Get Foursquare Places place tip",
+      "description": "Fetch full details for one Foursquare Places place tip by tip_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/{fsq_id}/tips/{tip_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare venue ID"
+          },
+          "tip_id": {
+            "type": "string",
+            "description": "Foursquare Places place tip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id",
+          "tip_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_place_tip",
+      "title": "Create Foursquare Places place tip",
+      "description": "Create a new place tip record in Foursquare Places.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/places/{fsq_id}/tips"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare venue ID"
+          },
+          "text": {
+            "type": "string",
+            "description": "Venue visitor tip"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_place_edits",
+      "title": "List Foursquare Places place edits",
+      "description": "Retrieve a paginated list of place edits from Foursquare Places.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/{fsq_id}/proposeedit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare venue ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum place edits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_place_edit",
+      "title": "Get Foursquare Places place edit",
+      "description": "Fetch full details for one Foursquare Places place edit by edit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/{fsq_id}/proposeedit/{edit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare venue ID"
+          },
+          "edit_id": {
+            "type": "string",
+            "description": "Foursquare Places place edit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id",
+          "edit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_place_edit",
+      "title": "Create Foursquare Places place edit",
+      "description": "Create a new place edit record in Foursquare Places.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/places/{fsq_id}/proposeedit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare venue ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Updated business display name"
+          },
+          "hours": {
+            "type": "string",
+            "description": "Updated opening hours"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_place_edit",
+      "title": "Delete Foursquare Places place edit",
+      "description": "Permanently delete a place edit from Foursquare Places.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/places/{fsq_id}/proposeedit/{edit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare venue ID"
+          },
+          "edit_id": {
+            "type": "string",
+            "description": "Foursquare Places place edit identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id",
+          "edit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "match_external_venue",
+      "title": "Match business record to FSQ POI",
+      "description": "Resolve an external business name and address to its canonical fsq_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/match"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Business name"
+          },
+          "address": {
+            "type": "string",
+            "description": "Street address"
+          },
+          "city": {
+            "type": "string",
+            "description": "City name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "name",
+          "address",
+          "city"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_nearby_pois",
+      "title": "Find nearby POIs at GPS point",
+      "description": "Snap a mobile device GPS coordinate to the most likely visited venue.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/places/nearby"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ll": {
+            "type": "string",
+            "description": "Device lat,lng coordinates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "ll"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "autocomplete_fsq_poi",
+      "title": "Autocomplete Foursquare venues",
+      "description": "Suggest matching businesses, addresses, and geos as users type.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/autocomplete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "User search string"
+          },
+          "ll": {
+            "type": "string",
+            "description": "Bias lat,lng coordinates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "flag_closed_venue",
+      "title": "Flag closed Foursquare venue",
+      "description": "Submit a permanent closure or duplicate flag on a stale POI listing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/places/{fsq_id}/flag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fsq_id": {
+            "type": "string",
+            "description": "Foursquare venue ID"
+          },
+          "problem": {
+            "type": "string",
+            "description": "closed, duplicate, or mislocated"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.foursquare.com",
+        "required": [
+          "fsq_id",
+          "problem"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

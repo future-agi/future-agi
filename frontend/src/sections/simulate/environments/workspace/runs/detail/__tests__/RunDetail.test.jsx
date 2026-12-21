@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
   waitForElementToBeRemoved,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -91,10 +92,16 @@ const useSelfImprovementOpen = vi.fn();
 const fixMyAgentAllowed = vi.fn();
 // The deployment's coding-agent setting, as the capabilities read carries it.
 const codingAgentOn = vi.fn();
+// Insights is a licensed feature; the tab's gate reads it from the
+// capabilities read.
+const insightsAllowed = vi.fn();
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
   useCapabilities: () => ({
-    data: { coding_agent_attempts_enabled: codingAgentOn() },
+    data: {
+      coding_agent_attempts_enabled: codingAgentOn(),
+      features: { insights: { allowed: insightsAllowed() } },
+    },
     isLoading: false,
     isError: false,
   }),
@@ -255,6 +262,7 @@ function RunTraceTableStub({
   rerunDisabledReason,
   onRerunScenarios,
   onRerunInRun,
+  onRerunEvalsInRun,
   onAskCalls,
   askDisabledReason,
 }) {
@@ -298,6 +306,7 @@ function RunTraceTableStub({
       )}
       <span>{`ask-off:${askDisabledReason ?? "-"}`}</span>
       {onRerunInRun && <span>rerun-in-run</span>}
+      {onRerunEvalsInRun && <span>rerun-evals-in-run</span>}
       <button
         type="button"
         onClick={() => onOpenCall({ id: "c1", simulationCallType: "voice" })}
@@ -319,6 +328,7 @@ RunTraceTableStub.propTypes = {
   rerunDisabledReason: PropTypes.string,
   onRerunScenarios: PropTypes.func,
   onRerunInRun: PropTypes.func,
+  onRerunEvalsInRun: PropTypes.func,
   onAskCalls: PropTypes.func,
   askDisabledReason: PropTypes.string,
 };
@@ -355,6 +365,29 @@ vi.mock("../evaluate/EvaluateTab", () => ({
     </div>
   ),
 }));
+// What a finding's Improve agent hands RunDetail, set by the test that clicks it.
+const insightsImprove = vi.hoisted(() => ({ args: null }));
+vi.mock("../insights/RunInsightsTab", () => ({
+  default: ({ onImproveAgent, onShowCalls }) => (
+    <div>
+      insights tab
+      {onImproveAgent ? (
+        <button
+          type="button"
+          onClick={() => onImproveAgent(insightsImprove.args)}
+        >
+          improve-agent
+        </button>
+      ) : null}
+      <button type="button" onClick={() => onShowCalls(["c1", "c2"])}>
+        show-category-calls
+      </button>
+    </div>
+  ),
+}));
+vi.mock("src/components/oss-upgrade-gate", () => ({
+  default: ({ feature }) => <div>upgrade gate:{feature}</div>,
+}));
 
 function CallDrawerStub({
   task,
@@ -364,10 +397,16 @@ function CallDrawerStub({
   onNext,
   onClose,
   onOpenTrial,
+  runLive,
+  runCompletedAt,
 }) {
   if (!task) return null;
   return (
-    <div>
+    <div
+      data-testid="call-drawer-stub"
+      data-run-live={String(Boolean(runLive))}
+      data-run-completed-at={runCompletedAt ?? ""}
+    >
       {`drawer:${task.id}`}
       <span>
         {`task:${task.simulationCallType}|${task.status}|${task.scenario}|${task.persona}`}
@@ -395,6 +434,8 @@ CallDrawerStub.propTypes = {
   onNext: PropTypes.func,
   onClose: PropTypes.func,
   onOpenTrial: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };
 vi.mock("../CallDrawer", () => ({ default: CallDrawerStub }));
 
@@ -539,7 +580,7 @@ const renderDetail = ({
   return render(
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={initialEntries}>
+        <MemoryRouter useTransitions={false} initialEntries={initialEntries}>
           <LocationProbe />
           <RunDetail
             env={ENV}
@@ -582,6 +623,7 @@ beforeEach(() => {
   fixLaunchOptions.mockReturnValue({ options: undefined });
   useSelfImprovementOpen.mockReturnValue(true);
   fixMyAgentAllowed.mockReturnValue(true);
+  insightsAllowed.mockReturnValue(false);
   codingAgentOn.mockReturnValue(false);
   enqueueSnackbar.mockReset();
   runEvaluationsAgain.mockReset();
@@ -912,6 +954,7 @@ describe("RunDetail", () => {
     expect(screen.queryByRole("button", { name: /Run again/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "rerun ticked" })).toBeNull();
     expect(screen.queryByText("rerun-in-run")).toBeNull();
+    expect(screen.queryByText("rerun-evals-in-run")).toBeNull();
     expect(screen.queryByRole("button", { name: "Debug failures" })).toBeNull();
     stubTickable = true;
   });
@@ -1184,7 +1227,8 @@ describe("RunDetail", () => {
           .setup()
           .click(screen.getByRole("button", { name: "Run Epoch" }));
         expect(screen.getByText("launch-fix:ex1")).toBeInTheDocument();
-        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1");
+        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1", { poll: false });
+        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1", { poll: true });
         expect(launchFix.props.diagnosisUnavailable).toBe(
           status !== "completed",
         );
@@ -1251,6 +1295,25 @@ describe("RunDetail", () => {
     for (const name of [/Run evals/, /Export/, /Debug failures/]) {
       expect(screen.getByRole("button", { name })).toBeEnabled();
     }
+  });
+
+  it("keeps Debug failures enabled to retry a failed diagnosis read even when counts block a new diagnosis", () => {
+    useRunDetail.mockReturnValue({
+      identity: IDENTITY,
+      stats: { ...STATS, connected: null },
+      isLoading: false,
+    });
+    useDebugAnalysis.mockReturnValue(
+      debugHook(
+        { ...ANALYSIS, status: "not_requested" },
+        { loadError: new Error("Network Error") },
+      ),
+    );
+    renderDetail();
+
+    expect(
+      screen.getByRole("button", { name: /Debug failures/ }),
+    ).toBeEnabled();
   });
 
   it("shows terminal execution failure despite partial call success", () => {
@@ -2200,6 +2263,30 @@ describe("RunDetail", () => {
     renderDetail();
     await user.click(screen.getByRole("button", { name: "open c1" }));
     expect(navArgs().live).toBe(true);
+    expect(screen.getByTestId("call-drawer-stub")).toHaveAttribute(
+      "data-run-live",
+      "true",
+    );
+  });
+
+  it("forwards runCompletedAt and runLive=false from identity to CallDrawer", async () => {
+    const user = userEvent.setup();
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        completedAt: "2026-11-09T10:05:00Z",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    await user.click(screen.getByRole("button", { name: "open c1" }));
+    const stub = screen.getByTestId("call-drawer-stub");
+    expect(stub).toHaveAttribute("data-run-live", "false");
+    expect(stub).toHaveAttribute(
+      "data-run-completed-at",
+      "2026-11-09T10:05:00Z",
+    );
   });
 
   it("keeps the open tab in the URL, so a reload lands on it", async () => {
@@ -2276,6 +2363,108 @@ describe("RunDetail", () => {
     await user.click(screen.getByRole("tab", { name: "Evaluate" }));
 
     expect(screen.getByText("evaluate tab")).toBeInTheDocument();
+  });
+
+  // Insights stays licensed, as on Observe: without the feature the tab
+  // shows the upgrade gate and none of its reads start.
+  it("keeps Insights behind its licence, as on Observe", async () => {
+    const user = userEvent.setup();
+    renderDetail();
+
+    await user.click(screen.getByRole("tab", { name: "Insights" }));
+
+    expect(
+      await screen.findByText("upgrade gate:insights"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("insights tab")).not.toBeInTheDocument();
+  });
+
+  it("opens Insights where the organisation has it", async () => {
+    insightsAllowed.mockReturnValue(true);
+    const user = userEvent.setup();
+    renderDetail();
+
+    await user.click(screen.getByRole("tab", { name: "Insights" }));
+
+    expect(screen.getByText("insights tab")).toBeInTheDocument();
+  });
+
+  // A finding's Improve agent opens the launch form on the finding's cases. Only a case that
+  // failed can be a target: a passing one is also a must-pass case, and the server refuses a
+  // fix whose targets all passed.
+  describe("Insights opening calls", () => {
+    const openInsights = async () => {
+      const user = userEvent.setup();
+      insightsAllowed.mockReturnValue(true);
+      useRunDetail.mockReturnValue({
+        identity: IDENTITY,
+        stats: STATS,
+        isLoading: false,
+      });
+      renderDetail();
+      await user.click(screen.getByRole("tab", { name: "Insights" }));
+      return user;
+    };
+
+    it("shows a category's trials in the calls table", async () => {
+      const user = await openInsights();
+
+      await user.click(
+        screen.getByRole("button", { name: "show-category-calls" }),
+      );
+
+      expect(
+        screen.getByText('run-trace-table:{"callExecutionId":["c1","c2"]}'),
+      ).toBeInTheDocument();
+    });
+  });
+
+  describe("Improve agent from an Insights finding", () => {
+    const scenario = (key, failing) => ({
+      key,
+      name: key,
+      passed: !failing,
+      failing_sub_goals: failing ? ["booked"] : [],
+      evidence_import_id: null,
+    });
+    const openImprove = async (scenarioKeys, brief) => {
+      const user = userEvent.setup();
+      insightsAllowed.mockReturnValue(true);
+      useRunDetail.mockReturnValue({
+        identity: IDENTITY,
+        stats: STATS,
+        isLoading: false,
+      });
+      fixLaunchOptions.mockReturnValue({
+        options: {
+          scenarios: [scenario("fails-a", true), scenario("passes-b", false)],
+        },
+      });
+      insightsImprove.args = { callIds: ["c1"], scenarioKeys, brief };
+      renderDetail();
+      await user.click(screen.getByRole("tab", { name: "Insights" }));
+      await user.click(screen.getByRole("button", { name: "improve-agent" }));
+    };
+
+    it("starts the fix on the finding's failing cases and leaves its passing ones out", async () => {
+      await openImprove(["fails-a", "passes-b"], "Callers are asked twice");
+
+      expect(screen.getByText("launch-fix:ex1")).toBeInTheDocument();
+      expect(screen.getByText("fix-targets:fails-a")).toBeInTheDocument();
+      expect(
+        screen.getByText("fix-note:Callers are asked twice"),
+      ).toBeInTheDocument();
+    });
+
+    it("does not hand the finding's note to cases that are not its own", async () => {
+      await openImprove(["passes-b"], "Callers are asked twice");
+
+      expect(screen.getByText("launch-fix:ex1")).toBeInTheDocument();
+      // No failing case of the finding: the form opens on its own suggestion, without the
+      // finding's brief beside cases it does not describe.
+      expect(screen.queryByText(/^fix-targets:/)).toBeNull();
+      expect(screen.queryByText(/^fix-note:/)).toBeNull();
+    });
   });
 
   it("marks a call opened from Analytics as not from the table", async () => {
@@ -2603,7 +2792,14 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
 
       const button = screen.getByRole("button", { name: "Debug failures" });
       expect(button).toBeDisabled();
-      // The reason reaches the keyboard through the focusable wrapper.
+      // The reason is visible without hover and linked via aria-describedby.
+      const visibleReason = screen.getByText(reason);
+      expect(visibleReason).toBeVisible();
+      expect(button.parentElement).toHaveAttribute(
+        "aria-describedby",
+        visibleReason.id,
+      );
+      // The reason also reaches the keyboard through the focusable wrapper.
       expect(button.parentElement).toHaveAttribute("tabindex", "0");
       await user.hover(button.parentElement);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
@@ -2612,6 +2808,46 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
       expect(hook.request).not.toHaveBeenCalled();
     },
   );
+
+  it("disables Debug failures with a loading indicator while the run summary or existing diagnosis check loads", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: {},
+      isLoading: true,
+      error: null,
+    });
+    unanalyzed();
+    const { unmount } = renderDetail();
+
+    const loadingButton = screen.getByRole("button", {
+      name: "Debug failures",
+    });
+    expect(loadingButton).toBeDisabled();
+    expect(loadingButton).toHaveAttribute("aria-busy", "true");
+    expect(within(loadingButton).getByRole("progressbar")).toBeInTheDocument();
+    unmount();
+
+    withCounts(14, 4);
+    useDebugAnalysis.mockReturnValue(
+      debugHook(
+        { ...ANALYSIS, status: "not_requested", goals: [], oneOffs: [] },
+        { isLoading: true },
+      ),
+    );
+    renderDetail();
+
+    const checkingButton = screen.getByRole("button", {
+      name: "Debug failures",
+    });
+    expect(checkingButton).toBeDisabled();
+    expect(checkingButton).toHaveAttribute("aria-busy", "true");
+    expect(within(checkingButton).getByRole("progressbar")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "You need at least 15 connected calls to debug failures.",
+      ),
+    ).toBeNull();
+  });
 
   it("does not offer a new diagnosis without its authoritative count", () => {
     withCounts(15, undefined);
@@ -2970,6 +3206,214 @@ describe("RunDetail — asking about ticked calls", () => {
       screen.getByText(
         "ask-off:Wait for this run to finish before asking about its trials.",
       ),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("RunDetail — waiting for capacity", () => {
+  it("shows Waiting for capacity with ordinal queue position and notice for platform capacity", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 3,
+          reason: "platform_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+
+    expect(
+      screen.getByText("Waiting for capacity · 3rd in line"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      "Waiting for capacity — 3rd in line. Your run will start automatically when a sandbox frees up.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeInTheDocument();
+  });
+
+  it("tailors notice copy when waiting on org capacity and hides it once stopping", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    const { unmount } = renderDetail();
+
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      "Waiting for capacity — 2nd in line for your organization. Your run will start automatically when a slot frees up.",
+    );
+    unmount();
+
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "cancelling",
+        runState: "stop_requested",
+        executionStatus: "cancelling",
+        stop: { status: "requested", kind: "sandbox" },
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    expect(screen.queryByTestId("run-capacity-queue-notice")).toBeNull();
+  });
+
+  it("shows a plain-English warning notice when max wait is exceeded while keeping Stop enabled", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 3,
+          reason: "platform_capacity",
+          max_wait_seconds: 900,
+          wait_exceeded: true,
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    const { unmount } = renderDetail();
+
+    expect(
+      screen.getByTestId("run-capacity-wait-exceeded-notice"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /Waiting longer than expected/i,
+    );
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /15 minutes/,
+    );
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /3rd in line/,
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeEnabled();
+    unmount();
+
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+          max_wait_seconds: null,
+          wait_exceeded: true,
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    const fallbackNotice = screen.getByTestId("run-capacity-queue-notice");
+    expect(fallbackNotice).toHaveTextContent(/Waiting longer than expected/i);
+    expect(fallbackNotice).not.toHaveTextContent(/NaN/);
+  });
+});
+
+describe("RunDetail header layout", () => {
+  it("groups the Back button with the shrinkable run status bar and wraps header actions separately", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: 2,
+        letter: "2",
+        status: "failed",
+        executionStatus: "failed",
+        runCost: { credits: 0, state: "final" },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun: vi.fn() });
+
+    const header = screen.getByTestId("run-detail-header");
+    const identityGroup = screen.getByTestId("run-detail-header-identity");
+    const actionsGroup = screen.getByTestId("run-detail-header-actions");
+
+    expect(window.getComputedStyle(header).flexWrap).toBe("wrap");
+    expect(window.getComputedStyle(identityGroup).minWidth).toMatch(/^0(px)?$/);
+    expect(window.getComputedStyle(actionsGroup).flexWrap).toBe("wrap");
+
+    expect(
+      within(identityGroup).getByRole("button", { name: "Back" }),
+    ).toBeInTheDocument();
+    expect(within(identityGroup).getByText("2")).toBeInTheDocument();
+    expect(within(identityGroup).getByText("Run 2")).toBeInTheDocument();
+    expect(within(identityGroup).getByText("Completed")).toBeInTheDocument();
+
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Run evals/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Export/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Run again/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the Back button paired with a long subtitle inside the identity container", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: 2,
+        letter: "2",
+        agentName: "Very Long Customer Support Voice Agent Name v12",
+        environmentVersionLabel: "env v14",
+        suiteVersionLabel: "scenarios v22",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun: vi.fn() });
+
+    const header = screen.getByTestId("run-detail-header");
+    const identityGroup = screen.getByTestId("run-detail-header-identity");
+    const actionsGroup = screen.getByTestId("run-detail-header-actions");
+
+    expect(header.children).toHaveLength(2);
+    expect(header.children[0]).toBe(identityGroup);
+    expect(header.children[1]).toBe(actionsGroup);
+    expect(
+      within(identityGroup).getByRole("button", { name: "Back" }),
     ).toBeInTheDocument();
   });
 });

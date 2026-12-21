@@ -49,16 +49,27 @@ export function CellSkeleton() {
 // pick up a warning glyph, so the eye lands on them without the column shifting.
 // While the call is still running an empty value shows the loading skeleton,
 // matching the eval cells, rather than a dash.
-export function MetricValue({ metric, value, suffix = "", loading = false }) {
+export function MetricValue({
+  metric,
+  value,
+  suffix = "",
+  loading = false,
+  chatRun = false,
+  isBenchmark = false,
+}) {
   if (value == null && loading) return <CellSkeleton />;
   if (value == null) {
     return <Typography component="span" sx={{ typography: "s2", color: "text.disabled" }}>-</Typography>;
   }
-  const bad = isBad(metric, typeof value === "number" ? value : Number(value));
+  const bad = isBad(
+    metric,
+    typeof value === "number" ? value : Number(value),
+    { chatRun, isBenchmark },
+  );
   return (
     <Stack direction="row" alignItems="center" spacing={0.625}>
       {bad && (
-        <Iconify icon="solar:danger-triangle-bold" width={13} sx={{ color: "status.danger.solid", flexShrink: 0 }} />
+        <Iconify icon="solar:danger-triangle-bold" width={12} sx={{ color: "status.danger.solid", flexShrink: 0 }} />
       )}
       <Typography
         component="span"
@@ -78,6 +89,8 @@ MetricValue.propTypes = {
   value: PropTypes.any,
   suffix: PropTypes.string,
   loading: PropTypes.bool,
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
 
 // A single eval cell — a score heat-tint with the reason on hover. Choice evals
@@ -407,7 +420,7 @@ export function Field({ icon, label, value }) {
       direction="row" alignItems="flex-start" spacing={0.75}
       sx={{ px: 1, py: 0.5, borderRadius: "4px", bgcolor: "background.neutral" }}
     >
-      <Iconify icon={icon} width={13} sx={{ color: "text.subtitle", flexShrink: 0, mt: "3px" }} />
+      <Iconify icon={icon} width={12} sx={{ color: "text.subtitle", flexShrink: 0, mt: "3px" }} />
       <Typography noWrap sx={{ typography: "s3", color: "text.subtitle", flexShrink: 0 }}>{label}:</Typography>
       <Typography
         sx={{

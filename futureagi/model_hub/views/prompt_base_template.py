@@ -7,6 +7,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 
+from common.utils.page_limits import clamp_page_size
 from model_hub.models.prompt_base_template import PromptBaseTemplate
 from model_hub.serializers.prompt_base_template import PromptBaseTemplateSerializer
 from tfc.utils.base_viewset import (
@@ -110,8 +111,10 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             name = request.query_params.get("name")
             category = request.query_params.get("category")
-            page_size = int(request.query_params.get("page_size", 10))
-            page_number = int(request.query_params.get("page_number", 0))
+            page_size = clamp_page_size(
+                int(request.query_params.get("page_size", 10)), default=10
+            )
+            page_number = max(0, int(request.query_params.get("page_number", 0)))
             start = page_number * page_size
             end = start + page_size
             sort_by = request.query_params.get("sort_by", "created_at")

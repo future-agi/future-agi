@@ -75,6 +75,6 @@ export const worldItem = (world, initialTab = "world") => ({
   initialTab,
   setup: {
     panel: "ready",
-    subtitle: `${world.scenarioCount} scenarios · ${world.tools} tools · ${world.rules.length} rules`,
+    subtitle: `${world.scenarioCount} ${world.benchmarkRelease?.isLocked ? (world.scenarioCount === 1 ? "task" : "tasks") : "scenarios"} · ${world.tools} tools · ${world.rules.length} rules`,
   },
 });

@@ -637,7 +637,8 @@ def test_user_refill_candidate_statements_carry_the_page_wall_as_a_server_cap(
             window_end=END,
         )
 
-    assert len(sent) == 2
+    # The seeded page's survivor map, the candidate statement, its survivors.
+    assert len(sent) == 3
     for kwargs in sent:
         if refill:
             assert 0 < kwargs["timeout_ms"] <= 5_000

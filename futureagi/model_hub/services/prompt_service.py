@@ -9,6 +9,11 @@ import structlog
 from django.db import transaction
 from django.utils import timezone
 
+from model_hub.utils.prompt_config import (
+    TEMPLATE_FORMAT_JINJA2,
+    canonical_template_format,
+    resolve_prompt_template_format,
+)
 from tfc.utils.base_model import workspace_scope_q
 
 logger = structlog.get_logger(__name__)
@@ -127,14 +132,13 @@ def _extract_variables(prompt_config):
     if not prompt_config or not isinstance(prompt_config, list):
         return list(variables)
 
-    # Determine template_format from the first config entry
+    # Determine template_format from the first config entry, preferring the
+    # current run_prompt_config key over the legacy configuration key.
     template_format = None
     if prompt_config:
-        template_format = (
-            prompt_config[0].get("configuration", {}).get("template_format")
-        )
+        template_format = resolve_prompt_template_format(prompt_config[0])
 
-    use_jinja = template_format in ("jinja", "jinja2")
+    use_jinja = canonical_template_format(template_format) == TEMPLATE_FORMAT_JINJA2
 
     for cfg in prompt_config:
         messages = cfg.get("messages", [])
@@ -363,17 +367,6 @@ def create_prompt_version(
 
     version = PromptVersion.objects.create(**create_version_kwargs)
 
-    if set_default:
-        version_mgr = (
-            PromptVersion.no_workspace_objects
-            if workspace is not None
-            else PromptVersion.objects
-        )
-        version_mgr.filter(
-            original_template=template,
-            deleted=False,
-        ).exclude(id=version.id).update(is_default=False)
-
     return {
         "template": template,
         "version": version,
@@ -407,7 +400,7 @@ def delete_prompt_template(template: Any, now: datetime | None = None) -> dateti
 
 def set_default_prompt_version(*, template, version_id=None, version_name=None):
     """Set an existing live version as default without creating a new version."""
-    from model_hub.models.run_prompt import PromptVersion
+    from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
     lookup = {"original_template": template, "deleted": False}
     if version_id is not None:
@@ -418,18 +411,13 @@ def set_default_prompt_version(*, template, version_id=None, version_name=None):
         raise ValueError("Either version_id or version_name is required.")
 
     with transaction.atomic():
+        try:
+            PromptTemplate.lock_for_default_selection(template.pk)
+        except PromptTemplate.DoesNotExist:
+            raise PromptVersion.DoesNotExist from None
         version_obj = PromptVersion.no_workspace_objects.select_for_update().get(
             **lookup
         )
-        now = timezone.now()
-        PromptVersion.no_workspace_objects.filter(
-            original_template=template,
-            deleted=False,
-        ).exclude(id=version_obj.id).update(
-            is_default=False,
-            updated_at=now,
-        )
         version_obj.is_default = True
-        version_obj.updated_at = now
         version_obj.save(update_fields=["is_default", "updated_at"])
     return version_obj

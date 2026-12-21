@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from "react";
 import PropTypes from "prop-types";
-import Dialog from "@mui/material/Dialog";
 import DialogTitle from "@mui/material/DialogTitle";
 import DialogContent from "@mui/material/DialogContent";
 import DialogActions from "@mui/material/DialogActions";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Button from "@mui/material/Button";
 import TextField from "@mui/material/TextField";
 import MenuItem from "@mui/material/MenuItem";
@@ -113,7 +113,7 @@ export default function ConnectorForm({ open, connector, onClose }) {
   const canSave = form.name.trim() && form.server_url.trim();
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={() => onClose(false)}
       maxWidth={false}
@@ -226,7 +226,7 @@ export default function ConnectorForm({ open, connector, onClose }) {
               testing ? (
                 <CircularProgress size={16} />
               ) : (
-                <Iconify icon="solar:plug-circle-linear" width={20} />
+                <Iconify icon="solar:plug-circle-linear" width={18} />
               )
             }
             sx={{ mr: "auto" }}
@@ -248,7 +248,7 @@ export default function ConnectorForm({ open, connector, onClose }) {
           {isEdit ? "Save" : "Add"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

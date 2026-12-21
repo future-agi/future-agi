@@ -176,7 +176,7 @@ describe("ScenariosStep", () => {
     const rowHeight = () =>
       getComputedStyle(document.querySelector("tbody tr[aria-label^='Open ']"))
         .height;
-    expect(rowHeight()).toBe("48px");
+    expect(rowHeight()).toBe("44px");
     for (const [name, height] of [
       ["Medium", "80px"],
       ["Large", "100px"],
@@ -189,6 +189,12 @@ describe("ScenariosStep", () => {
       );
       expect(rowHeight()).toBe(height);
     }
+    // List view has no row height: the options lock and say why.
+    fireEvent.click(within(panel).getByRole("tab", { name: "List" }));
+    expect(within(panel).getByRole("tab", { name: "Short" })).toBeDisabled();
+    expect(
+      within(panel).getByLabelText("Row height applies to Table view."),
+    ).toContainElement(within(panel).getByRole("tab", { name: "Short" }));
     closeDisplay();
   });
 

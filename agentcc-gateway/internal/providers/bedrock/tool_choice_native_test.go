@@ -300,3 +300,88 @@ func TestNormalizeToolChoice_UnsetAndAllowedToolsPassThrough(t *testing.T) {
 		}
 	}
 }
+
+// A named function declaration without an explicit "type" is recognized by
+// models.Tool.IsFunction(). Bedrock Converse must accept it and emit its
+// toolSpec and toolChoice across required, named, and allowed_tools choices
+// in both chat and stream modes.
+func TestConverse_TypelessFunctionDeclaration(t *testing.T) {
+	cases := []struct {
+		name       string
+		choice     string
+		wantAny    bool
+		wantToolNm string
+	}{
+		{"required", `"required"`, true, ""},
+		{"native any", `{"type":"any"}`, true, ""},
+		{"named function", `{"type":"function","function":{"name":"lookup_order"}}`, false, "lookup_order"},
+		{"native tool", `{"type":"tool","name":"lookup_order"}`, false, "lookup_order"},
+		{"allowed_tools required", `{"type":"allowed_tools","allowed_tools":{"mode":"required","tools":[{"type":"function","function":{"name":"lookup_order"}}]}}`, true, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var bodies [][]byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				mu.Lock()
+				bodies = append(bodies, b)
+				mu.Unlock()
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"message":"stop here"}`))
+			}))
+			defer server.Close()
+			p := newTestProvider(t, server.URL)
+			defer p.Close()
+
+			newReq := func() *models.ChatCompletionRequest {
+				req := toolChoiceRequest(tc.choice)
+				req.Model = "us.test-profile"
+				var tool models.Tool
+				if err := json.Unmarshal([]byte(`{"function":{"name":"lookup_order","parameters":{"type":"object"}}}`), &tool); err != nil {
+					t.Fatal(err)
+				}
+				req.Tools = []models.Tool{tool}
+				return req
+			}
+
+			_, chatErr := p.ChatCompletion(context.Background(), newReq())
+			if routing.IsGatewayToolRefusal(chatErr) {
+				t.Fatalf("chat returned local tool refusal: %v", chatErr)
+			}
+			chunks, errs := p.StreamChatCompletion(context.Background(), newReq())
+			for range chunks {
+			}
+			for err := range errs {
+				if routing.IsGatewayToolRefusal(err) {
+					t.Fatalf("stream returned local tool refusal: %v", err)
+				}
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(bodies) != 2 {
+				t.Fatalf("upstream saw %d requests, want 2 (chat and stream)", len(bodies))
+			}
+			for i, body := range bodies {
+				var cr converseRequest
+				if err := json.Unmarshal(body, &cr); err != nil {
+					t.Fatalf("request %d: %v", i, err)
+				}
+				if cr.ToolConfig == nil || len(cr.ToolConfig.Tools) != 1 || cr.ToolConfig.Tools[0].ToolSpec.Name != "lookup_order" {
+					t.Fatalf("request %d: toolConfig = %+v, want toolSpec lookup_order", i, cr.ToolConfig)
+				}
+				if tc.wantAny {
+					if cr.ToolConfig.ToolChoice["any"] == nil {
+						t.Errorf("request %d: toolChoice = %+v, want any", i, cr.ToolConfig.ToolChoice)
+					}
+				} else {
+					toolChoice, _ := cr.ToolConfig.ToolChoice["tool"].(map[string]any)
+					if toolChoice == nil || toolChoice["name"] != tc.wantToolNm {
+						t.Errorf("request %d: toolChoice = %+v, want tool %q", i, cr.ToolConfig.ToolChoice, tc.wantToolNm)
+					}
+				}
+			}
+		})
+	}
+}

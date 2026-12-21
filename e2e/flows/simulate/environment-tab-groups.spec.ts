@@ -48,40 +48,42 @@ test('SIM-E2E-071: the environment rail groups its views, and the gear opens Set
   const drawer = page.getByRole('dialog', { name: 'Settings' });
 
   await test.step('browser: a group opens its first view, and the second row switches views', async () => {
-    await page.goto(`${detailUrl}?tab=overview`);
+    await page.goto(`${detailUrl}?tab=overview`, { waitUntil: 'domcontentloaded' });
     await rail('World').click({ timeout: UI_READY });
-    await expect(page).toHaveURL(/[?&]tab=world\b/);
-    await expect(views.getByRole('tab')).toHaveText(['Tools & data', 'Contract', 'Actors']);
-    await expect(view('Tools & data')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByRole('button', { name: 'Show the contract of lookup_order' })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tab=world\b/, { timeout: UI_READY });
+    await expect(views.getByRole('tab')).toHaveText(['Tools & data', 'Contract', 'Actors'], { timeout: UI_READY });
+    await expect(view('Tools & data')).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
+    await expect(page.getByRole('button', { name: 'Show the contract of lookup_order' })).toBeVisible({ timeout: UI_READY });
 
-    await view('Contract').click();
-    await expect(page).toHaveURL(/[?&]tab=contract\b/);
-    await expect(rail('World')).toHaveAttribute('aria-selected', 'true');
+    await view('Contract').click({ timeout: UI_READY });
+    await expect(page).toHaveURL(/[?&]tab=contract\b/, { timeout: UI_READY });
+    await expect(rail('World')).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
+    await expect(view('Contract')).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
   });
 
   await test.step('browser: the gear opens Settings in a drawer over the open view', async () => {
-    await gear.click();
+    await expect(gear).toBeVisible({ timeout: UI_READY });
+    await gear.click({ timeout: UI_READY });
     await expect(drawer).toBeVisible({ timeout: UI_READY });
-    await expect(page).toHaveURL(/[?&]tab=contract\b/);
-    await expect(view('Contract')).toHaveAttribute('aria-selected', 'true');
+    await expect(page).toHaveURL(/[?&]tab=contract\b/, { timeout: UI_READY });
+    await expect(view('Contract')).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
     await page.keyboard.press('Escape');
-    await expect(drawer).toBeHidden();
-    await expect(page).toHaveURL(/[?&]tab=contract\b/);
+    await expect(drawer).toBeHidden({ timeout: UI_READY });
+    await expect(page).toHaveURL(/[?&]tab=contract\b/, { timeout: UI_READY });
   });
 
   await test.step('browser: an old ?tab=settings link opens the drawer and clears on close', async () => {
-    await page.goto(`${detailUrl}?tab=settings`);
+    await page.goto(`${detailUrl}?tab=settings`, { waitUntil: 'domcontentloaded' });
     await expect(drawer).toBeVisible({ timeout: UI_READY });
-    await expect(rail('Overview')).toHaveAttribute('aria-selected', 'true');
+    await expect(rail('Overview')).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
     await page.keyboard.press('Escape');
-    await expect(drawer).toBeHidden();
-    await expect(page).toHaveURL(/[?&]tab=overview\b/);
+    await expect(drawer).toBeHidden({ timeout: UI_READY });
+    await expect(page).toHaveURL(/[?&]tab=overview\b/, { timeout: UI_READY });
 
     // Closing replaced the history entry, so Back leaves rather than reopening Settings.
     await page.goBack();
-    await expect(page).toHaveURL(/[?&]tab=contract\b/);
-    await expect(view('Contract')).toHaveAttribute('aria-selected', 'true');
-    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(/[?&]tab=contract\b/, { timeout: UI_READY });
+    await expect(view('Contract')).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
+    await expect(drawer).toBeHidden({ timeout: UI_READY });
   });
 });

@@ -6,18 +6,22 @@ import gzip
 import io
 import json
 import logging
+import math
 import os
 import uuid
+import zlib
 from contextlib import nullcontext
 from datetime import datetime
 from datetime import timezone as dt_timezone
 from typing import Any, Iterable, Optional
+from urllib.parse import urlparse
 
 import httpx
-import requests
 import structlog
 
 from simulate.temporal.utils.async_storage import MAX_AUDIO_FILE_SIZE
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
+from tfc.utils.ssrf_httpx import refuse_internal_name
 
 logger = structlog.get_logger(__name__)
 
@@ -51,18 +55,65 @@ _URL_TYPE_TO_ARTIFACT: dict[str, str] = {
 
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
+VAPI_RETRY_AFTER_CAP_SECONDS = 300.0
 
 
-class VapiAuthError(Exception):
+def _parse_retry_after_seconds(
+    response, *, cap_seconds: float = VAPI_RETRY_AFTER_CAP_SECONDS
+) -> float | None:
+    """Parse numeric ``Retry-After`` seconds from a 429 response, capped."""
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        return None
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, cap_seconds)
+
+
+class VapiArtifactHTTPError(Exception):
+    """An artifact response with a provider-specific failure meaning."""
+
+    def __init__(self, *args: object, status_code: int | None = None) -> None:
+        super().__init__(*args)
+        self.status_code = status_code
+
+
+class VapiAuthError(VapiArtifactHTTPError):
     """401 or 403 from Vapi."""
 
 
-class VapiArtifactNotReadyError(Exception):
+class VapiArtifactNotReadyError(VapiArtifactHTTPError):
     """404 from Vapi."""
 
 
-class VapiRateLimitError(Exception):
+class VapiRateLimitError(VapiArtifactHTTPError):
     """429 from Vapi."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        retry_after: float | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(message, status_code=status_code)
+        self.retry_after = retry_after
+
+
+class CallLogFetchError(RuntimeError):
+    """Sanitized, user-facing failure while fetching provider call logs."""
+
+    def __init__(self, user_message: str, *, status_code: int | None = None):
+        super().__init__(user_message)
+        self.user_message = user_message
+        self.status_code = status_code
 
 
 class VapiRecordingService:
@@ -259,7 +310,12 @@ class VapiRecordingService:
                     "vapi_artifact_download_transport_error",
                     call_id=call_id,
                     artifact_type=artifact_type,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
+                    status_code=(
+                        exc.response.status_code
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    ),
                 )
                 raise
 
@@ -287,7 +343,12 @@ class VapiRecordingService:
                     "vapi_artifact_download_transport_error",
                     call_id=call_id,
                     artifact_type=artifact_type,
-                    error=str(exc),
+                    error_type=type(exc).__name__,
+                    status_code=(
+                        exc.response.status_code
+                        if isinstance(exc, httpx.HTTPStatusError)
+                        else None
+                    ),
                 )
                 raise
 
@@ -313,15 +374,20 @@ class VapiRecordingService:
                 status=status,
             )
             raise VapiAuthError(
-                f"Vapi returned {status} for {artifact_type} on {call_id}"
+                f"Vapi returned {status} for {artifact_type} on {call_id}",
+                status_code=status,
             )
         if status == 404:
             raise VapiArtifactNotReadyError(
-                f"Vapi returned 404 for {artifact_type} on {call_id}"
+                f"Vapi returned 404 for {artifact_type} on {call_id}",
+                status_code=status,
             )
         if status == 429:
+            retry_after = _parse_retry_after_seconds(response)
             raise VapiRateLimitError(
-                f"Vapi returned 429 for {artifact_type} on {call_id}"
+                f"Vapi returned 429 for {artifact_type} on {call_id}",
+                retry_after=retry_after,
+                status_code=status,
             )
         response.raise_for_status()
 
@@ -353,13 +419,47 @@ class VapiRecordingService:
             chunks.append(chunk)
         return b"".join(chunks)
 
+    @staticmethod
+    def _coerce_call_id(call_id: Any) -> str | None:
+        if not isinstance(call_id, str) or not call_id.strip():
+            return None
+        return call_id
+
+    @staticmethod
+    def _coerce_org_uuid(organization_id: Any) -> uuid.UUID | None:
+        if isinstance(organization_id, uuid.UUID):
+            return organization_id
+        if isinstance(organization_id, str):
+            raw = organization_id.strip()
+            if not raw:
+                return None
+            try:
+                return uuid.UUID(raw)
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def _row_has_verified_vapi_call_id(row: Any, call_id: str) -> bool:
+        if getattr(row, "service_provider_call_id", None) != call_id:
+            return False
+        provider_call_data = getattr(row, "provider_call_data", None)
+        if not isinstance(provider_call_data, dict):
+            return False
+        vapi_payload = provider_call_data.get("vapi")
+        if not isinstance(vapi_payload, dict):
+            return False
+        verified_call_id = vapi_payload.get("id")
+        return isinstance(verified_call_id, str) and verified_call_id == call_id
+
     @classmethod
     def mirror_s3_url_to_consumer_fields(
         cls,
         *,
-        attrs: Optional[dict[str, Any]],
-        call_id: str,
+        attrs: dict[str, Any] | None,
+        call_id: str | None,
         s3_url_by_url_type: dict[str, str],
+        organization_id: Any = None,
     ) -> dict[str, Any]:
         """Propagate S3 URLs to span_attributes flat aliases + CallExecution + CallExecutionSnapshot."""
         attrs = dict(attrs or {})
@@ -372,31 +472,61 @@ class VapiRecordingService:
         if stereo_s3 and not cls.is_fagi_s3_url(attrs.get("stereo_recording_url")):
             attrs["stereo_recording_url"] = stereo_s3
 
-        if call_id and (mono_s3 or stereo_s3):
-            cls._mirror_to_call_execution(call_id, mono_s3, stereo_s3)
-            cls._mirror_to_call_execution_snapshot(call_id, mono_s3, stereo_s3)
+        verified_call_id = cls._coerce_call_id(call_id)
+        org_uuid = cls._coerce_org_uuid(organization_id)
+        if verified_call_id and org_uuid is not None and (mono_s3 or stereo_s3):
+            cls._mirror_to_call_execution(
+                verified_call_id,
+                mono_s3,
+                stereo_s3,
+                organization_id=org_uuid,
+            )
+            cls._mirror_to_call_execution_snapshot(
+                verified_call_id,
+                mono_s3,
+                stereo_s3,
+                organization_id=org_uuid,
+            )
 
         return attrs
 
     @classmethod
     def _mirror_to_call_execution(
         cls,
-        call_id: str,
-        mono_s3: Optional[str],
-        stereo_s3: Optional[str],
+        call_id: str | None,
+        mono_s3: str | None,
+        stereo_s3: str | None,
+        *,
+        organization_id: Any = None,
     ) -> None:
+        verified_call_id = cls._coerce_call_id(call_id)
+        org_uuid = cls._coerce_org_uuid(organization_id)
+        if verified_call_id is None or org_uuid is None:
+            return
         try:
             from simulate.models.test_execution import CallExecution
         except Exception:
             return
 
-        # Provider call IDs are not DB-unique; update one matching execution.
+        # Provider call IDs are not DB-unique; update one verified execution in the org.
         row = (
-            CallExecution.objects.filter(service_provider_call_id=call_id)
-            .only("id", "recording_url", "stereo_recording_url")
+            CallExecution.objects.filter(
+                service_provider_call_id=verified_call_id,
+                test_execution__run_test__organization_id=org_uuid,
+                provider_call_data__vapi__id=verified_call_id,
+            )
+            .only(
+                "id",
+                "service_provider_call_id",
+                "provider_call_data",
+                "recording_url",
+                "stereo_recording_url",
+            )
             .first()
         )
         if row is None:
+            return
+        if not cls._row_has_verified_vapi_call_id(row, verified_call_id):
             return
 
         update_fields: list[str] = []
@@ -412,22 +542,38 @@ class VapiRecordingService:
     @classmethod
     def _mirror_to_call_execution_snapshot(
         cls,
-        call_id: str,
-        mono_s3: Optional[str],
-        stereo_s3: Optional[str],
+        call_id: str | None,
+        mono_s3: str | None,
+        stereo_s3: str | None,
+        *,
+        organization_id: Any = None,
     ) -> None:
+        verified_call_id = cls._coerce_call_id(call_id)
+        org_uuid = cls._coerce_org_uuid(organization_id)
+        if verified_call_id is None or org_uuid is None:
+            return
         try:
             from simulate.models.test_execution import CallExecutionSnapshot
         except Exception:
             return
 
-        # Multiple historical snapshots may share a provider call ID; update all.
+        # Multiple historical snapshots may share a verified call ID within an org.
         rows = list(
-            CallExecutionSnapshot.objects.filter(service_provider_call_id=call_id).only(
-                "id", "recording_url", "stereo_recording_url"
+            CallExecutionSnapshot.objects.filter(
+                service_provider_call_id=verified_call_id,
+                call_execution__test_execution__run_test__organization_id=org_uuid,
+                provider_call_data__vapi__id=verified_call_id,
+            ).only(
+                "id",
+                "service_provider_call_id",
+                "provider_call_data",
+                "recording_url",
+                "stereo_recording_url",
             )
         )
         for row in rows:
+            if not cls._row_has_verified_vapi_call_id(row, verified_call_id):
+                continue
             update_fields: list[str] = []
             if mono_s3 and not cls.is_fagi_s3_url(row.recording_url or ""):
                 row.recording_url = mono_s3
@@ -447,6 +593,7 @@ class VapiRecordingService:
         legacy_url: Optional[str] = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         verify_ssl: bool = True,
+        raise_on_error: bool = False,
     ) -> Optional[list[dict[str, Any]]]:
         """Fetch and parse gzip-JSONL call logs (Tier 1 auth then Tier 2 legacy fallback)."""
         content = cls._fetch_call_logs_content(
@@ -455,6 +602,7 @@ class VapiRecordingService:
             legacy_url=legacy_url,
             timeout_seconds=timeout_seconds,
             verify_ssl=verify_ssl,
+            raise_on_error=raise_on_error,
         )
         if content is None:
             return None
@@ -493,17 +641,22 @@ class VapiRecordingService:
         legacy_url: Optional[str],
         timeout_seconds: float,
         verify_ssl: bool,
+        *,
+        raise_on_error: bool = False,
     ) -> Optional[bytes]:
+        del verify_ssl  # TLS certificate verification is always enforced.
+        last_error: CallLogFetchError | None = None
         if call_id and api_key:
             try:
                 url = cls.build_artifact_url(call_id, VapiArtifactType.CALL_LOGS)
                 headers = {"Authorization": f"Bearer {api_key}"}
-                response = requests.get(
+                response = safe_fetch(
                     url,
+                    method="GET",
                     headers=headers,
                     timeout=timeout_seconds,
-                    verify=True,
-                    allow_redirects=True,
+                    max_bytes=MAX_AUDIO_FILE_SIZE,
+                    follow_redirects=True,
                 )
                 if response.status_code in (401, 403):
                     logger.warning(
@@ -511,33 +664,68 @@ class VapiRecordingService:
                         call_id=call_id,
                         status=response.status_code,
                     )
+                    last_error = CallLogFetchError(
+                        f"Provider rejected credentials while fetching call logs (HTTP {response.status_code}).",
+                        status_code=response.status_code,
+                    )
                 else:
+                    if response.status_code >= 400:
+                        last_error = CallLogFetchError(
+                            f"Provider returned HTTP {response.status_code} while fetching call logs.",
+                            status_code=response.status_code,
+                        )
                     response.raise_for_status()
-                    return response.content
+                    return bytes(response.content)
             except Exception:
                 logger.warning(
                     "vapi_call_logs_tier1_failed_falling_back",
                     call_id=call_id,
                     exc_info=True,
                 )
+                if last_error is None:
+                    last_error = CallLogFetchError(
+                        "Could not reach provider to fetch call logs."
+                    )
 
         if legacy_url:
             try:
-                response = requests.get(
+                refuse_internal_name(urlparse(legacy_url).hostname or "")
+                response = safe_fetch(
                     legacy_url,
+                    method="GET",
                     timeout=timeout_seconds,
-                    verify=verify_ssl,
-                    stream=True,
+                    max_bytes=MAX_AUDIO_FILE_SIZE,
+                    follow_redirects=True,
                 )
+                if response.status_code in (401, 403):
+                    last_error = CallLogFetchError(
+                        f"Provider rejected credentials while fetching call logs (HTTP {response.status_code}).",
+                        status_code=response.status_code,
+                    )
+                elif response.status_code >= 400:
+                    last_error = CallLogFetchError(
+                        f"Provider returned HTTP {response.status_code} while fetching call logs.",
+                        status_code=response.status_code,
+                    )
                 response.raise_for_status()
-                return response.content
+                return bytes(response.content)
+            except SsrfBlocked:
+                logger.warning("vapi_call_logs_tier2_blocked", call_id=call_id)
+                last_error = CallLogFetchError(
+                    "Provider log URL was blocked by network safety policy."
+                )
             except Exception:
                 logger.warning(
                     "vapi_call_logs_tier2_failed",
                     call_id=call_id,
-                    legacy_url=legacy_url,
                     exc_info=True,
                 )
+                if last_error is None:
+                    last_error = CallLogFetchError(
+                        "Could not reach provider to fetch call logs."
+                    )
+        if raise_on_error and last_error is not None:
+            raise last_error
         return None
 
     @classmethod
@@ -572,6 +760,7 @@ class VapiRecordingService:
         legacy_url: Optional[str] = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         verify_ssl: bool = True,
+        raise_on_error: bool = False,
     ) -> Iterable[dict[str, Any]]:
         """Yield RAW parsed JSON records from the gzip-JSONL log file.
 
@@ -585,14 +774,29 @@ class VapiRecordingService:
             legacy_url=legacy_url,
             timeout_seconds=timeout_seconds,
             verify_ssl=verify_ssl,
+            raise_on_error=raise_on_error,
         )
         if content is None:
             return
 
         buffer = io.BytesIO(content)
-        with gzip.GzipFile(fileobj=buffer) as gz:
-            for raw_line in gz:
-                line = raw_line.decode("utf-8").strip()
+        gz = gzip.GzipFile(fileobj=buffer)
+        try:
+            while True:
+                try:
+                    raw_line = gz.readline()
+                    if not raw_line:
+                        break
+                    line = raw_line.decode("utf-8").strip()
+                except (OSError, EOFError, zlib.error, UnicodeDecodeError) as exc:
+                    # Truncated, corrupt or non-gzip bodies surface as a
+                    # sanitized fetch error instead of an unhandled crash.
+                    logger.warning("vapi_call_logs_malformed", call_id=call_id)
+                    if raise_on_error:
+                        raise CallLogFetchError(
+                            "Provider returned a malformed compressed call log."
+                        ) from exc
+                    raise
                 if not line:
                     continue
                 try:
@@ -603,6 +807,8 @@ class VapiRecordingService:
                         call_id=call_id,
                     )
                     yield {"raw_line": line}
+        finally:
+            gz.close()
 
     @staticmethod
     def _normalise_call_log_entry(payload: dict[str, Any]) -> dict[str, Any]:

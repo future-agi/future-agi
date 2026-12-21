@@ -7,8 +7,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from model_hub.utils.workspace_scope import (
-    request_organization,
     request_workspace_filter,
+    require_request_workspace,
 )
 from simulate.models import SimulatorAgent
 from simulate.serializers.simulator_agent import (
@@ -28,11 +28,14 @@ def _serializer_error_response(errors):
 
 
 def simulator_agent_queryset(request):
-    queryset = SimulatorAgent.no_workspace_objects.filter(deleted=False)
-    organization = request_organization(request)
-    if organization is not None:
-        queryset = queryset.filter(organization=organization)
-    return queryset.filter(request_workspace_filter(request))
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return SimulatorAgent.no_workspace_objects.none()
+    return SimulatorAgent.no_workspace_objects.filter(
+        request_workspace_filter(request),
+        organization=organization,
+        deleted=False,
+    )
 
 
 class SimulatorAgentListView(APIView):
@@ -106,7 +109,11 @@ class CreateSimulatorAgentView(APIView):
         validation_error_response=_serializer_error_response,
     )
     def post(self, request):
-        simulator_agent = request.validated_serializer.save()
+        workspace = require_request_workspace(request)
+        simulator_agent = request.validated_serializer.save(
+            organization=workspace.organization,
+            workspace=workspace,
+        )
         return Response(
             SimulatorAgentSerializer(simulator_agent).data,
             status=status.HTTP_201_CREATED,

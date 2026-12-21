@@ -8,11 +8,13 @@ inspectable for debugging.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 import structlog
 from asgiref.sync import sync_to_async
+from django.db import transaction
 
 from simulate.models.chat_simulator import ChatSimulatorAssistant, ChatSimulatorSession
 from simulate.pydantic_schemas.chat import (
@@ -21,9 +23,9 @@ from simulate.pydantic_schemas.chat import (
     ToolCall,
     ToolCallFunction,
 )
+from simulate.services import chat_constants
 from simulate.services.chat_constants import (
     FUTUREAGI_CHAT_MAX_TOKENS,
-    FUTUREAGI_CHAT_MODEL,
     FUTUREAGI_CHAT_TEMPERATURE,
     MAX_CONVERSATION_TURNS,
 )
@@ -44,6 +46,61 @@ from simulate.services.types.chat import (
 )
 
 logger = structlog.get_logger(__name__)
+
+# Retiring Gemini 3.7 / 3.8 Flash platform simulator models (Vertex AI
+# retirement 2027-01-28). Stored ChatSimulatorAssistant rows pinned to these
+# models follow chat_constants.FUTUREAGI_CHAT_MODEL at call time so existing
+# assistants move automatically when the platform default changes.
+RETIRED_CHAT_SIM_MODEL_BARE_NAMES: frozenset[str] = frozenset(
+    {
+        "gemini-3.7-flash",
+        "gemini-3.8-flash",
+    }
+)
+_RETIRED_CHAT_SIM_PREFIXES: frozenset[str] = frozenset({"", "vertex_ai", "gemini"})
+
+
+def _is_retired_chat_model(model: str | None) -> bool:
+    """Return whether ``model`` names a retiring Gemini 3.7 / 3.8 Flash model."""
+    if not model:
+        return False
+    normalized = model.strip().lower()
+    if not normalized:
+        return False
+    if "/" in normalized:
+        prefix, bare_name = normalized.rsplit("/", 1)
+    else:
+        prefix, bare_name = "", normalized
+    return (
+        prefix in _RETIRED_CHAT_SIM_PREFIXES
+        and bare_name in RETIRED_CHAT_SIM_MODEL_BARE_NAMES
+    )
+
+
+def resolve_chat_assistant_model(
+    stored_model: str | None,
+    *,
+    default_model: str | None = None,
+) -> str:
+    """Resolve the runtime model for a ``ChatSimulatorAssistant`` row.
+
+    Stored rows pinned to a retiring platform default (Gemini 3.7/3.8 Flash)
+    or blank values follow ``chat_constants.FUTUREAGI_CHAT_MODEL`` at call
+    time. Keep a stored model if the configured replacement is also retiring.
+    """
+    fallback = (
+        default_model
+        if default_model is not None
+        else chat_constants.FUTUREAGI_CHAT_MODEL
+    )
+    if not stored_model:
+        return fallback
+    cleaned = stored_model.strip()
+    if not cleaned:
+        return fallback
+    if _is_retired_chat_model(cleaned) and not _is_retired_chat_model(fallback):
+        return fallback
+    return cleaned
 
 
 @dataclass
@@ -103,7 +160,7 @@ class FutureAGIChatService(ChatServiceBlueprint):
             assistant = ChatSimulatorAssistant.objects.create(
                 name=input.name,
                 system_prompt=input.system_prompt,
-                model=input.model or FUTUREAGI_CHAT_MODEL,
+                model=resolve_chat_assistant_model(input.model),
                 temperature=(
                     input.temperature
                     if input.temperature is not None
@@ -212,12 +269,13 @@ class FutureAGIChatService(ChatServiceBlueprint):
     # Messaging
     # ------------------------------------------------------------------
 
-    def send_message(self, input: SendMessageInput) -> SendMessageResult:
-        """Send messages and return the simulator's response.
-
-        Uses synchronous Django ORM for DB access and asyncio.to_thread for
-        the LLM call (which is already sync internally).
-        """
+    def send_message(
+        self,
+        input: SendMessageInput,
+        *,
+        persist_outcome: Callable[[SendMessageResult], None] | None = None,
+    ) -> SendMessageResult:
+        """Generate a reply and save it, optionally atomically with its consumer's outcome."""
         try:
             session = ChatSimulatorSession.objects.select_related("assistant").get(
                 id=input.session_id
@@ -248,11 +306,7 @@ class FutureAGIChatService(ChatServiceBlueprint):
             messages.append(
                 SimulatorMessage(role="user", content=final_content).to_dict()
             )
-            session.messages = messages
-            session.has_chat_ended = True
-            session.status = "ended"
-            session.save(update_fields=["messages", "has_chat_ended", "status"])
-            return SendMessageResult(
+            result = SendMessageResult(
                 success=True,
                 session_id=input.session_id,
                 input_messages=input.messages,
@@ -263,16 +317,29 @@ class FutureAGIChatService(ChatServiceBlueprint):
                 ended_reason="Max conversation turns reached",
                 usage=LLMUsage(),
             )
+            return self._persist_send(session, messages, result, persist_outcome)
 
         assistant = session.assistant
         org_id = input.organization_id or self.organization_id
         ws_id = input.workspace_id or self.workspace_id
+        stored_model = assistant.model
+        resolved_model = resolve_chat_assistant_model(stored_model)
+        if _is_retired_chat_model(stored_model) and not _is_retired_chat_model(
+            resolved_model
+        ):
+            logger.info(
+                "chat_assistant_retired_model_mapped",
+                assistant_id=str(assistant.id),
+                session_id=input.session_id,
+                stored_model=stored_model,
+                resolved_model=resolved_model,
+            )
 
         try:
             response = self._call_llm(
                 messages=messages,
                 system_prompt=assistant.system_prompt,
-                model=assistant.model,
+                model=resolved_model,
                 temperature=assistant.temperature,
                 max_tokens=assistant.max_tokens,
                 organization_id=org_id,
@@ -293,12 +360,12 @@ class FutureAGIChatService(ChatServiceBlueprint):
                 logger.warning(
                     "simulator_empty_response_retrying",
                     session_id=input.session_id,
-                    model=assistant.model,
+                    model=resolved_model,
                 )
                 response = self._call_llm(
                     messages=messages,
                     system_prompt=assistant.system_prompt,
-                    model=assistant.model,
+                    model=resolved_model,
                     temperature=assistant.temperature,
                     max_tokens=assistant.max_tokens,
                     organization_id=org_id,
@@ -317,7 +384,7 @@ class FutureAGIChatService(ChatServiceBlueprint):
                     logger.error(
                         "simulator_empty_response",
                         session_id=input.session_id,
-                        model=assistant.model,
+                        model=resolved_model,
                     )
                     session.status = "error"
                     session.save(update_fields=["status"])
@@ -332,15 +399,7 @@ class FutureAGIChatService(ChatServiceBlueprint):
             # tooling (and so the persona's own context stays text-only).
             messages.append(SimulatorMessage(role="user", content=content).to_dict())
 
-            session.messages = messages
-            session.has_chat_ended = has_chat_ended
-            session.status = "ended" if has_chat_ended else session.status
-            session.total_tokens += usage.total_tokens
-            session.save(
-                update_fields=["messages", "has_chat_ended", "status", "total_tokens"]
-            )
-
-            return SendMessageResult(
+            result = SendMessageResult(
                 success=True,
                 input_messages=input.messages,
                 # The persona's tool_calls (endCall) are intentionally omitted:
@@ -353,6 +412,8 @@ class FutureAGIChatService(ChatServiceBlueprint):
                 ended_reason=ended_reason,
                 usage=usage,
             )
+            if persist_outcome is None:
+                return self._persist_send(session, messages, result, None)
 
         except Exception as e:
             logger.exception(
@@ -363,6 +424,34 @@ class FutureAGIChatService(ChatServiceBlueprint):
             session.status = "error"
             session.save(update_fields=["status"])
             return SendMessageResult(success=False, error=str(e))
+
+        # A failed outcome write must roll back the session save and propagate;
+        # it is not a provider refusal and must not change session status.
+        return self._persist_send(session, messages, result, persist_outcome)
+
+    @staticmethod
+    def _persist_send(
+        session: ChatSimulatorSession,
+        messages: list[dict[str, Any]],
+        result: SendMessageResult,
+        persist_outcome: Callable[[SendMessageResult], None] | None,
+    ) -> SendMessageResult:
+        session.messages = messages
+        session.has_chat_ended = result.has_chat_ended
+        if result.has_chat_ended:
+            session.status = "ended"
+        if result.usage is not None:
+            session.total_tokens += result.usage.total_tokens
+        fields = ["messages", "has_chat_ended", "status", "total_tokens"]
+        if persist_outcome is None:
+            session.save(update_fields=fields)
+        else:
+            # Only persistence is transactional; never hold a row lock while
+            # waiting for the LLM. Acquire the call lock before the session.
+            with transaction.atomic():
+                persist_outcome(result)
+                session.save(update_fields=fields)
+        return result
 
     async def send_message_async(self, input: SendMessageInput) -> SendMessageResult:
         """Async wrapper — delegates to sync send_message via thread."""

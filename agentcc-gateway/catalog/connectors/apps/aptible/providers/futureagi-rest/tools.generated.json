@@ -1,0 +1,774 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.aptible.com/docs/api",
+    "sha256": "7175a0be179196c27b7b2e9ce0aab402ac7f8c4d823249f123892a56cbc48aa4"
+  },
+  "tools": [
+    {
+      "name": "list_aptible_apps",
+      "title": "List Aptible aptible apps",
+      "description": "Retrieve a paginated list of aptible apps from Aptible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts/{account_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aptible apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aptible_app",
+      "title": "Get Aptible aptible app",
+      "description": "Fetch full details for one Aptible aptible app by app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts/{account_id}/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Aptible aptible app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aptible_app",
+      "title": "Create Aptible aptible app",
+      "description": "Create a new aptible app record in Aptible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accounts/{account_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "handle": {
+            "type": "string",
+            "description": "App handle slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "handle"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aptible_app",
+      "title": "Update Aptible aptible app",
+      "description": "Update fields on an existing Aptible aptible app.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/accounts/{account_id}/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Aptible aptible app identifier"
+          },
+          "handle": {
+            "type": "string",
+            "description": "App handle slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aptible_app",
+      "title": "Delete Aptible aptible app",
+      "description": "Permanently delete a aptible app from Aptible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/accounts/{account_id}/apps/{app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Aptible aptible app identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aptible_databases",
+      "title": "List Aptible aptible databases",
+      "description": "Retrieve a paginated list of aptible databases from Aptible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts/{account_id}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aptible databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aptible_database",
+      "title": "Get Aptible aptible database",
+      "description": "Fetch full details for one Aptible aptible database by database_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts/{account_id}/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "Aptible aptible database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aptible_database",
+      "title": "Create Aptible aptible database",
+      "description": "Create a new aptible database record in Aptible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accounts/{account_id}/databases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "handle": {
+            "type": "string",
+            "description": "Database handle"
+          },
+          "type": {
+            "type": "string",
+            "description": "postgresql, redis, or mysql"
+          },
+          "disk_size": {
+            "type": "integer",
+            "description": "Disk size GB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "handle",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aptible_database",
+      "title": "Delete Aptible aptible database",
+      "description": "Permanently delete a aptible database from Aptible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/accounts/{account_id}/databases/{database_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "database_id": {
+            "type": "string",
+            "description": "Aptible aptible database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "database_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aptible_vhosts",
+      "title": "List Aptible aptible vhosts",
+      "description": "Retrieve a paginated list of aptible vhosts from Aptible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/{service_id}/vhosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Aptible service ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aptible vhosts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aptible_vhost",
+      "title": "Get Aptible aptible vhost",
+      "description": "Fetch full details for one Aptible aptible vhost by vhost_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/services/{service_id}/vhosts/{vhost_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Aptible service ID"
+          },
+          "vhost_id": {
+            "type": "string",
+            "description": "Aptible aptible vhost identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "service_id",
+          "vhost_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aptible_vhost",
+      "title": "Create Aptible aptible vhost",
+      "description": "Create a new aptible vhost record in Aptible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/{service_id}/vhosts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Aptible service ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "http_proxy_protocol or tls"
+          },
+          "internal": {
+            "type": "boolean",
+            "description": "Internal VPC only"
+          },
+          "default": {
+            "type": "boolean",
+            "description": "Use default Aptible domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "service_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aptible_vhost",
+      "title": "Delete Aptible aptible vhost",
+      "description": "Permanently delete a aptible vhost from Aptible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/services/{service_id}/vhosts/{vhost_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Aptible service ID"
+          },
+          "vhost_id": {
+            "type": "string",
+            "description": "Aptible aptible vhost identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "service_id",
+          "vhost_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aptible_log_drains",
+      "title": "List Aptible aptible log drains",
+      "description": "Retrieve a paginated list of aptible log drains from Aptible.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts/{account_id}/log_drains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aptible log drains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aptible_log_drain",
+      "title": "Get Aptible aptible log drain",
+      "description": "Fetch full details for one Aptible aptible log drain by log_drain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accounts/{account_id}/log_drains/{log_drain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "log_drain_id": {
+            "type": "string",
+            "description": "Aptible aptible log drain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "log_drain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aptible_log_drain",
+      "title": "Create Aptible aptible log drain",
+      "description": "Create a new aptible log drain record in Aptible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accounts/{account_id}/log_drains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "handle": {
+            "type": "string",
+            "description": "Log drain handle"
+          },
+          "drain_type": {
+            "type": "string",
+            "description": "datadog, https, or syslog_tls_tcp"
+          },
+          "drain_host": {
+            "type": "string",
+            "description": "Destination host"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "handle",
+          "drain_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aptible_log_drain",
+      "title": "Delete Aptible aptible log drain",
+      "description": "Permanently delete a aptible log drain from Aptible.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/accounts/{account_id}/log_drains/{log_drain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Aptible environment ID"
+          },
+          "log_drain_id": {
+            "type": "string",
+            "description": "Aptible aptible log drain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "account_id",
+          "log_drain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scale_aptible_service",
+      "title": "Scale Aptible app service",
+      "description": "Adjust container count and RAM profile on an Aptible service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/services/{service_id}/operations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "description": "Service ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "scale"
+          },
+          "container_count": {
+            "type": "integer",
+            "description": "Target containers"
+          },
+          "container_size": {
+            "type": "integer",
+            "description": "RAM in MB"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "service_id",
+          "type",
+          "container_count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "backup_aptible_db",
+      "title": "Trigger Aptible database backup",
+      "description": "Create an encrypted on-demand snapshot of an Aptible database.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/databases/{database_id}/operations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "Database ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "backup"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.aptible.com",
+        "required": [
+          "database_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

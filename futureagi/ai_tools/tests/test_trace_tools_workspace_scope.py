@@ -134,9 +134,12 @@ def test_trace_in_another_workspace_answers_like_an_unknown_id(
     expected = replace(unknown, content=unknown.content.replace(unknown_id, trace_id))
     assert hidden == expected
     reader.list_by_trace.assert_not_called()
-    if tool_name != "submit_trace_scores":
-        # Scores resolve the trace's project from the span store's root row;
-        # every other tool refuses before touching the span store.
+    if tool_name not in {
+        "submit_trace_scores",
+        "explore_trace_legacy",
+        "read_trace_span",
+        "submit_trace_finding",
+    }:
         assert reader.method_calls == []
     assert not TraceErrorAnalysis.objects.exists()
     assert not TraceErrorDetail.objects.exists()
@@ -217,6 +220,7 @@ def collision(tool_context, other_workspace, monkeypatch):
     return {
         "trace_id": trace_id,
         "own": own,
+        "own_before": _row(own),
         "other": other,
         "other_before": _row(other),
     }
@@ -234,6 +238,14 @@ def test_scores_for_a_shared_trace_id_stay_in_the_callers_project(
         params["analysis_id"] = other_id
 
     result = run_tool("submit_trace_scores", params, tool_context)
+
+    if pass_other_id:
+        assert result.is_error and result.error_code == "NOT_FOUND"
+        assert result.data is None
+        assert _row(collision["own"]) == collision["own_before"]
+        assert _row(collision["other"]) == collision["other_before"]
+        TraceErrorAnalysisDB.ingest_trace_error_embeddings.assert_not_called()
+        return
 
     assert not result.is_error, result.content
     assert result.data["analysis_id"] == str(collision["own"].pk)

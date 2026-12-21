@@ -1,0 +1,748 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://pusher.com/docs/channels/library_auth_reference/rest-api/",
+    "sha256": "de39302bd0b83ab6e1bf8102d4c4638704b7c7120cf24fce36193283fb1508ee"
+  },
+  "tools": [
+    {
+      "name": "list_pusher_channels",
+      "title": "List Pusher pusher channels",
+      "description": "Retrieve a paginated list of pusher channels from Pusher.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pusher channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pusher_channel",
+      "title": "Get Pusher pusher channel",
+      "description": "Fetch full details for one Pusher pusher channel by channel_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/channels/{channel_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Pusher pusher channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pusher_channels",
+      "title": "Search Pusher pusher channels",
+      "description": "Search and filter Pusher pusher channels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/channels/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for pusher channels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pusher_channel",
+      "title": "Update Pusher pusher channel",
+      "description": "Update fields on an existing Pusher pusher channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/apps/{app_id}/channels/{channel_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "channel_name": {
+            "type": "string",
+            "description": "Pusher pusher channel identifier"
+          },
+          "filter_by_prefix": {
+            "type": "string",
+            "description": "presence- or private- prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pusher_events",
+      "title": "List Pusher pusher events",
+      "description": "Retrieve a paginated list of pusher events from Pusher.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pusher events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pusher_event",
+      "title": "Get Pusher pusher event",
+      "description": "Fetch full details for one Pusher pusher event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Pusher pusher event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pusher_event",
+      "title": "Create Pusher pusher event",
+      "description": "Create a new pusher event record in Pusher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Event name"
+          },
+          "channels": {
+            "type": "array",
+            "description": "Target channel names",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "type": "string",
+            "description": "JSON event payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "name",
+          "channels",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pusher_event",
+      "title": "Delete Pusher pusher event",
+      "description": "Permanently delete a pusher event from Pusher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id}/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "event_id": {
+            "type": "string",
+            "description": "Pusher pusher event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_beams_interests",
+      "title": "List Pusher beams interests",
+      "description": "Retrieve a paginated list of beams interests from Pusher.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/beams/interests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum beams interests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_beams_interest",
+      "title": "Get Pusher beams interest",
+      "description": "Fetch full details for one Pusher beams interest by interest_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/beams/interests/{interest_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "interest_name": {
+            "type": "string",
+            "description": "Pusher beams interest identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "interest_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_beams_interest",
+      "title": "Create Pusher beams interest",
+      "description": "Create a new beams interest record in Pusher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/beams/interests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "interests": {
+            "type": "array",
+            "description": "Push interest topics",
+            "items": {
+              "type": "string"
+            }
+          },
+          "apns": {
+            "type": "object",
+            "description": "iOS push alert payload"
+          },
+          "fcm": {
+            "type": "object",
+            "description": "Android push alert payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "interests"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_beams_interest",
+      "title": "Delete Pusher beams interest",
+      "description": "Permanently delete a beams interest from Pusher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id}/beams/interests/{interest_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "interest_name": {
+            "type": "string",
+            "description": "Pusher beams interest identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "interest_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_channel_users",
+      "title": "List Pusher channel users",
+      "description": "Retrieve a paginated list of channel users from Pusher.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/channels/{channel_name}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Pusher channel name parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum channel users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "channel_name",
+          "app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_channel_user",
+      "title": "Get Pusher channel user",
+      "description": "Fetch full details for one Pusher channel user by user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/channels/{channel_name}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Pusher channel name parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Pusher channel user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "channel_name",
+          "app_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_channel_users",
+      "title": "Search Pusher channel users",
+      "description": "Search and filter Pusher channel users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/apps/{app_id}/channels/{channel_name}/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Pusher channel name parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for channel users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "channel_name",
+          "app_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_channel_user",
+      "title": "Delete Pusher channel user",
+      "description": "Permanently delete a channel user from Pusher.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/apps/{app_id}/channels/{channel_name}/users/{user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Pusher channel name parameter"
+          },
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Pusher channel user identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "channel_name",
+          "app_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_pusher_batch_events",
+      "title": "Trigger Pusher batch realtime events",
+      "description": "Publish up to 10 distinct realtime WebSocket events in a single HTTP batch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/batch_events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "batch": {
+            "type": "array",
+            "description": "Array of channel/event payloads",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "batch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_pusher_user_conns",
+      "title": "Terminate Pusher user connections",
+      "description": "Forcibly close all active authenticated WebSocket connections for a user ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/apps/{app_id}/users/{user_id}/terminate_connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "description": "Pusher app id parameter"
+          },
+          "user_id": {
+            "type": "string",
+            "description": "Authenticated user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-us2.pusher.com",
+        "required": [
+          "app_id",
+          "user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

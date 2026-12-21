@@ -1,0 +1,764 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://sdk.goabstract.com/docs/introduction",
+    "sha256": "2196bf78867fa495aed0b3fee89e902e5355af3bd1201afe9564b3c3f9fe04a2"
+  },
+  "tools": [
+    {
+      "name": "list_design_branches",
+      "title": "List Abstract design branches",
+      "description": "Retrieve a paginated list of design branches from Abstract.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum design branches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_design_branch",
+      "title": "Get Abstract design branch",
+      "description": "Fetch full details for one Abstract design branch by branch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Abstract design branch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_design_branch",
+      "title": "Create Abstract design branch",
+      "description": "Create a new design branch record in Abstract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Design feature branch name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Base branch ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "name",
+          "parent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_design_branch",
+      "title": "Update Abstract design branch",
+      "description": "Update fields on an existing Abstract design branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/branches/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Abstract design branch identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Design feature branch name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Base branch ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_design_branch",
+      "title": "Delete Abstract design branch",
+      "description": "Permanently delete a design branch from Abstract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/branches/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Abstract design branch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_design_commits",
+      "title": "List Abstract design commits",
+      "description": "Retrieve a paginated list of design commits from Abstract.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches/{branch_id}/commits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum design commits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_design_commit",
+      "title": "Get Abstract design commit",
+      "description": "Fetch full details for one Abstract design commit by commit_sha.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches/{branch_id}/commits/{commit_sha}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch ID"
+          },
+          "commit_sha": {
+            "type": "string",
+            "description": "Abstract design commit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id",
+          "commit_sha"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_design_commits",
+      "title": "Search Abstract design commits",
+      "description": "Search and filter Abstract design commits by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches/{branch_id}/commits/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for design commits"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_artboard_layers",
+      "title": "List Abstract artboard layers",
+      "description": "Retrieve a paginated list of artboard layers from Abstract.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches/{branch_id}/layers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum artboard layers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_artboard_layer",
+      "title": "Get Abstract artboard layer",
+      "description": "Fetch full details for one Abstract artboard layer by layer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches/{branch_id}/layers/{layer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch ID"
+          },
+          "layer_id": {
+            "type": "string",
+            "description": "Abstract artboard layer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id",
+          "layer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_artboard_layers",
+      "title": "Search Abstract artboard layers",
+      "description": "Search and filter Abstract artboard layers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches/{branch_id}/layers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for artboard layers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_review_requests",
+      "title": "List Abstract review requests",
+      "description": "Retrieve a paginated list of review requests from Abstract.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/review_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum review requests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_review_request",
+      "title": "Get Abstract review request",
+      "description": "Fetch full details for one Abstract review request by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/review_requests/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Abstract review request identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_review_request",
+      "title": "Create Abstract review request",
+      "description": "Create a new review request record in Abstract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/review_requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch under design review"
+          },
+          "reviewer_ids": {
+            "type": "array",
+            "description": "Assigned design reviewer IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id",
+          "reviewer_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_review_request",
+      "title": "Update Abstract review request",
+      "description": "Update fields on an existing Abstract review request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/review_requests/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Abstract review request identifier"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch under design review"
+          },
+          "reviewer_ids": {
+            "type": "array",
+            "description": "Assigned design reviewer IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_review_request",
+      "title": "Delete Abstract review request",
+      "description": "Permanently delete a review request from Abstract.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/review_requests/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Abstract project UUID"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Abstract review request identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_design_branch",
+      "title": "Merge Abstract design branch",
+      "description": "Merge an approved design branch back into Abstract main.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/branches/{branch_id}/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch ID to merge"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_artboard_preview",
+      "title": "Fetch Abstract artboard PNG",
+      "description": "Retrieve high-DPI preview image URL for an artboard at a commit SHA.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/branches/{branch_id}/commits/{commit_sha}/preview"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch ID"
+          },
+          "commit_sha": {
+            "type": "string",
+            "description": "Commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.goabstract.com",
+        "required": [
+          "project_id",
+          "branch_id",
+          "commit_sha"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

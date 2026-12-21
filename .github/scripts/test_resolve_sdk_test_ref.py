@@ -5,6 +5,7 @@ import importlib.util
 import io
 import runpy
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -71,6 +72,14 @@ class ResolverTests(unittest.TestCase):
         probe, seen = self.probe({"fix/tracing": (SHA, []), "dev": (OTHER_SHA, [])})
         self.assertEqual(resolver.choose_ref("", "fix/tracing", "dev", probe), (SHA, "fix/tracing"))
         self.assertEqual(seen, ["fix/tracing"])
+
+    def test_pre_prod_into_main_prefers_pre_prod_then_dev_over_main(self):
+        probe, seen = self.probe({"dev": (SHA, []), "main": (OTHER_SHA, [])})
+        self.assertEqual(resolver.choose_ref("", "pre-prod", "main", probe), (SHA, "dev"))
+        self.assertEqual(seen, ["pre-prod", "dev"])
+        probe2, seen2 = self.probe({"pre-prod": (SHA, []), "dev": (OTHER_SHA, []), "main": (OTHER_SHA, [])})
+        self.assertEqual(resolver.choose_ref("", "pre-prod", "main", probe2), (SHA, "pre-prod"))
+        self.assertEqual(seen2, ["pre-prod"])
 
     def test_main_bound_queue_prefers_main_to_dev_and_ignores_synthetic_ref(self):
         queue = "gh-readonly-queue/main/pr-42"
@@ -231,6 +240,34 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, self.POINTER), (SHA, self.POINTER))
         self.assertEqual(seen, [self.POINTER])
 
+    def test_release_line_head_and_pointer_are_refused(self):
+        for line in ("release/v1.67", "release/v10.0"):
+            probe, seen = self.probe({line: (SHA, []), "dev": (SHA, []), "main": (OTHER_SHA, [])})
+            with self.subTest(head=line), self.assertRaisesRegex(resolver.ResolutionError, "cannot pair SDK refs"):
+                resolver.choose_ref("", line, "dev", probe)
+            self.assertEqual(seen, [])
+            with self.subTest(pointer=line), self.assertRaisesRegex(resolver.ResolutionError, "Invalid release pointer"):
+                resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, line)
+            self.assertEqual(seen, [])
+
+    def test_release_line_base_leaves_line_out_of_chain(self):
+        probe, seen = self.probe({"release/v1.67": (OTHER_SHA, []), "dev": (SHA, []), "main": (OTHER_SHA, [])})
+        self.assertEqual(resolver.choose_ref("", "feature/x", "release/v1.67", probe), (SHA, "dev"))
+        self.assertEqual(seen, ["feature/x", "dev"])
+
+    def test_release_named_tag_in_github_ref_is_refused(self):
+        with patch.dict("os.environ", {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/tags/v1.67.0"}), \
+                self.assertRaisesRegex(resolver.ResolutionError, "Release-named tag"):
+            resolver.branch_inputs()
+
+    def test_forms_that_are_not_a_release_line_are_refused(self):
+        probe, seen = self.probe({})
+        for value in ("release/v1.67.0", "release/v0.0.0", "release/v1", "release/v1.67-rc",
+                      "release/v1.6" + chr(0x667), "release/vx.y"):  # Arabic-Indic digit seven
+            with self.subTest(pointer=value), self.assertRaisesRegex(resolver.ResolutionError, "Invalid release pointer"):
+                resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, value)
+        self.assertEqual(seen, [])
+
     def test_pointer_is_held_to_explicit_rules(self):
         cases = (({}, "does not exist"), ({self.POINTER: (SHA, ["sdkgen/local_api_key.py"])}, "lacks required"))
         for results, message in cases:
@@ -268,11 +305,15 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(seen, [])
 
     def test_main_passes_the_release_pointer_through(self):
-        env = {"GITHUB_EVENT_NAME": "pull_request", "HEAD_REF": self.RELEASE_HEAD, "BASE_REF": "main",
-               "SDK_REF_INPUT": "", "RELEASE_POINTER": self.POINTER, "GITHUB_OUTPUT": "/dev/null"}
-        with patch.dict("os.environ", env), patch.object(resolver, "choose_ref", return_value=(SHA, self.POINTER)) as chosen, \
-                contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(resolver.main(), 0)
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "out.txt"
+            env = {"GITHUB_EVENT_NAME": "pull_request", "HEAD_REF": self.RELEASE_HEAD, "BASE_REF": "main",
+                   "SDK_REF_INPUT": "", "RELEASE_POINTER": self.POINTER, "GITHUB_OUTPUT": str(out)}
+            with patch.dict("os.environ", env), patch.object(resolver, "choose_ref", return_value=(SHA, self.POINTER)) as chosen, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(resolver.main(), 0)
+            chosen.assert_called_once()
+            self.assertIn(f"ref={SHA}", out.read_text(encoding="utf-8"))
         self.assertEqual(chosen.call_args.args[1:3], (self.RELEASE_HEAD, "main"))
         self.assertEqual(chosen.call_args.args[4], self.POINTER)
 

@@ -9,19 +9,23 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone as django_timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework.test import APIClient
 
 from simulate.models import (
     CallExecution,
     HostedHarnessArtifact,
+    HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
     HostedHarnessReceipt,
     HostedHarnessScenario,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.selectors.call_detail import tool_call_count
 from simulate.serializers.hosted_harness import HarnessCallSerializer
 from simulate.services.harness_scenarios import index_scenarios
 from simulate.services.hosted_harness import (
@@ -45,6 +49,7 @@ from simulate.services.hosted_harness_ingestion import (
     ingest_artifact,
     ingest_result_receipt,
 )
+from simulate.utils.processing_outcomes import SILENT_AGENT_SKIP_REASON
 
 BASE = "/simulate/api/harness/attempts"
 
@@ -542,6 +547,11 @@ def test_receipt_for_a_call_that_never_connected_is_failed_and_unscored():
             "HostedHarnessArtifact.no_workspace_objects"
         ) as artifacts,
         patch(
+            "simulate.services.hosted_harness_ingestion."
+            "_select_and_read_hosted_tool_trace",
+            return_value=(None, None),
+        ),
+        patch(
             "simulate.services.hosted_harness_ingestion.transaction.on_commit"
         ) as on_commit,
     ):
@@ -613,6 +623,11 @@ def test_receipt_projects_actual_call_end_time_and_duration():
             "simulate.services.hosted_harness_ingestion."
             "HostedHarnessArtifact.no_workspace_objects"
         ) as artifacts,
+        patch(
+            "simulate.services.hosted_harness_ingestion."
+            "_select_and_read_hosted_tool_trace",
+            return_value=(None, None),
+        ),
         patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
     ):
         artifacts.filter.return_value.order_by.return_value.last.return_value = None
@@ -682,6 +697,35 @@ def test_call_receipt_accepts_explicit_script_completion(script_completed):
     serializer = HarnessCallSerializer(data=call)
     assert serializer.is_valid(), serializer.errors
     assert serializer.validated_data["script_completed"] is script_completed
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        b"",
+        b'{"stray_calls":[{"name":"unmatched"}]}\n',
+        b'{"stray_calls":[{"name":"unmatched"}],"call_execution_id":"call-1"}\n',
+    ],
+)
+def test_read_hosted_tool_trace_excludes_stray_calls_summary(summary):
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client"
+    ) as get_storage:
+        response = get_storage.return_value.get_object.return_value
+        response.read.return_value = (
+            b'{"name":"lookup"}\n{"tool":"book"}\n'
+            b'{"tool_name":"confirm","stray_calls":[]}\n' + summary
+        )
+        calls = _read_hosted_tool_trace(
+            MagicMock(object_key="trace"), None, call_execution_id="call-1"
+        )
+
+    assert calls == [
+        {"name": "lookup"},
+        {"tool": "book"},
+        {"tool_name": "confirm", "stray_calls": []},
+    ]
+    assert tool_call_count([], calls) == 3
 
 
 def test_read_hosted_tool_trace_ignores_blank_and_malformed_lines():
@@ -813,6 +857,16 @@ def test_hosted_job_budget_floor_preserves_request_identity(
     assert job.payload["artifacts"]["max_artifact_bytes"] == effective_budget
     assert job.request_digest == request_digest
     assert payload["artifacts"]["max_artifact_bytes"] == requested_budget
+
+
+def test_artifact_default_follows_setting():
+    from simulate.serializers.harness_job import HarnessArtifactSerializer
+
+    for configured in (5_368_709_120, 2_147_483_648):
+        with override_settings(HARNESS_MAX_ARTIFACT_BYTES=configured):
+            serializer = HarnessArtifactSerializer(data={"level": "full"})
+            assert serializer.is_valid(), serializer.errors
+            assert serializer.validated_data["max_artifact_bytes"] == configured
 
 
 @pytest.mark.django_db
@@ -1328,10 +1382,32 @@ def test_capability_budget_starts_after_sandbox_provisioning(organization, setti
     attempt.save(update_fields=["provider_ref", "state", "updated_at"])
 
     activated_at = registered_at + timedelta(minutes=30)
-    with patch(
-        "simulate.services.hosted_harness.timezone.now", return_value=activated_at
+    joined_locks = []
+
+    def capture_lock(execute, sql, params, many, context):
+        if "FOR UPDATE" in sql:
+            joined_locks.append(
+                f'FROM "{attempt._meta.db_table}"' in sql
+                and f'JOIN "{job._meta.db_table}"' in sql
+                and (
+                    "FOR UPDATE OF" not in sql
+                    or all(
+                        f'"{table}"' in sql.partition("FOR UPDATE OF")[2]
+                        for table in (attempt._meta.db_table, job._meta.db_table)
+                    )
+                )
+            )
+        return execute(sql, params, many, context)
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.timezone.now", return_value=activated_at
+        ),
+        connection.execute_wrapper(capture_lock),
     ):
         activated = activate_attempt_capability(capability)
+    if connection.features.has_select_for_update:
+        assert joined_locks == [True]
 
     job.refresh_from_db()
     attempt.refresh_from_db()
@@ -1487,6 +1563,33 @@ def test_ingress_without_selected_provider_sdk_is_a_typed_502(organization):
 
 
 @pytest.mark.django_db
+def test_ingress_on_a_provider_without_public_ingress_is_a_typed_501(
+    organization, settings
+):
+    settings.HOSTED_SANDBOX_PROVIDER = "boxd"
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="attempt-ingress-boxd-key"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    capability.attempt.provider_ref = "boxd-machine-id"
+    capability.attempt.save(update_fields=["provider_ref", "updated_at"])
+
+    with patch("simulate.services.hosted_sandbox.get_sandbox_provider") as provider:
+        response = APIClient().post(
+            f"{BASE}/{capability.attempt.id}/ingress/",
+            {"port": 8080, "expires_in_seconds": 7200},
+            format="json",
+            **_headers(capability),
+        )
+
+    assert response.status_code == 501, response.content
+    assert response.json()["error"] == "ingress_unsupported"
+    assert response.json()["retryable"] is False
+    assert "not supported on boxd sandboxes" in response.json()["message"]
+    provider.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_new_attempt_atomically_replaces_prior_scenario_receipt(organization):
     job, _ = create_hosted_job(
         organization, _payload(), idempotency_key="receipt-rerun-key"
@@ -1545,9 +1648,13 @@ def test_new_attempt_atomically_replaces_prior_scenario_receipt(organization):
         body["digest"] = canonical_digest(body)
         return body
 
-    original, created = ingest_result_receipt(
-        first.attempt, receipt(first, scenario_attempt=1, status="passed")
-    )
+    with patch(
+        "simulate.services.test_executor.conversation_presence_signals",
+        return_value=(2, True, True),
+    ):
+        original, created = ingest_result_receipt(
+            first.attempt, receipt(first, scenario_attempt=1, status="passed")
+        )
     assert created is True
     job.refresh_from_db()
     assert job.completed_count == 1
@@ -1966,7 +2073,12 @@ def test_artifact_upload_is_content_addressed_and_manifest_is_acked(organization
     required_entries, storage = _upload_required_artifacts(
         client, capability, _headers(capability)
     )
-    assert storage.put_object.call_count == 3
+    promoted_keys = [
+        c.kwargs["object_name"]
+        for c in storage.put_object.call_args_list
+        if "/.staging/" not in c.kwargs["object_name"]
+    ]
+    assert len(promoted_keys) == 3
 
     terminal_payload = {
         "stage": "completed",
@@ -2448,9 +2560,9 @@ def test_artifact_budget_is_rechecked_after_concurrent_upload(organization, sett
     def account_competing_upload(*args, **kwargs):
         # Simulate another scenario finishing its upload between this request's early check and
         # final accounting lock.  The second check must reject the object and clean it up.
-        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
-            uploaded_artifact_bytes=8
-        )
+        HostedHarnessAttempt.no_workspace_objects.filter(
+            id=capability.attempt.id
+        ).update(uploaded_artifact_bytes=8)
 
     storage.put_object.side_effect = account_competing_upload
     with patch(
@@ -2469,8 +2581,346 @@ def test_artifact_budget_is_rechecked_after_concurrent_upload(organization, sett
 
     assert response.status_code == 413
     storage.remove_object.assert_called_once()
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.uploaded_artifact_bytes == 8
     job.refresh_from_db()
-    assert job.uploaded_artifact_bytes == 8
+    assert job.uploaded_artifact_bytes == 0
+
+
+def _put_artifact(client, capability, *, kind: str, content: bytes):
+    digest = hashlib.sha256(content).hexdigest()
+    response = client.generic(
+        "PUT",
+        f"{BASE}/{capability.attempt.id}/artifacts/{digest}/",
+        content,
+        content_type="application/octet-stream",
+        HTTP_X_ARTIFACT_KIND=kind,
+        HTTP_X_ARTIFACT_SIZE=str(len(content)),
+        **_headers(capability),
+    )
+    entry = {
+        "artifact_id": f"sha256:{digest}",
+        "kind": kind,
+        "size": len(content),
+        "scenario_key": None,
+    }
+    return response, entry
+
+
+def _post_terminal_event(client, capability, *, event_id: str, sequence: int = 1):
+    terminal_payload = {
+        "stage": "completed",
+        "reason": None,
+        "failure": None,
+        "scenario_counts": {"passed": 1, "failed": 0, "errored": 0, "skipped": 0},
+    }
+    return client.post(
+        f"{BASE}/{capability.attempt.id}/events/",
+        {
+            "schema_version": "futureagi.harness-event.v1",
+            "events": [
+                {
+                    "event_id": event_id,
+                    "job_id": str(capability.attempt.job_id),
+                    "attempt_id": str(capability.attempt.id),
+                    "attempt_number": capability.attempt.attempt_number,
+                    "sequence": sequence,
+                    "emitted_at": datetime.now(UTC).isoformat(),
+                    "stage": "completed",
+                    "type": "terminal",
+                    "payload": terminal_payload,
+                    "digest": canonical_digest(terminal_payload),
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+
+
+def _post_complete_manifest(client, capability, entries):
+    manifest = {
+        "schema_version": "futureagi.harness-manifest.v1",
+        "job_id": str(capability.attempt.job_id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": capability.attempt.attempt_number,
+        "entries": entries,
+        "complete": True,
+    }
+    manifest["digest"] = canonical_digest(manifest)
+    return client.post(
+        f"{BASE}/{capability.attempt.id}/artifacts/manifest/",
+        manifest,
+        format="json",
+        **_headers(capability),
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "retry_pending",
+    [False, True],
+    ids=["rerun_or_resume", "infra_retry"],
+)
+def test_each_attempt_gets_its_own_artifact_budget(
+    organization, settings, retry_pending
+):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key=f"per-attempt-budget-{retry_pending}"
+    )
+    attempt1_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    client = APIClient()
+    storage = MagicMock()
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp, _ = _put_artifact(
+            client,
+            attempt1_cap,
+            kind="recording_combined",
+            content=b"a" * 880,
+        )
+        assert resp.status_code == 201
+        resp, _ = _put_artifact(
+            client,
+            attempt1_cap,
+            kind="recording_combined",
+            content=b"b" * 200,
+        )
+        assert resp.status_code == 413
+        assert resp.json()["error"] == "artifact_budget_exceeded"
+
+    if not retry_pending:
+        terminal_resp = _post_terminal_event(
+            client, attempt1_cap, event_id=f"term-a1-{retry_pending}"
+        )
+        assert terminal_resp.status_code == 200
+    record_cleanup(
+        attempt1_cap.attempt.id,
+        provider_ref="",
+        verified_absent=True,
+        retry_pending=retry_pending,
+    )
+
+    attempt2_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    attempt2_uploads = [
+        ("transcript", b'[{"role":"user","content":"attempt 2"}]'),
+        ("tool_trace", b'{"tool":"lookup","ok":true}\n'),
+        ("recording_combined", b"c" * 600),
+        ("build", b'{"build":"attempt-2"}'),
+        ("result", b'{"result":"attempt-2"}'),
+        ("log", b"attempt 2 completed\n"),
+    ]
+    attempt2_entries = []
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        for kind, content in attempt2_uploads:
+            resp, entry = _put_artifact(
+                client, attempt2_cap, kind=kind, content=content
+            )
+            assert resp.status_code == 201, f"{kind} rejected: {resp.content}"
+            attempt2_entries.append(entry)
+
+    terminal_resp = _post_terminal_event(
+        client, attempt2_cap, event_id=f"term-a2-{retry_pending}"
+    )
+    assert terminal_resp.status_code == 200
+    manifest_resp = _post_complete_manifest(client, attempt2_cap, attempt2_entries)
+    assert manifest_resp.status_code == 200
+
+    attempt1_cap.attempt.refresh_from_db()
+    attempt2_cap.attempt.refresh_from_db()
+    job.refresh_from_db()
+    expected_attempt2_bytes = sum(len(content) for _, content in attempt2_uploads)
+    assert attempt1_cap.attempt.uploaded_artifact_bytes == 880
+    assert attempt2_cap.attempt.uploaded_artifact_bytes == expected_attempt2_bytes
+    assert job.uploaded_artifact_bytes == 880 + expected_attempt2_bytes
+    assert attempt2_cap.attempt.manifest_acked is True
+
+
+@pytest.mark.django_db
+def test_media_cannot_use_the_protected_evidence_share(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="protected-evidence-share"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    storage = MagicMock()
+
+    entries = []
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        # Media ceiling is int((1000 - 100) * 1.1) = 990 bytes.
+        resp, rec_entry = _put_artifact(
+            client, capability, kind="recording_combined", content=b"r" * 980
+        )
+        assert resp.status_code == 201
+        entries.append(rec_entry)
+
+        # Pushing media past 990 is refused even though total cap is 1100.
+        resp, _ = _put_artifact(
+            client, capability, kind="recording_combined", content=b"x" * 20
+        )
+        assert resp.status_code == 413
+        assert resp.json()["error"] == "artifact_budget_exceeded"
+
+        # Evidence kinds can still use the protected share up to int(1000 * 1.1) = 1100.
+        for kind, content in (
+            ("build", b"b" * 30),
+            ("result", b"s" * 30),
+            ("log", b"l" * 30),
+        ):
+            resp, entry = _put_artifact(client, capability, kind=kind, content=content)
+            assert resp.status_code == 201
+            entries.append(entry)
+
+    assert (
+        _post_terminal_event(client, capability, event_id="term-protected").status_code
+        == 200
+    )
+    manifest_resp = _post_complete_manifest(client, capability, entries)
+    assert manifest_resp.status_code == 200
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.manifest_acked is True
+    assert capability.attempt.uploaded_artifact_bytes == 1070
+
+
+@pytest.mark.django_db
+def test_evidence_kinds_are_hard_capped_per_attempt(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="evidence-hard-cap"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    storage = MagicMock()
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp1, _ = _put_artifact(client, capability, kind="log", content=b"1" * 600)
+        assert resp1.status_code == 201
+        resp2, _ = _put_artifact(client, capability, kind="log", content=b"2" * 500)
+        assert resp2.status_code == 201
+        resp3, _ = _put_artifact(client, capability, kind="log", content=b"3" * 10)
+        assert resp3.status_code == 413
+        assert resp3.json()["error"] == "artifact_budget_exceeded"
+
+    capability.attempt.refresh_from_db()
+    assert capability.attempt.uploaded_artifact_bytes == 1100
+    assert all("/.staging/" in c.args[1] for c in storage.remove_object.call_args_list)
+
+
+@pytest.mark.django_db
+def test_reuploading_a_digest_from_an_earlier_attempt_is_free(organization, settings):
+    settings.HARNESS_MAX_ARTIFACT_BYTES = 1000
+    payload = _payload(
+        artifacts={
+            "level": "traces-and-recordings",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": 1000,
+        }
+    )
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="dedup-across-attempts"
+    )
+    attempt1_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+    client = APIClient()
+    storage = MagicMock()
+    build_bytes = b'{"build":"shared-across-attempts"}' + (b" " * 166)
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        resp, build_entry = _put_artifact(
+            client, attempt1_cap, kind="build", content=build_bytes
+        )
+        assert resp.status_code == 201
+
+    record_cleanup(
+        attempt1_cap.attempt.id,
+        provider_ref="",
+        verified_absent=True,
+        retry_pending=True,
+    )
+    attempt2_cap = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    )
+
+    with patch(
+        "simulate.services.hosted_harness_ingestion.get_storage_client",
+        return_value=storage,
+    ):
+        dup_resp, _ = _put_artifact(
+            client, attempt2_cap, kind="build", content=build_bytes
+        )
+        assert dup_resp.status_code == 200
+        attempt2_cap.attempt.refresh_from_db()
+        assert attempt2_cap.attempt.uploaded_artifact_bytes == 0
+
+        res_resp, result_entry = _put_artifact(
+            client, attempt2_cap, kind="result", content=b'{"ok":true}'
+        )
+        log_resp, log_entry = _put_artifact(
+            client, attempt2_cap, kind="log", content=b"done\n"
+        )
+        assert res_resp.status_code == 201
+        assert log_resp.status_code == 201
+
+    assert (
+        _post_terminal_event(client, attempt2_cap, event_id="term-dedup-a2").status_code
+        == 200
+    )
+    manifest_resp = _post_complete_manifest(
+        client, attempt2_cap, [build_entry, result_entry, log_entry]
+    )
+    assert manifest_resp.status_code == 200
+    attempt2_cap.attempt.refresh_from_db()
+    assert attempt2_cap.attempt.manifest_acked is True
+    assert attempt2_cap.attempt.uploaded_artifact_bytes == len(b'{"ok":true}') + len(
+        b"done\n"
+    )
 
 
 @pytest.mark.django_db
@@ -2831,6 +3281,10 @@ def test_receipt_with_overlong_sub_goal_reason_is_accepted_and_stored_truncated(
     with (
         patch("simulate.tasks.alk_sim.record_call_workers.apply_async"),
         patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
+        patch(
+            "simulate.services.test_executor.conversation_presence_signals",
+            return_value=(2, True, True),
+        ),
         django_capture_on_commit_callbacks(execute=True),
     ):
         result = client.post(
@@ -2855,3 +3309,733 @@ def test_receipt_with_overlong_sub_goal_reason_is_accepted_and_stored_truncated(
     }
     assert eval_outputs_by_name["policy_followed"]["reason"] == "r" * 2000
     assert eval_outputs_by_name["short_goal"]["reason"] == "Kept intact."
+
+
+@pytest.mark.django_db
+def test_hosted_receipt_for_a_silent_call_holds_no_passing_eval(organization):
+    from simulate.services.run_results_v3 import call_outcome
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="silent-agent-receipt-key"
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    provision = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Silent agent",
+            "modality": "text",
+            "personas": [
+                {
+                    "scenario_key": "silent-one",
+                    "name": "Caller",
+                    "situation": "Needs help",
+                    "outcome": "Receives help",
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    provisioned = provision.json()["result"]
+    scenario = provisioned["scenarios"][0]
+    client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["silent-one"],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "silent-one",
+        "scenario_id": scenario["scenario_id"],
+        "scenario_attempt": 1,
+        "world_index": None,
+        "status": "passed",
+        "sub_goals": [
+            {"name": "booking_created", "held": True, "judged": False, "reason": None}
+        ],
+        "evaluations": [],
+        "call": None,
+        "failure": None,
+    }
+    receipt["digest"] = canonical_digest(receipt)
+    _, created = ingest_result_receipt(capability.attempt, receipt)
+    assert created is True
+
+    call = CallExecution.objects.get(
+        hosted_registration__job=job,
+        hosted_registration__scenario_key="silent-one",
+    )
+    (output,) = call.eval_outputs.values()
+    assert output["status"] == "skipped"
+    assert output["source"] == "harness"
+    assert output["reason"] == SILENT_AGENT_SKIP_REASON
+    assert call.call_metadata["processing_skipped"] is True
+    assert call.call_metadata["harness_verdict_withheld"] is True
+    assert call.status == CallExecution.CallStatus.COMPLETED
+    assert call_outcome(call, {}) == "inconclusive"
+
+
+_CUSTOMER_ONLY = [
+    {"role": "user", "content": "Hello? Is anyone there?"},
+    {"role": "user", "content": "Hello?"},
+]
+_ANSWERED = [
+    *_CUSTOMER_ONLY,
+    {"role": "assistant", "content": "Sorry, I am here now. How can I help?"},
+]
+
+
+def _begin_hosted_scenario(organization, workspace, *, key, modality):
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key=key, workspace=workspace
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    client = APIClient()
+    provision = client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "provision",
+            "name": "Hosted silent",
+            "modality": modality,
+            "personas": [
+                {
+                    "scenario_key": "hosted-one",
+                    "name": "Caller",
+                    "situation": "Needs help",
+                    "outcome": "Receives help",
+                }
+            ],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    provisioned = provision.json()["result"]
+    client.post(
+        f"{BASE}/{capability.attempt.id}/scenarios/",
+        {
+            "operation": "begin",
+            "run_test_id": provisioned["run_test_id"],
+            "scenario_keys": ["hosted-one"],
+        },
+        format="json",
+        **_headers(capability),
+    )
+    return job, capability, provisioned["scenarios"][0]["scenario_id"]
+
+
+def _store_transcript_artifact(job, messages, *, kind="transcript"):
+    content = json.dumps({"messages": messages}).encode()
+    digest = hashlib.sha256(content).hexdigest()
+    HostedHarnessArtifact.no_workspace_objects.create(
+        job=job,
+        sha256=digest,
+        kind=kind,
+        size=len(content),
+        content_type="application/json",
+        object_key=f"hosted/{digest}.json",
+        scenario_key="hosted-one",
+    )
+    return digest, content
+
+
+def _hosted_receipt(
+    job,
+    capability,
+    scenario_id,
+    *,
+    modality,
+    transcript=None,
+    turns=0,
+    sub_goals=None,
+    evaluations=None,
+    status="passed",
+):
+    receipt = {
+        "schema_version": "futureagi.harness-result.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(capability.attempt.id),
+        "attempt_number": 1,
+        "scenario_key": "hosted-one",
+        "scenario_id": scenario_id,
+        "scenario_attempt": 1,
+        "world_index": None,
+        "modality": modality,
+        "status": status,
+        "sub_goals": (
+            sub_goals
+            if sub_goals is not None
+            else [
+                {
+                    "name": "booking_created",
+                    "held": True,
+                    "judged": False,
+                    "reason": None,
+                }
+            ]
+        ),
+        "evaluations": evaluations if evaluations is not None else [],
+        "call": {
+            "started_at": "2026-09-28T10:00:00.000Z",
+            "ended_at": "2026-09-28T10:01:00.000Z",
+            "duration_ms": 60_000,
+            "turns": turns,
+            "transcript_artifact": transcript,
+            "recording_artifacts": [],
+        },
+        "failure": None,
+    }
+    receipt["digest"] = canonical_digest(receipt)
+    return receipt
+
+
+def _ingest_hosted(job, capability, receipt, content=None, **kwargs):
+    storage = MagicMock()
+    if content is not None:
+        storage.get_object.return_value.read.return_value = content
+    parsed = {
+        **receipt,
+        "call": {
+            **receipt["call"],
+            "started_at": parse_datetime(receipt["call"]["started_at"]),
+            "ended_at": parse_datetime(receipt["call"]["ended_at"]),
+        },
+    }
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=storage,
+        ),
+        patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
+    ):
+        ingest_result_receipt(capability.attempt, parsed, digest_body=receipt, **kwargs)
+    call = CallExecution.objects.get(
+        hosted_registration__job=job, hosted_registration__scenario_key="hosted-one"
+    )
+    job.refresh_from_db()
+    return call
+
+
+@pytest.mark.django_db
+def test_hosted_silent_receipt_is_not_counted_as_a_completed_scenario(
+    organization, workspace
+):
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key="hosted-silent-count", modality="text"
+    )
+    receipt = _hosted_receipt(job, capability, scenario_id, modality="text", turns=0)
+
+    call = _ingest_hosted(job, capability, receipt)
+
+    assert call.call_metadata["processing_skipped"] is True
+    assert call.call_metadata["harness_verdict_withheld"] is True
+    assert job.completed_count == 0
+    assert HostedHarnessReceipt.no_workspace_objects.get(job=job).status == "passed"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("modality", ["text", "voice"])
+def test_recovered_transcript_restores_the_pass_of_a_call_the_agent_answered(
+    organization, workspace, modality
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key=f"hosted-recovery-{modality}", modality=modality
+    )
+    receipt = _hosted_receipt(job, capability, scenario_id, modality=modality, turns=0)
+    silent = _ingest_hosted(job, capability, receipt)
+    assert silent.call_metadata["processing_skipped"] is True
+    assert call_outcome(silent, {}) == "inconclusive"
+
+    digest, content = _store_transcript_artifact(job, _ANSWERED)
+    call = _ingest_hosted(
+        job,
+        capability,
+        receipt,
+        content,
+        recovered_artifact_ids=[f"sha256:{digest}"],
+    )
+
+    (output,) = call.eval_outputs.values()
+    assert output["output"] == "Passed"
+    assert output["status"] == "completed"
+    assert call.call_metadata["processing_skipped"] is False
+    assert call.call_metadata["processing_skip_reason"] is None
+    assert "harness_verdict_withheld" not in call.call_metadata
+    assert call_outcome(call, {}) == "passed"
+    assert job.completed_count == 1
+
+
+@pytest.mark.django_db
+def test_late_transcript_artifact_updates_execution_counts(organization, workspace):
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key="hosted-late-transcript-count", modality="voice"
+    )
+    receipt = _hosted_receipt(job, capability, scenario_id, modality="voice", turns=0)
+    _ingest_hosted(job, capability, receipt)
+    assert job.completed_count == 0
+
+    transcript_bytes = json.dumps({"messages": _ANSWERED}).encode()
+    transcript_sha = hashlib.sha256(transcript_bytes).hexdigest()
+    storage = MagicMock()
+    storage.get_object.return_value.read.return_value = transcript_bytes
+    with (
+        patch(
+            "simulate.services.hosted_harness_ingestion.get_storage_client",
+            return_value=storage,
+        ),
+        patch("simulate.services.hosted_harness_ingestion.transaction.on_commit"),
+    ):
+        ingest_artifact(
+            capability.attempt,
+            digest=transcript_sha,
+            kind="transcript",
+            size=len(transcript_bytes),
+            stream=io.BytesIO(transcript_bytes),
+            content_type="application/json",
+            scenario_key="hosted-one",
+        )
+
+    job.refresh_from_db()
+    assert job.completed_count == 1
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("modality", ["text", "voice"])
+def test_hosted_receipt_with_a_customer_only_transcript_holds_no_passing_eval(
+    organization, workspace, modality
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization,
+        workspace,
+        key=f"hosted-customer-only-{modality}",
+        modality=modality,
+    )
+    digest, content = _store_transcript_artifact(job, _CUSTOMER_ONLY)
+    receipt = _hosted_receipt(
+        job,
+        capability,
+        scenario_id,
+        modality=modality,
+        transcript=f"sha256:{digest}",
+        turns=2,
+    )
+
+    call = _ingest_hosted(job, capability, receipt, content)
+
+    assert call.simulation_call_type == modality
+    assert call.transcripts.count() + call.chat_messages.count() > 0
+    (output,) = call.eval_outputs.values()
+    assert output["status"] == "skipped"
+    assert output["output"] is None
+    assert call.call_metadata["processing_skipped"] is True
+    assert call.call_metadata["harness_verdict_withheld"] is True
+    assert call_outcome(call, {}) == "inconclusive"
+    assert job.completed_count == 0
+
+
+@pytest.mark.django_db
+def test_hosted_inbound_voice_without_tool_calls_withholds_customer_only_pass(
+    organization, workspace
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key="hosted-inbound-voice-silent", modality="voice"
+    )
+    call = CallExecution.objects.get(
+        hosted_registration__job=job, hosted_registration__scenario_key="hosted-one"
+    )
+    call.call_metadata = {**(call.call_metadata or {}), "call_direction": "inbound"}
+    call.provider_call_data = {}
+    call.save(update_fields=["call_metadata", "provider_call_data"])
+
+    digest, content = _store_transcript_artifact(job, _CUSTOMER_ONLY)
+    receipt = _hosted_receipt(
+        job,
+        capability,
+        scenario_id,
+        modality="voice",
+        transcript=f"sha256:{digest}",
+        turns=2,
+    )
+
+    call = _ingest_hosted(job, capability, receipt, content)
+
+    assert call.call_metadata["harness_verdict_withheld"] is True
+    assert call_outcome(call, {}) == "inconclusive"
+    assert job.completed_count == 0
+
+
+@pytest.mark.django_db
+def test_hosted_voice_with_captured_tool_calls_keeps_its_pass_without_speech(
+    organization, workspace
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key="hosted-voice-tool-calls", modality="voice"
+    )
+    digest, content = _store_transcript_artifact(job, _CUSTOMER_ONLY)
+    receipt = _hosted_receipt(
+        job,
+        capability,
+        scenario_id,
+        modality="voice",
+        transcript=f"sha256:{digest}",
+        turns=2,
+    )
+    trace_art = SimpleNamespace(
+        id=999,
+        kind="tool_trace",
+        sha256="b" * 64,
+        object_key="hosted/tool-trace.jsonl",
+        content_type="application/jsonl",
+    )
+    with patch(
+        "simulate.services.hosted_harness_ingestion._select_and_read_hosted_tool_trace",
+        return_value=(trace_art, [{"name": "transfer_call", "ok": True}]),
+    ):
+        call = _ingest_hosted(job, capability, receipt, content)
+
+    assert not call.call_metadata.get("harness_verdict_withheld")
+    assert call_outcome(call, {}) == "passed"
+    assert job.completed_count == 1
+
+
+@pytest.mark.django_db
+def test_hosted_infra_transcript_loss_with_positive_turns_is_not_withheld(
+    organization, workspace
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key="hosted-infra-loss", modality="voice"
+    )
+    receipt = _hosted_receipt(job, capability, scenario_id, modality="voice", turns=3)
+
+    call = _ingest_hosted(job, capability, receipt)
+
+    assert not call.call_metadata.get("harness_verdict_withheld")
+    assert not call.call_metadata.get("processing_skipped")
+    assert call_outcome(call, {}) == "passed"
+    assert job.completed_count == 1
+
+    # When the lost transcript later arrives as customer-only, withholding re-evaluates.
+    digest, content = _store_transcript_artifact(job, _CUSTOMER_ONLY)
+    call = _ingest_hosted(
+        job,
+        capability,
+        receipt,
+        content,
+        recovered_artifact_ids=[f"sha256:{digest}"],
+    )
+    assert call.call_metadata["harness_verdict_withheld"] is True
+    assert call_outcome(call, {}) == "inconclusive"
+    assert job.completed_count == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("visual", "expected_withheld"),
+    [
+        ({"timeline": {"steps": [{"step": 1}]}}, False),
+        (
+            {
+                "timeline": {"steps": []},
+                "rlds_trajectory": {"object_key": "k", "size": 512},
+            },
+            True,
+        ),
+        ({"rlds_trajectory": {"object_key": "k", "size": 512}}, False),
+        ({"rlds_trajectory": {"object_key": "k", "size": 0}}, True),
+        ({"rlds_trajectory": {"object_key": "k"}}, False),
+        ({"cua_guards": {"ok": True}}, True),
+    ],
+)
+def test_cua_agent_acted_uses_timeline_steps_or_nonempty_rlds_size(
+    visual, expected_withheld
+):
+    from simulate.services.alk_simulate_ingestion import (
+        _skip_harness_evals_without_agent,
+    )
+
+    call = SimpleNamespace(
+        call_metadata={"alk_visual_artifacts": visual},
+        eval_outputs={
+            "h1": {
+                "name": "cua_check",
+                "output": "Passed",
+                "status": "completed",
+                "source": "harness",
+            }
+        },
+        provider_call_data={},
+    )
+    with patch(
+        "simulate.services.test_executor.conversation_presence_signals",
+        return_value=(0, False, False),
+    ):
+        withheld = _skip_harness_evals_without_agent(call)
+    assert withheld is expected_withheld
+
+
+@pytest.mark.django_db
+def test_hosted_silent_withhold_persists_before_eval_dispatch_reads_db(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models.eval_config import SimulateEvalConfig
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key="hosted-save-before-dispatch", modality="text"
+    )
+    call = CallExecution.objects.get(
+        hosted_registration__job=job, hosted_registration__scenario_key="hosted-one"
+    )
+    template = EvalTemplate.objects.create(
+        name="Tone", config={"prompt": "Judge tone"}, organization=organization
+    )
+    SimulateEvalConfig.objects.create(
+        name="Tone",
+        eval_template=template,
+        run_test=call.test_execution.run_test,
+        mapping={"output": "transcript"},
+    )
+    receipt = _hosted_receipt(job, capability, scenario_id, modality="text", turns=0)
+    parsed = {
+        **receipt,
+        "call": {
+            **receipt["call"],
+            "started_at": parse_datetime(receipt["call"]["started_at"]),
+            "ended_at": parse_datetime(receipt["call"]["ended_at"]),
+        },
+    }
+    observed = {}
+
+    def _capture_dispatch(dispatched_call, **_kwargs):
+        fresh = CallExecution.objects.get(id=dispatched_call.id)
+        observed["withheld"] = fresh.call_metadata.get("harness_verdict_withheld")
+        observed["outputs"] = fresh.eval_outputs
+
+    with (
+        patch(
+            "simulate.services.alk_simulate_ingestion._dispatch_evaluations_once",
+            side_effect=_capture_dispatch,
+        ),
+        patch("simulate.services.alk_simulate_ingestion._dispatch_csat_once"),
+        patch("simulate.services.hosted_harness_ingestion.dispatch_worker_read"),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        ingest_result_receipt(capability.attempt, parsed, digest_body=receipt)
+
+    assert observed["withheld"] is True
+    (output,) = observed["outputs"].values()
+    assert output["status"] == "skipped"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("modality", ["text", "voice"])
+def test_hosted_receipt_the_agent_answered_keeps_its_pass(
+    organization, workspace, modality
+):
+    from simulate.services.run_results_v3 import call_outcome
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key=f"hosted-answered-{modality}", modality=modality
+    )
+    digest, content = _store_transcript_artifact(job, _ANSWERED)
+    receipt = _hosted_receipt(
+        job,
+        capability,
+        scenario_id,
+        modality=modality,
+        transcript=f"sha256:{digest}",
+        turns=3,
+    )
+
+    call = _ingest_hosted(job, capability, receipt, content)
+
+    (output,) = call.eval_outputs.values()
+    assert output["output"] == "Passed"
+    assert not call.call_metadata.get("processing_skipped")
+    assert call_outcome(call, {}) == "passed"
+    assert job.completed_count == 1
+
+
+_EITHER_SIDE_REASON = (
+    "We could not find enough conversation from either side to process this call."
+)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("modality", ["text", "voice"])
+@pytest.mark.parametrize("signals", [None, (2, False, False)])
+def test_platform_eval_job_after_a_silent_ingest_keeps_the_call_inconclusive(
+    organization, workspace, modality, signals
+):
+    """The eval job rewrites the skip reason; the withheld verdict must outlive it."""
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models.eval_config import SimulateEvalConfig
+    from simulate.services.run_results_v3 import build_call_rows, call_outcome
+    from simulate.services.test_executor import TestExecutor
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key=f"hosted-eval-job-{modality}", modality=modality
+    )
+    receipt = _hosted_receipt(job, capability, scenario_id, modality=modality, turns=0)
+    call = _ingest_hosted(job, capability, receipt)
+    assert call.call_metadata["processing_skipped"] is True
+    template = EvalTemplate.objects.create(
+        name="Tone", config={"prompt": "Judge the tone"}, organization=organization
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        name="Tone", eval_template=template, run_test=call.test_execution.run_test
+    )
+    run_test = call.test_execution.run_test
+    run_test.enable_tool_evaluation = False
+    run_test.save(update_fields=["enable_tool_evaluation"])
+
+    executor = TestExecutor(initialize_voice_service=False)
+    patches = [
+        patch("simulate.services.test_executor.close_old_connections", lambda: None),
+        patch.object(
+            TestExecutor,
+            "_get_call_transcript_data",
+            return_value={"transcript": ""},
+        ),
+    ]
+    if signals is not None:
+        patches.append(
+            patch.object(
+                TestExecutor, "_get_conversation_presence_signals", return_value=signals
+            )
+        )
+    for item in patches:
+        item.start()
+    try:
+        executor._run_simulate_evaluations(call, eval_config_ids=[eval_config.id])
+    finally:
+        for item in patches:
+            item.stop()
+
+    call.refresh_from_db()
+    assert call.call_metadata["processing_skip_reason"] != SILENT_AGENT_SKIP_REASON
+    if signals is not None:
+        assert call.call_metadata["processing_skip_reason"] == _EITHER_SIDE_REASON
+    assert call_outcome(call, {}) == "inconclusive"
+    rows, _ = build_call_rows(call.test_execution, [call], [], set())
+    assert rows[0]["outcome"] == "inconclusive"
+    assert rows[0]["harness_outcome_status"] is None
+
+
+@pytest.mark.django_db
+def test_hosted_scenario_count_scopes_its_silent_filter_to_the_run(
+    organization, workspace
+):
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.models import RunTest, Scenarios, TestExecution
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key="hosted-silent-scope", modality="text"
+    )
+    digest, content = _store_transcript_artifact(job, _ANSWERED)
+    receipt = _hosted_receipt(
+        job,
+        capability,
+        scenario_id,
+        modality="text",
+        transcript=f"sha256:{digest}",
+        turns=3,
+    )
+    answered = _ingest_hosted(job, capability, receipt, content)
+    assert answered.call_metadata.get("harness_verdict_withheld") is not True
+    assert job.completed_count == 1
+
+    other_run = RunTest.objects.create(
+        name="Other run", organization=organization, workspace=workspace
+    )
+    other_execution = TestExecution.objects.create(
+        run_test=other_run, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    other_scenario = Scenarios.objects.create(
+        name="Other scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    for _ in range(3):
+        CallExecution.objects.create(
+            test_execution=other_execution,
+            scenario=other_scenario,
+            status="completed",
+            call_metadata={"harness_verdict_withheld": True},
+            eval_outputs={},
+        )
+
+    with CaptureQueriesContext(connection) as queries:
+        update_execution_counts(job)
+
+    job.refresh_from_db()
+    assert job.completed_count == 1
+    (silent,) = [
+        q["sql"] for q in queries if "harness_verdict_withheld" in q["sql"].lower()
+    ]
+    assert 'FROM "simulate_call_execution"' not in silent
+    assert job.id.hex in silent.replace("-", "")
+
+
+@pytest.mark.django_db
+def test_hosted_text_agent_that_only_acted_keeps_its_pass(organization, workspace):
+    from simulate.services.run_results_v3 import call_outcome
+
+    job, capability, scenario_id = _begin_hosted_scenario(
+        organization, workspace, key="hosted-tool-calls-only", modality="text"
+    )
+    digest, content = _store_transcript_artifact(
+        job,
+        [
+            {"role": "user", "content": "Please transfer me to billing."},
+            {
+                "role": "tool_calls",
+                "content": "",
+                "tool_calls": [
+                    {
+                        "id": "call_1",
+                        "name": "transfer_call",
+                        "arguments": {"department": "billing"},
+                    }
+                ],
+            },
+        ],
+    )
+    receipt = _hosted_receipt(
+        job,
+        capability,
+        scenario_id,
+        modality="text",
+        transcript=f"sha256:{digest}",
+        turns=2,
+    )
+
+    call = _ingest_hosted(job, capability, receipt, content)
+
+    (output,) = call.eval_outputs.values()
+    assert output["output"] == "Passed"
+    assert not call.call_metadata.get("processing_skipped")
+    assert call_outcome(call, {}) == "passed"
+    assert job.completed_count == 1

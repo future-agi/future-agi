@@ -29,6 +29,7 @@ class SetupTestInput:
     run_test_id: str
     scenario_ids: list[str]
     simulator_id: str | None = None
+    include_row_ids: bool = True
 
 
 @dataclass
@@ -63,6 +64,7 @@ class CreateCallRecordsInput:
     scenarios: list[dict[str, Any]]
     simulator_agent: dict[str, Any] | None = None
     agent_definition: dict[str, Any] | None = None
+    return_call_ids: bool = True
 
 
 @dataclass
@@ -96,11 +98,13 @@ class GetUnlaunchedCallsInput:
     """
     Input for get_unlaunched_call_ids activity.
 
-    Activity: After continue-as-new, workflow needs to know which calls
-    haven't been launched yet. Queries DB for calls where launched=False.
+    Activity: After continue-as-new or during paged launch, workflow needs to know
+    which calls haven't been launched yet. Queries DB for calls with PENDING status.
     """
 
     test_execution_id: str
+    after_call_id: str | None = None
+    limit: int | None = None
 
 
 @dataclass
@@ -108,10 +112,12 @@ class GetUnlaunchedCallsOutput:
     """
     Output from get_unlaunched_call_ids activity.
 
-    Returns the list of call IDs that haven't been launched yet.
+    Returns a bounded page (or full legacy list) of unlaunched call IDs.
     """
 
     call_ids: list[str] = field(default_factory=list)
+    has_more: bool = False
+    next_after_call_id: str | None = None
 
 
 @dataclass
@@ -223,6 +229,9 @@ class PrepareCallOutput:
 
     # Error handling
     error: str | None = None
+    # The sentence a person sees as the call's reason when the error is a
+    # provider setup that cannot be simulated; empty for any other error.
+    reason: str = ""
 
 
 @dataclass
@@ -1106,13 +1115,16 @@ class RunBridgeInput:
     call_id: str
     room_name: str
     connection_type: str  # "web_vapi", "web_retell", "web_livekit_bridge"
-    customer_api_key: str
-    customer_assistant_id: str
+    # Accept-only: set values are used as they are; when customer_api_key and
+    # the LiveKit key and secret are all empty, the activity reads them by
+    # call id.
+    customer_api_key: str = ""
+    customer_assistant_id: str = ""
     max_duration_seconds: int = 2100
     # LiveKit bridge-specific fields
     customer_livekit_url: str = ""
-    customer_livekit_api_key: str = ""
-    customer_livekit_api_secret: str = ""
+    customer_livekit_api_key: str = ""  # accept-only, as above
+    customer_livekit_api_secret: str = ""  # accept-only, as above
 
 
 @dataclass

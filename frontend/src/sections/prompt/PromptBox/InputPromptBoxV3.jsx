@@ -1,8 +1,9 @@
+import { sanitizeRichTextHtml } from "src/utils/richTextHtml";
+
 import {
   Box,
   Button,
   debounce,
-  Drawer,
   IconButton,
   useTheme,
 } from "@mui/material";
@@ -28,22 +29,21 @@ import { useController, useWatch } from "react-hook-form";
 import { getRandomId } from "src/utils/utils";
 import { ConfirmDialog } from "src/components/custom-dialog";
 
-import GeneratePrompt from "../PromptDrawer/GeneratePrompt";
 
 import UploadedImageViewer from "./UploadedImageViewer";
 import GeneratePromptBolt from "./GeneratePromptBolt";
 import CustomImageBlot from "./CustomImageBlot";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const Delta = Quill.import("delta");
 
 Quill.register("formats/customImage", CustomImageBlot);
 Quill.register("formats/generatePrompt", GeneratePromptBolt);
 
-function parseHtmlToBlocks(htmlString) {
+export function parseHtmlToBlocks(htmlString) {
   // Use DOMParser instead of creating element in document
   const parser = new DOMParser();
-  const doc = parser.parseFromString(htmlString, "text/html");
+  const doc = parser.parseFromString(sanitizeRichTextHtml(htmlString), "text/html");
   const nodes = Array.from(doc.body.childNodes);
 
   const blocks = [];
@@ -378,7 +378,7 @@ const InputPromptBoxV3 = ({
       setGeneratePromptVisibility(quill);
       applyFormatting(quill);
     }
-    const text = quillRef.current.getSemanticHTML();
+    const text = sanitizeRichTextHtml(quillRef.current.getSemanticHTML());
     const blocks = parseHtmlToBlocks(text);
     contentField.onChange(blocks);
     if (source === "user") {
@@ -444,7 +444,6 @@ const InputPromptBoxV3 = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quillRef]);
 
-  const covered = useDrawerCovered(generatePromptOpen);
   return (
     <Box
       sx={{
@@ -569,10 +568,9 @@ const InputPromptBoxV3 = ({
         removeImageBlot={removeImageBlot}
         replaceImageBlot={replaceImageBlot}
       />
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         open={generatePromptOpen}
-        sx={coveredDrawerSx(covered)}
         onClose={() => setGeneratePromptOpen(false)}
         PaperProps={{
           sx: {
@@ -580,8 +578,6 @@ const InputPromptBoxV3 = ({
             width: "calc(100% - 450px)",
             position: "fixed",
             zIndex: 1,
-            borderRadius: "8px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -590,19 +586,6 @@ const InputPromptBoxV3 = ({
           },
         }}
       >
-        <GeneratePrompt
-          open={generatePromptOpen}
-          onClose={handleClose}
-          onApply={(newContent) => {
-            quillRef.current.setContents(
-              new Delta().insert(newContent),
-              "user",
-            );
-            setGeneratePromptVisibility(quillRef.current);
-            setGeneratePromptOpen(false);
-          }}
-          setIsDirty={handleSetIsDirty}
-        />
         <ConfirmDialog
           content="Are you sure you want to proceed?"
           action={
@@ -622,7 +605,7 @@ const InputPromptBoxV3 = ({
           title="Confirm Action"
           message="Are you sure you want to proceed? Your data will be lost"
         />
-      </Drawer>
+      </SideDrawer>
     </Box>
   );
 };

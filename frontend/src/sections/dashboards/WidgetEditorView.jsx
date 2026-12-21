@@ -1,4 +1,6 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
+import { copyToClipboard } from "src/utils/copyToClipboard";
+import { replayBlockProps } from "src/utils/replay-block";
 import { statusColors } from "src/utils/runStatus";
 import React, {
   useState,
@@ -45,6 +47,7 @@ import { alpha } from "@mui/material/styles";
 import ReactApexChart from "react-apexcharts";
 import ChartLegend from "./ChartLegend";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DashboardSkillValuePicker, {
   FilterValuePickerFrame,
 } from "./DashboardSkillValuePicker";
@@ -78,6 +81,7 @@ import {
   usePropertyCatalog,
   useSimulationAgents,
 } from "src/hooks/useDashboards";
+import { useCrossWorkspaceRecovery } from "src/hooks/use_cross_workspace_recovery";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import Iconify from "src/components/iconify";
@@ -122,13 +126,17 @@ import {
 
 import {
   DEFAULT_DECIMALS,
+  DISTRIBUTION_CHART_TYPE,
+  buildDistributionQueryConfig,
   escapeHtml,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAggColumnLabel,
   getAutoDecimals,
+  getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
+  isDistributionQuery,
   getPlottedChartSeries,
   getChartTimeWindow,
   getTableBucketPlan,
@@ -136,6 +144,7 @@ import {
   isDenseChartSeries,
   getChartMarkerSizes,
   isAbsentChartPoint,
+  buildHorizontalBarRows,
   getSeriesScalar,
   groupPieSeries,
   getSuggestedUnitConfig,
@@ -293,6 +302,12 @@ const CHART_TYPES = [
     icon: "solar:hashtag-linear",
     group: "other",
   },
+  {
+    label: "Distribution",
+    value: "distribution",
+    icon: "solar:chart-2-linear",
+    group: "other",
+  },
 ];
 
 // Curated list of unit presets shown in the widget editor's Unit
@@ -342,7 +357,7 @@ const METRIC_CATEGORIES = [
   },
   {
     key: "simulation",
-    label: "Simulate",
+    label: "Environments",
     icon: "solar:bot-linear",
     source: "simulation",
   },
@@ -504,7 +519,7 @@ export function WidgetCatalogOption({ option, onSelect }) {
     both: "Traces, Datasets",
     traces: "Traces",
     datasets: "Datasets",
-    simulation: "Simulate",
+    simulation: "Environments",
     users: "Users",
     sessions: "Sessions",
     prompts: "Prompts",
@@ -528,14 +543,14 @@ export function WidgetCatalogOption({ option, onSelect }) {
     >
       <Iconify
         icon={METRIC_TYPE_ICONS[option.type] || "solar:settings-linear"}
-        width={16}
+        width={14}
         sx={{ color: "text.disabled", flexShrink: 0 }}
       />
       <Typography
         variant="body2"
         title={option.name}
         sx={{
-          fontSize: "12px",
+          fontSize: "11px",
           flex: 1,
           overflow: "hidden",
           textOverflow: "ellipsis",
@@ -642,6 +657,7 @@ export function buildWidgetCatalogPickerOptions({
   selectedMetricSources = [],
   selectedMetrics = [],
   metricTargetIndex = null,
+  selectedFilters = [],
   selectedBreakdowns = [],
   otherBreakdownCount = 0,
   targetMetricSource = null,
@@ -655,6 +671,7 @@ export function buildWidgetCatalogPickerOptions({
         selectedMetricSources,
         selectedMetrics,
         metricTargetIndex,
+        selectedFilters,
         selectedBreakdowns,
         otherBreakdownCount,
         targetMetricSource,
@@ -853,10 +870,16 @@ export function buildWidgetCursorAttributeOptions(
 
 // Skill-trace breakdowns (SKILL-TRACES §6.6 Dashboards, lane ST9): system
 // dimensions resolved on the server from skill load rows, so a widget can
-// split requests by skill, skill version or the agent that loaded it.
-// Cohorts overlap, so these series are never stacked into a total.
+// split requests by skill, skill version, the agent that loaded it, or a
+// file from a published version that an agent read (each series is named
+// by the server from the stored version). Cohorts overlap, so these series
+// are never stacked into a total.
 // The breakdowns share their ids and names with the skill filter fields.
-export const SKILL_BREAKDOWN_OPTIONS = dashboardSkillFields.map((field) =>
+// Skill file read is a breakdown only, not a dashboard skill filter field.
+export const SKILL_BREAKDOWN_OPTIONS = [
+  ...dashboardSkillFields,
+  { id: "skill_file", name: OBSERVE_SKILL_COPY.widget.skillFile },
+].map((field) =>
   Object.freeze({
     id: field.id,
     name: field.name,
@@ -1214,6 +1237,7 @@ export function isWidgetCatalogOptionAllowed(
     selectedMetricSources = [],
     selectedMetrics = [],
     metricTargetIndex = null,
+    selectedFilters = [],
     selectedBreakdowns = [],
     otherBreakdownCount = 0,
     targetMetricSource = null,
@@ -1223,18 +1247,29 @@ export function isWidgetCatalogOptionAllowed(
     const dimensions = selectedBreakdowns.filter(
       (item) => item.id || item.name,
     );
+    const activeFilters = selectedFilters.filter(
+      (item) => item.id || item.name,
+    );
     const prospectiveMetrics = [
       ...selectedMetrics.filter((_, index) => index !== metricTargetIndex),
       metric,
     ];
-    // Reuse the breakdown guard for both selection orders. A replacement must
-    // remove only its target; retained metrics and saved dimensions stay intact.
+    const prospectiveSources = prospectiveMetrics.map(
+      getWidgetMetricAdapterSource,
+    );
+    // Reuse the breakdown and filter guards for both selection orders so
+    // choosing a metric never silently drops existing global filters or breakdowns.
+    const filtersOk = activeFilters.every((filter) =>
+      isWidgetCatalogOptionAllowed(filter, "filter", {
+        selectedMetrics: prospectiveMetrics,
+        selectedMetricSources: prospectiveSources,
+      }),
+    );
+    if (!filtersOk) return false;
     return dimensions.every((breakdown) =>
       isWidgetCatalogOptionAllowed(breakdown, "breakdown", {
         selectedMetrics: prospectiveMetrics,
-        selectedMetricSources: prospectiveMetrics.map(
-          getWidgetMetricAdapterSource,
-        ),
+        selectedMetricSources: prospectiveSources,
         otherBreakdownCount: dimensions.length - 1,
       }),
     );
@@ -1301,7 +1336,11 @@ export function isWidgetCatalogOptionAllowed(
       : targetsTrace;
   }
 
-  const selectedSources = new Set(selectedMetricSources);
+  const effectiveSources =
+    pickerMode === "filter" && selectedMetricSources.length === 0
+      ? ["traces"]
+      : selectedMetricSources;
+  const selectedSources = new Set(effectiveSources);
   if (
     selectedSources.has("datasets") &&
     targetsDataset &&
@@ -1633,7 +1672,7 @@ function ToggleButtons({ options, value, onChange, theme }) {
             px: 1.5,
             py: 0.5,
             cursor: "pointer",
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: value === opt.value ? 600 : 400,
             color:
               value === opt.value
@@ -1735,7 +1774,7 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
           onChange={(e) => onChange("label", e.target.value)}
           placeholder="e.g. Cost ($)"
           inputProps={{ maxLength: AXIS_LABEL_MAX_LENGTH }}
-          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
+          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "11px" } }}
         />
       </Stack>
 
@@ -1760,7 +1799,7 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
           onChange={(e) =>
             onChange("unit", e.target.value === "custom" ? "" : e.target.value)
           }
-          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
+          sx={{ width: 180, "& .MuiOutlinedInput-root": { fontSize: "11px" } }}
         >
           {UNIT_PRESETS.map((opt) => (
             <MenuItem key={opt.value} value={opt.value}>
@@ -1876,14 +1915,14 @@ function AxisSection({ title, config, onChange, theme, showReset, onReset }) {
             value={config.min}
             onChange={(e) => onChange("min", e.target.value)}
             placeholder="Min"
-            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
+            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "11px" } }}
           />
           <TextField
             size="small"
             value={config.max}
             onChange={(e) => onChange("max", e.target.value)}
             placeholder="Max"
-            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "12px" } }}
+            sx={{ width: 80, "& .MuiOutlinedInput-root": { fontSize: "11px" } }}
           />
         </Stack>
       </Stack>
@@ -1942,11 +1981,13 @@ function AggregationPicker({
   onChange,
   extraOptions,
   allowedAggregations,
+  disabled = false,
 }) {
   const [anchorEl, setAnchorEl] = useState(null);
   const [showPercentiles, setShowPercentiles] = useState(false);
 
   const handleOpen = (e) => {
+    if (disabled) return;
     setAnchorEl(e.currentTarget);
     setShowPercentiles(false);
   };
@@ -1988,10 +2029,15 @@ function AggregationPicker({
         label={current?.label || value}
         size="small"
         variant="outlined"
-        onClick={handleOpen}
-        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-        onDelete={handleOpen}
-        sx={{ mt: 1, cursor: "pointer" }}
+        disabled={disabled}
+        onClick={disabled ? undefined : handleOpen}
+        deleteIcon={
+          disabled ? undefined : (
+            <Iconify icon="solar:alt-arrow-down-linear" width={13} />
+          )
+        }
+        onDelete={disabled ? undefined : handleOpen}
+        sx={{ mt: 1, cursor: disabled ? "default" : "pointer" }}
       />
       <Popper
         open={open}
@@ -2014,7 +2060,7 @@ function AggregationPicker({
                       primary={opt.label}
                       primaryTypographyProps={{
                         variant: "body2",
-                        fontSize: "12px",
+                        fontSize: "11px",
                       }}
                     />
                   </ListItemButton>
@@ -2033,7 +2079,7 @@ function AggregationPicker({
                           primary={opt.label}
                           primaryTypographyProps={{
                             variant: "body2",
-                            fontSize: "12px",
+                            fontSize: "11px",
                           }}
                         />
                       </ListItemButton>
@@ -2051,7 +2097,7 @@ function AggregationPicker({
                         primary="Percentile"
                         primaryTypographyProps={{
                           variant: "body2",
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: percentileAggs.some(
                             (p) => p.value === value,
                           )
@@ -2061,7 +2107,7 @@ function AggregationPicker({
                       />
                       <Iconify
                         icon="solar:alt-arrow-right-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.secondary" }}
                       />
                     </ListItemButton>
@@ -2076,14 +2122,14 @@ function AggregationPicker({
                 >
                   <Iconify
                     icon="solar:alt-arrow-left-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary", mr: 0.5 }}
                   />
                   <ListItemText
                     primary="Percentile"
                     primaryTypographyProps={{
                       variant: "body2",
-                      fontSize: "12px",
+                      fontSize: "11px",
                       fontWeight: 600,
                     }}
                   />
@@ -2100,7 +2146,7 @@ function AggregationPicker({
                       primary={opt.label}
                       primaryTypographyProps={{
                         variant: "body2",
-                        fontSize: "12px",
+                        fontSize: "11px",
                       }}
                     />
                   </ListItemButton>
@@ -2124,6 +2170,7 @@ AggregationPicker.propTypes = {
     }),
   ),
   allowedAggregations: PropTypes.arrayOf(PropTypes.string),
+  disabled: PropTypes.bool,
 };
 
 const inferFilterValueStorageType = (value, configuredType) => {
@@ -2345,7 +2392,7 @@ export function FilterValuePickerPopup({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </InputAdornment>
@@ -2418,6 +2465,7 @@ export function FilterValuePickerPopup({
         {canSpecifyExactValue && (
           <ButtonBase
             component="div"
+            {...replayBlockProps()}
             data-widget-filter-exact-value={exactSearchValue}
             onClick={() => toggleValue(exactSearchValue, exactValueType)}
             sx={{
@@ -2444,7 +2492,7 @@ export function FilterValuePickerPopup({
               variant="body2"
               noWrap
               title={`Specify: ${exactSearchValue}`}
-              sx={{ minWidth: 0, fontSize: "12px" }}
+              sx={{ minWidth: 0, fontSize: "11px" }}
             >
               Specify: <strong>{exactSearchValue}</strong>
             </Typography>
@@ -2505,7 +2553,7 @@ export function FilterValuePickerPopup({
                 variant="body2"
                 noWrap
                 title={String(opt.label ?? opt.value ?? "")}
-                sx={{ minWidth: 0, fontSize: "12px" }}
+                sx={{ minWidth: 0, fontSize: "11px" }}
               >
                 {opt.label || opt.value}
               </Typography>
@@ -2591,8 +2639,33 @@ function WidgetEditorBody() {
     data: dashboard,
     isLoading: isDashboardLoading,
     isError: isDashboardError,
+    error: dashboardError,
     refetch: refetchDashboard,
   } = useDashboardDetail(dashboardId);
+
+  // Auto-resolve and switch workspace when a dashboard 404s because it
+  // belongs to a different workspace than the one the user is currently in.
+  const {
+    isResolving: isResolvingWorkspace,
+    isSwitching: isSwitchingWorkspace,
+    resolveAttempted: resolveAttemptedWorkspace,
+    resolveError: resolveWorkspaceError,
+    switchError: switchWorkspaceError,
+    retryResolve: retryResolveWorkspace,
+  } = useCrossWorkspaceRecovery({
+    dashboardId,
+    isError: isDashboardError,
+    error: dashboardError,
+    isLoading: isDashboardLoading,
+  });
+  // A transient resolve failure (network / 5xx) must not render as
+  // "not found" — it falls through to the editorLoadState error branch
+  // with the retry UI. A failed workspace switch is the same: the dashboard
+  // exists, the user just could not be moved to it.
+  const resolveWorkspaceFailedTransiently =
+    (Boolean(resolveWorkspaceError) &&
+      resolveWorkspaceError?.statusCode !== 404) ||
+    Boolean(switchWorkspaceError);
   const createMutation = useCreateWidget();
   const updateMutation = useUpdateWidget();
   const deleteMutation = useDeleteWidget();
@@ -3041,6 +3114,7 @@ function WidgetEditorBody() {
     () => ({
       selectedMetricSources,
       selectedMetrics: metrics,
+      selectedFilters: filters,
       selectedBreakdowns: breakdowns,
       metricTargetIndex: pickerMode === "metric" ? pickerTargetIndex : null,
       otherBreakdownCount: breakdowns.filter(
@@ -3050,6 +3124,7 @@ function WidgetEditorBody() {
     }),
     [
       metrics,
+      filters,
       breakdowns,
       pickerMode,
       pickerTargetIndex,
@@ -3218,7 +3293,13 @@ function WidgetEditorBody() {
         setTimePreset(initialTime.timePreset);
         setCustomDateRange(initialTime.customDateRange);
         setGranularity(qc.granularity || "day");
-        setChartType(cc.chartType || cc.chart_type || "line");
+        // A distribution query only charts as a distribution, whatever chart
+        // type was saved beside it.
+        setChartType(
+          isDistributionQuery(qc)
+            ? DISTRIBUTION_CHART_TYPE
+            : cc.chartType || cc.chart_type || "line",
+        );
         // Restore axis config if saved
         const savedAxis = cc.axis_config;
         if (savedAxis) {
@@ -3467,9 +3548,16 @@ function WidgetEditorBody() {
     return base;
   };
 
+  // Other chart types send no query_mode at all, so their queries (and cached
+  // results) are unchanged.
+  const isDistributionChart = chartType === DISTRIBUTION_CHART_TYPE;
+  const distributionConfigError = isDistributionChart
+    ? getDistributionConfigError(metrics, breakdowns)
+    : null;
+
   const buildQueryConfig = useCallback(() => {
     const timeRange = buildTimeRangePayload(timePreset, customDateRange);
-    return {
+    const queryConfig = {
       project_ids: widgetProjectIds,
       time_range: timeRange,
       granularity,
@@ -3482,6 +3570,9 @@ function WidgetEditorBody() {
         .filter((b) => b.id)
         .map((b) => buildBreakdownPayload(b)),
     };
+    return isDistributionChart
+      ? buildDistributionQueryConfig(queryConfig)
+      : queryConfig;
   }, [
     widgetProjectIds,
     timePreset,
@@ -3490,11 +3581,13 @@ function WidgetEditorBody() {
     metrics,
     filters,
     breakdowns,
+    isDistributionChart,
   ]);
 
   const previewQueryConfig = buildQueryConfig();
   // A query the editor must not preview or save: skill filters apply only to
-  // trace metrics, and an incomplete custom range sends no time_range.
+  // trace metrics, an incomplete custom range sends no time_range, and a
+  // distribution the backend would refuse is explained instead of sent.
   const skillFilterOnUnsupportedMetric = metrics.some(
     (m) =>
       !supportsDashboardSkillFilter(m) &&
@@ -3508,6 +3601,8 @@ function WidgetEditorBody() {
       "Choose a metric that supports the skill filter, or remove the filter.";
   } else if (metrics.length > 0 && !previewQueryConfig.time_range) {
     previewBlocker = "Select a valid custom date range.";
+  } else if (distributionConfigError) {
+    previewBlocker = distributionConfigError;
   }
   const canPreview = metrics.length > 0 && previewBlocker == null;
   const previewQuerySignature = JSON.stringify(previewQueryConfig);
@@ -3789,16 +3884,18 @@ function WidgetEditorBody() {
         }
       }
 
+      let nextMetrics;
       if (pickerTargetIndex != null) {
         // Replace existing metric, preserving filters
         const updated = [...metrics];
         newMetric.filters = updated[pickerTargetIndex].filters;
         updated[pickerTargetIndex] = newMetric;
-        setMetrics(updated);
+        nextMetrics = updated;
       } else {
         if (metrics.length >= 5) return;
-        setMetrics([...metrics, newMetric]);
+        nextMetrics = [...metrics, newMetric];
       }
+      setMetrics(nextMetrics);
     } else if (pickerMode === "filter") {
       // For eval metrics with Pass/Fail or Choices, treat as string (selectable options)
       const evalOt = (option.outputType || "").toUpperCase();
@@ -4175,8 +4272,11 @@ function WidgetEditorBody() {
   const previewResult = activeExactPreview?.result;
   const { renderableMetrics: previewRenderableMetrics, series: previewSeries } =
     useMemo(
-      () => getDashboardMetricSeriesState(previewResult?.metrics),
-      [previewResult?.metrics],
+      () =>
+        getDashboardMetricSeriesState(previewResult?.metrics, {
+          distribution: isDistributionChart,
+        }),
+      [previewResult?.metrics, isDistributionChart],
     );
 
   // Current selection as stable keys for persistence; null = all visible.
@@ -4246,9 +4346,15 @@ function WidgetEditorBody() {
   const isMetricCard = chartType === "metric";
   const isLineChart = apexType === "line";
 
+  // A distribution always counts (see buildDistributionQueryConfig), whatever
+  // aggregation the metric keeps for other chart types.
   const aggColumnLabel = useMemo(
-    () => getAggColumnLabel(metrics, ALL_AGGREGATIONS),
-    [metrics],
+    () =>
+      getAggColumnLabel(
+        isDistributionChart ? [{ aggregation: "count" }] : metrics,
+        ALL_AGGREGATIONS,
+      ),
+    [metrics, isDistributionChart],
   );
 
   // Filtered series for chart — respects checkbox visibility, preserving original colors
@@ -4379,6 +4485,16 @@ function WidgetEditorBody() {
   const hasBreakdown = breakdowns.some((b) => b.id);
   const pieHasBreakdown = useMemo(
     () => previewSeries.some((s) => s.breakdownName !== "total"),
+    [previewSeries],
+  );
+  const hasCombinedTotalSeriesData = useMemo(
+    () =>
+      previewSeries.some(
+        (s) =>
+          s.breakdownName === "total" &&
+          Array.isArray(s.data) &&
+          s.data.some((pt) => pt?.y !== null && pt?.y !== undefined),
+      ),
     [previewSeries],
   );
   // From previewSeries, not the top-10-filtered chartSeries: a global cap can
@@ -4559,7 +4675,7 @@ function WidgetEditorBody() {
       dataLabels: isHorizontal
         ? {
             enabled: true,
-            style: { fontSize: "12px", fontWeight: 500 },
+            style: { fontSize: "11px", fontWeight: 500 },
             formatter: formatVal,
             offsetX: 6,
           }
@@ -4577,7 +4693,7 @@ function WidgetEditorBody() {
         ? {
             labels: {
               show: false,
-              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
             },
             axisBorder: { show: false },
             axisTicks: { show: false },
@@ -4589,7 +4705,7 @@ function WidgetEditorBody() {
             ...(chartTimeWindow || {}),
             labels: {
               show: axisConfig.xAxis.visible,
-              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
               datetimeUTC: false,
               datetimeFormatter: {
                 year: "MMMM",
@@ -4604,7 +4720,7 @@ function WidgetEditorBody() {
               title: {
                 text: axisConfig.xAxis.label,
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                 },
               },
@@ -4642,13 +4758,13 @@ function WidgetEditorBody() {
               title: {
                 text: axisConfig.leftY.label,
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                 },
               },
             }),
             labels: {
-              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
               formatter: formatVal,
             },
           };
@@ -4675,13 +4791,13 @@ function WidgetEditorBody() {
               title: {
                 text: cfg.label,
                 style: {
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                 },
               },
             }),
             labels: {
-              style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+              style: { colors: theme.palette.text.secondary, fontSize: "11px" },
               formatter: makeFormatter(cfg),
             },
           };
@@ -4741,7 +4857,7 @@ function WidgetEditorBody() {
             shared: true,
             intersect: false,
             theme: theme.palette.mode,
-            style: { fontSize: "12px" },
+            style: { fontSize: "11px" },
             x: {
               format: "MMM dd, yyyy",
             },
@@ -4782,14 +4898,14 @@ function WidgetEditorBody() {
                   theme,
                   pct >= 0 ? "success" : "danger",
                 ).fg;
-                changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:12px">from previous</span></div>`;
+                changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:13px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:11px">from previous</span></div>`;
               }
               return `<div style="display:flex;background:${bg};border:1px solid ${border};border-radius:12px;box-shadow:0 8px 24px ${isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.08)"};overflow:hidden;min-width:200px">
                                 <div style="padding:14px 16px;flex:1">
-                  <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
-                  <div style="font-size:12px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
+                  <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
+                  <div style="font-size:11px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
                   <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px">
-                    <span style="font-weight:600;font-size:20px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
+                    <span style="font-weight:600;font-size:18px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
                   </div>
                   ${changeHtml}
                 </div>
@@ -4816,30 +4932,23 @@ function WidgetEditorBody() {
     leftAxisFormatConfig,
   ]);
 
-  // Horizontal bar: aggregate each series into one bar
+  // Horizontal bar / stacked bar: shared row builder
   const barData = useMemo(() => {
     if (!isHorizontal) return null;
-    const categories = chartSeries.map((s) => {
-      const name = s.name || "";
-      return name.length > 25 ? name.slice(0, 22) + "..." : name;
+    const { rows, maxVal } = buildHorizontalBarRows(chartSeries, {
+      stacked: isStacked,
     });
-    const values = chartSeries.map((s) => {
-      // Same aggregation-aware value the metric card, table and pie use, so
-      // one widget cannot read differently per chart type.
-      const value = getSeriesScalar(s.data, s.aggregation);
-      return {
-        value,
-        numericValue: value == null ? 0 : value,
-      };
+    const categories = rows.map((r) => {
+      const name = r.label || "";
+      return name.length > 25 ? name.slice(0, 22) + "..." : name;
     });
     return {
       categories,
-      series: [
-        { name: "Value", data: values.map((item) => item.numericValue) },
-      ],
-      rows: values,
+      series: [{ name: "Value", data: rows.map((r) => r.numericTotal) }],
+      rows,
+      maxVal,
     };
-  }, [isHorizontal, chartSeries]);
+  }, [isHorizontal, isStacked, chartSeries]);
 
   const showChart = viewMode !== "table" && chartHeight > 0;
   const _showTable = true;
@@ -4942,6 +5051,58 @@ function WidgetEditorBody() {
     };
   }, []);
 
+  // Show a loading indicator only while the dashboard is resolving or
+  // switching across workspaces; normal dashboard loading keeps the editor's
+  // inline loading state.
+  if (isResolvingWorkspace || isSwitchingWorkspace) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignItems: "center",
+          height: "60vh",
+          gap: 2,
+        }}
+      >
+        <CircularProgress />
+        {isResolvingWorkspace && (
+          <Typography color="text.secondary">
+            Looking for this dashboard…
+          </Typography>
+        )}
+      </Box>
+    );
+  }
+
+  // A definite 404 (after the cross-workspace resolve has run) is the only
+  // case rendered as "not found" here. Transient failures (network / 5xx) —
+  // of the dashboard fetch or of the resolve call itself — must fall
+  // through to the editorLoadState error branch below, which shows the
+  // retry UI instead of claiming the dashboard is missing.
+  const dashboardIsNotFound = isDashboardError
+    ? dashboardError?.statusCode === 404
+    : resolveAttemptedWorkspace;
+  if (!dashboard && dashboardIsNotFound && !resolveWorkspaceFailedTransiently) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          height: "60vh",
+        }}
+      >
+        <Typography color="text.secondary">
+          {resolveAttemptedWorkspace
+            ? "Dashboard not found or you may not have access to this workspace."
+            : "Dashboard not found"}
+        </Typography>
+      </Box>
+    );
+  }
+
   const editorLoadState = getWidgetEditorLoadState({
     isEditing: isRouteEditing,
     isLoading: isDashboardLoading,
@@ -4953,7 +5114,10 @@ function WidgetEditorBody() {
     return (
       <WidgetEditorLoadFailure
         kind="error"
-        onRetry={() => refetchDashboard()}
+        onRetry={() => {
+          refetchDashboard();
+          retryResolveWorkspace();
+        }}
         onBack={() => navigate(dashboardDetailUrl)}
       />
     );
@@ -4990,13 +5154,13 @@ function WidgetEditorBody() {
       >
         {/* Breadcrumb links */}
         <Breadcrumbs
-          separator={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+          separator={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
           sx={{ flexShrink: 0 }}
         >
           <Link
             underline="hover"
             color="text.secondary"
-            sx={{ cursor: "pointer", fontSize: "12px" }}
+            sx={{ cursor: "pointer", fontSize: "11px" }}
             onClick={() => navigate(paths.dashboard.dashboards.root)}
           >
             Dashboards
@@ -5006,7 +5170,7 @@ function WidgetEditorBody() {
             color="text.secondary"
             sx={{
               cursor: "pointer",
-              fontSize: "12px",
+              fontSize: "11px",
               maxWidth: 140,
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -5020,7 +5184,7 @@ function WidgetEditorBody() {
         </Breadcrumbs>
         <Iconify
           icon="solar:alt-arrow-right-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
 
@@ -5042,7 +5206,7 @@ function WidgetEditorBody() {
               maxWidth: 350,
               "& .MuiOutlinedInput-input": {
                 py: 0.5,
-                fontSize: "12px",
+                fontSize: "11px",
                 fontWeight: 500,
               },
             }}
@@ -5051,7 +5215,7 @@ function WidgetEditorBody() {
           <Typography
             onClick={() => !isReadOnly && setEditingName(true)}
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               fontWeight: 500,
               cursor: isReadOnly ? "default" : "pointer",
               maxWidth: 300,
@@ -5111,13 +5275,13 @@ function WidgetEditorBody() {
                 >
                   <Iconify
                     icon="solar:notes-linear"
-                    width={14}
+                    width={13}
                     sx={{ flexShrink: 0 }}
                   />
                   <Typography
                     ref={measureRef}
                     noWrap
-                    sx={{ fontSize: "12px", minWidth: 0 }}
+                    sx={{ fontSize: "11px", minWidth: 0 }}
                   >
                     {trimmedDescription}
                   </Typography>
@@ -5128,7 +5292,7 @@ function WidgetEditorBody() {
             !isReadOnly && (
               <Button
                 size="small"
-                startIcon={<Iconify icon="solar:add-linear" width={14} />}
+                startIcon={<Iconify icon="solar:add-linear" width={13} />}
                 onClick={() => setDescOpen(true)}
                 sx={{
                   flexShrink: 0,
@@ -5160,7 +5324,7 @@ function WidgetEditorBody() {
           onClick={(e) => setMoreMenuAnchor(e.currentTarget)}
           sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="solar:menu-dots-linear" width={20} />
+          <Iconify icon="solar:menu-dots-linear" width={18} />
         </IconButton>
 
         {/* More menu */}
@@ -5180,7 +5344,7 @@ function WidgetEditorBody() {
               }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                <Iconify icon="solar:trash-bin-trash-linear" width={14} />
               </ListItemIcon>
               <ListItemText>Delete</ListItemText>
             </MenuItem>
@@ -5194,7 +5358,7 @@ function WidgetEditorBody() {
               }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:pen-linear" width={16} />
+                <Iconify icon="solar:pen-linear" width={14} />
               </ListItemIcon>
               <ListItemText>Rename</ListItemText>
             </MenuItem>
@@ -5205,6 +5369,14 @@ function WidgetEditorBody() {
               disabled={previewBlocker != null}
               onClick={() => {
                 setMoreMenuAnchor(null);
+                // As with Save, a distribution the backend would refuse is
+                // explained instead of sent.
+                if (distributionConfigError) {
+                  enqueueSnackbar(distributionConfigError, {
+                    variant: "warning",
+                  });
+                  return;
+                }
                 const source = dashboard?.widgets?.find(
                   (w) => w.id === widgetId,
                 );
@@ -5231,11 +5403,16 @@ function WidgetEditorBody() {
                     enqueueSnackbar("Widget duplicated", {
                       variant: "success",
                     });
+                  })
+                  .catch(() => {
+                    enqueueSnackbar("Failed to duplicate widget", {
+                      variant: "error",
+                    });
                   });
               }}
             >
               <ListItemIcon>
-                <Iconify icon="solar:copy-linear" width={16} />
+                <Iconify icon="solar:copy-linear" width={14} />
               </ListItemIcon>
               <ListItemText>Duplicate</ListItemText>
             </MenuItem>
@@ -5248,8 +5425,11 @@ function WidgetEditorBody() {
               const header = [
                 "Metric",
                 aggColumnLabel,
+                // Distribution columns are score ranges, not dates.
                 ...(previewSeries[0]?.data || []).map((pt) =>
-                  format(new Date(pt.x), "yyyy-MM-dd"),
+                  isDistributionChart
+                    ? pt.x
+                    : format(new Date(pt.x), "yyyy-MM-dd"),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -5275,19 +5455,22 @@ function WidgetEditorBody() {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             </ListItemIcon>
             <ListItemText>Export CSV</ListItemText>
           </MenuItem>
           <MenuItem
-            onClick={() => {
+            onClick={async () => {
               setMoreMenuAnchor(null);
               if (!previewSeries.length) return;
               const header = [
                 "Metric",
                 aggColumnLabel,
+                // Distribution columns are score ranges, not dates.
                 ...(previewSeries[0]?.data || []).map((pt) =>
-                  format(new Date(pt.x), "yyyy-MM-dd"),
+                  isDistributionChart
+                    ? pt.x
+                    : format(new Date(pt.x), "yyyy-MM-dd"),
                 ),
               ];
               const rows = previewSeries.map((s) => {
@@ -5301,12 +5484,15 @@ function WidgetEditorBody() {
                 ];
               });
               const csv = [header, ...rows].map((r) => r.join("\t")).join("\n");
-              navigator.clipboard.writeText(csv);
-              enqueueSnackbar("Copied to clipboard", { variant: "success" });
+              const ok = await copyToClipboard(csv);
+              enqueueSnackbar(
+                ok ? "Copied to clipboard" : "Couldn't copy to clipboard",
+                { variant: ok ? "success" : "error" },
+              );
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:clipboard-linear" width={16} />
+              <Iconify icon="solar:clipboard-linear" width={14} />
             </ListItemIcon>
             <ListItemText>Copy CSV</ListItemText>
           </MenuItem>
@@ -5319,7 +5505,7 @@ function WidgetEditorBody() {
               {isPreviewRefreshing ? (
                 <CircularProgress size={16} />
               ) : (
-                <Iconify icon="solar:refresh-linear" width={16} />
+                <Iconify icon="solar:refresh-linear" width={14} />
               )}
             </ListItemIcon>
             <ListItemText>
@@ -5367,7 +5553,7 @@ function WidgetEditorBody() {
               color={saveStatus === "saved" ? "success" : "primary"}
               startIcon={
                 saveStatus === "saved" ? (
-                  <Iconify icon="solar:check-linear" width={20} />
+                  <Iconify icon="solar:check-linear" width={18} />
                 ) : undefined
               }
             >
@@ -5422,7 +5608,7 @@ function WidgetEditorBody() {
                     px: 1.5,
                     py: 0.6,
                     cursor: "pointer",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontWeight: timePreset === p.value ? 600 : 400,
                     color:
                       timePreset === p.value
@@ -5448,7 +5634,7 @@ function WidgetEditorBody() {
                   }}
                 >
                   {p.value === "custom" && (
-                    <Iconify icon="solar:calendar-linear" width={16} />
+                    <Iconify icon="solar:calendar-linear" width={14} />
                   )}
                   {p.value === "custom" && calendarDates
                     ? `${format(calendarDates[0], "MMM dd")} - ${format(getDateRangeDisplayEnd(calendarDates), "MMM dd")}`
@@ -5475,34 +5661,54 @@ function WidgetEditorBody() {
 
             <Box sx={{ flex: 1, minWidth: 0 }} />
 
-            {/* Granularity dropdown */}
-            <FormControl size="small" sx={{ minWidth: 80 }}>
-              <Select
-                value={granularity}
-                onChange={(e) => setGranularity(e.target.value)}
-                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
-              >
-                {allowedGranularities.map((g) => (
-                  <MenuItem key={g.value} value={g.value}>
-                    {g.label}
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+            {/* Granularity dropdown. A distribution is one histogram over the
+                whole range, so it has no granularity to pick. */}
+            <CustomTooltip
+              show={isDistributionChart}
+              size="small"
+              title="A score distribution covers the whole time range, so it has no granularity"
+              placement="bottom"
+            >
+              {/* The tooltip listens on a wrapper, not on the disabled select
+                  itself. Inline-flex keeps the wrapper the select's own size,
+                  so the row is unchanged when no tooltip is shown. */}
+              <Box component="span" sx={{ display: "inline-flex" }}>
+                <FormControl
+                  size="small"
+                  sx={{ minWidth: 80 }}
+                  disabled={isDistributionChart}
+                >
+                  <Select
+                    value={granularity}
+                    onChange={(e) => setGranularity(e.target.value)}
+                    sx={{
+                      fontSize: "11px",
+                      "& .MuiSelect-select": { py: 0.7 },
+                    }}
+                  >
+                    {allowedGranularities.map((g) => (
+                      <MenuItem key={g.value} value={g.value}>
+                        {g.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </FormControl>
+              </Box>
+            </CustomTooltip>
 
             {/* Chart type dropdown */}
             <FormControl size="small" sx={{ minWidth: 120 }}>
               <Select
                 value={chartType}
                 onChange={(e) => setChartType(e.target.value)}
-                sx={{ fontSize: "12px", "& .MuiSelect-select": { py: 0.7 } }}
+                sx={{ fontSize: "11px", "& .MuiSelect-select": { py: 0.7 } }}
                 renderValue={(val) => {
                   const ct = CHART_TYPES.find((t) => t.value === val);
                   return (
                     <Stack direction="row" alignItems="center" gap={0.5}>
                       <Iconify
                         icon={ct?.icon || "solar:graph-up-linear"}
-                        width={16}
+                        width={14}
                       />
                       {ct?.label || val}
                     </Stack>
@@ -5518,7 +5724,7 @@ function WidgetEditorBody() {
                   const pieDisabled = ct.value === "pie" && !hasBreakdown;
                   const label = (
                     <Stack direction="row" alignItems="center" gap={0.5}>
-                      <Iconify icon={ct.icon} width={16} />
+                      <Iconify icon={ct.icon} width={14} />
                       {ct.label}
                     </Stack>
                   );
@@ -5617,10 +5823,7 @@ function WidgetEditorBody() {
             !previewPreparing &&
             !previewFailureBlocksRendering
               ? (() => {
-                  const maxVal = Math.max(
-                    ...barData.series[0].data.map(Math.abs),
-                    1,
-                  );
+                  const maxVal = barData.maxVal || 1;
                   const allIndicesBar = previewSeries.map((_, idx) => idx);
                   const toggleBarSeries = (si) => {
                     const current = visibleSeries || new Set(allIndicesBar);
@@ -5682,7 +5885,7 @@ function WidgetEditorBody() {
                                 sx={{
                                   color: "text.secondary",
                                   fontWeight: 500,
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                 }}
                               >
                                 {s.name}
@@ -5722,7 +5925,7 @@ function WidgetEditorBody() {
                                 flexShrink: 0,
                                 fontWeight: 600,
                                 color: "text.secondary",
-                                fontSize: "12px",
+                                fontSize: "11px",
                               }}
                             >
                               Metric
@@ -5733,30 +5936,27 @@ function WidgetEditorBody() {
                                 flex: 1,
                                 fontWeight: 600,
                                 color: "text.secondary",
-                                fontSize: "12px",
+                                fontSize: "11px",
                               }}
                             >
                               Value
                             </Typography>
                           </Box>
                           {/* Bar rows */}
-                          <Box sx={{ flex: 1, overflow: "auto", px: 2 }}>
+                          <Box
+                            data-testid="horizontal-bar-chart"
+                            data-stacked={String(isStacked)}
+                            sx={{ flex: 1, overflow: "auto", px: 2 }}
+                          >
                             {barData.rows.map((row, i) => {
-                              const val = row.numericValue;
-                              const color = getSeriesColor(
-                                chartSeries[i]?.name,
-                                seriesColorMap,
-                                palette,
-                              );
-                              const pct =
-                                maxVal > 0 ? (Math.abs(val) / maxVal) * 100 : 0;
                               const fmtVal =
-                                row.value == null
+                                row.total == null
                                   ? "—"
-                                  : formatValFn(row.value);
+                                  : formatValFn(row.total);
                               return (
                                 <Box
-                                  key={i}
+                                  key={row.key}
+                                  data-testid="horizontal-bar-row"
                                   sx={{
                                     display: "flex",
                                     alignItems: "center",
@@ -5772,17 +5972,14 @@ function WidgetEditorBody() {
                                       minWidth: 160,
                                       flexShrink: 0,
                                       fontWeight: 500,
-                                      fontSize: "12px",
+                                      fontSize: "11px",
                                       color: "text.primary",
                                       overflow: "hidden",
                                       textOverflow: "ellipsis",
                                       whiteSpace: "nowrap",
                                       pr: 1.5,
                                     }}
-                                    title={
-                                      chartSeries[i]?.name ||
-                                      barData.categories[i]
-                                    }
+                                    title={row.label || barData.categories[i]}
                                   >
                                     {barData.categories[i]}
                                   </Typography>
@@ -5801,17 +5998,49 @@ function WidgetEditorBody() {
                                         bgcolor: "action.hover",
                                         borderRadius: "4px",
                                         overflow: "hidden",
+                                        display: "flex",
                                       }}
                                     >
-                                      <Box
-                                        sx={{
-                                          height: "100%",
-                                          width: `${Math.max(pct, 1)}%`,
-                                          bgcolor: color,
-                                          borderRadius: "4px",
-                                          transition: "width 0.4s ease",
-                                        }}
-                                      />
+                                      {row.segments.map((seg, segIdx) => {
+                                        const color = getSeriesColor(
+                                          seg.colorKey,
+                                          seriesColorMap,
+                                          palette,
+                                        );
+                                        const pct =
+                                          maxVal > 0
+                                            ? (Math.abs(seg.numericValue) /
+                                                maxVal) *
+                                              100
+                                            : 0;
+                                        const segWidth = isStacked
+                                          ? pct
+                                          : Math.max(pct, 1);
+                                        return (
+                                          <Box
+                                            key={seg.key}
+                                            data-testid="horizontal-bar-segment"
+                                            title={
+                                              isStacked
+                                                ? `${seg.name}: ${seg.value == null ? "—" : formatValFn(seg.value)}`
+                                                : undefined
+                                            }
+                                            sx={{
+                                              height: "100%",
+                                              width: `${segWidth}%`,
+                                              bgcolor: color,
+                                              borderRadius: isStacked
+                                                ? segIdx === 0 &&
+                                                  row.segments.length === 1
+                                                  ? "4px"
+                                                  : 0
+                                                : "4px",
+                                              transition: "width 0.4s ease",
+                                              flexShrink: 0,
+                                            }}
+                                          />
+                                        );
+                                      })}
                                     </Box>
                                     <Typography
                                       variant="body2"
@@ -5819,7 +6048,7 @@ function WidgetEditorBody() {
                                         minWidth: 70,
                                         textAlign: "right",
                                         fontWeight: 600,
-                                        fontSize: "12px",
+                                        fontSize: "11px",
                                         color: "text.primary",
                                         fontVariantNumeric: "tabular-nums",
                                         flexShrink: 0,
@@ -5857,7 +6086,7 @@ function WidgetEditorBody() {
                                   <InputAdornment position="start">
                                     <Iconify
                                       icon="solar:magnifier-linear"
-                                      width={16}
+                                      width={14}
                                       sx={{ color: "text.disabled" }}
                                     />
                                   </InputAdornment>
@@ -5865,7 +6094,7 @@ function WidgetEditorBody() {
                               }}
                               sx={{
                                 "& .MuiOutlinedInput-root": {
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                 },
                               }}
                             />
@@ -5875,7 +6104,7 @@ function WidgetEditorBody() {
                             <Typography
                               variant="caption"
                               color="text.secondary"
-                              sx={{ fontSize: "12px" }}
+                              sx={{ fontSize: "11px" }}
                             >
                               Metric {chartSeries.length} of{" "}
                               {previewSeries.length}
@@ -5907,7 +6136,7 @@ function WidgetEditorBody() {
                             />
                             <Typography
                               variant="body2"
-                              sx={{ fontWeight: 600, fontSize: "12px" }}
+                              sx={{ fontWeight: 600, fontSize: "11px" }}
                             >
                               Select all
                             </Typography>
@@ -5961,7 +6190,7 @@ function WidgetEditorBody() {
                                   <Typography
                                     variant="body2"
                                     sx={{
-                                      fontSize: "12px",
+                                      fontSize: "11px",
                                       fontWeight: 500,
                                       overflow: "hidden",
                                       textOverflow: "ellipsis",
@@ -6074,7 +6303,7 @@ function WidgetEditorBody() {
                               style={{
                                 width: "100%",
                                 borderCollapse: "collapse",
-                                fontSize: "12px",
+                                fontSize: "11px",
                               }}
                             >
                               <thead>
@@ -6084,7 +6313,7 @@ function WidgetEditorBody() {
                                       textAlign: "left",
                                       padding: "8px 12px",
                                       fontWeight: 600,
-                                      fontSize: "12px",
+                                      fontSize: "11px",
                                       color: theme.palette.text.secondary,
                                       borderBottom: `2px solid ${theme.palette.divider}`,
                                       position: "sticky",
@@ -6103,7 +6332,7 @@ function WidgetEditorBody() {
                                         sx={{
                                           display: "block",
                                           fontWeight: 400,
-                                          fontSize: "11px",
+                                          fontSize: "10px",
                                           color: "text.disabled",
                                           whiteSpace: "nowrap",
                                         }}
@@ -6119,7 +6348,7 @@ function WidgetEditorBody() {
                                         textAlign: "right",
                                         padding: "8px 12px",
                                         fontWeight: 500,
-                                        fontSize: "12px",
+                                        fontSize: "11px",
                                         color: theme.palette.text.secondary,
                                         borderBottom: `2px solid ${theme.palette.divider}`,
                                         position: "sticky",
@@ -6240,6 +6469,18 @@ function WidgetEditorBody() {
                         colorFor={pieColorFor}
                         baseFormatConfig={leftAxisFormatConfig}
                         fallbackDecimals={autoDecimals}
+                      />
+                    ) : isDistributionChart ? (
+                      <WidgetScoreDistribution
+                        series={previewSeries[0]}
+                        unscoredCount={
+                          previewRenderableMetrics[0]?.metric?.unscored_count
+                        }
+                        color={getSeriesColor(
+                          previewSeries[0]?.name,
+                          seriesColorMap,
+                          palette,
+                        )}
                       />
                     ) : outOfRangeWarning ? (
                       <Box
@@ -6395,7 +6636,7 @@ function WidgetEditorBody() {
                         >
                           <Iconify
                             icon={icon}
-                            width={20}
+                            width={18}
                             sx={{
                               color:
                                 viewMode === mode
@@ -6441,7 +6682,7 @@ function WidgetEditorBody() {
                       variant="body2"
                       sx={{
                         fontWeight: 600,
-                        fontSize: "12px",
+                        fontSize: "11px",
                         color: "text.primary",
                       }}
                     >
@@ -6451,7 +6692,7 @@ function WidgetEditorBody() {
                       variant="caption"
                       sx={{
                         color: "text.secondary",
-                        fontSize: "12px",
+                        fontSize: "11px",
                         display: "block",
                       }}
                     >
@@ -6557,7 +6798,7 @@ function WidgetEditorBody() {
                             <InputAdornment position="start">
                               <Iconify
                                 icon="solar:magnifier-linear"
-                                width={16}
+                                width={14}
                                 sx={{ color: "text.disabled" }}
                               />
                             </InputAdornment>
@@ -6566,7 +6807,7 @@ function WidgetEditorBody() {
                         sx={{
                           flex: 1,
                           maxWidth: 300,
-                          "& .MuiOutlinedInput-root": { fontSize: "12px" },
+                          "& .MuiOutlinedInput-root": { fontSize: "11px" },
                         }}
                       />
                     </Box>
@@ -6576,7 +6817,7 @@ function WidgetEditorBody() {
                         style={{
                           width: "100%",
                           borderCollapse: "collapse",
-                          fontSize: "12px",
+                          fontSize: "11px",
                           tableLayout: "auto",
                         }}
                       >
@@ -6588,7 +6829,7 @@ function WidgetEditorBody() {
                                 padding: "8px 12px",
                                 color: theme.palette.text.secondary,
                                 fontWeight: 500,
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 position: "sticky",
                                 top: 0,
                                 left: 0,
@@ -6636,7 +6877,7 @@ function WidgetEditorBody() {
                                 padding: "8px 12px",
                                 color: theme.palette.text.secondary,
                                 fontWeight: 500,
-                                fontSize: "12px",
+                                fontSize: "11px",
                                 minWidth: 90,
                                 borderLeft: `1px solid ${theme.palette.divider}`,
                                 borderBottom: `1px solid ${theme.palette.divider}`,
@@ -6653,7 +6894,7 @@ function WidgetEditorBody() {
                                   sx={{
                                     display: "block",
                                     fontWeight: 400,
-                                    fontSize: "11px",
+                                    fontSize: "10px",
                                     color: "text.disabled",
                                     whiteSpace: "nowrap",
                                   }}
@@ -6670,7 +6911,7 @@ function WidgetEditorBody() {
                                   padding: "8px 12px",
                                   color: theme.palette.text.secondary,
                                   fontWeight: 400,
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   whiteSpace: "nowrap",
                                   minWidth: 80,
                                   borderBottom: `1px solid ${theme.palette.divider}`,
@@ -6680,14 +6921,16 @@ function WidgetEditorBody() {
                                   zIndex: 2,
                                 }}
                               >
-                                {format(
-                                  new Date(pt.x),
-                                  granularity === "minute"
-                                    ? "HH:mm"
-                                    : granularity === "hour"
-                                      ? "MMM d HH:mm"
-                                      : "MMM d",
-                                )}
+                                {isDistributionChart
+                                  ? pt.x
+                                  : format(
+                                      new Date(pt.x),
+                                      granularity === "minute"
+                                        ? "HH:mm"
+                                        : granularity === "hour"
+                                          ? "MMM d HH:mm"
+                                          : "MMM d",
+                                    )}
                               </th>
                             ))}
                           </tr>
@@ -6742,7 +6985,7 @@ function WidgetEditorBody() {
                                       style={{
                                         color: theme.palette.text.primary,
                                         fontWeight: 500,
-                                        fontSize: "12px",
+                                        fontSize: "11px",
                                       }}
                                     >
                                       {s.name}
@@ -6833,550 +7076,6 @@ function WidgetEditorBody() {
               <Box
                 sx={{ p: 2, display: "flex", flexDirection: "column", gap: 2 }}
               >
-                {/* Metric section */}
-                <Box>
-                  <Tooltip
-                    classes={{ tooltip: "ds-hovercard" }}
-                    placement="left"
-                    // An illustration only: it opens over the property picker,
-                    // so let clicks through and close as soon as you move on.
-                    disableInteractive
-                    arrow
-                    componentsProps={{
-                      tooltip: {
-                        sx: {
-                          maxWidth: 180,
-                        },
-                      },
-                      arrow: {
-                        sx: {
-                          "&::before": {},
-                        },
-                      },
-                    }}
-                    title={
-                      <Box sx={{ textAlign: "center" }}>
-                        <svg
-                          width="120"
-                          height="90"
-                          viewBox="0 0 120 90"
-                          fill="none"
-                          xmlns="http://www.w3.org/2000/svg"
-                        >
-                          {/* Line chart */}
-                          <line
-                            x1="15"
-                            y1="75"
-                            x2="15"
-                            y2="10"
-                            stroke={theme.palette.border.default}
-                            strokeWidth="1"
-                          />
-                          <line
-                            x1="15"
-                            y1="75"
-                            x2="110"
-                            y2="75"
-                            stroke={theme.palette.border.default}
-                            strokeWidth="1"
-                          />
-                          {/* Grid lines */}
-                          <line
-                            x1="15"
-                            y1="55"
-                            x2="110"
-                            y2="55"
-                            stroke={theme.palette.divider}
-                            strokeWidth="1"
-                            strokeDasharray="3 3"
-                          />
-                          <line
-                            x1="15"
-                            y1="35"
-                            x2="110"
-                            y2="35"
-                            stroke={theme.palette.divider}
-                            strokeWidth="1"
-                            strokeDasharray="3 3"
-                          />
-                          {/* Line 1 - purple */}
-                          <polyline
-                            points="20,60 35,45 50,50 65,28 80,32 95,18 105,22"
-                            fill="none"
-                            stroke={palette[0]}
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                          {/* Line 2 - teal */}
-                          <polyline
-                            points="20,68 35,62 50,58 65,48 80,52 95,42 105,45"
-                            fill="none"
-                            stroke={palette[2]}
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                          {/* Data points - purple */}
-                          <circle cx="20" cy="60" r="2.5" fill={palette[0]} />
-                          <circle cx="50" cy="50" r="2.5" fill={palette[0]} />
-                          <circle cx="65" cy="28" r="2.5" fill={palette[0]} />
-                          <circle cx="95" cy="18" r="2.5" fill={palette[0]} />
-                          {/* Data points - teal */}
-                          <circle cx="20" cy="68" r="2.5" fill={palette[2]} />
-                          <circle cx="50" cy="58" r="2.5" fill={palette[2]} />
-                          <circle cx="65" cy="48" r="2.5" fill={palette[2]} />
-                          <circle cx="95" cy="42" r="2.5" fill={palette[2]} />
-                        </svg>
-                        <Typography
-                          variant="caption"
-                          sx={{
-                            color: "text.secondary",
-                            mt: 0.5,
-                            display: "block",
-                            lineHeight: 1.3,
-                          }}
-                        >
-                          Choose what to measure and track.
-                        </Typography>
-                      </Box>
-                    }
-                  >
-                    <Stack
-                      direction="row"
-                      justifyContent="space-between"
-                      alignItems="center"
-                      onClick={(e) => {
-                        if (metrics.length < 5) openPicker(e, "metric");
-                      }}
-                      sx={{
-                        cursor: metrics.length >= 5 ? "default" : "pointer",
-                        borderRadius: 1,
-                        px: 1,
-                        py: 0.5,
-                        mx: -1,
-                        transition: "background-color 0.15s",
-                        "&:hover":
-                          metrics.length < 5
-                            ? {
-                                bgcolor: "action.hover",
-                                "& .metric-section-title": {
-                                  color: "primary.main",
-                                },
-                              }
-                            : {},
-                      }}
-                    >
-                      <Typography
-                        className="metric-section-title"
-                        variant="body2"
-                        fontWeight="fontWeightSemiBold"
-                        sx={{ transition: "color 0.15s" }}
-                      >
-                        Metric
-                        <Typography component="span" color="error.main">
-                          *
-                        </Typography>
-                      </Typography>
-                      <Iconify
-                        icon="solar:add-linear"
-                        width={20}
-                        sx={{
-                          color:
-                            metrics.length >= 5
-                              ? "text.disabled"
-                              : "text.secondary",
-                        }}
-                      />
-                    </Stack>
-                  </Tooltip>
-
-                  {/* Added metrics */}
-                  {metrics.map((m, i) => (
-                    <Box
-                      key={i}
-                      sx={{
-                        mt: 1,
-                        p: 1.5,
-                        border: `1px solid ${theme.palette.divider}`,
-                        borderRadius: 1,
-                        "&:hover .metric-hover-action": {
-                          opacity: 1,
-                        },
-                      }}
-                    >
-                      <Stack direction="row" alignItems="center" gap={1}>
-                        <Chip
-                          label={LETTER_LABELS[i]}
-                          size="small"
-                          variant="outlined"
-                          sx={{
-                            minWidth: 24,
-                            "& .MuiChip-label": {
-                              paddingLeft: "0px !important",
-                              paddingRight: "0px !important",
-                              overflow: "visible !important",
-                              textOverflow: "clip !important",
-                            },
-                          }}
-                        />
-                        <Iconify
-                          icon={
-                            METRIC_TYPE_ICONS[m.type] || "solar:settings-linear"
-                          }
-                          width={16}
-                          sx={{ color: "text.secondary" }}
-                        />
-                        <Typography
-                          variant="body2"
-                          noWrap
-                          title={m.name}
-                          sx={{
-                            flex: 1,
-                            cursor: "pointer",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            maxWidth: 160,
-                            "&:hover": { color: "primary.main" },
-                          }}
-                          onClick={(e) => openPicker(e, "metric", i)}
-                        >
-                          {m.name}
-                        </Typography>
-                        {m._linkedAgents && (
-                          <Tooltip
-                            title={`Linked to observability: ${m._linkedAgents}`}
-                          >
-                            <Chip
-                              label="Linked"
-                              size="small"
-                              color="info"
-                              variant="outlined"
-                            />
-                          </Tooltip>
-                        )}
-                        <Tooltip title="Add filter to this metric">
-                          <IconButton
-                            className="metric-hover-action"
-                            size="small"
-                            onClick={(e) =>
-                              openPicker(e, "metric_filter", null, i)
-                            }
-                            sx={{
-                              opacity: m.filters?.length > 0 ? 1 : 0,
-                              transition: "opacity 0.15s",
-                              color:
-                                m.filters?.length > 0
-                                  ? "primary.main"
-                                  : "text.secondary",
-                            }}
-                          >
-                            <Iconify icon="solar:filter-linear" width={16} />
-                          </IconButton>
-                        </Tooltip>
-                        <IconButton
-                          className="metric-hover-action"
-                          size="small"
-                          onClick={() => handleRemoveMetric(i)}
-                          sx={{
-                            opacity: 0,
-                            transition: "opacity 0.15s",
-                          }}
-                        >
-                          <Iconify icon="solar:close-linear" width={14} />
-                        </IconButton>
-                      </Stack>
-                      <AggregationPicker
-                        value={m.aggregation}
-                        onChange={(val) =>
-                          handleUpdateMetricAggregation(i, val)
-                        }
-                        allowedAggregations={m.allowedAggregations}
-                        extraOptions={
-                          m.source === "datasets" ||
-                          m.source === "simulation" ||
-                          m.source === "all"
-                            ? DATASET_EXTRA_AGGREGATIONS
-                            : undefined
-                        }
-                      />
-
-                      {/* Per-metric inline filters */}
-                      {(m.filters || []).map((mf, fi) => {
-                        // A skill filter takes its operators and its value
-                        // control from the scoped skill value picker.
-                        const mfSkill = isSkillType(mf);
-                        const MfValueControl = mfSkill
-                          ? DashboardSkillValuePicker
-                          : FilterValueLabel;
-                        const mfOps = mfSkill
-                          ? skillFilterEditorOperators(mf, m.filters)
-                          : getWidgetFilterOperators(mf.dataType);
-                        const curMfOp = mfOps.find(
-                          (o) => o.value === mf.operator,
-                        );
-                        return (
-                          <Box
-                            key={fi}
-                            sx={{
-                              mt: 1,
-                              pl: 1,
-                              borderLeft: `2px solid ${theme.palette.primary.main}`,
-                            }}
-                          >
-                            <Stack
-                              direction="row"
-                              alignItems="center"
-                              gap={0.5}
-                            >
-                              <Iconify
-                                icon={
-                                  METRIC_TYPE_ICONS[mf.type] ||
-                                  "solar:filter-linear"
-                                }
-                                width={14}
-                                sx={{ color: "primary.main" }}
-                              />
-                              <Typography
-                                variant="caption"
-                                sx={{
-                                  flex: 1,
-                                  fontWeight: 500,
-                                  cursor: "pointer",
-                                  "&:hover": { color: "primary.main" },
-                                }}
-                                onClick={(e) =>
-                                  openPicker(e, "metric_filter", fi, i)
-                                }
-                              >
-                                {mf.name}
-                              </Typography>
-                              <IconButton
-                                size="small"
-                                onClick={() => handleRemoveMetricFilter(i, fi)}
-                              >
-                                <Iconify icon="solar:close-linear" width={12} />
-                              </IconButton>
-                            </Stack>
-                            <Stack
-                              direction="row"
-                              alignItems="center"
-                              gap={0.5}
-                              sx={{ mt: 0.5 }}
-                            >
-                              <FormControl size="small" sx={{ minWidth: 70 }}>
-                                <Select
-                                  disabled={Boolean(mf.requiresReselection)}
-                                  value={mf.operator}
-                                  onChange={(e) => {
-                                    const newOp = e.target.value;
-                                    const newDef = mfOps.find(
-                                      (o) => o.value === newOp,
-                                    );
-                                    // Ignore an operator the filter no
-                                    // longer offers.
-                                    if (newDef === undefined) return;
-                                    let newVal = mf.value;
-                                    if (newDef?.noValue) newVal = "";
-                                    else if (newDef?.multi && !curMfOp?.multi)
-                                      newVal = [];
-                                    else if (newDef?.range && !curMfOp?.range)
-                                      newVal = ["", ""];
-                                    else if (!newDef?.multi && curMfOp?.multi)
-                                      newVal = "";
-                                    else if (!newDef?.range && curMfOp?.range)
-                                      newVal = "";
-                                    handleUpdateMetricFilter(i, fi, {
-                                      operator: newOp,
-                                      value: newVal,
-                                    });
-                                  }}
-                                  variant="standard"
-                                  sx={{ fontSize: "12px" }}
-                                >
-                                  {mfOps.map((op) => (
-                                    <MenuItem key={op.value} value={op.value}>
-                                      {op.label}
-                                    </MenuItem>
-                                  ))}
-                                </Select>
-                              </FormControl>
-                              {curMfOp?.noValue ? null : mfSkill ||
-                                curMfOp?.multi ? (
-                                <MfValueControl
-                                  {...(mfSkill
-                                    ? skillValuePickerProps(fi, i)
-                                    : null)}
-                                  filter={mf}
-                                  source={mf.source || "traces"}
-                                  disableTooltip={Boolean(
-                                    filterValueAnchor || mfValueAnchor,
-                                  )}
-                                  variant="caption"
-                                  innerRef={(el) => {
-                                    mfValueRefs.current[`${i}_${fi}`] = el;
-                                  }}
-                                  onClick={(e) => {
-                                    setMfValueAnchor(e.currentTarget);
-                                    setMfValueTarget({
-                                      metricIdx: i,
-                                      filterIdx: fi,
-                                    });
-                                  }}
-                                />
-                              ) : curMfOp?.range ? (
-                                <Stack
-                                  direction="row"
-                                  alignItems="center"
-                                  gap={0.5}
-                                  sx={{ flex: 1 }}
-                                >
-                                  <TextField
-                                    size="small"
-                                    variant="standard"
-                                    placeholder="Min"
-                                    type="number"
-                                    value={
-                                      Array.isArray(mf.value)
-                                        ? mf.value[0] ?? ""
-                                        : ""
-                                    }
-                                    onChange={(e) => {
-                                      const cur = Array.isArray(mf.value)
-                                        ? [...mf.value]
-                                        : ["", ""];
-                                      cur[0] = e.target.value;
-                                      handleUpdateMetricFilter(i, fi, {
-                                        value: cur,
-                                      });
-                                    }}
-                                    sx={{ flex: 1, fontSize: "12px" }}
-                                  />
-                                  <Typography
-                                    variant="caption"
-                                    color="text.secondary"
-                                  >
-                                    –
-                                  </Typography>
-                                  <TextField
-                                    size="small"
-                                    variant="standard"
-                                    placeholder="Max"
-                                    type="number"
-                                    value={
-                                      Array.isArray(mf.value)
-                                        ? mf.value[1] ?? ""
-                                        : ""
-                                    }
-                                    onChange={(e) => {
-                                      const cur = Array.isArray(mf.value)
-                                        ? [...mf.value]
-                                        : ["", ""];
-                                      cur[1] = e.target.value;
-                                      handleUpdateMetricFilter(i, fi, {
-                                        value: cur,
-                                      });
-                                    }}
-                                    sx={{ flex: 1, fontSize: "12px" }}
-                                  />
-                                </Stack>
-                              ) : mf.dataType === "boolean" ? (
-                                <FormControl size="small" sx={{ flex: 1 }}>
-                                  <Select
-                                    displayEmpty
-                                    value={
-                                      mf.value === true
-                                        ? "true"
-                                        : mf.value === false
-                                          ? "false"
-                                          : mf.value ?? ""
-                                    }
-                                    onChange={(e) =>
-                                      handleUpdateMetricFilter(i, fi, {
-                                        value: e.target.value,
-                                      })
-                                    }
-                                    variant="standard"
-                                    renderValue={(value) => value || "Value"}
-                                    sx={{ fontSize: "12px" }}
-                                  >
-                                    <MenuItem disabled value="">
-                                      Value
-                                    </MenuItem>
-                                    <MenuItem value="true">true</MenuItem>
-                                    <MenuItem value="false">false</MenuItem>
-                                  </Select>
-                                </FormControl>
-                              ) : (
-                                <TextField
-                                  size="small"
-                                  variant="standard"
-                                  placeholder="Value"
-                                  type={
-                                    mf.dataType === "number" ? "number" : "text"
-                                  }
-                                  value={mf.value ?? ""}
-                                  onChange={(e) =>
-                                    handleUpdateMetricFilter(i, fi, {
-                                      value: e.target.value,
-                                    })
-                                  }
-                                  sx={{ flex: 1, fontSize: "12px" }}
-                                />
-                              )}
-                            </Stack>
-                            {fi < (m.filters || []).length - 1 && (
-                              <Typography
-                                variant="caption"
-                                color="text.secondary"
-                                sx={{
-                                  display: "inline-block",
-                                  mt: 0.5,
-                                  px: 1,
-                                  py: 0.25,
-                                  borderRadius: "4px",
-                                  bgcolor: "action.hover",
-                                  fontSize: "12px",
-                                }}
-                              >
-                                And
-                              </Typography>
-                            )}
-                          </Box>
-                        );
-                      })}
-                    </Box>
-                  ))}
-
-                  {/* Empty metric slot */}
-                  {metrics.length === 0 && (
-                    <Box
-                      sx={{
-                        mt: 1,
-                        p: 1.5,
-                        border: `1px solid ${theme.palette.divider}`,
-                        borderRadius: 1,
-                        cursor: "pointer",
-                        "&:hover": { borderColor: "primary.main" },
-                      }}
-                      onClick={(e) => openPicker(e, "metric")}
-                    >
-                      <Stack direction="row" alignItems="center" gap={0.75}>
-                        <Iconify
-                          icon="solar:add-circle-linear"
-                          width={20}
-                          sx={{ color: "primary.main" }}
-                        />
-                        <Typography variant="body2" color="primary.main">
-                          Select Metric
-                        </Typography>
-                      </Stack>
-                    </Box>
-                  )}
-                </Box>
-
-                <Divider />
-
                 {/* Filter section */}
                 <Box>
                   <Tooltip
@@ -7587,7 +7286,7 @@ function WidgetEditorBody() {
                       </Typography>
                       <Iconify
                         icon="solar:add-linear"
-                        width={20}
+                        width={18}
                         sx={{ color: "text.secondary" }}
                       />
                     </Stack>
@@ -7610,7 +7309,7 @@ function WidgetEditorBody() {
                           icon={
                             METRIC_TYPE_ICONS[f.type] || "solar:filter-linear"
                           }
-                          width={16}
+                          width={14}
                           sx={{ color: "text.secondary" }}
                         />
                         <Typography
@@ -7633,7 +7332,7 @@ function WidgetEditorBody() {
                             transition: "opacity 0.15s",
                           }}
                         >
-                          <Iconify icon="solar:close-linear" width={14} />
+                          <Iconify icon="solar:close-linear" width={13} />
                         </IconButton>
                       </Stack>
                       {f.name &&
@@ -7688,7 +7387,7 @@ function WidgetEditorBody() {
                                     setFilters(updated);
                                   }}
                                   variant="standard"
-                                  sx={{ fontSize: "12px" }}
+                                  sx={{ fontSize: "11px" }}
                                 >
                                   {ops.map((op) => (
                                     <MenuItem key={op.value} value={op.value}>
@@ -7747,7 +7446,7 @@ function WidgetEditorBody() {
                                       };
                                       setFilters(updated);
                                     }}
-                                    sx={{ flex: 1, fontSize: "12px" }}
+                                    sx={{ flex: 1, fontSize: "11px" }}
                                   />
                                   <Typography
                                     variant="caption"
@@ -7777,7 +7476,7 @@ function WidgetEditorBody() {
                                       };
                                       setFilters(updated);
                                     }}
-                                    sx={{ flex: 1, fontSize: "12px" }}
+                                    sx={{ flex: 1, fontSize: "11px" }}
                                   />
                                 </Stack>
                               ) : f.dataType === "boolean" ? (
@@ -7801,7 +7500,7 @@ function WidgetEditorBody() {
                                     }}
                                     variant="standard"
                                     renderValue={(value) => value || "Value"}
-                                    sx={{ fontSize: "12px" }}
+                                    sx={{ fontSize: "11px" }}
                                   >
                                     <MenuItem disabled value="">
                                       Value
@@ -7827,7 +7526,7 @@ function WidgetEditorBody() {
                                     };
                                     setFilters(updated);
                                   }}
-                                  sx={{ flex: 1, fontSize: "12px" }}
+                                  sx={{ flex: 1, fontSize: "11px" }}
                                 />
                               )}
                             </Stack>
@@ -7835,6 +7534,551 @@ function WidgetEditorBody() {
                         })()}
                     </Box>
                   ))}
+                </Box>
+
+                <Divider />
+
+                {/* Metric section */}
+                <Box>
+                  <Tooltip
+                    classes={{ tooltip: "ds-hovercard" }}
+                    placement="left"
+                    // An illustration only: it opens over the property picker,
+                    // so let clicks through and close as soon as you move on.
+                    disableInteractive
+                    arrow
+                    componentsProps={{
+                      tooltip: {
+                        sx: {
+                          maxWidth: 180,
+                        },
+                      },
+                      arrow: {
+                        sx: {
+                          "&::before": {},
+                        },
+                      },
+                    }}
+                    title={
+                      <Box sx={{ textAlign: "center" }}>
+                        <svg
+                          width="120"
+                          height="90"
+                          viewBox="0 0 120 90"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                        >
+                          {/* Line chart */}
+                          <line
+                            x1="15"
+                            y1="75"
+                            x2="15"
+                            y2="10"
+                            stroke={theme.palette.border.default}
+                            strokeWidth="1"
+                          />
+                          <line
+                            x1="15"
+                            y1="75"
+                            x2="110"
+                            y2="75"
+                            stroke={theme.palette.border.default}
+                            strokeWidth="1"
+                          />
+                          {/* Grid lines */}
+                          <line
+                            x1="15"
+                            y1="55"
+                            x2="110"
+                            y2="55"
+                            stroke={theme.palette.divider}
+                            strokeWidth="1"
+                            strokeDasharray="3 3"
+                          />
+                          <line
+                            x1="15"
+                            y1="35"
+                            x2="110"
+                            y2="35"
+                            stroke={theme.palette.divider}
+                            strokeWidth="1"
+                            strokeDasharray="3 3"
+                          />
+                          {/* Line 1 - purple */}
+                          <polyline
+                            points="20,60 35,45 50,50 65,28 80,32 95,18 105,22"
+                            fill="none"
+                            stroke={palette[0]}
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          {/* Line 2 - teal */}
+                          <polyline
+                            points="20,68 35,62 50,58 65,48 80,52 95,42 105,45"
+                            fill="none"
+                            stroke={palette[2]}
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                          {/* Data points - purple */}
+                          <circle cx="20" cy="60" r="2.5" fill={palette[0]} />
+                          <circle cx="50" cy="50" r="2.5" fill={palette[0]} />
+                          <circle cx="65" cy="28" r="2.5" fill={palette[0]} />
+                          <circle cx="95" cy="18" r="2.5" fill={palette[0]} />
+                          {/* Data points - teal */}
+                          <circle cx="20" cy="68" r="2.5" fill={palette[2]} />
+                          <circle cx="50" cy="58" r="2.5" fill={palette[2]} />
+                          <circle cx="65" cy="48" r="2.5" fill={palette[2]} />
+                          <circle cx="95" cy="42" r="2.5" fill={palette[2]} />
+                        </svg>
+                        <Typography
+                          variant="caption"
+                          sx={{
+                            color: "text.secondary",
+                            mt: 0.5,
+                            display: "block",
+                            lineHeight: 1.3,
+                          }}
+                        >
+                          Choose what to measure and track.
+                        </Typography>
+                      </Box>
+                    }
+                  >
+                    <Stack
+                      direction="row"
+                      justifyContent="space-between"
+                      alignItems="center"
+                      onClick={(e) => {
+                        if (metrics.length < 5) openPicker(e, "metric");
+                      }}
+                      sx={{
+                        cursor: metrics.length >= 5 ? "default" : "pointer",
+                        borderRadius: 1,
+                        px: 1,
+                        py: 0.5,
+                        mx: -1,
+                        transition: "background-color 0.15s",
+                        "&:hover":
+                          metrics.length < 5
+                            ? {
+                                bgcolor: "action.hover",
+                                "& .metric-section-title": {
+                                  color: "primary.main",
+                                },
+                              }
+                            : {},
+                      }}
+                    >
+                      <Typography
+                        className="metric-section-title"
+                        variant="body2"
+                        fontWeight="fontWeightSemiBold"
+                        sx={{ transition: "color 0.15s" }}
+                      >
+                        Metric
+                        <Typography component="span" color="error.main">
+                          *
+                        </Typography>
+                      </Typography>
+                      <Iconify
+                        icon="solar:add-linear"
+                        width={18}
+                        sx={{
+                          color:
+                            metrics.length >= 5
+                              ? "text.disabled"
+                              : "text.secondary",
+                        }}
+                      />
+                    </Stack>
+                  </Tooltip>
+
+                  {/* Added metrics */}
+                  {metrics.map((m, i) => (
+                    <Box
+                      key={i}
+                      sx={{
+                        mt: 1,
+                        p: 1.5,
+                        border: `1px solid ${theme.palette.divider}`,
+                        borderRadius: 1,
+                        "&:hover .metric-hover-action": {
+                          opacity: 1,
+                        },
+                      }}
+                    >
+                      <Stack direction="row" alignItems="center" gap={1}>
+                        <Chip
+                          label={LETTER_LABELS[i]}
+                          size="small"
+                          variant="outlined"
+                          sx={{
+                            minWidth: 24,
+                            "& .MuiChip-label": {
+                              paddingLeft: "0px !important",
+                              paddingRight: "0px !important",
+                              overflow: "visible !important",
+                              textOverflow: "clip !important",
+                            },
+                          }}
+                        />
+                        <Iconify
+                          icon={
+                            METRIC_TYPE_ICONS[m.type] || "solar:settings-linear"
+                          }
+                          width={14}
+                          sx={{ color: "text.secondary" }}
+                        />
+                        <Typography
+                          variant="body2"
+                          noWrap
+                          title={m.name}
+                          sx={{
+                            flex: 1,
+                            cursor: "pointer",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            maxWidth: 160,
+                            "&:hover": { color: "primary.main" },
+                          }}
+                          onClick={(e) => openPicker(e, "metric", i)}
+                        >
+                          {m.name}
+                        </Typography>
+                        {m._linkedAgents && (
+                          <Tooltip
+                            title={`Linked to observability: ${m._linkedAgents}`}
+                          >
+                            <Chip
+                              label="Linked"
+                              size="small"
+                              color="info"
+                              variant="outlined"
+                            />
+                          </Tooltip>
+                        )}
+                        <Tooltip title="Add filter to this metric">
+                          <IconButton
+                            className="metric-hover-action"
+                            size="small"
+                            onClick={(e) =>
+                              openPicker(e, "metric_filter", null, i)
+                            }
+                            sx={{
+                              opacity: m.filters?.length > 0 ? 1 : 0,
+                              transition: "opacity 0.15s",
+                              color:
+                                m.filters?.length > 0
+                                  ? "primary.main"
+                                  : "text.secondary",
+                            }}
+                          >
+                            <Iconify icon="solar:filter-linear" width={14} />
+                          </IconButton>
+                        </Tooltip>
+                        <IconButton
+                          className="metric-hover-action"
+                          size="small"
+                          onClick={() => handleRemoveMetric(i)}
+                          sx={{
+                            opacity: 0,
+                            transition: "opacity 0.15s",
+                          }}
+                        >
+                          <Iconify icon="solar:close-linear" width={13} />
+                        </IconButton>
+                      </Stack>
+                      <AggregationPicker
+                        value={isDistributionChart ? "count" : m.aggregation}
+                        onChange={(val) =>
+                          handleUpdateMetricAggregation(i, val)
+                        }
+                        disabled={isDistributionChart}
+                        allowedAggregations={m.allowedAggregations}
+                        extraOptions={
+                          m.source === "datasets" ||
+                          m.source === "simulation" ||
+                          m.source === "all"
+                            ? DATASET_EXTRA_AGGREGATIONS
+                            : undefined
+                        }
+                      />
+
+                      {/* Per-metric inline filters */}
+                      {(m.filters || []).map((mf, fi) => {
+                        // A skill filter takes its operators and its value
+                        // control from the scoped skill value picker.
+                        const mfSkill = isSkillType(mf);
+                        const MfValueControl = mfSkill
+                          ? DashboardSkillValuePicker
+                          : FilterValueLabel;
+                        const mfOps = mfSkill
+                          ? skillFilterEditorOperators(mf, m.filters)
+                          : getWidgetFilterOperators(mf.dataType);
+                        const curMfOp = mfOps.find(
+                          (o) => o.value === mf.operator,
+                        );
+                        return (
+                          <Box
+                            key={fi}
+                            sx={{
+                              mt: 1,
+                              pl: 1,
+                              borderLeft: `2px solid ${theme.palette.primary.main}`,
+                            }}
+                          >
+                            <Stack
+                              direction="row"
+                              alignItems="center"
+                              gap={0.5}
+                            >
+                              <Iconify
+                                icon={
+                                  METRIC_TYPE_ICONS[mf.type] ||
+                                  "solar:filter-linear"
+                                }
+                                width={13}
+                                sx={{ color: "primary.main" }}
+                              />
+                              <Typography
+                                variant="caption"
+                                sx={{
+                                  flex: 1,
+                                  fontWeight: 500,
+                                  cursor: "pointer",
+                                  "&:hover": { color: "primary.main" },
+                                }}
+                                onClick={(e) =>
+                                  openPicker(e, "metric_filter", fi, i)
+                                }
+                              >
+                                {mf.name}
+                              </Typography>
+                              <IconButton
+                                size="small"
+                                onClick={() => handleRemoveMetricFilter(i, fi)}
+                              >
+                                <Iconify icon="solar:close-linear" width={11} />
+                              </IconButton>
+                            </Stack>
+                            <Stack
+                              direction="row"
+                              alignItems="center"
+                              gap={0.5}
+                              sx={{ mt: 0.5 }}
+                            >
+                              <FormControl size="small" sx={{ minWidth: 70 }}>
+                                <Select
+                                  disabled={Boolean(mf.requiresReselection)}
+                                  value={mf.operator}
+                                  onChange={(e) => {
+                                    const newOp = e.target.value;
+                                    const newDef = mfOps.find(
+                                      (o) => o.value === newOp,
+                                    );
+                                    // Ignore an operator the filter no
+                                    // longer offers.
+                                    if (newDef === undefined) return;
+                                    let newVal = mf.value;
+                                    if (newDef?.noValue) newVal = "";
+                                    else if (newDef?.multi && !curMfOp?.multi)
+                                      newVal = [];
+                                    else if (newDef?.range && !curMfOp?.range)
+                                      newVal = ["", ""];
+                                    else if (!newDef?.multi && curMfOp?.multi)
+                                      newVal = "";
+                                    else if (!newDef?.range && curMfOp?.range)
+                                      newVal = "";
+                                    handleUpdateMetricFilter(i, fi, {
+                                      operator: newOp,
+                                      value: newVal,
+                                    });
+                                  }}
+                                  variant="standard"
+                                  sx={{ fontSize: "11px" }}
+                                >
+                                  {mfOps.map((op) => (
+                                    <MenuItem key={op.value} value={op.value}>
+                                      {op.label}
+                                    </MenuItem>
+                                  ))}
+                                </Select>
+                              </FormControl>
+                              {curMfOp?.noValue ? null : mfSkill ||
+                                curMfOp?.multi ? (
+                                <MfValueControl
+                                  {...(mfSkill
+                                    ? skillValuePickerProps(fi, i)
+                                    : null)}
+                                  filter={mf}
+                                  source={mf.source || "traces"}
+                                  disableTooltip={Boolean(
+                                    filterValueAnchor || mfValueAnchor,
+                                  )}
+                                  variant="caption"
+                                  innerRef={(el) => {
+                                    mfValueRefs.current[`${i}_${fi}`] = el;
+                                  }}
+                                  onClick={(e) => {
+                                    setMfValueAnchor(e.currentTarget);
+                                    setMfValueTarget({
+                                      metricIdx: i,
+                                      filterIdx: fi,
+                                    });
+                                  }}
+                                />
+                              ) : curMfOp?.range ? (
+                                <Stack
+                                  direction="row"
+                                  alignItems="center"
+                                  gap={0.5}
+                                  sx={{ flex: 1 }}
+                                >
+                                  <TextField
+                                    size="small"
+                                    variant="standard"
+                                    placeholder="Min"
+                                    type="number"
+                                    value={
+                                      Array.isArray(mf.value)
+                                        ? mf.value[0] ?? ""
+                                        : ""
+                                    }
+                                    onChange={(e) => {
+                                      const cur = Array.isArray(mf.value)
+                                        ? [...mf.value]
+                                        : ["", ""];
+                                      cur[0] = e.target.value;
+                                      handleUpdateMetricFilter(i, fi, {
+                                        value: cur,
+                                      });
+                                    }}
+                                    sx={{ flex: 1, fontSize: "11px" }}
+                                  />
+                                  <Typography
+                                    variant="caption"
+                                    color="text.secondary"
+                                  >
+                                    –
+                                  </Typography>
+                                  <TextField
+                                    size="small"
+                                    variant="standard"
+                                    placeholder="Max"
+                                    type="number"
+                                    value={
+                                      Array.isArray(mf.value)
+                                        ? mf.value[1] ?? ""
+                                        : ""
+                                    }
+                                    onChange={(e) => {
+                                      const cur = Array.isArray(mf.value)
+                                        ? [...mf.value]
+                                        : ["", ""];
+                                      cur[1] = e.target.value;
+                                      handleUpdateMetricFilter(i, fi, {
+                                        value: cur,
+                                      });
+                                    }}
+                                    sx={{ flex: 1, fontSize: "11px" }}
+                                  />
+                                </Stack>
+                              ) : mf.dataType === "boolean" ? (
+                                <FormControl size="small" sx={{ flex: 1 }}>
+                                  <Select
+                                    displayEmpty
+                                    value={
+                                      mf.value === true
+                                        ? "true"
+                                        : mf.value === false
+                                          ? "false"
+                                          : mf.value ?? ""
+                                    }
+                                    onChange={(e) =>
+                                      handleUpdateMetricFilter(i, fi, {
+                                        value: e.target.value,
+                                      })
+                                    }
+                                    variant="standard"
+                                    renderValue={(value) => value || "Value"}
+                                    sx={{ fontSize: "11px" }}
+                                  >
+                                    <MenuItem disabled value="">
+                                      Value
+                                    </MenuItem>
+                                    <MenuItem value="true">true</MenuItem>
+                                    <MenuItem value="false">false</MenuItem>
+                                  </Select>
+                                </FormControl>
+                              ) : (
+                                <TextField
+                                  size="small"
+                                  variant="standard"
+                                  placeholder="Value"
+                                  type={
+                                    mf.dataType === "number" ? "number" : "text"
+                                  }
+                                  value={mf.value ?? ""}
+                                  onChange={(e) =>
+                                    handleUpdateMetricFilter(i, fi, {
+                                      value: e.target.value,
+                                    })
+                                  }
+                                  sx={{ flex: 1, fontSize: "11px" }}
+                                />
+                              )}
+                            </Stack>
+                            {fi < (m.filters || []).length - 1 && (
+                              <Typography
+                                variant="caption"
+                                color="text.secondary"
+                                sx={{
+                                  display: "inline-block",
+                                  mt: 0.5,
+                                  px: 1,
+                                  py: 0.25,
+                                  borderRadius: "4px",
+                                  bgcolor: "action.hover",
+                                  fontSize: "11px",
+                                }}
+                              >
+                                And
+                              </Typography>
+                            )}
+                          </Box>
+                        );
+                      })}
+                    </Box>
+                  ))}
+
+                  {/* Empty metric slot */}
+                  {metrics.length === 0 && (
+                    <Box
+                      sx={{
+                        mt: 1,
+                        p: 1.5,
+                        border: `1px solid ${theme.palette.divider}`,
+                        borderRadius: 1,
+                        cursor: "pointer",
+                        "&:hover": { borderColor: "primary.main" },
+                      }}
+                      onClick={(e) => openPicker(e, "metric")}
+                    >
+                      <Stack direction="row" alignItems="center" gap={0.75}>
+                        <Iconify
+                          icon="solar:add-circle-linear"
+                          width={18}
+                          sx={{ color: "primary.main" }}
+                        />
+                        <Typography variant="body2" color="primary.main">
+                          Select Metric
+                        </Typography>
+                      </Stack>
+                    </Box>
+                  )}
                 </Box>
 
                 <Divider />
@@ -8077,7 +8321,7 @@ function WidgetEditorBody() {
                       </Typography>
                       <Iconify
                         icon="solar:add-linear"
-                        width={20}
+                        width={18}
                         sx={{ color: "text.secondary" }}
                       />
                     </Stack>
@@ -8100,7 +8344,7 @@ function WidgetEditorBody() {
                           icon={
                             METRIC_TYPE_ICONS[b.type] || "solar:chart-2-linear"
                           }
-                          width={16}
+                          width={14}
                           sx={{ color: "text.secondary" }}
                         />
                         <Typography
@@ -8123,7 +8367,7 @@ function WidgetEditorBody() {
                             transition: "opacity 0.15s",
                           }}
                         >
-                          <Iconify icon="solar:close-linear" width={14} />
+                          <Iconify icon="solar:close-linear" width={13} />
                         </IconButton>
                       </Stack>
                       {skillTracesEnabled &&
@@ -8139,13 +8383,39 @@ function WidgetEditorBody() {
                         )}
                     </Box>
                   ))}
+                  {hasBreakdown &&
+                    !queryMutation.isPending &&
+                    hasCombinedTotalSeriesData &&
+                    !pieHasBreakdown && (
+                      <Alert
+                        severity="info"
+                        variant="outlined"
+                        role="note"
+                        aria-live="polite"
+                        sx={{
+                          mt: 1,
+                          py: 0.5,
+                          px: 1.25,
+                          "& .MuiAlert-message": { py: 0.25 },
+                        }}
+                      >
+                        <Typography
+                          variant="caption"
+                          color="text.secondary"
+                          sx={{ display: "block", lineHeight: 1.4 }}
+                        >
+                          No distinct breakdown values found for the current
+                          query; the chart shows a single combined series.
+                        </Typography>
+                      </Alert>
+                    )}
                 </Box>
               </Box>
             )}
 
             {rightTab === 1 && (
               <Box sx={{ p: 2, overflow: "auto" }}>
-                {isPie || isTable || isMetricCard ? (
+                {isPie || isTable || isMetricCard || isDistributionChart ? (
                   <Typography
                     variant="body2"
                     color="text.secondary"
@@ -8155,7 +8425,9 @@ function WidgetEditorBody() {
                       ? "Pie charts do not have axis settings"
                       : isTable
                         ? "Table view does not have axis settings"
-                        : "Metric cards do not have axis settings"}
+                        : isDistributionChart
+                          ? "Distribution charts do not have axis settings"
+                          : "Metric cards do not have axis settings"}
                   </Typography>
                 ) : (
                   <>
@@ -8207,7 +8479,7 @@ function WidgetEditorBody() {
                                   justifyContent: "center",
                                   bgcolor: seriesColor + "22",
                                   color: seriesColor,
-                                  fontSize: "12px",
+                                  fontSize: "11px",
                                   fontWeight: 600,
                                 }}
                               >
@@ -8215,7 +8487,7 @@ function WidgetEditorBody() {
                               </Box>
                               <Iconify
                                 icon="solar:graph-up-linear"
-                                width={16}
+                                width={14}
                                 sx={{
                                   color: seriesColor,
                                   flexShrink: 0,
@@ -8362,7 +8634,7 @@ function WidgetEditorBody() {
                           inputProps={{ maxLength: AXIS_LABEL_MAX_LENGTH }}
                           sx={{
                             width: 180,
-                            "& .MuiOutlinedInput-root": { fontSize: "12px" },
+                            "& .MuiOutlinedInput-root": { fontSize: "11px" },
                           }}
                         />
                       </Stack>
@@ -8406,7 +8678,7 @@ function WidgetEditorBody() {
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
@@ -8423,7 +8695,7 @@ function WidgetEditorBody() {
                     <InputAdornment position="end">
                       <Typography
                         variant="caption"
-                        sx={{ color: "text.disabled", fontSize: 12 }}
+                        sx={{ color: "text.disabled", fontSize: 11 }}
                       >
                         {paginatedTotal} results
                       </Typography>
@@ -8482,7 +8754,7 @@ function WidgetEditorBody() {
                     >
                       <Iconify
                         icon={cat.icon}
-                        width={16}
+                        width={14}
                         sx={{
                           color:
                             pickerCategory === cat.key
@@ -8493,7 +8765,7 @@ function WidgetEditorBody() {
                       <Typography
                         variant="body2"
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           fontWeight: pickerCategory === cat.key ? 600 : 400,
                           color:
                             pickerCategory === cat.key
@@ -8512,7 +8784,7 @@ function WidgetEditorBody() {
                             : "exact count unavailable"
                         }`}
                         title={categoryCountPresentation.title || undefined}
-                        sx={{ color: "text.disabled", fontSize: 12 }}
+                        sx={{ color: "text.disabled", fontSize: 11 }}
                       >
                         {categoryCountPresentation.text}
                       </Typography>

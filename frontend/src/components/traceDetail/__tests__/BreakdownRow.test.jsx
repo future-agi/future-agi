@@ -6,8 +6,8 @@ const row = { span_id: "span-1", span_name: "LLM call" };
 
 describe("eval breakdown rows", () => {
   it.each([
-    ["pass", "pass"],
-    ["fail", "fail"],
+    ["pass", "Pass"],
+    ["fail", "Fail"],
     [0, "0"],
     [72, "72"],
     [["safe", "helpful"], "safe, helpful"],
@@ -28,7 +28,7 @@ describe("eval breakdown rows", () => {
       render(<BreakdownRow row={{ ...row, status, value: "pass" }} />);
       expect(screen.getByText(status, { exact: true })).toBeVisible();
       expect(
-        screen.queryByText("pass", { exact: true }),
+        screen.queryByText("Pass", { exact: true }),
       ).not.toBeInTheDocument();
     },
   );
@@ -36,7 +36,7 @@ describe("eval breakdown rows", () => {
   it("shows an execution error instead of a stale result", () => {
     render(<BreakdownRow row={{ ...row, status: "errored", value: "pass" }} />);
     expect(screen.getByText("Error", { exact: true })).toBeVisible();
-    expect(screen.queryByText("pass", { exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByText("Pass", { exact: true })).not.toBeInTheDocument();
   });
 
   it("shows the skip reason and keeps unavailable navigation disabled", () => {

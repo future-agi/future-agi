@@ -1,4 +1,5 @@
 import PropTypes from "prop-types";
+import { useState } from "react";
 import { Box, Stack, TableCell, Typography } from "@mui/material";
 
 import Iconify from "src/components/iconify";
@@ -18,6 +19,7 @@ import {
   bodyCellSx,
   callDetailsWidthSx,
   callRowOutcome,
+  formatBackgroundNoise,
   isCallLive,
   isCallNotStarted,
   numCellSx,
@@ -40,6 +42,7 @@ import {
   resolveSubGoalVerdict,
 } from "./subGoalTooltip.constants";
 import TraceCheckLines from "./TraceCheckLines";
+import TrialChips from "./TrialChips";
 
 // One call's cells, shared by the run's calls table and the run compare table
 // so a call reads the same on both.
@@ -133,7 +136,7 @@ export function SubGoalVerdicts({ goals, sx }) {
                     icon={
                       goal.passed ? "solar:check-linear" : "solar:close-linear"
                     }
-                    width={16}
+                    width={14}
                     aria-hidden="true"
                   />
                 </Box>
@@ -170,8 +173,9 @@ const isRowNotStarted = (t) =>
   (!t.scenarioResult || t.scenarioResult === "not_scored");
 
 // A scenario row's result across its trials, its dots and how many passed;
-// a call row's own outcome otherwise.
-function OutcomeLine({ task: t }) {
+// a call row's own outcome otherwise. Trial chips, when given, stand in for
+// the dots: same dots, and each picks its trial's sub-goals.
+function OutcomeLine({ task: t, chips = null }) {
   if (!t.scenarioResult || isRowNotStarted(t)) {
     const outcome = callRowOutcome(t);
     return (
@@ -187,7 +191,7 @@ function OutcomeLine({ task: t }) {
     <>
       <ScenarioResult result={t.scenarioResult} domain={t.failureDomain} />
       {/* A scenario row stands for every trial, so none is "this call". */}
-      <TrialDots trials={t.trials} />
+      {chips ?? <TrialDots trials={t.trials} />}
       {t.trialsRun > 1 && (
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
           {`${t.trialsPassed ?? 0} of ${t.trialsRun} trials passed`}
@@ -196,13 +200,24 @@ function OutcomeLine({ task: t }) {
     </>
   );
 }
-OutcomeLine.propTypes = { task: PropTypes.object.isRequired };
+OutcomeLine.propTypes = {
+  task: PropTypes.object.isRequired,
+  chips: PropTypes.node,
+};
 
 // 360px cell minus pl: 5 (40px), pr (12px) and the 1px left divider.
 const CALL_DETAILS_INNER_WIDTH = CALL_DETAILS_COL_WIDTH - 53;
 
 function CallDetailsBody({ task: t, durationAdornment }) {
   const notStarted = isRowNotStarted(t);
+  // A scenario row with 2+ trials and sub-goals: chips switch the sub-goals
+  // between all trials and one trial's own.
+  const [pickedTrial, setPickedTrial] = useState(null);
+  const pickable =
+    Boolean(t.scenarioResult) &&
+    !notStarted &&
+    t.trials?.length > 1 &&
+    t.subGoalResults?.length > 0;
   // A scenario row's cause stands where a call shows its outcome reason.
   const reasonLine = notStarted
     ? "Not charged"
@@ -240,7 +255,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
             <Box sx={{ display: "flex", flexShrink: 0 }}>
               <Iconify
                 icon="solar:danger-triangle-bold"
-                width={12}
+                width={11}
                 sx={{ color: "status.danger.solid" }}
               />
             </Box>
@@ -255,7 +270,18 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         columnGap={0.75}
         rowGap={0.25}
       >
-        <OutcomeLine task={t} />
+        <OutcomeLine
+          task={t}
+          chips={
+            pickable ? (
+              <TrialChips
+                trials={t.trials}
+                picked={pickedTrial}
+                onPick={setPickedTrial}
+              />
+            ) : null
+          }
+        />
         {!notStarted && t.durationMs != null && (
           <>
             <Box
@@ -299,7 +325,7 @@ function CallDetailsBody({ task: t, durationAdornment }) {
           >
             <Iconify
               icon="solar:danger-circle-linear"
-              width={12}
+              width={11}
               sx={{ color: "status.warning.fg", flexShrink: 0 }}
             />
             <Typography
@@ -319,6 +345,8 @@ function CallDetailsBody({ task: t, durationAdornment }) {
         notEvaluated={t.scoringStatus === "not_applicable"}
         finished={!isCallLive(t) && t.scenarioResult !== "running"}
         subGoals={t.subGoalResults}
+        trials={t.trials}
+        pickedTrialIndex={pickable ? pickedTrial : null}
         requiredEvals={(t.evalResults || []).filter(
           (result) => result.required,
         )}
@@ -350,6 +378,8 @@ export function TraceCell({
   adornment = null,
   numSx = null,
   cellSx = null,
+  chatRun = false,
+  isBenchmark = false,
 }) {
   const open = onOpen ? () => onOpen(t) : undefined;
   // A figure cell can be styled by its table (compare right-aligns them).
@@ -440,6 +470,49 @@ export function TraceCell({
           <Box sx={clampSx}>{t.conversationBranch || "-"}</Box>
         </TableCell>
       );
+    case "backgroundNoise": {
+      const noise = formatBackgroundNoise(t);
+      return (
+        <TableCell sx={bodyCellSx} onClick={open}>
+          {noise ? (
+            <Stack
+              direction="row"
+              spacing={0.75}
+              alignItems="center"
+              sx={{ minWidth: 0 }}
+            >
+              <Iconify
+                icon={
+                  noise.used
+                    ? "solar:soundwave-linear"
+                    : "solar:volume-cross-linear"
+                }
+                width={14}
+                sx={{
+                  flexShrink: 0,
+                  color: noise.used ? "status.info.fg" : "text.disabled",
+                }}
+              />
+              <TruncTooltip title={noise.headline}>
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: noise.used ? "text.primary" : "text.secondary",
+                  }}
+                >
+                  {noise.label}
+                </Typography>
+              </TruncTooltip>
+            </Stack>
+          ) : (
+            <Typography sx={{ typography: "s3", color: "text.disabled" }}>
+              -
+            </Typography>
+          )}
+        </TableCell>
+      );
+    }
     case "csat":
       return (
         <TableCell sx={figureSx} onClick={open}>
@@ -456,14 +529,19 @@ export function TraceCell({
     default: {
       const metric = METRIC_CELLS[columnKey];
       if (!metric) return null;
+      const rawValue = t[metric.field];
+      const value =
+        columnKey === "turns" ? (rawValue > 0 ? rawValue : null) : rawValue;
       return (
         <TableCell sx={figureSx} onClick={open}>
           <WithAdornment adornment={adornment}>
             <MetricValue
               metric={columnKey}
-              value={t[metric.field]}
+              value={value}
               suffix={metric.suffix}
               loading={isCallLive(t)}
+              chatRun={chatRun}
+              isBenchmark={isBenchmark}
             />
           </WithAdornment>
         </TableCell>
@@ -478,28 +556,26 @@ TraceCell.propTypes = {
   adornment: PropTypes.node,
   numSx: PropTypes.object,
   cellSx: PropTypes.object,
+  chatRun: PropTypes.bool,
+  isBenchmark: PropTypes.bool,
 };
 
 function matchingSubGoal(task, column, result) {
-  return findMatchingSubGoal(
-    task.subGoalResults,
-    [result?.name, column.name],
-    {
-      subjectKind:
-        result?.subjectKind ??
-        result?.subject_kind ??
-        column.subjectKind ??
-        column.subject_kind ??
-        SUB_GOAL_SUBJECT_KIND.TASK,
-      subject: result?.subject ?? column.subject ?? null,
-      workerId:
-        result?.workerId ??
-        result?.worker_id ??
-        column.workerId ??
-        column.worker_id ??
-        null,
-    },
-  );
+  return findMatchingSubGoal(task.subGoalResults, [result?.name, column.name], {
+    subjectKind:
+      result?.subjectKind ??
+      result?.subject_kind ??
+      column.subjectKind ??
+      column.subject_kind ??
+      SUB_GOAL_SUBJECT_KIND.TASK,
+    subject: result?.subject ?? column.subject ?? null,
+    workerId:
+      result?.workerId ??
+      result?.worker_id ??
+      column.workerId ??
+      column.worker_id ??
+      null,
+  });
 }
 
 // One scored column (an evaluation or a sub-goal result) of a call row.

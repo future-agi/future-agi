@@ -71,3 +71,30 @@ def resolve_invite_account(
         logger.info("invite_address_ambiguous", user_ids=sorted(map(str, matches)))
         raise InviteAddressRefused
     return next(iter(matches.values()), None)
+
+
+def resolve_account_by_email(email: str) -> User:
+    """Resolve an account for sign-in or password recovery.
+
+    Matches the submitted spelling first, then the lowercased spelling, and
+    finally falls back to a sole ASCII case-fold match so a legacy mixed-case
+    account can sign in and reset its password in any letter case without
+    guessing between ambiguous case-variant siblings.
+    """
+    qs = User.objects.select_related("organization")
+    exact = qs.filter(email=email).first()
+    if exact is not None:
+        return exact
+    lowered = email.lower()
+    if lowered != email:
+        lower_match = qs.filter(email=lowered).first()
+        if lower_match is not None:
+            return lower_match
+    if not email.isascii():
+        raise User.DoesNotExist
+    matches = list(
+        qs.alias(mailbox=Lower(Collate("email", "C"))).filter(mailbox=lowered)[:2]
+    )
+    if len(matches) == 1:
+        return matches[0]
+    raise User.DoesNotExist

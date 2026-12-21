@@ -21,11 +21,24 @@ ENV = {"AGENTCC_INTERNAL_API_KEY": "local-dev-only-shared-secret-replace-me",
 
 
 class BackgroundSafety(unittest.TestCase):
-    def describe_case(self, *, fail_rpc=None, namespace_info=None, pollers=None, close_error=False):
+    def describe_case(
+        self,
+        *,
+        fail_rpc=None,
+        namespace_info=None,
+        pollers=None,
+        poller_sequences=None,
+        close_error=False,
+        wait_seconds=None,
+        monotonic_step=0.0,
+    ):
         calls = []
+        sleeps = []
+        clock = [0.0]
         namespace_info = namespace_info if namespace_info is not None else SimpleNamespace(
             name="default", state=1, id="namespace-id")
         good = SimpleNamespace(identity="13@owned", last_access_time=SimpleNamespace(seconds=1000))
+        sequences = {k: list(v) for k, v in (poller_sequences or {}).items()}
 
         def rpc(name, timeout, wait_for_ready):
             self.assertEqual(timeout, 5)
@@ -43,7 +56,18 @@ class BackgroundSafety(unittest.TestCase):
             self.assertEqual(request.namespace, "default")
             self.assertEqual(vars(request.task_queue), {"name": "agent_compass"})
             rpc(request.task_queue_type, timeout, wait_for_ready)
-            return SimpleNamespace(pollers=(pollers or {}).get(request.task_queue_type, [good]))
+            if request.task_queue_type in sequences and sequences[request.task_queue_type]:
+                found = sequences[request.task_queue_type].pop(0)
+            else:
+                found = (pollers or {}).get(request.task_queue_type, [good])
+            return SimpleNamespace(pollers=found)
+
+        def fake_monotonic():
+            return clock[0]
+
+        def fake_sleep(seconds):
+            sleeps.append(seconds)
+            clock[0] += seconds if monotonic_step == 0.0 else monotonic_step
 
         class Channel:
             def __enter__(self):
@@ -80,9 +104,15 @@ class BackgroundSafety(unittest.TestCase):
                 DescribeNamespaceRequest=SimpleNamespace, DescribeTaskQueueRequest=SimpleNamespace),
             "temporalio.api.workflowservice.v1.service_pb2_grpc": SimpleNamespace(WorkflowServiceStub=stub)}
         error = result = None
+        kwargs = {} if wait_seconds is None else {"wait_seconds": wait_seconds}
         try:
-            with patch.dict(sys.modules, modules), patch.object(probe.time, "time", return_value=1000):
-                result = probe.describe_worker("172.18.0.10", "13@owned")
+            with (
+                patch.dict(sys.modules, modules),
+                patch.object(probe.time, "time", return_value=1000),
+                patch.object(probe.time, "monotonic", side_effect=fake_monotonic),
+                patch.object(probe.time, "sleep", side_effect=fake_sleep),
+            ):
+                result = probe.describe_worker("172.18.0.10", "13@owned", **kwargs)
         except (RuntimeError, TimeoutError) as caught:
             error = caught
         return result, calls, error
@@ -121,10 +151,29 @@ class BackgroundSafety(unittest.TestCase):
         for queue in (1, 2):
             for pollers in invalid:
                 with self.subTest(queue=queue, pollers=pollers):
-                    result, calls, error = self.describe_case(pollers={queue: pollers})
+                    # Non-empty invalid pollers fail on the first RPC even with the default wait;
+                    # empty pollers fail immediately once wait_seconds elapses.
+                    wait_seconds = 0 if not pollers else None
+                    result, calls, error = self.describe_case(pollers={queue: pollers}, wait_seconds=wait_seconds)
                     self.assertIsNone(result)
                     self.assertRegex(str(error), "poller")
                     self.assertEqual(calls, ["enter", "namespace", *range(1, queue + 1), "close"])
+
+    def test_describe_worker_waits_boundedly_for_cold_poller_registration(self):
+        good = SimpleNamespace(identity="13@owned", last_access_time=SimpleNamespace(seconds=1000))
+        result, calls, error = self.describe_case(
+            poller_sequences={1: [[], [], [good]], 2: [[], [good]]},
+            wait_seconds=5.0,
+        )
+        self.assertIsNone(error)
+        self.assertEqual(calls, ["enter", "namespace", 1, 1, 1, 2, 2, "close"])
+        self.assertEqual(result, {"namespaceId": "namespace-id", "queue": "agent_compass", "pollerIdentity": "13@owned"})
+
+    def test_describe_worker_times_out_when_no_poller_registers(self):
+        result, calls, error = self.describe_case(pollers={1: []}, wait_seconds=1.0)
+        self.assertIsNone(result)
+        self.assertRegex(str(error), "poller ownership mismatch")
+        self.assertEqual(calls, ["enter", "namespace", 1, 1, 1, "close"])
 
     def test_channel_close_failure_never_returns_success(self):
         result, calls, error = self.describe_case(close_error=True)

@@ -44,7 +44,11 @@ function notifyUploadError(error) {
   );
 }
 
-export default function ChatInput({ onSend, onStop }) {
+export default function ChatInput({
+  onSend,
+  onStop,
+  store: useChatStore = useFalconStore,
+}) {
   const [text, setText] = useState("");
   const [slashDismissed, setSlashDismissed] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -53,19 +57,17 @@ export default function ChatInput({ onSend, onStop }) {
   const fileInputRef = useRef(null);
   const pickerRef = useRef(null);
   const textFieldRef = useRef(null);
-  const isStreaming = useFalconStore((s) => s.isStreaming);
-  const resetChat = useFalconStore((s) => s.resetChat);
-  const setCurrentConversation = useFalconStore(
-    (s) => s.setCurrentConversation,
-  );
-  const triggerSkillsMenu = useFalconStore((s) => s.triggerSkillsMenu);
-  const currentConversationId = useFalconStore((s) => s.currentConversationId);
-  const attachedFiles = useFalconStore((s) => s.attachedFiles);
-  const addAttachedFile = useFalconStore((s) => s.addAttachedFile);
-  const removeAttachedFile = useFalconStore((s) => s.removeAttachedFile);
-  const skills = useFalconStore((s) => s.skills);
-  const pendingPrompt = useFalconStore((s) => s.pendingPrompt);
-  const clearPendingPrompt = useFalconStore((s) => s.clearPendingPrompt);
+  const isStreaming = useChatStore((s) => s.isStreaming);
+  const resetChat = useChatStore((s) => s.resetChat);
+  const setCurrentConversation = useChatStore((s) => s.setCurrentConversation);
+  const triggerSkillsMenu = useChatStore((s) => s.triggerSkillsMenu);
+  const currentConversationId = useChatStore((s) => s.currentConversationId);
+  const attachedFiles = useChatStore((s) => s.attachedFiles);
+  const addAttachedFile = useChatStore((s) => s.addAttachedFile);
+  const removeAttachedFile = useChatStore((s) => s.removeAttachedFile);
+  const skills = useChatStore((s) => s.skills);
+  const pendingPrompt = useChatStore((s) => s.pendingPrompt);
+  const clearPendingPrompt = useChatStore((s) => s.clearPendingPrompt);
 
   // Reset dismissed flag when text changes so picker can reappear
   useEffect(() => {
@@ -334,7 +336,7 @@ export default function ChatInput({ onSend, onStop }) {
                 }}
               >
                 <CircularProgress size={14} />
-                <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+                <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                   Uploading...
                 </Typography>
               </Box>
@@ -358,7 +360,7 @@ export default function ChatInput({ onSend, onStop }) {
               <Chip
                 key={s.slug}
                 icon={
-                  <Iconify icon={s.icon || "solar:bolt-linear"} width={14} />
+                  <Iconify icon={s.icon || "solar:bolt-linear"} width={13} />
                 }
                 label={s.name}
                 size="small"
@@ -402,7 +404,7 @@ export default function ChatInput({ onSend, onStop }) {
             pt: 1.5,
             pb: 0.5,
             "& .MuiInputBase-input": {
-              fontSize: 12,
+              fontSize: 11,
               lineHeight: 1.6,
               color: "text.primary",
               "&::placeholder": {
@@ -440,7 +442,7 @@ export default function ChatInput({ onSend, onStop }) {
             >
               <Iconify
                 icon={isUploading ? "mdi:loading" : "solar:paperclip-linear"}
-                width={20}
+                width={18}
                 sx={
                   isUploading
                     ? {
@@ -462,7 +464,7 @@ export default function ChatInput({ onSend, onStop }) {
                 "&:hover": { color: "text.secondary" },
               }}
             >
-              <Iconify icon="solar:add-linear" width={20} />
+              <Iconify icon="solar:add-linear" width={18} />
             </IconButton>
 
             {/* Plus menu */}
@@ -492,12 +494,12 @@ export default function ChatInput({ onSend, onStop }) {
               >
                 <Iconify
                   icon="solar:paperclip-linear"
-                  width={20}
+                  width={18}
                   sx={{ color: "text.secondary" }}
                 />
                 <ListItemText
                   primary={isUploading ? "Uploading..." : "Attach files"}
-                  primaryTypographyProps={{ fontSize: 12 }}
+                  primaryTypographyProps={{ fontSize: 11 }}
                 />
               </MenuItem>
 
@@ -508,14 +510,14 @@ export default function ChatInput({ onSend, onStop }) {
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
                   <Iconify
                     icon="solar:widget-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.secondary" }}
                   />
-                  <Typography sx={{ fontSize: 12 }}>Connectors</Typography>
+                  <Typography sx={{ fontSize: 11 }}>Connectors</Typography>
                 </Box>
                 <Iconify
                   icon="solar:alt-arrow-right-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.disabled" }}
                 />
               </MenuItem>
@@ -555,7 +557,7 @@ export default function ChatInput({ onSend, onStop }) {
                             : "text.disabled",
                         }}
                       />
-                      <Typography sx={{ fontSize: 12 }}>{c.name}</Typography>
+                      <Typography sx={{ fontSize: 11 }}>{c.name}</Typography>
                     </Box>
                     <Switch size="small" checked={c.is_active !== false} />
                   </MenuItem>
@@ -564,7 +566,7 @@ export default function ChatInput({ onSend, onStop }) {
                 <MenuItem disabled sx={{ py: 1 }}>
                   <Typography
                     sx={{
-                      fontSize: 12,
+                      fontSize: 11,
                       fontStyle: "italic",
                       color: "text.disabled",
                     }}
@@ -577,16 +579,16 @@ export default function ChatInput({ onSend, onStop }) {
               <MenuItem
                 onClick={() => {
                   handlePlusClose();
-                  router.push(paths.dashboard.settings.falconAIConnectors);
+                  router.push(paths.dashboard.gateway.connectors);
                 }}
                 sx={{ gap: 1.5, py: 1 }}
               >
                 <Iconify
                   icon="solar:settings-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary" }}
                 />
-                <Typography sx={{ fontSize: 12 }}>Manage connectors</Typography>
+                <Typography sx={{ fontSize: 11 }}>Manage connectors</Typography>
               </MenuItem>
             </Menu>
           </Box>
@@ -604,7 +606,7 @@ export default function ChatInput({ onSend, onStop }) {
                 },
               }}
             >
-              <Iconify icon="solar:stop-linear" width={16} />
+              <Iconify icon="solar:stop-linear" width={14} />
             </IconButton>
           ) : (
             <IconButton
@@ -633,7 +635,7 @@ export default function ChatInput({ onSend, onStop }) {
                 },
               }}
             >
-              <Iconify icon="solar:arrow-up-linear" width={20} />
+              <Iconify icon="solar:arrow-up-linear" width={18} />
             </IconButton>
           )}
         </Box>
@@ -646,7 +648,7 @@ export default function ChatInput({ onSend, onStop }) {
           textAlign: "center",
           mt: 0.5,
           mb: 0.5,
-          fontSize: 12,
+          fontSize: 11,
           color: "text.disabled",
           userSelect: "none",
         }}
@@ -660,4 +662,5 @@ export default function ChatInput({ onSend, onStop }) {
 ChatInput.propTypes = {
   onSend: PropTypes.func,
   onStop: PropTypes.func,
+  store: PropTypes.func,
 };

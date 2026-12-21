@@ -72,4 +72,46 @@ describe("ReliabilityHeadline", () => {
       await screen.findByText("3 passed · 1 failed of 4 scored"),
     ).toBeInTheDocument();
   });
+
+  it("shows not_scored_cause tooltip on hover when nothing is scored", async () => {
+    const cause =
+      "Your LiveKit agent never picked up the call. Each test call goes to the worker named in LIVEKIT_AGENT_NAME. Check that your worker starts without errors and doesn't set its own agent_name.";
+    serve({
+      scenario_pass_rate: null,
+      scenario_result_counts: {
+        passed: 0,
+        failed: 0,
+        flaky: 0,
+        not_scored: 2,
+        scored: 0,
+      },
+      not_scored_cause: cause,
+    });
+    render(<ReliabilityHeadline executionId="execution-1" enabled />);
+
+    const chip = screen.getByText("Nothing scored");
+    expect(chip).toHaveAttribute("tabindex", "0");
+    await userEvent.hover(chip);
+    expect(await screen.findByText(cause)).toBeInTheDocument();
+  });
+
+  it("keeps tooltip disabled when nothing is scored and no cause is given", async () => {
+    serve({
+      scenario_pass_rate: null,
+      scenario_result_counts: {
+        passed: 0,
+        failed: 0,
+        flaky: 0,
+        not_scored: 2,
+        scored: 0,
+      },
+      not_scored_cause: null,
+    });
+    render(<ReliabilityHeadline executionId="execution-1" enabled />);
+
+    const chip = screen.getByText("Nothing scored");
+    expect(chip).not.toHaveAttribute("tabindex");
+    await userEvent.hover(chip);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+  });
 });

@@ -200,6 +200,7 @@ describe("AskTrialsComposer", () => {
 
   it("checks again when the launch is refused as out of date", async () => {
     launchAsk.mockRejectedValueOnce({
+      statusCode: 409,
       code: "cost_changed",
       message: "The price changed. Check the new one.",
     });
@@ -219,22 +220,25 @@ describe("AskTrialsComposer", () => {
     await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
   });
 
-  it("sends a retried launch with the check's launch key, and a new check mints a new one", async () => {
+  // A launch with no answer may have started an ask: until the server answers
+  // one, the same request carries the same key, so it returns that ask rather
+  // than charging for another.
+  it("keeps the launch key through a lost launch and a re-check, until a launch is answered", async () => {
     launchAsk
       .mockRejectedValueOnce({ message: "Network Error" })
       .mockRejectedValueOnce({
+        statusCode: 409,
         code: "cost_changed",
         message: "The price changed. Check the new one.",
       });
     const user = userEvent.setup();
-    renderComposer();
+    renderComposer({ executionId: "ask-key-1" });
 
     await user.type(
       screen.getByRole("textbox", { name: "Question 1" }),
       "Was the caller upset?",
     );
     await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
-    // Lost: the person presses again, and the same ask is asked for.
     await user.click(evaluateButton());
     await screen.findByTestId("ask-error", {}, SLOW);
     await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
@@ -243,12 +247,61 @@ describe("AskTrialsComposer", () => {
     const keyOf = (n) => launchAsk.mock.calls[n][2].launchKey;
     expect(keyOf(1)).toBe(keyOf(0));
 
-    // Out of date: a new check, so a new ask.
+    // Out of date: a new check, and still the same ask.
     await waitFor(() => expect(checkAsk).toHaveBeenCalledTimes(2), SLOW);
     await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
     await user.click(evaluateButton());
     await waitFor(() => expect(launchAsk).toHaveBeenCalledTimes(3), SLOW);
-    expect(keyOf(2)).not.toBe(keyOf(0));
+    expect(keyOf(2)).toBe(keyOf(0));
+  });
+
+  it("says a launch with no answer may have started, reads the results again, and sends the same ask from a new composer", async () => {
+    launchAsk.mockRejectedValueOnce({ message: "Network Error" });
+    const user = userEvent.setup();
+    const onMaybeLaunched = vi.fn();
+    const first = renderComposer({ executionId: "ask-key-2", onMaybeLaunched });
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    await user.click(evaluateButton());
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      /may have started/,
+    );
+    expect(onMaybeLaunched).toHaveBeenCalledTimes(1);
+    expect(first.onLaunched).not.toHaveBeenCalled();
+
+    // An edit is another request, with its own key: the warning stays.
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      " Or calm?",
+    );
+    expect(screen.getByText(/may have started/)).toBeInTheDocument();
+    first.unmount();
+
+    // Cancelled and opened again: still said, and the same question is the
+    // same ask.
+    const second = renderComposer({ executionId: "ask-key-2" });
+    expect(screen.getByText(/may have started/)).toBeInTheDocument();
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    await user.click(evaluateButton());
+    await waitFor(
+      () => expect(second.onLaunched).toHaveBeenCalledWith("ask-new"),
+      SLOW,
+    );
+    expect(launchAsk.mock.calls[1][2].launchKey).toBe(
+      launchAsk.mock.calls[0][2].launchKey,
+    );
+    // Answered: nothing is left in doubt.
+    await waitFor(() =>
+      expect(screen.queryByText(/may have started/)).not.toBeInTheDocument(),
+    );
   });
 
   it("launches once when Evaluate is pressed twice", async () => {
@@ -298,6 +351,118 @@ describe("AskTrialsComposer", () => {
     await user.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
     expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["the server failed", { statusCode: 500, code: "server_error" }],
+    ["too many checks", { statusCode: 429, code: "throttled" }],
+    [
+      "parts not readable yet",
+      { statusCode: 409, code: "evidence_unavailable" },
+    ],
+  ])("offers Check again when %s", async (_, failure) => {
+    checkAsk.mockRejectedValueOnce({ ...failure, message: "Try once more." });
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      "Try once more.",
+    );
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
+  // The screen keys on the code, however it arrives: as the check's own
+  // refusal (200) or as a refused check.
+  it("offers Check again when billing didn't answer the check", async () => {
+    checkAsk.mockResolvedValueOnce({
+      ...CHECK,
+      refusal: {
+        code: "credit_check_unavailable",
+        message: "Couldn't check your credits. Please retry in a moment.",
+      },
+    });
+    const user = userEvent.setup();
+    renderComposer();
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+
+    expect(
+      await screen.findByTestId("ask-refusal", {}, SLOW),
+    ).toHaveTextContent("retry in a moment");
+    expect(evaluateButton()).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers Check again when the run isn't finished yet", async () => {
+    checkAsk.mockRejectedValueOnce({
+      statusCode: 409,
+      code: "not_finished",
+      message: "This run is still finishing. Try again in a moment.",
+    });
+    const user = userEvent.setup();
+    renderComposer();
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      "Try again in a moment.",
+    );
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(evaluateButton()).toBeEnabled(), SLOW);
+    expect(checkAsk).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers no Check again for a refusal in the check that stands", async () => {
+    checkAsk.mockResolvedValueOnce({
+      ...CHECK,
+      refusal: { code: "no_credits", message: "Not enough credits." },
+    });
+    const user = userEvent.setup();
+    renderComposer();
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+
+    expect(
+      await screen.findByTestId("ask-refusal", {}, SLOW),
+    ).toHaveTextContent("Not enough credits.");
+    expect(
+      screen.queryByRole("button", { name: "Check again" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("offers no Check again for a refusal that would fail the same way", async () => {
+    checkAsk.mockRejectedValueOnce({
+      statusCode: 400,
+      code: "question_invalid",
+      message: "A question can't be empty.",
+    });
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.type(
+      screen.getByRole("textbox", { name: "Question 1" }),
+      "Was the caller upset?",
+    );
+    expect(await screen.findByTestId("ask-error", {}, SLOW)).toHaveTextContent(
+      "A question can't be empty.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Check again" }),
+    ).not.toBeInTheDocument();
   });
 
   // An ask gives up to 1,000 answers (trials times questions): 300 trials

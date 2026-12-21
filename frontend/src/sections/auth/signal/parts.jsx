@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 /* eslint-disable react-refresh/only-export-components */
 import React, { useEffect, useId, useRef, useState } from "react";
+import { REPLAY_BLOCK_CLASS } from "src/utils/sessionReplayPolicy";
 import { createPortal } from "react-dom";
 import { Controller, useFormContext } from "react-hook-form";
 import { RouterLink } from "src/routes/components";
@@ -308,8 +309,8 @@ export function LinkBtn({
   );
 }
 
-export function Or() {
-  return <div className="sg-or">or</div>;
+export function Or({ label = "or" }) {
+  return <div className="sg-or">{label}</div>;
 }
 
 export function Dots({ n, at }) {
@@ -376,6 +377,7 @@ export function Provider({
   icon,
   label,
   last,
+  lastLabel = "Last used",
   onClick,
   busy,
   disabled,
@@ -388,11 +390,11 @@ export function Provider({
       onClick={onClick}
       disabled={busy || disabled}
       aria-busy={busy || undefined}
-      aria-label={`${ariaLabel || label}${last ? " (last used)" : ""}`}
+      aria-label={`${ariaLabel || label}${last ? ` (${lastLabel.toLowerCase()})` : ""}`}
     >
       {busy ? <span className="sg-mini" /> : icon}
       {label}
-      {last && <span className="sg-last">Last used</span>}
+      {last && <span className="sg-last">{lastLabel}</span>}
     </button>
   );
 }
@@ -405,6 +407,8 @@ export function Field({
   invalid = false,
   help,
   eye = false,
+  showPasswordLabel = "Show password",
+  hidePasswordLabel = "Hide password",
   readOnly = false,
   dim = false,
   type = "text",
@@ -416,7 +420,12 @@ export function Field({
   const auto = useId();
   const id = idProp || auto;
   const [shown, setShown] = useState(false);
+  const isPasswordField = Boolean(eye || type === "password");
   const realType = eye ? (shown ? "text" : "password") : type;
+  const { className: inputClassName, ...restInputProps } = inputProps;
+  const resolvedInputClassName = isPasswordField
+    ? [inputClassName, REPLAY_BLOCK_CLASS].filter(Boolean).join(" ")
+    : inputClassName;
   const msgId = `${id}-msg`;
   return (
     <div className="sg-field">
@@ -436,7 +445,9 @@ export function Field({
           readOnly={readOnly}
           aria-invalid={error || invalid ? true : undefined}
           aria-describedby={error || help ? msgId : undefined}
-          {...inputProps}
+          data-sentry-mask={isPasswordField ? "" : undefined}
+          className={resolvedInputClassName}
+          {...restInputProps}
         />
         {readOnly && Ic.lock(14)}
         {trailing}
@@ -445,7 +456,7 @@ export function Field({
             type="button"
             className="sg-eye"
             onClick={() => setShown((v) => !v)}
-            aria-label={shown ? "Hide password" : "Show password"}
+            aria-label={shown ? hidePasswordLabel : showPasswordLabel}
           >
             {shown ? Ic.eyeOff(16) : Ic.eye(16)}
           </button>
@@ -489,6 +500,87 @@ export function RHFField({
             onChangeExtra?.(e);
           }}
           error={errorOverride || error?.message}
+        />
+      )}
+    />
+  );
+}
+
+// Counts code points, like the backend's len(), so emoji count as one.
+const codePoints = (s) => Array.from(s ?? "");
+
+// A textarea with a live "n/max" counter. `onChange` receives the string,
+// cut at `maxChars` code points (no maxLength: it counts UTF-16 units).
+export function TextArea({
+  label,
+  hint,
+  error,
+  maxChars,
+  value = "",
+  onChange,
+  rows = 4,
+  id: idProp,
+  inputRef,
+  ...rest
+}) {
+  const auto = useId();
+  const id = idProp || auto;
+  const msgId = `${id}-msg`;
+  return (
+    <div className="sg-field">
+      <div className="sg-label">
+        <label htmlFor={id}>{label}</label>
+        {maxChars ? (
+          <span className="sg-count" aria-live="polite">
+            {codePoints(value).length}/{maxChars}
+          </span>
+        ) : null}
+      </div>
+      <div className={`sg-input area ${error ? "err" : ""}`}>
+        <textarea
+          id={id}
+          ref={inputRef}
+          rows={rows}
+          value={value}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error || hint ? msgId : undefined}
+          onChange={(e) => {
+            const next = e.target.value;
+            onChange?.(
+              maxChars ? codePoints(next).slice(0, maxChars).join("") : next,
+            );
+          }}
+          {...rest}
+        />
+      </div>
+      {error ? (
+        <div id={msgId} className="sg-help err">
+          {error}
+        </div>
+      ) : hint ? (
+        <div id={msgId} className="sg-help">
+          {hint}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function RHFTextArea({ name, control, ...rest }) {
+  const ctx = useFormContext();
+  return (
+    <Controller
+      name={name}
+      control={control || ctx?.control}
+      render={({ field, fieldState: { error } }) => (
+        <TextArea
+          {...rest}
+          name={field.name}
+          value={field.value ?? ""}
+          inputRef={field.ref}
+          onBlur={field.onBlur}
+          onChange={field.onChange}
+          error={error?.message}
         />
       )}
     />
@@ -729,5 +821,83 @@ export function Select({
           document.body,
         )}
     </div>
+  );
+}
+
+// Single-select chips: a native radio group, so arrow keys and the
+// radiogroup role work as in the role step. `onChange` receives the value.
+export function ChipGroup({
+  label,
+  name,
+  options,
+  value,
+  onChange,
+  onBlur,
+  error,
+  id: idProp,
+  inputRef,
+}) {
+  const auto = useId();
+  const id = idProp || auto;
+  const msgId = `${id}-msg`;
+  return (
+    <div className="sg-field">
+      {label && (
+        <div className="sg-label" id={`${id}-l`}>
+          {label}
+        </div>
+      )}
+      <div
+        className="sg-chips"
+        role="radiogroup"
+        aria-labelledby={label ? `${id}-l` : undefined}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={error ? msgId : undefined}
+      >
+        {options.map((o, i) => (
+          <label
+            key={o.value}
+            className={`sg-chip ${o.value === value ? "on" : ""}`}
+          >
+            <input
+              type="radio"
+              name={name || id}
+              value={o.value}
+              checked={o.value === value}
+              ref={i === 0 ? inputRef : undefined}
+              onChange={() => onChange?.(o.value)}
+              onBlur={onBlur}
+            />
+            {o.label}
+          </label>
+        ))}
+      </div>
+      {error ? (
+        <div id={msgId} className="sg-help err">
+          {error}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function RHFChipGroup({ name, control, ...rest }) {
+  const ctx = useFormContext();
+  return (
+    <Controller
+      name={name}
+      control={control || ctx?.control}
+      render={({ field, fieldState: { error } }) => (
+        <ChipGroup
+          {...rest}
+          name={field.name}
+          value={field.value}
+          inputRef={field.ref}
+          onBlur={field.onBlur}
+          onChange={field.onChange}
+          error={error?.message}
+        />
+      )}
+    />
   );
 }

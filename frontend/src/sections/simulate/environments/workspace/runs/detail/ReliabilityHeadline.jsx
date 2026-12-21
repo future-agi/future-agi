@@ -65,17 +65,19 @@ export default function ReliabilityHeadline({ executionId, enabled }) {
   const counts = reliability?.scenario_result_counts;
   if (!enabled || !counts) return null;
   const scored = counts.scored > 0 && reliability.scenario_pass_rate != null;
+  const cause = !scored ? reliability.not_scored_cause : null;
+  const hasHelp = scored || Boolean(cause);
 
   return (
     <Tooltip
       arrow
-      title={scored ? <PassedHelp reliability={reliability} /> : ""}
-      disableHoverListener={!scored}
-      disableFocusListener={!scored}
+      title={scored ? <PassedHelp reliability={reliability} /> : cause || ""}
+      disableHoverListener={!hasHelp}
+      disableFocusListener={!hasHelp}
     >
       <Typography
         noWrap
-        tabIndex={scored ? 0 : undefined}
+        tabIndex={hasHelp ? 0 : undefined}
         sx={{
           px: 0.75,
           height: 22,

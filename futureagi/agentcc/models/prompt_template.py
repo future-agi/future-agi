@@ -23,7 +23,7 @@ class AgentccPromptTemplate(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(
         Organization,
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         related_name="agentcc_prompt_templates",
     )
     name = models.CharField(max_length=255)
@@ -40,13 +40,14 @@ class AgentccPromptTemplate(BaseModel):
     is_active = models.BooleanField(default=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
+        on_delete=models.DO_NOTHING,
         null=True,
         blank=True,
         related_name="agentcc_prompt_templates",
     )
 
     class Meta:
+        managed = False
         db_table = "agentcc_prompt_template"
         ordering = ["name", "-version"]
         constraints = [

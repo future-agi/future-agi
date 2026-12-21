@@ -56,6 +56,11 @@ jobs:
               file: futureagi/code-executor/Dockerfile,
             }
           - {
+              tag: code-executor-base,
+              context: futureagi/code-executor,
+              file: futureagi/code-executor/Dockerfile.base,
+            }
+          - {
               tag: fi-collector,
               context: fi-collector,
               file: fi-collector/Dockerfile,

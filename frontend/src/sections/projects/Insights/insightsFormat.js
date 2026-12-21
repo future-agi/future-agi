@@ -2,6 +2,12 @@
 // through here so the same quantity reads the same everywhere.
 
 const NUMBER = new Intl.NumberFormat("en-US");
+const USD = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 
 export const formatCount = (value) =>
   Number.isFinite(value) ? NUMBER.format(Math.round(value)) : "–";
@@ -50,11 +56,13 @@ export function formatLatency(ms) {
     : `${seconds.toFixed(1)} s`;
 }
 
+// 1274.96 -> "$1,274.96", with thousands separators like every count; a
+// fraction of a cent keeps four decimals ("$0.0062").
 export function formatCost(usd) {
   if (!Number.isFinite(usd)) return "–";
   if (usd === 0) return "$0";
   if (usd < 0.01) return `$${usd.toFixed(4)}`;
-  return `$${usd.toFixed(2)}`;
+  return USD.format(usd);
 }
 
 // Sentiment is a 1–5 score.

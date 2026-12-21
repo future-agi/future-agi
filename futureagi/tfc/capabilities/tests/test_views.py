@@ -89,6 +89,55 @@ def test_capabilities_view_exposes_the_coding_agent_attempts_setting(
     assert CapabilitiesResponseSerializer(data=response.data).is_valid()
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_capabilities_view_exposes_voice_provider_import_from_collector_grants(
+    active_license, monkeypatch, enabled
+):
+    from tfc.capabilities import views
+
+    monkeypatch.setattr(views, "collector_grants_enabled", lambda: enabled)
+    request = APIRequestFactory().get("/api/capabilities/")
+    request.user = SimpleNamespace(is_authenticated=True, is_staff=False)
+
+    response = CapabilitiesView().get(request)
+
+    assert response.status_code == 200
+    assert response.data["voice_provider_import_enabled"] is enabled
+    assert CapabilitiesResponseSerializer(data=response.data).is_valid()
+
+
+@pytest.mark.parametrize(
+    ("location", "setting_value", "expected"),
+    [
+        (DeploymentLocation.SELF_HOSTED, None, False),
+        (DeploymentLocation.SELF_HOSTED, True, True),
+        (DeploymentLocation.SELF_HOSTED, False, False),
+        (DeploymentLocation.CLOUD, None, True),
+        (DeploymentLocation.CLOUD, False, False),
+    ],
+)
+def test_capabilities_view_voice_provider_import_respects_deployment_and_setting(
+    preserve_capability_service, monkeypatch, location, setting_value, expected
+):
+    monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
+    flavor = (
+        DeploymentFlavor.CLOUD
+        if location == DeploymentLocation.CLOUD
+        else DeploymentFlavor.OSS
+    )
+    service.configure(flavor=flavor, location=location)
+
+    request = APIRequestFactory().get("/api/capabilities/")
+    request.user = SimpleNamespace(is_authenticated=True, is_staff=False)
+
+    with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=setting_value):
+        response = CapabilitiesView().get(request)
+
+    assert response.status_code == 200
+    assert response.data["voice_provider_import_enabled"] is expected
+    assert CapabilitiesResponseSerializer(data=response.data).is_valid()
+
+
 @override_settings(HARNESS_MAX_EXECUTIONS_PER_RUN=307)
 def test_capabilities_report_deployed_execution_ceiling(active_license):
     request = APIRequestFactory().get("/api/capabilities/")

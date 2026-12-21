@@ -1,6 +1,6 @@
 import { ROW_HEIGHT } from "src/theme/sizes";
 import { Box } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
@@ -14,14 +14,14 @@ const AVERAGE_GRID_THEME_PARAMS = {
   checkboxBorderRadius: 2,
   checkboxBorderWidth: 1,
   rowBorder: true,
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   wrapperBorderRadius: 1,
 };
 
 const PERCENTILE_GRID_THEME_PARAMS = {
   columnBorder: true,
   rowBorder: true,
-  headerFontSize: "13px",
+  headerFontSize: "12px",
   wrapperBorderRadius: 1,
 };
 

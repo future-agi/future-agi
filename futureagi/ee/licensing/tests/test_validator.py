@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import jwt
@@ -17,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.test import override_settings
+
 from ee.licensing import keyring, validator
 from ee.licensing.keyring import PublicKeyEntry
 from tfc.licensing.types import LicenseState, LicenseType

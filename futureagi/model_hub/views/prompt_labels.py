@@ -1,3 +1,4 @@
+import json
 import uuid
 
 from django.db import transaction
@@ -6,7 +7,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import (
     NotAuthenticated,
@@ -18,23 +19,72 @@ from rest_framework.exceptions import (
 from rest_framework.permissions import IsAuthenticated
 
 from accounts.no_workspace_access import NO_WORKSPACE_ACCESS_CODE
-from model_hub.models.prompt_label import LabelTypeChoices, PromptLabel
+from model_hub.models.prompt_label import (
+    LabelTypeChoices,
+    PromptLabel,
+    PromptLabelEventActorKind,
+    PromptLabelHead,
+)
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from model_hub.serializers.contracts import MODEL_HUB_TEXT_ERROR_RESPONSES
 from model_hub.serializers.prompt_label import PromptLabelSerializer
 from model_hub.serializers.prompt_template import (
     PromptTemplateSerializer,
 )
+from model_hub.services.prompt_actor import NO_PERSON, acting_as, request_actor
 from model_hub.services.prompt_label import (
+    DeletedTarget,
+    ProtectedPromptLabelError,
+    StaleLabelRevisionError,
     assign_labels_to_version,
-    label_assignments,
+    can_modify_protected_label,
+    is_protected_label,
     label_event_actor_kind,
-    record_label_changes,
+    move_label,
+    remove_label,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.api_errors import ApiErrorCode
+from tfc.utils.base_viewset import BaseModelViewSetMixin, limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 prompt_label_errors = swagger_auto_schema(responses=MODEL_HUB_TEXT_ERROR_RESPONSES)
+
+
+def _parse_expected_revision(raw):
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        raise ValueError("expected_revision must be a non-negative integer")
+    return raw
+
+
+def _parse_expected_revisions(raw):
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError(
+            "expected_revisions must be an object mapping label_id to revision"
+        )
+    parsed: dict[str, int] = {}
+    for key, val in raw.items():
+        try:
+            lid = str(uuid.UUID(str(key)))
+        except (ValueError, AttributeError) as exc:
+            raise ValueError("Invalid UUID format in expected_revisions") from exc
+        parsed[lid] = _parse_expected_revision(val)
+    return parsed
+
+
+def _metadata_sets_protected(data) -> bool:
+    if not hasattr(data, "get"):
+        return False
+    metadata = data.get("metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            return False
+    return isinstance(metadata, dict) and bool(metadata.get("protected"))
 
 
 def _exception_detail_to_text(detail) -> str:
@@ -104,6 +154,24 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self.gm.not_found("Prompt label resource not found")
         return super().handle_exception(exc)
 
+    def _duplicate_template_name_response(self):
+        return self.gm.custom_error_response(
+            status.HTTP_400_BAD_REQUEST,
+            "Multiple prompt templates match this name.",
+            code=ApiErrorCode.AMBIGUOUS_NAME.value,
+        )
+
+    def create(self, request, *args, **kwargs):
+        if _metadata_sets_protected(request.data):
+            org = getattr(request, "organization", None) or request.user.organization
+            if not can_modify_protected_label(
+                request.user, getattr(request, "workspace", None), organization=org
+            ):
+                return self.gm.forbidden_response(
+                    "Protected prompt labels require an organization or workspace admin role to create."
+                )
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         # Create custom label in caller's org
         serializer.save(
@@ -118,6 +186,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         instance: PromptLabel = self.get_object()
         if instance.type == LabelTypeChoices.SYSTEM.value:
             return self.gm.bad_request("System labels cannot be modified")
+        if is_protected_label(instance) or _metadata_sets_protected(request.data):
+            org = getattr(request, "organization", None) or request.user.organization
+            if not can_modify_protected_label(
+                request.user, getattr(request, "workspace", None), organization=org
+            ):
+                return self.gm.forbidden_response(
+                    "Protected prompt labels require an organization or workspace admin role to modify."
+                )
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
@@ -131,6 +207,14 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         instance: PromptLabel = self.get_object()
         if instance.type == LabelTypeChoices.SYSTEM.value:
             return self.gm.bad_request("System labels cannot be deleted")
+        if is_protected_label(instance):
+            org = getattr(request, "organization", None) or request.user.organization
+            if not can_modify_protected_label(
+                request.user, getattr(request, "workspace", None), organization=org
+            ):
+                return self.gm.forbidden_response(
+                    "Protected prompt labels require an organization or workspace admin role to delete."
+                )
         return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=["post"], url_path="remove")
@@ -174,19 +258,51 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "You don't have permission to modify this template"
             )
 
-        # Direct through-table delete so system labels (workspace=NULL) are not
-        # filtered out by the M2M manager
-        removed, _ = version.labels.through.objects.filter(
-            promptversion_id=version.id, promptlabel_id=label.id
-        ).delete()
-        if removed:
-            record_label_changes(
-                {(version.id, label.id)},
-                set(),
-                request.user,
-                label_event_actor_kind(request),
+        try:
+            expected_revision = _parse_expected_revision(
+                request.data.get("expected_revision")
             )
-        return self.gm.success_response({"detail": "Label removed successfully"})
+        except ValueError as exc:
+            return self.gm.bad_request(str(exc))
+
+        actor_kind = label_event_actor_kind(request)
+        actor = (
+            NO_PERSON
+            if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
+            else request_actor(request)
+        )
+        allow_protected = can_modify_protected_label(
+            request.user, getattr(request, "workspace", None), organization=org
+        )
+        try:
+            with acting_as(actor, actor_kind=actor_kind):
+                changes = remove_label(
+                    version,
+                    label,
+                    expected_revision=expected_revision,
+                    allow_protected=allow_protected,
+                )
+        except StaleLabelRevisionError as exc:
+            return self.gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                str(exc),
+                code=ApiErrorCode.CONFLICT.value,
+            )
+        except ProtectedPromptLabelError as exc:
+            return self.gm.forbidden_response(str(exc))
+        revision = (
+            changes[0].revision
+            if changes
+            else (
+                PromptLabelHead.objects.filter(template=template, label=label)
+                .values_list("revision", flat=True)
+                .first()
+                or 0
+            )
+        )
+        return self.gm.success_response(
+            {"detail": "Label removed successfully", "revision": revision}
+        )
 
     @action(detail=False, methods=["post"], url_path="create-system-labels")
     def create_system_labels(self, request):
@@ -223,14 +339,21 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not name:
             return self.gm.bad_request("'name' is required")
 
-        template = get_object_or_404(
-            PromptTemplate.objects.filter(
-                name__exact=name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
+        organization = getattr(request, "organization", None)
+        try:
+            template = get_object_or_404(
+                limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        name__exact=name,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
+                )
             )
-        )
+        except PromptTemplate.MultipleObjectsReturned:
+            return self._duplicate_template_name_response()
 
         base_qs = PromptVersion.objects.filter(
             original_template=template,
@@ -345,27 +468,56 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         ):
             return self.gm.bad_request("You don't have permission to use this label")
 
-        before = label_assignments(template.id, label_ids=[label_obj.id])
-        # Remove from other versions under same template (direct through-table delete
-        # so system labels with workspace=NULL are not filtered out by the M2M manager)
-        other_versions = PromptVersion.objects.filter(
-            original_template=template,
-            original_template__organization=getattr(request, "organization", None)
-            or request.user.organization,
-            labels__id=label_obj.id,
-            deleted=False,
-        ).exclude(id=target_version.id)
-        moved_from = list(other_versions.values_list("template_version", flat=True))
-        if moved_from:
-            target_version.labels.through.objects.filter(
-                promptversion_id__in=other_versions.values("id"),
-                promptlabel_id=label_obj.id,
-            ).delete()
+        try:
+            expected_revision = _parse_expected_revision(
+                request.data.get("expected_revision")
+            )
+        except ValueError as exc:
+            return self.gm.bad_request(str(exc))
 
-        target_version.labels.add(label_obj)
-        after = label_assignments(template.id, label_ids=[label_obj.id])
-        record_label_changes(
-            before, after, request.user, label_event_actor_kind(request)
+        # One writer: the label leaves the version that held it and lands on the target, under the label's lock.
+        actor_kind = label_event_actor_kind(request)
+        actor = (
+            NO_PERSON
+            if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
+            else request_actor(request)
+        )
+        org = getattr(request, "organization", None) or request.user.organization
+        allow_protected = can_modify_protected_label(
+            request.user, getattr(request, "workspace", None), organization=org
+        )
+        try:
+            with acting_as(actor, actor_kind=actor_kind):
+                changes = move_label(
+                    target_version,
+                    label_obj,
+                    expected_revision=expected_revision,
+                    allow_protected=allow_protected,
+                )
+        except DeletedTarget:  # the version or its prompt was deleted meanwhile
+            return self.gm.bad_request(
+                f"No version '{version}' found for template '{template_id}'"
+            )
+        except StaleLabelRevisionError as exc:
+            return self.gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                str(exc),
+                code=ApiErrorCode.CONFLICT.value,
+            )
+        except ProtectedPromptLabelError as exc:
+            return self.gm.forbidden_response(str(exc))
+        moved_from = [
+            ch.from_version.template_version for ch in changes if ch.from_version
+        ]
+        revision = (
+            changes[0].revision
+            if changes
+            else (
+                PromptLabelHead.objects.filter(template=template, label=label_obj)
+                .values_list("revision", flat=True)
+                .first()
+                or 0
+            )
         )
 
         return self.gm.success_response(
@@ -375,6 +527,7 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "label_id": label_obj.id,
                 "label_name": label_obj.name,
                 "moved_from_versions": moved_from,
+                "revision": revision,
             }
         )
 
@@ -393,14 +546,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         # Lock the parent template row so two set-default calls on one template
         # cannot each clear the other's default and leave two defaults.
-        template = get_object_or_404(
-            PromptTemplate.objects.filter(
-                name__exact=template_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
-            ).select_for_update(of=("self",))
-        )
+        try:
+            template = get_object_or_404(
+                PromptTemplate.objects.filter(
+                    name__exact=template_name,
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                    deleted=False,
+                ).select_for_update(of=("self",))
+            )
+        except PromptTemplate.MultipleObjectsReturned:
+            return self._duplicate_template_name_response()
 
         try:
             version_obj = PromptVersion.objects.get(
@@ -438,42 +594,61 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not template_name and not template_id:
             return self.gm.bad_request("'template_name' or 'template_id' is required")
 
-        tpl_qs = PromptTemplate.objects.filter(
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
-            deleted=False,
+        organization = getattr(request, "organization", None)
+        tpl_qs = limit_to_readable_workspace(
+            PromptTemplate.objects.filter(
+                organization=organization,
+                deleted=False,
+            ),
+            request,
+            organization=organization,
         )
         if template_id:
             template = get_object_or_404(tpl_qs, id=template_id)
         else:
-            template = get_object_or_404(tpl_qs, name__exact=template_name)
+            try:
+                template = get_object_or_404(tpl_qs, name__exact=template_name)
+            except PromptTemplate.MultipleObjectsReturned:
+                return self._duplicate_template_name_response()
 
         versions = PromptVersion.objects.filter(
             original_template=template,
-            original_template__organization=getattr(request, "organization", None)
-            or request.user.organization,
+            original_template__organization=organization,
             deleted=False,
         ).order_by("created_at")
-        allowed_label_filter = Q(
-            organization=getattr(request, "organization", None)
-            or request.user.organization,
-            workspace=request.workspace,
-        ) | Q(organization__isnull=True, type=LabelTypeChoices.SYSTEM.value)
-        data = [
-            {
-                "version": v.template_version,
-                "labels": list(
-                    PromptLabel.no_workspace_objects.filter(
-                        allowed_label_filter,
-                        prompt_versions=v,
-                        deleted=False,
-                    ).values_list("name", flat=True)
-                ),
-                "is_default": v.is_default,
-                "is_draft": v.is_draft,
-            }
-            for v in versions
-        ]
+        org_label_q = (
+            Q(organization=organization)
+            if getattr(request, "workspace", None) is None
+            else Q(organization=organization, workspace=request.workspace)
+        )
+        allowed_label_filter = org_label_q | Q(
+            organization__isnull=True, type=LabelTypeChoices.SYSTEM.value
+        )
+        head_revisions = dict(
+            PromptLabelHead.objects.filter(template=template).values_list(
+                "label_id", "revision"
+            )
+        )
+        data = []
+        for v in versions:
+            version_labels = list(
+                PromptLabel.no_workspace_objects.filter(
+                    allowed_label_filter,
+                    prompt_versions=v,
+                    deleted=False,
+                ).values_list("id", "name")
+            )
+            data.append(
+                {
+                    "version": v.template_version,
+                    "labels": [name for _, name in version_labels],
+                    "label_revisions": {
+                        name: head_revisions.get(lid, 0) for lid, name in version_labels
+                    },
+                    "is_default": v.is_default,
+                    "is_draft": v.is_draft,
+                }
+            )
         return self.gm.success_response(data)
 
     @action(detail=False, methods=["post"], url_path="assign-multiple-labels")
@@ -500,16 +675,48 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self.gm.bad_request("Label ids are required")
 
             label_ids = list(set(label_ids))
+            expected_revisions = _parse_expected_revisions(
+                request.data.get("expected_revisions")
+            )
 
-            assign_labels_to_version(
+            actor_kind = label_event_actor_kind(request)
+            actor = (
+                NO_PERSON
+                if actor_kind == PromptLabelEventActorKind.SYSTEM_KEY
+                else request_actor(request)
+            )
+            changes = assign_labels_to_version(
                 template_version_id,
                 label_ids,
                 request.user,
                 request.workspace,
-                actor_kind=label_event_actor_kind(request),
+                actor=actor,
+                actor_kind=actor_kind,
+                expected_revisions=expected_revisions,
+            )
+            moved_from_versions: dict[str, list[str]] = {}
+            for ch in changes:
+                if ch.from_version and ch.to_version:
+                    moved_from_versions.setdefault(ch.label.name, []).append(
+                        ch.from_version.template_version
+                    )
+
+            return self.gm.success_response(
+                {
+                    "message": "Labels assigned successfully",
+                    "moved_from_versions": moved_from_versions,
+                }
             )
 
-            return self.gm.success_response("Labels assigned successfully")
+        except StaleLabelRevisionError as e:
+            return self.gm.custom_error_response(
+                status.HTTP_409_CONFLICT,
+                str(e),
+                code=ApiErrorCode.CONFLICT.value,
+            )
+
+        except ProtectedPromptLabelError as e:
+            return self.gm.forbidden_response(str(e))
 
         except ValueError as e:
             return self.gm.bad_request(f"Value Error: {str(e)}")

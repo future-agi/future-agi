@@ -46,9 +46,9 @@ on:
     # The default activity types plus ready_for_review: a draft's runs skip
     # the installs and the upgrade, and marking it ready starts the full run.
     types: [opened, synchronize, reopened, ready_for_review]
-    branches: [dev, main]
+    branches: [dev, main, "release/**"]
   push:
-    branches: [dev, main]
+    branches: [dev, main, "release/**"]
     paths:
       - "docker-compose.yml"
       - "docker-compose.distributed.yml"
@@ -75,10 +75,17 @@ on:
       - "scripts/test_install_smoke.py"
       - "scripts/reclaim-runner-disk.sh"
       - ".github/workflows/standalone-ci.yml"
+      - ".github/actions/pull-pinned-buildkit/**"
   workflow_dispatch:
-  # The upgrade job only.
+  # Weekly upgrade check (Mondays 01:53 UTC) + nightly default Standalone
+  # compose smoke (04:23 UTC). The upgrade starts 90 minutes before
+  # update-ci.yml's daily 03:23 nightly (two long rehearsals), not at the same
+  # minute. Only the starts are apart: a run near the job's 120-minute cap can
+  # still overlap e2e-ci.yml's 02:37 nightly and that 03:23 one. The upgrade
+  # and smoke job ifs compare these exact strings: change them together.
   schedule:
-    - cron: "23 3 * * 1"
+    - cron: "53 1 * * 1"
+    - cron: "23 4 * * *"
 
 permissions:
   contents: read
@@ -137,6 +144,7 @@ jobs:
               - 'scripts/test_install_smoke.py'
               - 'scripts/reclaim-runner-disk.sh'
               - '.github/workflows/standalone-ci.yml'
+              - '.github/actions/pull-pinned-buildkit/**'
             distributed_cdc:
               - 'docker-compose.distributed.yml'
               - 'bin/install'
@@ -156,6 +164,7 @@ jobs:
               - 'scripts/test-assert-oss-trials.sh'
               - '.github/workflows/standalone-ci.yml'
             telemetry:
+              - 'README.md'
               - 'docker-compose.distributed.yml'
               - 'deploy/helm/futureagi/**'
               - 'scripts/update_rehearsal_milestone.py'
@@ -220,6 +229,8 @@ jobs:
         run: |
           python -m pip install PyYAML==6.0.3
           python -m unittest deploy.tests.test_e2e_telemetry_env -v
+      - name: README telemetry paragraph matches deployment telemetry code
+        run: python -m unittest deploy.tests.test_readme_telemetry -v
       - name: deploy/tests (standalone bootstrap, first run, production setup) and install-smoke.sh
         run: |
           python -m unittest discover -s deploy/tests -p 'test_standalone_*.py' -v
@@ -531,6 +542,18 @@ jobs:
           fi
           pass "every supervised program is running"
 
+          # A restarted gateway answers 503 with Retry-After while it loads
+          # its connector catalog, never a connection reset, and is ready
+          # within the budget (OME-1643). Ready takes the catalog load plus
+          # 5 s of delegated-nonce warm-up: 16-18 s on a loaded 2-4 CPU VM.
+          # The restart is a SIGTERM from uid 10001: docker compose exec runs
+          # as user 0 without CAP_KILL, so uid 10001 signals its own gateway
+          # process (install-smoke.sh).
+          why=$(smoke_restart_gateway 60 2>&1) || fail "$why"
+          pass "$why"
+          why=$(smoke_gateway_startup_budget "http://127.0.0.1:8090" 30 2>&1) || fail "$why"
+          pass "gateway restart: $why"
+
           token=$(smoke_sign_in) || fail "sign-in as $FAGI_ADMIN_EMAIL (POST /accounts/token/)"
           pass "sign-in with the account ./bin/install created"
 
@@ -679,7 +702,7 @@ jobs:
     # The label is read from the event: a re-run keeps the labels of the run
     # it repeats.
     if: >-
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      ((github.event_name == 'schedule' && github.event.schedule == '53 1 * * 1') || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'upgrade-check')))
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
@@ -848,3 +871,84 @@ jobs:
           path: ${{ runner.temp }}/diagnostics
           if-no-files-found: ignore
           retention-days: 7
+
+  # Nightly and release-branch readiness gate: boot docker-compose.yml with
+  # `cp .env.example .env && docker compose up -d` and no version override, and
+  # require HTTP 200 from /health/ within a hard deadline.
+  standalone-compose-default-smoke:
+    name: standalone default compose smoke
+    if: >-
+      ((github.event_name == 'schedule' && github.event.schedule == '23 4 * * *')
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))
+      || (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release/')))
+      && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FUTURE_AGI_TELEMETRY_DISABLED: "true"
+      FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+    steps:
+      - uses: actions/checkout@v4
+      # Nightly and manual runs boot the newest release's compose files: the
+      # default tag is pinned to a published release, and between releases the
+      # branch's compose can expect settings that release's image does not
+      # read yet. release/** pushes and pull requests boot their own ref.
+      - name: Check out the newest release
+        if: >-
+          github.event_name == 'schedule'
+          || (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/heads/release/'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=$(git ls-remote --tags --refs origin 'refs/tags/v*' \
+            | awk '{print $2}' | sed 's#^refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          if [ -z "$tag" ]; then
+            echo "::error::No release tag found"
+            exit 1
+          fi
+          git fetch --quiet --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
+          git checkout --quiet "refs/tags/$tag"
+          echo "Default compose smoke runs the compose files of $tag"
+      - name: Boot default Standalone Compose stack and verify /health/
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp .env.example .env
+          env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
+          # A fresh install migrates an empty database first; give it the
+          # same 20 minutes `./bin/install` waits (up --wait-timeout 1200).
+          deadline=$(( $(date +%s) + 1200 ))
+          while true; do
+            app_logs=$(docker compose logs --no-color app 2>&1 || true)
+            if printf '%s\n' "$app_logs" | grep -Fq '[bootstrap] FAILED'; then
+              echo "::error::Standalone default compose smoke detected [bootstrap] FAILED in app logs"
+              docker compose ps -a || true
+              printf '%s\n' "$app_logs" | tail -n 200 || true
+              exit 1
+            fi
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8000/health/ || true)
+            if [ "$code" = "200" ]; then
+              post_logs=$(docker compose logs --no-color app 2>&1 || true)
+              if printf '%s\n' "$post_logs" | grep -Fq '[bootstrap] FAILED'; then
+                echo "::error::Standalone default compose smoke detected [bootstrap] FAILED in app logs"
+                docker compose ps -a || true
+                printf '%s\n' "$post_logs" | tail -n 200 || true
+                exit 1
+              fi
+              echo "Standalone default compose smoke passed: /health/ returned HTTP 200 with zero bootstrap failures"
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Standalone default compose smoke timed out waiting for /health/ HTTP 200 (last status: ${code:-none})"
+              docker compose ps -a || true
+              docker compose logs --no-color --tail 200 app || true
+              exit 1
+            fi
+            sleep 5
+          done
+      - name: Tear down smoke stack
+        if: always()
+        shell: bash
+        run: docker compose down -v --remove-orphans || true

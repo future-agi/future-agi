@@ -21,11 +21,12 @@ export default function CredentialFileInput({ row, file, onFile, disabled }) {
     <Stack spacing={0.5}>
       <Stack direction="row" spacing={1} alignItems="center">
         <Button
+          id={`value-file-${row.name}`}
           size="small"
           variant="outlined"
           disabled={disabled || upload.isPending}
           onClick={() => inputRef.current?.click()}
-          startIcon={<Iconify icon="solar:upload-linear" width={14} />}
+          startIcon={<Iconify icon="solar:upload-linear" width={13} />}
           sx={OUTLINED_BTN_SX}
         >
           {file ? "Replace JSON file" : "Upload JSON file"}

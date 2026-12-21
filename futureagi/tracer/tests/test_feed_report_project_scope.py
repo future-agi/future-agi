@@ -93,6 +93,12 @@ def no_clickhouse():
         patch.object(feed, "_fetch_events_over_time_with_passing", return_value=[]),
         patch.object(feed, "_users_affected_in_window", return_value=0),
         patch.object(feed, "_project_scope_total", return_value=10),
+        # The recording gate's probe of the issue's traces: no span of them
+        # has a resource mark.
+        patch(
+            "tracer.services.simulation_recordings.evidence_execute",
+            return_value=[],
+        ),
     ):
         yield
 

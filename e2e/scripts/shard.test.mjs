@@ -483,6 +483,22 @@ test("the committed durations split the real spec files into CI shards of simila
   assert.deepEqual(SPEC_GLOBS, ["flows/**/*.spec.ts", "harness/**/*.spec.ts"]);
 });
 
+test("the README states the shard counts the workflow sets", () => {
+  const workflow = parseYaml(
+    readFileSync(
+      new URL("../../.github/workflows/e2e-ci.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8")
+    .replace(/\s+/g, " ");
+  for (const name of ["E2E_SHARDS", "E2E_STANDALONE_SHARDS"]) {
+    const stated = readme.match(new RegExp("`" + name + "`[^,;]*?, currently (\\d+)"));
+    assert.ok(stated, `README names ${name} with its current count`);
+    assert.equal(stated[1], workflow.env[name], name);
+  }
+});
+
 // --- parity ---------------------------------------------------------------
 
 const spec = (file, line, title, results) => ({
@@ -1357,7 +1373,13 @@ test("the run-time skip list is strict, and the committed one is what CI measure
   // Standalone (E2E CI run 45329428602), so their entries are gone. The two
   // Distributed-only tests are discovery-time skips on Standalone, so they
   // need no entry. A new entry has to change this line too.
-  assert.deepEqual(readRuntimeSkips(), []);
+  // AUTH-E2E-026 checks the AWS Marketplace onboarding exchange, a Cloud-only
+  // route that the self-hosted build on both E2E stacks does not mount (E2E
+  // CI run 50605521164 skipped it on both), so it skips by design on each.
+  assert.deepEqual(
+    readRuntimeSkips().map(({ id, stack }) => `${id} ${stack}`),
+    ["AUTH-E2E-026 distributed", "AUTH-E2E-026 standalone"],
+  );
 });
 
 test("skip expiry is judged on the run date, not wall time", () => {
@@ -2065,7 +2087,10 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     );
   }
   // Every Skills job must pass; the registered journeys only when this run selected any.
-  const check = receipts.steps[0];
+  const check = receipts.steps.find(
+    (step) => step.name === "Every Skills job finished as this run requires",
+  );
+  assert.ok(check, "missing Skills receipts gate step");
   const result = (overrides, journeys) => {
     const needs = Object.fromEntries(
       receipts.needs.map((id) => [id, { result: "success" }]),
@@ -2751,4 +2776,26 @@ test("receipts read the jobs listing thirty to a page", () => {
   );
   assert.match(source, /jobs\?filter=all&per_page=\$\{JOBS_PAGE_SIZE\}/);
   assert.doesNotMatch(source, /jobs\?[^`"]*per_page=100/);
+});
+
+test("E2E stack pins every node:22-alpine image reference to one digest", () => {
+  const files = [
+    "../stack/docker-compose.e2e.yml",
+    "../stack/docker-compose.standalone-e2e.yml",
+    "../stack/frontend/Dockerfile",
+  ];
+  const digests = new Set();
+  for (const rel of files) {
+    const text = readFileSync(new URL(rel, import.meta.url), "utf8");
+    const refs = [...text.matchAll(/\S*node:22-alpine\S*/g)].map((m) => m[0]);
+    assert.ok(refs.length > 0, `expected node:22-alpine in ${rel}`);
+    for (const ref of refs) {
+      const m = ref.match(
+        /^mirror\.gcr\.io\/library\/node:22-alpine@(sha256:[0-9a-f]{64})$/,
+      );
+      assert.ok(m, `unpinned node:22-alpine reference in ${rel}: ${ref}`);
+      digests.add(m[1]);
+    }
+  }
+  assert.equal(digests.size, 1, `expected one shared digest, got ${[...digests]}`);
 });

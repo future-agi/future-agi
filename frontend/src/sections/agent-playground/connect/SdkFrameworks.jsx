@@ -101,6 +101,7 @@ export default function SdkFrameworks({
   comingSoonItems,
   onPick,
   readingNote = null,
+  disabled = false,
 }) {
   const [mode, setMode] = useState("cli");
   const supportedId = useId();
@@ -202,7 +203,7 @@ export default function SdkFrameworks({
               key={item.id}
               item={item}
               onPick={onPick}
-              disabled={!readingAvailable}
+              disabled={!readingAvailable || disabled}
             />
           ))}
         </Box>
@@ -241,7 +242,7 @@ export default function SdkFrameworks({
                 ? "solar:alt-arrow-up-linear"
                 : "solar:alt-arrow-down-linear"
             }
-            width={12}
+            width={11}
           />
           Coming soon
           <Box component="span" sx={{ fontWeight: 400 }}>
@@ -268,4 +269,5 @@ SdkFrameworks.propTypes = {
   comingSoonItems: PropTypes.array.isRequired,
   onPick: PropTypes.func.isRequired,
   readingNote: PropTypes.string,
+  disabled: PropTypes.bool,
 };

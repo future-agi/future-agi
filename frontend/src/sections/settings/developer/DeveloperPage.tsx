@@ -31,7 +31,7 @@ export default function DeveloperPage() {
             href={DOCS_URL}
             target="_blank"
             rel="noopener noreferrer"
-            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-up-linear" width={13} />}
           >
             Docs
           </Button>

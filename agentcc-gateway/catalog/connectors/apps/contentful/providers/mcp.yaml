@@ -1,0 +1,39 @@
+# Contentful's hosted MCP server (the vendor labels it beta; the EU region
+# has its own host, which is not modelled). It uses MCP OAuth: the
+# authorization server's metadata lists a registration endpoint, so clients
+# register dynamically. The record declares no scopes since the metadata
+# lists none. EE takes only a declared oauth2 spec, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: contentful
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.contentful.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://www.contentful.com/developers/docs/tools/mcp-server/
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.contentful.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://www.contentful.com/developers/docs/tools/mcp-server/
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.contentful.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { ee: exclude }

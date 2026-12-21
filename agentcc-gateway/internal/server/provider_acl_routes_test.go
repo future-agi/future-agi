@@ -26,7 +26,8 @@ func providerACLServer(t *testing.T, upstreamURL string) *Server {
 		{Name: "text only", Key: "test-org-text", Metadata: org, Providers: []string{"org-text"}},
 		{Name: "messages only", Key: "test-org-messages", Metadata: org, Providers: []string{"org-messages"}},
 		{Name: "unrestricted", Key: "test-unrestricted", Metadata: org},
-		{Name: "internal", Key: "test-internal", KeyType: "internal", Metadata: org, Providers: []string{"other-provider"}},
+		{Name: "internal restricted", Key: "test-internal-restricted", KeyType: "internal", Metadata: org, Providers: []string{"other-provider"}},
+		{Name: "internal unrestricted", Key: "test-internal-unrestricted", KeyType: "internal", Metadata: org},
 	}
 	cfg.Providers = map[string]config.ProviderConfig{
 		"org-text":     {BaseURL: upstreamURL, APIFormat: "openai", APIKey: "test-provider-key"},
@@ -68,7 +69,7 @@ func TestRoutesApplyKeyProviderList(t *testing.T) {
 		{nativeRoute, "org-messages"},
 		{streamRoute{"count tokens", "/v1/messages/count_tokens", `{"model":"claude-sonnet-5-5","messages":[{"role":"user","content":"hi"}]}`}, "org-messages"},
 	} {
-		for _, key := range []string{"org-text", "org-messages", "unrestricted", "internal"} {
+		for _, key := range []string{"org-text", "org-messages", "unrestricted", "internal-restricted", "internal-unrestricted"} {
 			t.Run(route.name+"/"+key, func(t *testing.T) {
 				req := httptest.NewRequest(http.MethodPost, route.path, strings.NewReader(route.body))
 				req.Header.Set("Content-Type", "application/json")
@@ -77,7 +78,7 @@ func TestRoutesApplyKeyProviderList(t *testing.T) {
 				before := up.served()
 				srv.httpServer.Handler.ServeHTTP(w, req)
 				calls := up.served() - before
-				if key == route.provider || key == "unrestricted" || key == "internal" {
+				if key == route.provider || key == "unrestricted" || key == "internal-unrestricted" {
 					if w.Code != http.StatusOK || calls != 1 {
 						t.Fatalf("status %d, provider calls %d; want 200 and one call: %s", w.Code, calls, w.Body.String())
 					}

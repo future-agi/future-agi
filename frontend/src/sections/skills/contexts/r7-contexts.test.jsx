@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { MemoryRouter, useNavigate, useSearchParams, useLocation } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import ContextDetailView from './ContextDetailView';
 import ContextLibraryView from './ContextLibraryView';
@@ -87,16 +88,23 @@ it('retains the header and sections while release bytes load', () => {
   expect(screen.queryByLabelText('AGENTS.md read-only source')).not.toBeInTheDocument();
 });
 const library = { scopeKey, query: { scopeKey, data: { count: 0, page: 1, pageSize: 25, results: [] } }, importActions: { onCreate: vi.fn() } };
+// The toolbar's Filter button mounts Tracing's filter panel, which runs React Query hooks even while it is closed.
+// The same client wraps every rerender.
+function renderLibrary(ui) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+  return { ...view, rerender: (next) => view.rerender(<QueryClientProvider client={client}>{next}</QueryClientProvider>) };
+}
 it('distinguishes first run, filtered empty, out-of-range and failed reads', () => {
   const filter = vi.fn();
-  const view = render(<ContextLibraryView {...library} onFilterChange={filter} />);
+  const view = renderLibrary(<ContextLibraryView {...library} onFilterChange={filter} />);
   expect(screen.getByRole('button', { name: 'Create agent context' })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'New agent context' })).not.toBeInTheDocument();
   view.rerender(<ContextLibraryView {...library} filters={{ search: 'missing' }} onFilterChange={filter} />);
   expect(screen.getByText('No contexts match these filters')).toBeVisible();
   expect(screen.getByRole('button', { name: 'New agent context' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
-  expect(filter).toHaveBeenCalledWith({ page: 1, search: '', tag: '', label: '' });
+  expect(filter).toHaveBeenCalledWith({ page: 1, search: '', tag: [], label: [] });
   view.rerender(<ContextLibraryView {...library} query={{ ...library.query, data: { ...library.query.data, page: 3 } }} onFilterChange={filter} />);
   expect(screen.getByText('This page is no longer available')).toBeVisible();
   expect(screen.getByText('Your filters are kept.')).toBeVisible();
@@ -109,20 +117,28 @@ it('distinguishes first run, filtered empty, out-of-range and failed reads', () 
   expect(screen.getByText("Couldn't load agent contexts.")).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Create agent context' })).not.toBeInTheDocument();
 });
-it('matches list action order, search and tag controls and resets paging when page size changes', () => {
+it('matches list action order, search and Filter controls and resets paging when page size changes', () => {
   const change = vi.fn();
   const context = { id: 'context', name: 'support-agent', tags: ['support'], latestVersion: 1, labels: [{ name: 'production', version: 1 }], updatedAt: '2026-11-14T00:00:00Z', updatedBy: { name: 'Sam Rivera' } };
-  render(<ContextLibraryView {...library} query={{ scopeKey, data: { count: 1, page: 1, pageSize: 25, results: [context] } }} filters={{ page: 1, pageSize: 25 }} onFilterChange={change} />);
+  renderLibrary(<ContextLibraryView {...library} query={{ scopeKey, data: { count: 1, page: 1, pageSize: 25, results: [context] } }} filters={{ page: 1, pageSize: 25 }} onFilterChange={change} />);
   expect(screen.getByRole('button', { name: 'Import AGENTS.md' }).compareDocumentPosition(screen.getByRole('button', { name: 'New agent context' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole('textbox', { name: 'Search agent contexts' })).toHaveAttribute('placeholder', 'Search agent contexts');
-  expect(screen.getByRole('combobox', { name: 'Tag' })).toHaveAttribute('placeholder', 'Any tag');
+  // One toolbar row, as on the Skills library: the search box, then Tracing's Filter pill. Tag and Label are rows in the
+  // Filter panel, and the headers sort, so no select sits beside the box. With no tag or label the pill reads "Filter"
+  // alone, with no dot.
+  const filter = screen.getByRole('button', { name: /^Filter/ });
+  expect(filter).toHaveAccessibleName('Filter');
+  expect(filter).toHaveTextContent(/^Filter$/);
+  expect(filter.querySelector('.MuiBadge-dot:not(.MuiBadge-invisible)')).toBeNull();
+  for (const name of ['Tag', 'Label', 'Sort', 'Sort by']) expect(screen.queryByRole('combobox', { name })).not.toBeInTheDocument();
+  expect(screen.queryByPlaceholderText('Any tag')).not.toBeInTheDocument();
   expect(screen.getByText('Sam Rivera')).toBeVisible();
   expect(screen.getAllByText('v1')).toHaveLength(2);
-  // The page says what an agent context is, and the editor shows a shared 24px avatar tile, not bare initials.
+  // The page says what an agent context is, and the editor shows a shared 22px avatar tile, not bare initials.
   expect(screen.getByText('An agent context bundles instructions with the exact skill versions an agent loads.')).toBeVisible();
   const avatar = screen.getByText('SR');
   expect(avatar).toHaveClass('MuiAvatar-root');
-  expect(getComputedStyle(avatar).width).toBe('24px');
+  expect(getComputedStyle(avatar).width).toBe('22px');
   fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), { target: { value: '50' } });
   expect(change).toHaveBeenLastCalledWith({ page: 1, pageSize: 50 });
 });
@@ -198,7 +214,7 @@ it('omits release-only tabs before publishing and offers review from the empty s
 
 const contextRow = (extra = {}) => ({ id: 'ctx', name: 'support-agent', description: 'Customer support.', latestVersion: 2, labels: [{ name: 'production', version: 1 }], hasDraft: false, updatedAt: '2026-11-10T00:00:00Z', updatedBy: { name: 'Sam Rivera' }, ...extra });
 it('has no Draft column and shows a "Your draft" badge in the name cell only when a draft exists', () => {
-  render(<ContextLibraryView {...library} query={{ scopeKey, data: { count: 2, page: 1, pageSize: 25, results: [contextRow(), contextRow({ id: 'two', name: 'returns-desk', hasDraft: true })] } }} filters={{ page: 1, pageSize: 25 }} onFilterChange={vi.fn()} />);
+  renderLibrary(<ContextLibraryView {...library} query={{ scopeKey, data: { count: 2, page: 1, pageSize: 25, results: [contextRow(), contextRow({ id: 'two', name: 'returns-desk', hasDraft: true })] } }} filters={{ page: 1, pageSize: 25 }} onFilterChange={vi.fn()} />);
   expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Name', 'Production', 'Latest', 'Updated', '']);
   expect(screen.getAllByText('Your draft')).toHaveLength(1);
   const rows = screen.getAllByRole('row').slice(1);
@@ -209,7 +225,7 @@ it('has no Draft column and shows a "Your draft" badge in the name cell only whe
 it('shows each context as a stacked card below sm with one readable facts line', () => {
   vi.stubGlobal('matchMedia', (query) => ({ matches: true, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   try {
-    render(<ContextLibraryView {...library} query={{ scopeKey, data: { count: 1, page: 1, pageSize: 25, results: [contextRow()] } }} filters={{ page: 1, pageSize: 25 }} onFilterChange={vi.fn()} />);
+    renderLibrary(<ContextLibraryView {...library} query={{ scopeKey, data: { count: 1, page: 1, pageSize: 25, results: [contextRow()] } }} filters={{ page: 1, pageSize: 25 }} onFilterChange={vi.fn()} />);
     const row = screen.getAllByRole('row')[1];
     expect(within(row).getByText('Production v1')).toBeVisible();
     expect(within(row).getByText('Latest v2')).toBeVisible();

@@ -20,7 +20,8 @@ const { default: ObserveHandoff } = await import("../ObserveHandoff");
 // Observe, with no navigation until it is linked.
 
 const LIST = "/simulate/api/harness-environments/";
-const EDIT = (agent: string) => `/simulate/agent-definitions/${agent}/edit/`;
+const EDIT = (envId: string) =>
+  `/simulate/api/harness-environments/${envId}/observability/`;
 const DETAIL = (agent: string) => `/simulate/agent-definitions/${agent}/`;
 // The agent's detail, with the Observe project it is linked to now.
 const agentDetail = (
@@ -193,7 +194,7 @@ describe("ObserveHandoff", () => {
       {},
       {
         [`GET ${DETAIL("agent-b")}`]: agentDetail("agent-b", null),
-        [`PUT ${EDIT("agent-b")}`]: {},
+        [`PUT ${EDIT("env-b")}`]: {},
       },
     );
     const linkedReads = () =>
@@ -219,7 +220,7 @@ describe("ObserveHandoff", () => {
     fireEvent.click(submit);
 
     await waitFor(() =>
-      expect(put).toHaveBeenCalledWith(EDIT("agent-b"), {
+      expect(put).toHaveBeenCalledWith(EDIT("env-b"), {
         production_project_id: PROJECT,
       }),
     );
@@ -244,7 +245,7 @@ describe("ObserveHandoff", () => {
           id: "other-project",
           name: "Staging",
         }),
-        [`PUT ${EDIT("agent-a")}`]: {},
+        [`PUT ${EDIT("env-a")}`]: {},
       },
     );
     fireEvent.mouseDown(await screen.findByPlaceholderText("Choose an agent"));
@@ -262,13 +263,13 @@ describe("ObserveHandoff", () => {
       screen.getByRole("button", { name: "Move the link and continue" }),
     );
     await waitFor(() =>
-      expect(put).toHaveBeenCalledWith(EDIT("agent-a"), {
+      expect(put).toHaveBeenCalledWith(EDIT("env-a"), {
         production_project_id: PROJECT,
       }),
     );
   });
 
-  it("only closes when no code agent can take the project", async () => {
+  it("offers to build an environment when no code agent can take the project, with Close as the secondary action", async () => {
     serve(axios, {
       [`GET ${LIST}`]: { results: [] },
     });
@@ -288,11 +289,23 @@ describe("ObserveHandoff", () => {
         "No agent with an environment can take this project yet.",
       ),
     ).toBeInTheDocument();
-    // The footer's Close, not the corner icon: it is the only action.
+    expect(
+      screen.getByText(
+        "Build an environment for a code agent first, then link this project to that agent.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Build environment" }),
+    ).toHaveAttribute("href", "/dashboard/simulate/environments?build=1");
     expect(
       screen.queryByRole("button", { name: "Link and continue" }),
     ).toBeNull();
-    fireEvent.click(screen.getByText("Close", { selector: "button" }));
+    // The footer's Close, not the corner icon: secondary, not the purple
+    // main action.
+    const close = screen.getByText("Close", { selector: "button" });
+    expect(close).toHaveClass("MuiButton-outlinedInherit");
+    expect(close).not.toHaveClass("MuiButton-containedPrimary");
+    fireEvent.click(close);
     expect(onClose).toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
   });

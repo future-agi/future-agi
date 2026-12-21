@@ -12,7 +12,7 @@ export default function CardWrapper({
   iconColor,
   hideOrder = false,
   bgColor = "background.neutral",
-  textColor = "text.disabled",
+  textColor = "text.secondary",
   titleSx = {},
   sx = {},
 }) {
@@ -52,8 +52,8 @@ export default function CardWrapper({
               <SvgColor
                 src={icon}
                 sx={{
-                  height: 16,
-                  width: 16,
+                  height: 14,
+                  width: 14,
                   ...(iconColor && { bgcolor: iconColor }),
                 }}
               />

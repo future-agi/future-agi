@@ -457,7 +457,11 @@ def _tool_row(listed: Sequence[object]) -> dict[str, object]:
 
 
 def transcript_turns(
-    rows: Sequence[Mapping[str, Any]], actors: Sequence[Mapping[str, str]], chat: bool
+    rows: Sequence[Mapping[str, Any]],
+    actors: Sequence[Mapping[str, str]],
+    chat: bool,
+    *,
+    traced_agent_calls: bool = False,
 ) -> list[dict[str, Any]]:
     """The transcript with every turn's speaker said outright: an actor's turn carries its id, role and channel, and
     a chat row that is the scenario's own task reads as the task's, never the person's."""
@@ -468,6 +472,8 @@ def transcript_turns(
         row = dict(source)
         # A chat row names its speaker only by `role`; every turn says it as `speaker_role` too.
         row.setdefault("speaker_role", row.get("role"))
+        if chat and traced_agent_calls:
+            row.pop("tool_calls", None)
         listed = row.get("tool_calls")
         if isinstance(listed, list) and listed:
             row.update(_tool_row(listed))

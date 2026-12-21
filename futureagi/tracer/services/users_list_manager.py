@@ -29,6 +29,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     resolve_eval_filter_metadata,
 )
 from tracer.services.clickhouse.query_builders.user_list import (
+    SEEDED_REMAP_PAIR_CAP,
     MatchingActivityWitness,
     UnsupportedBoundedUserListQuery,
 )
@@ -49,6 +50,12 @@ from tracer.services.users_matching_walk import (
     walk_matching_activity_page,
 )
 from tracer.services.users_walk_witness import WalkedTypedFilter, typed_walk_filter
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_keys,
+    reserved_value_key,
+    stored_file_attributes,
+)
 
 if TYPE_CHECKING:
     from tracer.services.derived_metrics.base_list_current import CurrentFactsRead
@@ -129,6 +136,24 @@ _USER_LIST_READ_SETTINGS = {
     "max_bytes_to_read": 36 * 1024 * 1024 * 1024,
     "max_memory_usage": 36 * 1024 * 1024 * 1024,
     "timeout_overflow_mode": "throw",
+    # The ClickHouse 25.3 default, pinned so a server profile or an upgrade
+    # cannot change it under the reads this manager sends. The Users survivor
+    # maps (the seeded map of the candidate page, the dimension and session
+    # maps) filter ``*_id_remap FINAL`` on the non-key ``new_id``. That filter
+    # is exact only after the FINAL merge: moved to PREWHERE it reads an
+    # old_id's stale version, which can put that id back in a group it has
+    # left and change the group's survivor. Only reads sent with these
+    # settings carry it; the seeded candidate page also states it in its own
+    # SETTINGS clause. Instant eval's own reads (``_read``) do not send these
+    # settings; they send the pin in ``instant_eval_users._READ_SETTINGS``
+    # (its per-user replay goes through this manager and sends these).
+    "optimize_move_to_prewhere_if_final": 0,
+    # The seeded candidate page renders the project scope in its seed as well
+    # as in its other CTEs, and clickhouse-driver inlines the id tuple into
+    # the query text, so a workspace-wide page carries it four times. The
+    # 256 KiB default would cap the projects a workspace page can serve; the
+    # attribute seed read already sends this larger limit.
+    "max_query_size": 4 * 1024 * 1024,
 }
 _USER_LIST_RESULT_BYTES = 32 * 1024 * 1024
 _USER_LIST_ATTR_RESULT_ROWS = 50_000
@@ -293,6 +318,17 @@ def _users_attr_enrichment_query(
     )
     if not requested_keys:
         return "", {}
+    from tracer.services.clickhouse.v2.trajectory_sql import (
+        refuse_promoted_attribute_sql,
+    )
+
+    # Promoted content keys and sentinels have no exact SQL value on items_v1
+    # rows; refuse them (503) while the store is readable.
+    refuse_promoted_attribute_sql(
+        requested_keys,
+        surface="users_attribute_columns",
+        project_ids=project_ids or project_id,
+    )
 
     params: dict = {"requested_attribute_keys": list(requested_keys)}
     project_clause = ""
@@ -566,6 +602,7 @@ class UsersListManager:
             if UserListQueryBuilderV2._is_relation_filter(item)
         )
         attribute_filter_items: dict[str, list[dict[str, Any]]] = {}
+        filtered_attribute_keys: list[str] = []
         # A native span column has no key in the attribute maps, so reading it
         # as a custom attribute evaluates it as NULL for every user. Keep those
         # leaves in their own namespace, answered from the span row.
@@ -583,6 +620,7 @@ class UsersListManager:
                 continue
             attribute_key = str(column_id)
             requested_attribute_keys.append(attribute_key)
+            filtered_attribute_keys.append(attribute_key)
             attribute_filter_items.setdefault(attribute_key, []).append(item)
         # Each native leaf keyed by its index in ``self.filters``: two leaves on
         # one column are two decisions.
@@ -596,6 +634,13 @@ class UsersListManager:
                 "Observe Users does not support payload attribute keys: "
                 + ", ".join(unsupported_attribute_keys)
             )
+        # Requested and filtered keys alike are read back into the rows. A
+        # filter on a container key also matches the evidence stored inside it,
+        # so those exact keys are refused for filters (projection stays cleaned).
+        if reserved_keys(self.attribute_keys) or any(
+            reserved_value_key(key) for key in filtered_attribute_keys
+        ):
+            raise ValueError(RESERVED_KEY_MESSAGE)
         self._attribute_value_types_by_user: dict[
             str, dict[str, dict[str, frozenset[str]]]
         ] = {}
@@ -627,6 +672,11 @@ class UsersListManager:
         self._native_filter_values_by_user: dict[str, dict[str, Any]] = {}
         # Per page user, each native leaf's decision keyed by filter index.
         self._native_dimension_matches_by_user: dict[str, dict[int, bool]] = {}
+        # Rows of each seeded survivor-map statement this request already read
+        # (``_seeded_remap_rows``): a cursor's refills share one window's map.
+        self._seeded_remap_rows_by_statement: dict[
+            tuple[str, str], list[dict[str, Any]]
+        ] = {}
         self._unqualified_attribute_fallback_used = False
         exact_text_filters: dict[str, tuple[str, ...]] = {}
         for attribute_key, items in attribute_filter_items.items():
@@ -824,6 +874,21 @@ class UsersListManager:
         )
         if not physical_presence.data:
             return [], 0, builder
+        if hasattr(builder, "build_seeded_remap_pairs_query"):
+            pairs_query, pairs_params = builder.build_seeded_remap_pairs_query()
+            if pairs_query:
+                pairs = self._seeded_remap_rows(
+                    analytics,
+                    pairs_query,
+                    pairs_params,
+                    timeout_ms=(
+                        deadline.remaining_ms(USER_LIST_QUERY_TIMEOUT_MS)
+                        if deadline
+                        else None
+                    ),
+                )
+                if builder.bind_seeded_remap_pairs(pairs):
+                    query, params = builder.build_candidate_page_query()
         result_row_cap = max_rows or limit or 1
         result = analytics.execute_ch_query(
             query,
@@ -835,6 +900,33 @@ class UsersListManager:
         )
         formatted = builder.format_rows(result.data)
         return formatted["table"], formatted["total_count"], builder
+
+    def _seeded_remap_rows(
+        self,
+        analytics: V2AnalyticsQueryService,
+        query: str,
+        params: dict[str, Any],
+        **timeout: Any,
+    ) -> list[dict[str, Any]]:
+        """Rows of a seeded page's survivor-map statement, read once per request.
+
+        The statement returns at most ``SEEDED_REMAP_PAIR_CAP + 1`` rows, so
+        this row cap never throws; the builder declines a full read and its
+        page keeps the seeded map.
+        """
+
+        key = (query, repr(sorted(params.items())))
+        rows = self._seeded_remap_rows_by_statement.get(key)
+        if rows is None:
+            result = analytics.execute_ch_query(
+                query,
+                params,
+                **timeout,
+                settings=_page_read_settings(max_result_rows=SEEDED_REMAP_PAIR_CAP + 1),
+            )
+            rows = list(result.data or [])
+            self._seeded_remap_rows_by_statement[key] = rows
+        return rows
 
     def _read_page_metrics(
         self,
@@ -982,11 +1074,20 @@ class UsersListManager:
                     # the earlier one-value projected response.
                     raw_values = [("", attr_row.get("attribute_value_json", ""))]
                 values = collected.setdefault(uid, {}).setdefault(key, {})
+                withheld = False
                 for storage_type, raw in raw_values:
                     try:
                         value = json.loads(raw) if isinstance(raw, str) else raw
                     except (json.JSONDecodeError, TypeError):
                         value = raw
+                    # The container keys ("fi", "fi.skill") carry file-read
+                    # evidence: a value is served only as it survives the
+                    # cleaning every other read path applies.
+                    kept = stored_file_attributes({key: value})
+                    if key not in kept:
+                        withheld = True
+                        continue
+                    value = kept[key]
                     # These values decide exact filter membership, not a
                     # dropdown preview. Discarding long strings silently turns
                     # real matches into misses (and presence into absence).
@@ -1005,6 +1106,8 @@ class UsersListManager:
                         storage_type = self._inferred_attribute_storage_type(value)
                     canonical = self._canonical_filter_value(value)
                     values[(storage_type, canonical)] = (value, storage_type)
+                if withheld and not values:
+                    del collected[uid][key]
 
         def _read_key_bucket(
             keys: tuple[str, ...],
@@ -1614,6 +1717,25 @@ class UsersListManager:
             empty_scope=self.empty_scope,
         )
         self._bind_current_facts(builder)
+        # The seeded page's survivor map, resolved once (refills reuse it), so
+        # the candidate statement below never evaluates the seed itself.
+        if hasattr(builder, "build_dimension_seeded_remap_pairs_query"):
+            pairs_query, pairs_params = (
+                builder.build_dimension_seeded_remap_pairs_query(
+                    window_start=window_start, window_end=window_end
+                )
+            )
+            if pairs_query:
+                builder.bind_dimension_seeded_remap_pairs(
+                    self._seeded_remap_rows(
+                        V2AnalyticsQueryService(),
+                        pairs_query,
+                        pairs_params,
+                        **_candidate_statement_timeout(deadline),
+                    ),
+                    window_start=window_start,
+                    window_end=window_end,
+                )
         query, params = builder.build_dimension_candidate_query(
             limit=limit,
             before_first_seen=before_first_seen,

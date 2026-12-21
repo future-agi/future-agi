@@ -152,11 +152,26 @@ class CanManageTargetUser(BasePermission):
             .first()
         )
         if target_membership is None:
-            # Let the view handle non-existent users with a proper 400 error
-            return True
+            from accounts.models.user import User
+
+            legacy_user = (
+                User.objects.filter(
+                    id=target_user_id,
+                    organization=actor_membership.organization,
+                )
+                .only("organization_role")
+                .first()
+            )
+            if legacy_user is None:
+                # Let the view handle non-existent users with a proper 400 error
+                return True
+            target_level = Level.ORG_STRING_TO_LEVEL.get(
+                legacy_user.organization_role or "", Level.VIEWER
+            )
+        else:
+            target_level = target_membership.level_or_legacy
 
         actor_level = actor_membership.level_or_legacy
-        target_level = target_membership.level_or_legacy
 
         # Owner can manage other Owners
         if actor_level >= Level.OWNER:
@@ -207,7 +222,11 @@ def bound_key_names_other_workspace(request, workspace_id) -> bool:
     if not _is_workspace_bound_key(request):
         return False
     own_workspace = request.org_api_key.workspace
-    if own_workspace is None or own_workspace.deleted:
+    if (
+        own_workspace is None
+        or own_workspace.deleted
+        or not getattr(own_workspace, "is_active", True)
+    ):
         return True
     own = uuid.UUID(str(request.org_api_key.workspace_id))
     current = getattr(getattr(request, "workspace", None), "id", None)

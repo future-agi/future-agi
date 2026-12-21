@@ -5,6 +5,7 @@ custom model whose key is empty, whitespace, missing or not a string is refused
 at create, edit and run time before any provider call is made.
 """
 
+import socket
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -65,6 +66,19 @@ def _completion_response():
         ],
         usage=SimpleNamespace(total_tokens=2, prompt_tokens=1, completion_tokens=1),
     )
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+    synthetic_hosts = {"llm.example.test", "synthetic.openai.azure.com"}
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if isinstance(host, str) and host in synthetic_hosts:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
 
 
 @pytest.fixture

@@ -20,6 +20,7 @@ import UploadVersionDialog from "./UploadVersionDialog";
 import { newVersionAction } from "./newVersionAction";
 import AgentMoreMenu from "./AgentMoreMenu";
 import { LineSkeleton, Pill } from "./bits";
+import { noCodeChangesLabel } from "./versionLabels";
 import {
   MONO,
   ago,
@@ -47,7 +48,7 @@ function SourceBadge({ source }) {
           <PlatformLogo id={source} name={label} />
         ) : (
           SOURCE_ICONS[source] && (
-            <Iconify icon={SOURCE_ICONS[source]} width={14} />
+            <Iconify icon={SOURCE_ICONS[source]} width={13} />
           )
         )}
         {logo?.type === "wordmark" ? null : label}
@@ -77,8 +78,15 @@ export function NewVersionButton({ agent, onMade }) {
           const current = isProviderSource(agent.source)
             ? `${label} already matches what's on ${sourceLabel(agent.source)}`
             : `${label} is already at the latest commit`;
+          const unchanged = noCodeChangesLabel(
+            data.version.no_code_changes_from,
+          );
           enqueueSnackbar(
-            data.up_to_date ? current : `${label} created; it is being checked`,
+            data.up_to_date
+              ? current
+              : `${label} created; it is being checked${
+                  unchanged ? `. ${unchanged}` : ""
+                }`,
             { variant: data.up_to_date ? "info" : "success" },
           );
         },
@@ -98,7 +106,7 @@ export function NewVersionButton({ agent, onMade }) {
       size="small"
       color="inherit"
       disabled={disabled}
-      startIcon={<Iconify icon={next.icon} width={16} />}
+      startIcon={<Iconify icon={next.icon} width={14} />}
       onClick={() => (next.kind === "sync" ? sync() : setAdding(true))}
     >
       {next.label}
@@ -229,7 +237,7 @@ export default function AgentDetailHeader({ agent, onBack, action }) {
     <PageHeader
       back={
         <IconButton size="small" onClick={onBack} aria-label="Back">
-          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={18} />
         </IconButton>
       }
       title={agent.name}
@@ -269,7 +277,7 @@ export function AgentDetailHeaderSkeleton({ onBack }) {
       <PageHeader
         back={
           <IconButton size="small" onClick={onBack} aria-label="Back">
-            <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
           </IconButton>
         }
         title={

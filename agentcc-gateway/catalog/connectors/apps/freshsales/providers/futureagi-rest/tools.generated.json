@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.freshworks.com/crm/api/",
+    "sha256": "f74370d990fbf58727c3703deec26c1786a4397f9af3f468adbb748858fc6a07"
+  },
+  "tools": [
+    {
+      "name": "list_sales_accounts",
+      "title": "List Freshsales sales accounts",
+      "description": "Retrieve a paginated list of sales accounts from Freshsales.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sales_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sales accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sales_account",
+      "title": "Get Freshsales sales account",
+      "description": "Fetch full details for one Freshsales sales account by sales_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sales_accounts/{sales_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sales_account_id": {
+            "type": "string",
+            "description": "Freshsales sales account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "sales_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sales_account",
+      "title": "Create Freshsales sales account",
+      "description": "Create a new sales account record in Freshsales.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sales_accounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Account name"
+          },
+          "website": {
+            "type": "string",
+            "description": "Account website"
+          },
+          "territory_id": {
+            "type": "integer",
+            "description": "Territory ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sales_account",
+      "title": "Update Freshsales sales account",
+      "description": "Update fields on an existing Freshsales sales account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sales_accounts/{sales_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sales_account_id": {
+            "type": "string",
+            "description": "Freshsales sales account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Account name"
+          },
+          "website": {
+            "type": "string",
+            "description": "Account website"
+          },
+          "territory_id": {
+            "type": "integer",
+            "description": "Territory ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "sales_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sales_account",
+      "title": "Delete Freshsales sales account",
+      "description": "Permanently delete a sales account from Freshsales.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sales_accounts/{sales_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sales_account_id": {
+            "type": "string",
+            "description": "Freshsales sales account identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "sales_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_freshsales_deals",
+      "title": "List Freshsales freshsales deals",
+      "description": "Retrieve a paginated list of freshsales deals from Freshsales.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum freshsales deals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_freshsales_deal",
+      "title": "Get Freshsales freshsales deal",
+      "description": "Fetch full details for one Freshsales freshsales deal by deal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/deals/{deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Freshsales freshsales deal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_freshsales_deal",
+      "title": "Create Freshsales freshsales deal",
+      "description": "Create a new freshsales deal record in Freshsales.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/deals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Deal name"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal amount"
+          },
+          "deal_stage_id": {
+            "type": "integer",
+            "description": "Stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "name",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_freshsales_deal",
+      "title": "Update Freshsales freshsales deal",
+      "description": "Update fields on an existing Freshsales freshsales deal.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/deals/{deal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Freshsales freshsales deal identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Deal name"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal amount"
+          },
+          "deal_stage_id": {
+            "type": "integer",
+            "description": "Stage ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sales_territories",
+      "title": "List Freshsales sales territories",
+      "description": "Retrieve a paginated list of sales territories from Freshsales.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/selector/territories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sales territories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sales_territory",
+      "title": "Get Freshsales sales territory",
+      "description": "Fetch full details for one Freshsales sales territory by territory_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/selector/territories/{territory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "territory_id": {
+            "type": "string",
+            "description": "Freshsales sales territory identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "territory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sales_territory",
+      "title": "Create Freshsales sales territory",
+      "description": "Create a new sales territory record in Freshsales.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/selector/territories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Territory name"
+          },
+          "owner_id": {
+            "type": "integer",
+            "description": "Assigned owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_sales_territory",
+      "title": "Update Freshsales sales territory",
+      "description": "Update fields on an existing Freshsales sales territory.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/selector/territories/{territory_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "territory_id": {
+            "type": "string",
+            "description": "Freshsales sales territory identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Territory name"
+          },
+          "owner_id": {
+            "type": "integer",
+            "description": "Assigned owner ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "territory_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_freshsales_tasks",
+      "title": "List Freshsales freshsales tasks",
+      "description": "Retrieve a paginated list of freshsales tasks from Freshsales.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum freshsales tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_freshsales_task",
+      "title": "Get Freshsales freshsales task",
+      "description": "Fetch full details for one Freshsales freshsales task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Freshsales freshsales task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_freshsales_task",
+      "title": "Create Freshsales freshsales task",
+      "description": "Create a new freshsales task record in Freshsales.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Task title"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "Due timestamp ISO8601"
+          },
+          "owner_id": {
+            "type": "integer",
+            "description": "Owner user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "title",
+          "due_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_freshsales_task",
+      "title": "Delete Freshsales freshsales task",
+      "description": "Permanently delete a freshsales task from Freshsales.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Freshsales freshsales task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_freshsales_entity",
+      "title": "Lookup Freshsales entity",
+      "description": "Look up contacts, deals, or accounts by email or custom field value.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/lookup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Lookup value"
+          },
+          "f": {
+            "type": "string",
+            "description": "Field name"
+          },
+          "entities": {
+            "type": "string",
+            "description": "Comma-separated entity types"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "q",
+          "f"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_freshsales_deal",
+      "title": "Clone Freshsales deal",
+      "description": "Duplicate an existing Freshsales deal along with attached products.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/deals/{deal_id}/clone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deal_id": {
+            "type": "string",
+            "description": "Source deal ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freshsales.io",
+        "required": [
+          "deal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

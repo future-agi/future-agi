@@ -16,6 +16,7 @@ def test_cached_and_uncached_resolution_share_precedence(
 
     org_id = str(observe_project.organization_id)
     feature = "retention_traces_days"
+    PlanEntitlement.objects.filter(feature=feature).delete()
     fake = mock.Mock()
     fake.get.return_value = None
     monkeypatch.setattr(entitlements, "get_redis", lambda: fake)

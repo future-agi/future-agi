@@ -238,6 +238,83 @@ describe("RunDialog", () => {
     });
   });
 
+  it.each([1, 20])(
+    "shows the adapted proof's runnable count and reasons with %s repeats, and submits only those cases",
+    async (trials) => {
+      const user = userEvent.setup();
+      const keys = Array.from({ length: 100 }, (_, index) => `k${index + 1}`);
+      const held = keys.slice(2);
+      state.members = { s3: members(...keys) };
+      state.plans["{}"] = {
+        calls: 2 * trials,
+        trials,
+        scenario_keys: keys.slice(0, 2),
+        held_back: 98,
+        selection: {
+          running: 2,
+          held_back: {
+            count: 98,
+            keys: held,
+            by: { scenario_unscorable: 98 },
+            by_key: Object.fromEntries(
+              held.map((key) => [key, "scenario_unscorable"]),
+            ),
+            reason_by_key: { k3: "The agent has no refund tool" },
+          },
+          reasons: { scenario_unscorable: "Cannot be scored with this agent" },
+        },
+      };
+      const { onSubmit } = renderDialog({
+        env: { ...ENV, composition: { suite: {} } },
+        scenarioIds: undefined,
+        trials,
+      });
+      expect(checklistCount(2)).toHaveTextContent("2 of 100 will run");
+      expect(screen.getByTestId("run-held-back")).toHaveTextContent(
+        "98 scenarios",
+      );
+      expect(runButton()).toHaveTextContent("Run 2 scenarios");
+      expect(useReadiness.mock.lastCall[2].enabled).toBe(false);
+      await user.click(
+        screen.getByRole("button", {
+          name: /Cannot be scored with this agent/,
+        }),
+      );
+      expect(
+        screen.getByText("The agent has no refund tool"),
+      ).toBeInTheDocument();
+      await user.click(runButton());
+      expect(onSubmit.mock.lastCall[1]).toEqual(["k1", "k2"]);
+    },
+  );
+
+  it("disables Run when the adapted proof holds every selected case", () => {
+    state.plans["{}"] = {
+      calls: 0,
+      trials: 1,
+      scenario_keys: [],
+      held_back: 2,
+      runnable: false,
+      blocked_code: "all_cases_blocked",
+      selection: {
+        running: 0,
+        held_back: {
+          count: 2,
+          keys: ["k1", "k2"],
+          by: { scenario_unscorable: 2 },
+          by_key: { k1: "scenario_unscorable", k2: "scenario_unscorable" },
+        },
+        reasons: { scenario_unscorable: "Cannot be scored with this agent" },
+      },
+    };
+    renderDialog({ env: { ...ENV, composition: { suite: {} } } });
+    expect(checklistCount(0)).toHaveTextContent("0 of 3 will run");
+    expect(runButton()).toBeDisabled();
+    expect(screen.getByTestId("run-held-back")).toHaveTextContent(
+      "2 scenarios",
+    );
+  });
+
   it("says in one line that a runnable plan's blocked tool has its calls blocked, with its scenarios under Details", async () => {
     const user = userEvent.setup();
     state.plans["{}"] = {
@@ -970,13 +1047,13 @@ describe("RunDialog", () => {
       scenarioIds: undefined,
       env: { id: "env-1" },
     });
-    // The default suite runs the server's current list, so no count is promised.
-    expect(screen.getByText("Runs all scenarios in v3.")).toBeInTheDocument();
+    // With versioning off, version pickers are hidden and no server list count is promised.
+    expect(screen.queryByRole("combobox", { name: "Scenarios" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Run" }));
     expect(onSubmit).toHaveBeenCalledWith(
       {},
       undefined,
-      DEFAULTS,
+      {},
       null,
       null,
       undefined,
@@ -1421,11 +1498,14 @@ describe("RunDialog", () => {
   it("sends the seed as typed, with no check of its own", async () => {
     const user = userEvent.setup();
     const { onSubmit } = renderDialog();
-    expect(screen.getByRole("textbox", { name: "Seed" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Random seed" })).toBeVisible();
     expect(
-      screen.getByLabelText(
-        "The same seed draws the same personas and variations again",
+      screen.getByText(
+        "Use the same number to get the same variations in every run. Leave empty for new variations each time.",
       ),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "About the random seed" }),
     ).toBeInTheDocument();
     await user.type(screen.getByTestId("run-seed"), "abc");
     expect(screen.getByTestId("run-seed")).toHaveValue("");
@@ -2220,6 +2300,89 @@ describe("RunDialog split of a locked version", () => {
       expect(onOpenAgentVersions).toHaveBeenCalledTimes(1);
     });
 
+    it.each([
+      ["validate_first", "Run will validate first", "not_run"],
+      ["run_unvalidated", "Will run unvalidated", "check_unavailable"],
+    ])(
+      "aligns the readiness verdict and keeps the first fix secondary when Run is enabled (%s)",
+      (next, expectedVerdict, validationState) => {
+        state.report = {
+          ...report({ state: validationState }),
+          selection: selection({
+            running: 0,
+            next,
+            held_back: {
+              count: 2,
+              keys: ["k1", "k2"],
+              names: {},
+              by: { not_validated: 2 },
+            },
+          }),
+        };
+        renderDialog({ onOpenAgentVersions: vi.fn() });
+        const summary = screen.getByTestId("readiness-summary");
+        expect(summary).toHaveTextContent(expectedVerdict);
+        expect(summary).not.toHaveTextContent("Can't start");
+        expect(runButton()).toBeEnabled();
+        expect(
+          within(screen.getByTestId("ready-to-run")).getByRole("button", {
+            name: "Open agent versions",
+          }),
+        ).toHaveClass("MuiButton-outlined");
+      },
+    );
+
+    it("promotes the first fix and says Can't start when running is 0 with no next step", () => {
+      state.report = {
+        ...report({ state: "ready" }),
+        selection: selection({
+          running: 0,
+          next: null,
+          held_back: {
+            count: 2,
+            keys: ["k1", "k2"],
+            names: {},
+            by: { tool_routing: 2 },
+          },
+        }),
+      };
+      renderDialog({ onOpenAgentVersions: vi.fn() });
+      const summary = screen.getByTestId("readiness-summary");
+      expect(summary).toHaveTextContent("Can't start");
+      expect(runButton()).toBeDisabled();
+      expect(
+        within(screen.getByTestId("ready-to-run")).getByRole("button", {
+          name: "Open agent versions",
+        }),
+      ).toHaveClass("MuiButton-contained");
+    });
+
+    it("keeps Can't start, Run disabled, and the first fix primary when the pair check failed even with next set", () => {
+      state.report = {
+        ...report({ state: "failed", error: null }),
+        selection: selection({
+          running: 0,
+          next: "validate_first",
+          held_back: {
+            count: 2,
+            keys: ["k1", "k2"],
+            names: {},
+            by: { not_validated: 2 },
+          },
+        }),
+      };
+      renderDialog({ onOpenAgentVersions: vi.fn() });
+      const summary = screen.getByTestId("readiness-summary");
+      expect(summary).toHaveTextContent("Can't start");
+      expect(summary).toHaveTextContent("the last check failed");
+      expect(runButton()).toBeDisabled();
+      expect(
+        within(screen.getByTestId("ready-to-run")).getByRole("button", {
+          name: "Open agent versions",
+        }),
+      ).toHaveClass("MuiButton-contained");
+    });
+
     it("says a re-check of versions already checked started nothing", () => {
       state.report = report();
       const answer = { data: { validation: { state: "ready", job_id: null } } };
@@ -2342,5 +2505,42 @@ describe("RunDialog split of a locked version", () => {
         expect(screen.queryByTestId("run-switch-environment")).toBeNull();
       });
     });
+  });
+
+  it("renders trials and credit cap without version pickers when versioning is disabled", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn();
+    state.versions = undefined;
+    state.plans["{}"] = {
+      blocked_tools: [],
+      held_back: 0,
+      runnable: true,
+      cost: {
+        estimate_credits: "4.00",
+        max_allowed: "50.00",
+        default_limit: "50.00",
+      },
+    };
+
+    renderDialog({
+      env: { ...ENV, versioning: { enabled: false } },
+      trials: 3,
+      onSubmit,
+    });
+
+    expect(screen.queryByRole("combobox", { name: "Environment" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Agent" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Scenarios" })).toBeNull();
+    expect(screen.getByText("Trials per scenario")).toBeInTheDocument();
+    const capInput = screen.getByLabelText(/Stop at/i);
+    await user.clear(capInput);
+    await user.type(capInput, "25");
+
+    await user.click(runButton());
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const args = onSubmit.mock.calls[0];
+    expect(args[0]).toEqual({});
+    expect(args[6]).toBeUndefined();
+    expect(args[7]).toBe(25);
   });
 });

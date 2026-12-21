@@ -1,5 +1,6 @@
 eval_id: 149
 name: is_sql
+display_name: "Is SQL"
 description: Validates if text appears to be syntactically valid SQL. Checks for recognized SQL keywords, balanced parentheses,
   and balanced quotes.
 eval_tags:

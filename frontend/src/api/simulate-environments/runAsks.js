@@ -1,6 +1,15 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // The limits the run page holds an ask to: up to 5 questions, up
 // to 8 categories a question, up to 500 calls an ask. The backend refuses past
@@ -48,6 +57,18 @@ const QUIET = { errorHandled: true };
  * read again.
  */
 export function useRunAsks(executionId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = !!executionId && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.RUN_ASK &&
+      event.test_execution_id === String(executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: runAsksKey(executionId) });
+    },
+  });
+
   return useInfiniteQuery({
     queryKey: runAsksKey(executionId),
     queryFn: ({ pageParam }) =>
@@ -59,22 +80,50 @@ export function useRunAsks(executionId, { enabled = true } = {}) {
     initialPageParam: 1,
     getNextPageParam: (last) =>
       last.current_page < last.total_pages ? last.current_page + 1 : undefined,
-    enabled: !!executionId && enabled,
-    refetchInterval: (query) => asksPollInterval(query.state.data),
+    enabled: isEnabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) =>
+      fallbackRefetchInterval(query, {
+        active: asksPollInterval(query.state.data) !== false,
+        baseMs: RUNNING_POLL_MS,
+      }),
     meta: QUIET,
   });
 }
 
 /** One ask: its counts per question and a row per call and question. */
 export function useRunAsk(executionId, askId) {
+  const queryClient = useQueryClient();
+  const isEnabled = !!executionId && !!askId;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.RUN_ASK &&
+      (event.ask_id === String(askId) ||
+        event.test_execution_id === String(executionId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: runAskKey(executionId, askId),
+      });
+    },
+  });
+
   return useQuery({
     queryKey: runAskKey(executionId, askId),
     queryFn: () =>
       axios
         .get(endpoints.runResultsV3.askDetail(executionId, askId))
         .then((response) => response.data),
-    enabled: !!executionId && !!askId,
-    refetchInterval: (query) => askPollInterval(query.state.data),
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) =>
+      fallbackRefetchInterval(query, {
+        active: askPollInterval(query.state.data) !== false,
+        baseMs: RUNNING_POLL_MS,
+      }),
     meta: QUIET,
   });
 }
@@ -114,6 +163,38 @@ export const checkAsk = (executionId, body) =>
     .post(endpoints.runResultsV3.askCheck(executionId), body)
     .then((response) => response.data);
 
+// The check's digest of each question, or null unless it gave one for all.
+const digestsOf = (check) => {
+  const questions = Array.isArray(check.questions) ? check.questions : [];
+  const digests = questions.map((one) => one?.fingerprint);
+  const complete = digests.every((one) => typeof one === "string" && one);
+  return digests.length && complete ? digests : null;
+};
+
+/**
+ * The launch request: the check's body, what the person saw on the check, and
+ * the check's launch key. A question priced by use has no price before it runs,
+ * so an ask with one is also held to the number of answers the check showed.
+ */
+export const launchBodyOf = (body, check) => {
+  // One of the run's own evals can be edited between check and launch, so the
+  // server takes the launch only with the digests the check gave.
+  const ownEval = body.questions?.some(
+    (one) => one.configured_eval?.eval_config_id,
+  );
+  const fingerprints = ownEval ? digestsOf(check) : null;
+  return {
+    ...body,
+    accepted: {
+      requested: check.requested,
+      credits_estimate: check.credits_estimate ?? null,
+      ...(check.priced_by_use?.length ? { answers: check.answers } : {}),
+      ...(fingerprints ? { fingerprints } : {}),
+    },
+    launch_key: check.launchKey,
+  };
+};
+
 /**
  * Launches the ask the person accepted. `check` is the check they saw: the
  * backend refuses when the calls or the cost changed since. Its `launchKey`
@@ -121,14 +202,7 @@ export const checkAsk = (executionId, body) =>
  */
 export const launchAsk = (executionId, body, check) =>
   axios
-    .post(endpoints.runResultsV3.asks(executionId), {
-      ...body,
-      accepted: {
-        requested: check.requested,
-        credits_estimate: check.credits_estimate ?? null,
-      },
-      launch_key: check.launchKey,
-    })
+    .post(endpoints.runResultsV3.asks(executionId), launchBodyOf(body, check))
     .then((response) => response.data);
 
 /**

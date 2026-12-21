@@ -1,0 +1,281 @@
+{
+  "empty": {
+    "status": 200,
+    "data": {
+      "entries": [],
+      "next_cursor": null,
+      "total": 0,
+      "page_size": 50,
+      "scope": {
+        "kind": "dataset",
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Example dataset"
+      },
+      "groups": [
+        {
+          "key": "versions",
+          "label": "Versions",
+          "actions": [
+            "dataset.version_saved"
+          ],
+          "count": 0
+        },
+        {
+          "key": "labels",
+          "label": "Labels",
+          "actions": [
+            "dataset.label_moved"
+          ],
+          "count": 0
+        },
+        {
+          "key": "rows",
+          "label": "Rows",
+          "actions": [
+            "dataset.rows_deleted"
+          ],
+          "count": 0
+        },
+        {
+          "key": "access",
+          "label": "Access",
+          "actions": [
+            "dataset.access_changed",
+            "dataset.access_requested"
+          ],
+          "count": 0
+        },
+        {
+          "key": "sharing",
+          "label": "Sharing",
+          "actions": [
+            "workspace.sharing_policy_changed",
+            "dataset.share_link_created",
+            "dataset.share_link_revoked"
+          ],
+          "count": 0
+        },
+        {
+          "key": "reviews",
+          "label": "Reviews",
+          "actions": [
+            "review.invite_created",
+            "review.invite_approved",
+            "review.invite_revoked",
+            "review.corrections_applied"
+          ],
+          "count": 0
+        },
+        {
+          "key": "runs",
+          "label": "Runs",
+          "actions": [
+            "experiment.run_started",
+            "experiment.run_rerun",
+            "experiment.run_stopped",
+            "experiment.run_resumed",
+            "experiment.rows_rerun",
+            "experiment.run_deleted"
+          ],
+          "count": 0
+        },
+        {
+          "key": "evaluators",
+          "label": "Evaluators",
+          "actions": [
+            "evaluator.attached",
+            "evaluator.edited"
+          ],
+          "count": 0
+        }
+      ],
+      "actors": [],
+      "coverage": {
+        "complete": false,
+        "unrecorded_actions": [
+          "dataset.access_changed",
+          "dataset.access_requested",
+          "workspace.sharing_policy_changed",
+          "dataset.share_link_created",
+          "dataset.share_link_revoked",
+          "review.invite_created",
+          "review.invite_approved",
+          "review.invite_revoked",
+          "review.corrections_applied",
+          "experiment.run_rerun",
+          "experiment.run_stopped",
+          "experiment.run_resumed",
+          "experiment.rows_rerun",
+          "experiment.run_deleted",
+          "evaluator.attached",
+          "evaluator.edited"
+        ],
+        "notice": "Incomplete history: access, sharing, reviews, evaluator changes and run controls are not recorded. Row deletions and run starts retain snapshots; previously purged history cannot be recovered. Older versions use surviving records; membership history is best-effort. Zero matches do not establish that no action occurred."
+      }
+    }
+  },
+  "saved": {
+    "status": 200,
+    "data": {
+      "entries": [
+        {
+          "id": "log:33333333-3333-4333-8333-333333333333",
+          "at": "2026-01-02T03:04:05Z",
+          "action": "dataset.version_saved",
+          "action_label": "saved a version",
+          "actor": {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "name": "Example member",
+            "kind": "user"
+          },
+          "scope": {
+            "kind": "dataset",
+            "id": "11111111-1111-4111-8111-111111111111",
+            "name": "Example dataset"
+          },
+          "target": {
+            "kind": "version",
+            "id": "44444444-4444-4444-8444-444444444444",
+            "label": null
+          },
+          "summary": "Ready for review",
+          "changes": {
+            "after": {
+              "description": "Ready for review"
+            }
+          },
+          "diff": [
+            {
+              "field": "description",
+              "before": "—",
+              "after": "Ready for review"
+            }
+          ],
+          "note": null,
+          "source": "log"
+        }
+      ],
+      "next_cursor": null,
+      "total": 1,
+      "page_size": 50,
+      "scope": {
+        "kind": "dataset",
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Example dataset"
+      },
+      "groups": [
+        {
+          "key": "versions",
+          "label": "Versions",
+          "actions": [
+            "dataset.version_saved"
+          ],
+          "count": 1
+        },
+        {
+          "key": "labels",
+          "label": "Labels",
+          "actions": [
+            "dataset.label_moved"
+          ],
+          "count": 0
+        },
+        {
+          "key": "rows",
+          "label": "Rows",
+          "actions": [
+            "dataset.rows_deleted"
+          ],
+          "count": 0
+        },
+        {
+          "key": "access",
+          "label": "Access",
+          "actions": [
+            "dataset.access_changed",
+            "dataset.access_requested"
+          ],
+          "count": 0
+        },
+        {
+          "key": "sharing",
+          "label": "Sharing",
+          "actions": [
+            "workspace.sharing_policy_changed",
+            "dataset.share_link_created",
+            "dataset.share_link_revoked"
+          ],
+          "count": 0
+        },
+        {
+          "key": "reviews",
+          "label": "Reviews",
+          "actions": [
+            "review.invite_created",
+            "review.invite_approved",
+            "review.invite_revoked",
+            "review.corrections_applied"
+          ],
+          "count": 0
+        },
+        {
+          "key": "runs",
+          "label": "Runs",
+          "actions": [
+            "experiment.run_started",
+            "experiment.run_rerun",
+            "experiment.run_stopped",
+            "experiment.run_resumed",
+            "experiment.rows_rerun",
+            "experiment.run_deleted"
+          ],
+          "count": 0
+        },
+        {
+          "key": "evaluators",
+          "label": "Evaluators",
+          "actions": [
+            "evaluator.attached",
+            "evaluator.edited"
+          ],
+          "count": 0
+        }
+      ],
+      "actors": [
+        {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "name": "Example member"
+        }
+      ],
+      "coverage": {
+        "complete": false,
+        "unrecorded_actions": [
+          "dataset.access_changed",
+          "dataset.access_requested",
+          "workspace.sharing_policy_changed",
+          "dataset.share_link_created",
+          "dataset.share_link_revoked",
+          "review.invite_created",
+          "review.invite_approved",
+          "review.invite_revoked",
+          "review.corrections_applied",
+          "experiment.run_rerun",
+          "experiment.run_stopped",
+          "experiment.run_resumed",
+          "experiment.rows_rerun",
+          "experiment.run_deleted",
+          "evaluator.attached",
+          "evaluator.edited"
+        ],
+        "notice": "Incomplete history: access, sharing, reviews, evaluator changes and run controls are not recorded. Row deletions and run starts retain snapshots; previously purged history cannot be recovered. Older versions use surviving records; membership history is best-effort. Zero matches do not establish that no action occurred."
+      }
+    }
+  },
+  "invalid_scope": {
+    "status": 400,
+    "data": {
+      "status": false,
+      "error": "Give a scope: dataset:<id>, experiment:<id> or workspace:<id>."
+    }
+  }
+}

@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from typing import Any
 from uuid import UUID
 
+import structlog
 from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
 
@@ -30,8 +31,10 @@ from simulate.selectors.evidence_import import (
     DRAFT_BATCH,
     SessionTraces,
     _analysed,
+    _analysed_sources,
     _case,
     _provenance,
+    _redact_case_bundle,
     _row_name,
     _stored,
     _texts,
@@ -50,6 +53,8 @@ from tracer.models.project import Project
 from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.selectors.observe_evidence import SourceKind, observe_evidence
 from tracer.utils.pii_scrubber import REDACTION_TOKENS
+
+logger = structlog.get_logger(__name__)
 
 # The turns a peek shows; the rest are counted.
 PEEK_TURNS = 6
@@ -78,6 +83,9 @@ STOPPED_MESSAGES: dict[str, str] = {
     EvidenceImport.StopReason.USAGE_LIMIT: (
         "Drafting stopped: your organization has reached its usage limit. Raise"
         " the limit, then draft again."
+    ),
+    "prod_disabled": (
+        "Drafting stopped: scenarios from production are turned off in this workspace."
     ),
 }
 _PHASE_STATE = {
@@ -179,7 +187,13 @@ def import_review(
     for case in cases:
         repro = case.reproduction
         if isinstance(repro, dict) and repro.get("status"):
-            repro_counts[str(repro["status"])] += 1
+            repro_status = str(repro["status"])
+            if (
+                repro_status in ("pending", "running")
+                and case.status != EvidenceImportCase.Status.DRAFTED
+            ):
+                continue
+            repro_counts[repro_status] += 1
     repro_pending = repro_counts["pending"] + repro_counts["running"]
     repro_done = (
         repro_counts["reproduced"]
@@ -372,6 +386,16 @@ def case_detail(
         if case.duplicate_of_id
         else None,
     )
+    if evidence is None:
+        redaction_counts: list[dict[str, Any]] = []
+    elif transcript:
+        redaction_counts = _stored_redaction_counts(case, evidence, evidence_import)
+    else:
+        by_slot, _method, _reason = _analysed_sources(
+            [case], {case.source_id: evidence}
+        )
+        bundle = _redact_case_bundle(bundle, case.source_id, by_slot)
+        redaction_counts = _counts_from_findings(hits for _, hits in by_slot.values())
     world = _world(environment) if case.proposal_object_key else {}
     return {
         **bundle.__dict__,
@@ -398,11 +422,7 @@ def case_detail(
             # No source records the starting state yet, so it is never observed.
             else "synthetic"
         ),
-        "redaction_counts": (
-            _redaction_counts(case, evidence, evidence_import=evidence_import)
-            if evidence
-            else []
-        ),
+        "redaction_counts": redaction_counts,
         "tools": _tools(evidence, world) if evidence else [],
     }
 
@@ -513,6 +533,21 @@ def _stored_redaction_counts(
     return []
 
 
+def _counts_from_findings(found: Any) -> list[dict[str, Any]]:
+    """Aggregate entity counts and one example replacement token per group."""
+    counts: Counter[str] = Counter()
+    examples: dict[str, str] = {}
+    for hits in found:
+        for hit in hits:
+            group = ENTITY_GROUPS.get(hit.entity, "other")
+            counts[group] += 1
+            examples.setdefault(group, hit.replacement)
+    return [
+        {"entity": group, "count": count, "replacement": examples[group]}
+        for group, count in counts.most_common()
+    ]
+
+
 def _redaction_counts(
     case: EvidenceImportCase,
     evidence: Any,
@@ -526,17 +561,7 @@ def _redaction_counts(
         return _stored_redaction_counts(case, evidence, resolved_import)
     values = _texts([case], {case.source_id: evidence})
     found, _method, _reason = _analysed([text for *_, text in values])
-    counts: Counter[str] = Counter()
-    examples: dict[str, str] = {}
-    for hits in found:
-        for hit in hits:
-            group = ENTITY_GROUPS.get(hit.entity, "other")
-            counts[group] += 1
-            examples.setdefault(group, hit.replacement)
-    return [
-        {"entity": group, "count": count, "replacement": examples[group]}
-        for group, count in counts.most_common()
-    ]
+    return _counts_from_findings(found)
 
 
 def _tools(evidence, world: dict[str, Any]) -> list[dict[str, Any]]:
@@ -553,13 +578,26 @@ def _tools(evidence, world: dict[str, Any]) -> list[dict[str, Any]]:
 def peek(project: Project, kind: SourceKind, source_id: str) -> dict[str, Any] | None:
     """One Observe source at a glance: its first turns and its tool calls,
     redacted. None when the project holds no such source."""
-    evidence = observe_evidence(project, kind, [source_id]).get(source_id)
+    try:
+        evidence = observe_evidence(project, kind, [source_id]).get(source_id)
+    except Exception as exc:  # noqa: BLE001 - Observe lookup errors map to 503
+        logger.warning(
+            "evidence_peek_source_unreadable",
+            project_id=str(project.id),
+            source_kind=str(kind),
+            error_type=type(exc).__name__,
+        )
+        raise HostedHarnessError(
+            "evidence_sources_unreadable",
+            "Could not read the source from Observe; try again",
+            status_code=503,
+        ) from exc
     if evidence is None:
         return None
-    turns = evidence.turns[:PEEK_TURNS]
+    turns = (evidence.turns or ())[:PEEK_TURNS]
     calls = evidence.tool_calls or ()
     texts = redacted_texts(
-        [turn.text for turn in turns] + [call.name for call in calls]
+        [turn.text or "" for turn in turns] + [call.name or "" for call in calls]
     )
     failed = any(call.failed for call in calls)
     return {
@@ -567,9 +605,11 @@ def peek(project: Project, kind: SourceKind, source_id: str) -> dict[str, Any] |
             {"role": turn.role, "text": text}
             for turn, text in zip(turns, texts[: len(turns)], strict=True)
         ],
-        "turns_more": len(evidence.turns) - len(turns) + evidence.turns_omitted,
+        "turns_more": max(
+            0, len(evidence.turns or ()) - len(turns) + (evidence.turns_omitted or 0)
+        ),
         "tool_calls": [
-            {"name": name, "failed": call.failed}
+            {"name": name, "failed": bool(call.failed)}
             for call, name in zip(calls, texts[len(turns) :], strict=True)
         ],
         # Observe never records the starting state.

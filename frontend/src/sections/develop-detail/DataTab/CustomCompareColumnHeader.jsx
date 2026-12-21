@@ -36,19 +36,19 @@ export const CustomCompareColumnHeader = (props) => {
             alignItems: "center",
           }}
         >
-          <Typography sx={{ fontSize: "12px", fontWeight: 500 }}>
+          <Typography sx={{ fontSize: "11px", fontWeight: 500 }}>
             {head}
           </Typography>
         </Box>
       );
-    } else if (col.originType === "run_prompt") {
+    } else if (col?.origin_type === "run_prompt") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_run_prompt.svg`}
-          sx={{ width: 20, height: 20, color: "info.main" }}
+          sx={{ width: 18, height: 18, color: "info.main" }}
         />
       );
-    } else if (col.originType === "evaluation") {
+    } else if (col?.origin_type === "evaluation") {
       return (
         <Iconify
           icon="solar:check-circle-linear"
@@ -56,45 +56,45 @@ export const CustomCompareColumnHeader = (props) => {
         />
       );
     } else if (
-      col.originType === "optimisation" ||
-      col.originType === "optimisation_evaluation"
+      col?.origin_type === "optimisation" ||
+      col?.origin_type === "optimisation_evaluation"
     ) {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_optimize.svg`}
-          sx={{ width: 20, height: 20, color: "primary.main" }}
+          sx={{ width: 18, height: 18, color: "primary.main" }}
         />
       );
-    } else if (col.originType === "annotation_label") {
+    } else if (col?.origin_type === "annotation_label") {
       return <Iconify icon="solar:pen-linear" sx={iconStyle} />;
-    } else if (col.dataType === "text") {
+    } else if (col?.data_type === "text") {
       return <Iconify icon="solar:notes-linear" sx={iconStyle} />;
-    } else if (col.dataType === "array") {
+    } else if (col?.data_type === "array") {
       return <Iconify icon="solar:brackets-linear" sx={iconStyle} />;
-    } else if (col.dataType === "integer") {
+    } else if (col?.data_type === "integer") {
       return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
-    } else if (col.dataType === "float") {
-      return <Iconify icon="tabler:decimal" sx={iconStyle} />;
-    } else if (col.dataType === "boolean") {
+    } else if (col?.data_type === "float") {
+      return <Iconify icon="solar:hashtag-linear" sx={iconStyle} />;
+    } else if (col?.data_type === "boolean") {
       return (
-        <Iconify icon="material-symbols:toggle-on-outline" sx={iconStyle} />
+        <Iconify icon="solar:settings-minimalistic-linear" sx={iconStyle} />
       );
-    } else if (col.dataType === "datetime") {
+    } else if (col?.data_type === "datetime") {
       return <Iconify icon="solar:calendar-linear" sx={iconStyle} />;
-    } else if (col.dataType === "json") {
+    } else if (col?.data_type === "json") {
       return <Iconify icon="solar:braces-linear" sx={iconStyle} />;
-    } else if (col.dataType === "image") {
+    } else if (col?.data_type === "image") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_image.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
-    } else if (col.dataType === "audio") {
+    } else if (col?.data_type === "audio") {
       return (
         <SvgColor
           src={`/assets/icons/action_buttons/ic_audio.svg`}
-          sx={{ width: 20, height: 20, color: "text.secondary" }}
+          sx={{ width: 18, height: 18, color: "text.secondary" }}
         />
       );
     }
@@ -112,7 +112,7 @@ export const CustomCompareColumnHeader = (props) => {
     >
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         {renderIcon()}
-        <Typography fontWeight={600} fontSize="12px" color={"text.secondary"}>
+        <Typography fontWeight={600} fontSize="11px" color={"text.secondary"}>
           {displayName}
         </Typography>
       </Box>

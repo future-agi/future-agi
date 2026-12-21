@@ -183,9 +183,23 @@ describe("Replay after the committed frame", () => {
   it("keeps Replay masking and the existing URL projection on ordinary navigation", () => {
     const filter = recordingHook();
     expect(replayIntegration).toHaveBeenCalledExactlyOnceWith({
+      useCompression: false,
       maskAllText: true,
       blockAllMedia: true,
-      block: ["[data-sentry-block]"],
+      maskAttributes: [
+        "title",
+        "placeholder",
+        "aria-label",
+        "href",
+        "src",
+        "action",
+        "formaction",
+        "cite",
+        "longdesc",
+        "poster",
+        "ping",
+      ],
+      block: [".rr-block", ".ph-no-capture", "[data-sentry-block]"],
       beforeAddRecordingEvent: expect.any(Function),
     });
     const clean = historyFrame("/dashboard?keep=1");
@@ -249,6 +263,42 @@ describe("Replay after the committed frame", () => {
     });
   });
 
+  it("drops custom events on the webhook settings route and keeps them after leaving it", () => {
+    // Only custom (type 5) events reach this hook; the page's DOM is covered
+    // by its data-sentry-block elements, not by this filter.
+    const filterReplayRecordingEvent = recordingHook() as unknown as (
+      event: unknown,
+    ) => unknown;
+    const breadcrumb = {
+      type: 5,
+      timestamp: 0,
+      data: {
+        tag: "breadcrumb",
+        payload: { timestamp: 0, type: "default", category: "ui.click" },
+      },
+    };
+    try {
+      window.history.pushState(null, "", "/dashboard/skills");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+      // SPA navigation into the page, with and without a trailing slash.
+      for (const path of [
+        "/dashboard/skills/webhooks",
+        "/dashboard/skills/webhooks/",
+      ]) {
+        window.history.pushState(null, "", path);
+        expect(filterReplayRecordingEvent(breadcrumb)).toBeNull();
+      }
+      // Leaving the page keeps custom events again.
+      window.history.pushState(null, "", "/dashboard/skills");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+      // A performance-only PostHog pause is not a Sentry privacy rule.
+      window.history.pushState(null, "", "/dashboard/observe");
+      expect(filterReplayRecordingEvent(breadcrumb)).toEqual(breadcrumb);
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it.each([
     ["/auth/jwt/login", "/dashboard"],
     ["/dashboard", "https://app.invalid/auth/jwt/invitation/accept/id/example"],
@@ -303,7 +353,7 @@ describe("Replay after the committed frame", () => {
       main.indexOf("Sentry.init({"),
       main.indexOf("// Initialize PostHog"),
     );
-    expect(init).toContain("Sentry.browserTracingIntegration(");
+    expect(init).toContain("Sentry.reactRouterV6BrowserTracingIntegration(");
     expect(init).toContain("tracesSampleRate: sentryTracesSampleRate");
     expect(init).toContain("replaysSessionSampleRate: 0.1");
     expect(init).toContain("replaysOnErrorSampleRate: 1.0");
@@ -313,7 +363,10 @@ describe("Replay after the committed frame", () => {
 
 // The route component main.jsx mounts inside the router, run as shipped.
 const routeStart = main.indexOf("function ReplayRoute()");
-const routeEnd = main.indexOf("// Schedule from a committed React tree", routeStart);
+const routeEnd = main.indexOf(
+  "// Schedule from a committed React tree",
+  routeStart,
+);
 const routeComponent = main.slice(routeStart, routeEnd);
 
 describe("the shipped Replay route hook", () => {

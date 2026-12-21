@@ -584,6 +584,65 @@ describe("Annotation queue ContentPanel", () => {
     });
   });
 
+  // Items with no trace_id fall back to the plain Input/Output view. For an
+  // items_v1 row whose side could not be rebuilt, that text is a preview.
+  describe("fallback content marked content_unavailable", () => {
+    it.each([
+      ["trace", ["input"]],
+      ["observation_span", ["output"]],
+    ])("unit: marks a %s item's preview side", (sourceType, sides) => {
+      render(
+        <ContentPanel
+          item={{
+            source_type: sourceType,
+            source_content: {
+              name: "refund-agent",
+              input: "What is the refund pol",
+              output: "Refunds are issued within",
+              content_unavailable: sides,
+            },
+          }}
+        />,
+      );
+
+      expect(screen.getByText("What is the refund pol")).toBeInTheDocument();
+      expect(
+        screen.getByTestId("content-unavailable-chip"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Full content unavailable — preview shown"),
+      ).toBeInTheDocument();
+    });
+
+    it.each(["trace", "observation_span"])(
+      "unit: shows no marker for an inline %s item",
+      (sourceType) => {
+        render(
+          <ContentPanel
+            item={{
+              source_type: sourceType,
+              source_content: {
+                name: "refund-agent",
+                input: "What is the refund policy?",
+                output: "Refunds are issued within 5 days.",
+              },
+            }}
+          />,
+        );
+
+        expect(
+          screen.getByText("What is the refund policy?"),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText("Refunds are issued within 5 days."),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByTestId("content-unavailable-chip"),
+        ).not.toBeInTheDocument();
+      },
+    );
+  });
+
   describe("View session for trace / span items", () => {
     it("shows View session when the loaded trace has a parent session", () => {
       mockUseGetTraceDetail.mockReturnValue({

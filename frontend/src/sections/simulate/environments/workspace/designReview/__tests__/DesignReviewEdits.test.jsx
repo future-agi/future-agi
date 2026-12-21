@@ -10,6 +10,7 @@ import {
   within,
 } from "src/utils/test-utils";
 import DesignReviewStage from "../DesignReviewStage";
+import RemoveImpactDialog from "../RemoveImpactDialog";
 import {
   MAX_RULE_LENGTH,
   REVIEW_COPY,
@@ -86,6 +87,25 @@ beforeEach(() => {
         edits: [
           ...review.edits,
           { edit_id: `e${review.edits.length}`, ...edit },
+        ],
+      };
+    } else if (edit.op === "add") {
+      const addedId = edit.id || `rule-added-${review.rules.length + 1}`;
+      review = {
+        ...review,
+        rules: [
+          ...review.rules,
+          {
+            id: addedId,
+            text: edit.text,
+            source: "your_change",
+            edited: true,
+            removed: false,
+          },
+        ],
+        edits: [
+          ...review.edits,
+          { edit_id: `e${review.edits.length}`, ...edit, id: addedId },
         ],
       };
     } else {
@@ -418,5 +438,284 @@ describe("DesignReviewStage removed items", () => {
         name: REVIEW_COPY.undoNamed("Check an order."),
       }),
     ).toBeNull();
+  });
+  it("adds a new rule from the Rules section and displays From your change", async () => {
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.addRule }));
+    expect(approveButton()).toBeDisabled();
+
+    const input = screen.getByLabelText(REVIEW_COPY.addRuleLabel);
+    await user.type(input, "Never issue refunds over $500 without manager approval.");
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.addRuleSave }));
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/design-review/edits/"),
+        {
+          op: "add",
+          kind: "rule",
+          text: "Never issue refunds over $500 without manager approval.",
+        },
+      ),
+    );
+    expect(
+      await screen.findByText(
+        "Never issue refunds over $500 without manager approval.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("From your change")).toBeInTheDocument();
+  });
+
+  it("enforces non-empty text and MAX_RULE_LENGTH when adding a rule", async () => {
+    const user = userEvent.setup();
+    renderStage();
+    await screen.findByText("Greet the caller.");
+
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.addRule }));
+    const addBtn = screen.getByRole("button", { name: REVIEW_COPY.addRuleSave });
+    expect(addBtn).toBeDisabled();
+
+    const input = screen.getByLabelText(REVIEW_COPY.addRuleLabel);
+    fireEvent.change(input, {
+      target: { value: "a".repeat(MAX_RULE_LENGTH + 1) },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(REVIEW_COPY.ruleTooLong);
+    expect(addBtn).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: REVIEW_COPY.cancel }));
+    expect(screen.queryByLabelText(REVIEW_COPY.addRuleLabel)).not.toBeInTheDocument();
+  });
+
+  it("shows Add rule even when the proposal starts with no rules", async () => {
+    review = { ...base, rules: [] };
+    renderStage();
+    expect(
+      await screen.findByRole("button", { name: REVIEW_COPY.addRule }),
+    ).toBeInTheDocument();
+  });
+
+});
+
+describe("DesignReviewStage remove impact warnings", () => {
+  it("always warns before removing a tool called by agent code even when impact is empty", async () => {
+    review = {
+      ...base,
+      tools: [{ id: "t1", name: "lookup_order", source: "agent_code" }],
+      use_cases: [{ id: "u1", text: "Greet the caller.", planned_scenarios: 1 }],
+    };
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.removeNamed("lookup_order"),
+      }),
+    );
+
+    expect(
+      await screen.findByText(REVIEW_COPY.removeTitle("lookup_order")),
+    ).toBeInTheDocument();
+    expect(screen.getByText(REVIEW_COPY.agentStillCalls)).toBeInTheDocument();
+    expect(axios.post).not.toHaveBeenCalled();
+
+    await user.click(
+      screen.getByRole("button", { name: REVIEW_COPY.removeAnyway }),
+    );
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/edits/"),
+        expect.objectContaining({ op: "remove", kind: "tool", id: "t1" }),
+      ),
+    );
+  });
+
+  it("lists affected rules and matching use cases in the remove impact dialog", async () => {
+    review = {
+      ...base,
+      tools: [{ id: "t1", name: "cancel_booking", source: "agent_prompt" }],
+      rules: [
+        { id: "r1", text: "Verify identity before calling cancel_booking." },
+      ],
+      use_cases: [
+        {
+          id: "u1",
+          text: "Customer asks to cancel booking after checkout.",
+          planned_scenarios: 1,
+        },
+        {
+          id: "u2",
+          text: "Customer checks store hours.",
+          planned_scenarios: 1,
+        },
+      ],
+    };
+    axios.get.mockImplementation(async (url) =>
+      String(url).includes("impact")
+        ? {
+            data: {
+              tools: [],
+              rules: [
+                {
+                  id: "r1",
+                  text: "Verify identity before calling cancel_booking.",
+                },
+              ],
+            },
+          }
+        : { data: review },
+    );
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.removeNamed("cancel_booking"),
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(REVIEW_COPY.removeTitle("cancel_booking")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(REVIEW_COPY.removeAffectedRules(1)),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(REVIEW_COPY.removeAffectedUseCases(1)),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Verify identity before calling cancel_booking.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Customer asks to cancel booking after checkout.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("opens the remove impact dialog when only a matching use case is affected", async () => {
+    review = {
+      ...base,
+      tools: [{ id: "t1", name: "cancel_booking", source: "agent_prompt" }],
+      rules: [],
+      use_cases: [
+        {
+          id: "u1",
+          text: "Customer asks to cancel booking after checkout.",
+          planned_scenarios: 1,
+        },
+        {
+          id: "u2",
+          text: "Customer checks store hours.",
+          planned_scenarios: 1,
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: REVIEW_COPY.removeNamed("cancel_booking"),
+      }),
+    );
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByText(REVIEW_COPY.removeTitle("cancel_booking")),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText(REVIEW_COPY.agentStillCalls),
+    ).toBeNull();
+    expect(
+      within(dialog).getByText(REVIEW_COPY.removeAffectedUseCases(1)),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "Customer asks to cancel booking after checkout.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).queryByText("Customer checks store hours."),
+    ).toBeNull();
+    expect(axios.post).not.toHaveBeenCalled();
+
+    await user.click(
+      within(dialog).getByRole("button", { name: REVIEW_COPY.removeAnyway }),
+    );
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/edits/"),
+        expect.objectContaining({ op: "remove", kind: "tool", id: "t1" }),
+      ),
+    );
+  });
+
+  it("leaves out an unsupported agent-called tool without the contradictory agent warning when impact is empty", async () => {
+    review = {
+      ...base,
+      tools: [{ id: "t1", name: "charge_card", source: "agent_code" }],
+      unsupported: [{ tool: "charge_card", reaches: ["Stripe"] }],
+      use_cases: [{ id: "u1", text: "Greet the caller.", planned_scenarios: 1 }],
+    };
+    const user = userEvent.setup();
+    renderStage();
+
+    await user.click(
+      await screen.findByRole("button", { name: REVIEW_COPY.leaveOut }),
+    );
+
+    await waitFor(() =>
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/edits/"),
+        expect.objectContaining({ op: "remove", kind: "tool", id: "t1" }),
+      ),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("renders RemoveImpactDialog without React key warnings when rules omit id", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(vi.fn());
+    try {
+      render(
+        <RemoveImpactDialog
+          pending={{
+            name: "search_hotels",
+            impact: {
+              tools: [],
+              rules: [
+                { index: 0, text: "Only book listed hotels" },
+                { text: "Verify guest identity before booking" },
+              ],
+            },
+          }}
+          busy={false}
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+        />,
+      );
+
+      const dialog = screen.getByRole("dialog");
+      expect(
+        within(dialog).getByText("Only book listed hotels"),
+      ).toBeInTheDocument();
+      expect(
+        within(dialog).getByText("Verify guest identity before booking"),
+      ).toBeInTheDocument();
+      const keyWarnings = errorSpy.mock.calls.filter((call) =>
+        call.some(
+          (arg) =>
+            String(arg).includes("unique") && String(arg).includes("key"),
+        ),
+      );
+      expect(keyWarnings).toHaveLength(0);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

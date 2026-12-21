@@ -1,0 +1,735 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.split.io/reference/introduction",
+    "sha256": "d728eead0bac865bbef8663fea77f961c45551ff6fe8cb277fa8e1bb8c4f3eab"
+  },
+  "tools": [
+    {
+      "name": "list_split_flags",
+      "title": "List Harness Split split flags",
+      "description": "Retrieve a paginated list of split flags from Harness Split.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/api/v2/splits/ws/{ws_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum split flags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_split_flag",
+      "title": "Get Harness Split split flag",
+      "description": "Fetch full details for one Harness Split split flag by split_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/api/v2/splits/ws/{ws_id}/{split_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "split_name": {
+            "type": "string",
+            "description": "Harness Split split flag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "split_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_split_flag",
+      "title": "Create Harness Split split flag",
+      "description": "Create a new split flag record in Harness Split.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/internal/api/v2/splits/ws/{ws_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Split feature flag name"
+          },
+          "trafficType": {
+            "type": "string",
+            "description": "user or account"
+          },
+          "description": {
+            "type": "string",
+            "description": "Flag purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "name",
+          "trafficType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_split_flag",
+      "title": "Delete Harness Split split flag",
+      "description": "Permanently delete a split flag from Harness Split.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/internal/api/v2/splits/ws/{ws_id}/{split_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "split_name": {
+            "type": "string",
+            "description": "Harness Split split flag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "split_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_split_segments",
+      "title": "List Harness Split split segments",
+      "description": "Retrieve a paginated list of split segments from Harness Split.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/api/v2/segments/ws/{ws_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum split segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_split_segment",
+      "title": "Get Harness Split split segment",
+      "description": "Fetch full details for one Harness Split split segment by segment_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/api/v2/segments/ws/{ws_id}/{segment_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "segment_name": {
+            "type": "string",
+            "description": "Harness Split split segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "segment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_split_segment",
+      "title": "Create Harness Split split segment",
+      "description": "Create a new split segment record in Harness Split.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/internal/api/v2/segments/ws/{ws_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Segment name"
+          },
+          "trafficType": {
+            "type": "string",
+            "description": "Traffic type name"
+          },
+          "description": {
+            "type": "string",
+            "description": "Segment purpose"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "name",
+          "trafficType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_split_segment",
+      "title": "Delete Harness Split split segment",
+      "description": "Permanently delete a split segment from Harness Split.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/internal/api/v2/segments/ws/{ws_id}/{segment_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "segment_name": {
+            "type": "string",
+            "description": "Harness Split split segment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "segment_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_split_environments",
+      "title": "List Harness Split split environments",
+      "description": "Retrieve a paginated list of split environments from Harness Split.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/api/v2/environments/ws/{ws_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum split environments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_split_environment",
+      "title": "Get Harness Split split environment",
+      "description": "Fetch full details for one Harness Split split environment by env_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/api/v2/environments/ws/{ws_id}/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Harness Split split environment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_split_environment",
+      "title": "Create Harness Split split environment",
+      "description": "Create a new split environment record in Harness Split.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/internal/api/v2/environments/ws/{ws_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Environment name"
+          },
+          "production": {
+            "type": "boolean",
+            "description": "Production flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "name",
+          "production"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_split_environment",
+      "title": "Delete Harness Split split environment",
+      "description": "Permanently delete a split environment from Harness Split.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/internal/api/v2/environments/ws/{ws_id}/{env_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Harness Split split environment identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_split_change_reqs",
+      "title": "List Harness Split split change reqs",
+      "description": "Retrieve a paginated list of split change reqs from Harness Split.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/api/v2/changeRequests/ws/{ws_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum split change reqs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_split_change_req",
+      "title": "Get Harness Split split change req",
+      "description": "Fetch full details for one Harness Split split change req by cr_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/internal/api/v2/changeRequests/ws/{ws_id}/{cr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "cr_id": {
+            "type": "string",
+            "description": "Harness Split split change req identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "cr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_split_change_req",
+      "title": "Create Harness Split split change req",
+      "description": "Create a new split change req record in Harness Split.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/internal/api/v2/changeRequests/ws/{ws_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Targeting approval request title"
+          },
+          "operationType": {
+            "type": "string",
+            "description": "UPDATE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "title",
+          "operationType"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_split_change_req",
+      "title": "Delete Harness Split split change req",
+      "description": "Permanently delete a split change req from Harness Split.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/internal/api/v2/changeRequests/ws/{ws_id}/{cr_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "cr_id": {
+            "type": "string",
+            "description": "Harness Split split change req identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "cr_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "kill_split_flag",
+      "title": "Kill Harness Split feature flag",
+      "description": "Immediately revert all traffic to the default off treatment in an env.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "PUT",
+        "path": "/internal/api/v2/splits/ws/{ws_id}/{split_name}/environments/{env_id}/kill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "split_name": {
+            "type": "string",
+            "description": "Split flag name"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "split_name",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restore_split_flag",
+      "title": "Restore killed Split feature flag",
+      "description": "Re-enable targeting rules on a previously killed Split feature flag.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/internal/api/v2/splits/ws/{ws_id}/{split_name}/environments/{env_id}/restore"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ws_id": {
+            "type": "string",
+            "description": "Workspace ID"
+          },
+          "split_name": {
+            "type": "string",
+            "description": "Split flag name"
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Environment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.split.io",
+        "required": [
+          "ws_id",
+          "split_name",
+          "env_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

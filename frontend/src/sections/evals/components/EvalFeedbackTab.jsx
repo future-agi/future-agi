@@ -17,16 +17,32 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import { useDebounce } from "src/hooks/use-debounce";
 import AddEvalsFeedbackDrawer from "src/sections/evals/EvalDetails/EvalsFeedback/AddEvalsFeedbackDrawer";
+import EmptyState from "src/sections/common/ux/EmptyState";
+import {
+  feedbackEditBlockedReason,
+  feedbackEvalExplanation,
+  feedbackNote,
+} from "src/sections/evals/EvalDetails/EvalsFeedback/feedbackConstant";
+import { useAuthContext } from "src/auth/hooks";
 
 import { normalizeEvalCellValue } from "src/sections/develop-detail/DataTab/common";
 import { useEvalFeedbackList } from "../hooks/useEvalFeedback";
 import { isEditableElement } from "src/utils/keyboardUtils";
+import { useEvalDrawerSuppressEscape } from "src/pages/dashboard/evals/evalDrawerContext";
 
 const displayFeedbackValue = (raw) => {
   const normalized = normalizeEvalCellValue(raw);
   return Array.isArray(normalized)
     ? normalized.map((v) => String(v)).join(", ")
     : String(normalized ?? "");
+};
+
+// The label the table and the detail panel show; search matches it too.
+const feedbackLabel = (raw) => {
+  const normalized = typeof raw === "string" ? raw.toLowerCase() : raw;
+  if (normalized === "passed") return "Correct";
+  if (normalized === "failed") return "Incorrect";
+  return displayFeedbackValue(raw);
 };
 
 // ── Columns ──
@@ -64,16 +80,13 @@ const useColumns = () =>
         accessorKey: "value",
         header: "Feedback",
         size: 110,
+        enableSorting: false,
         cell: ({ getValue }) => {
           const v = getValue();
           const normalized = typeof v === "string" ? v.toLowerCase() : v;
           const isPassed = normalized === "passed";
           const isFailed = normalized === "failed";
-          const label = isPassed
-            ? "Correct"
-            : isFailed
-              ? "Incorrect"
-              : displayFeedbackValue(v);
+          const label = feedbackLabel(v);
           return (
             <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
               <Iconify
@@ -84,7 +97,7 @@ const useColumns = () =>
                       ? "solar:dislike-bold"
                       : "solar:chat-round-line-linear"
                 }
-                width={14}
+                width={13}
                 sx={{
                   color: isPassed
                     ? "status.success.fg"
@@ -96,7 +109,7 @@ const useColumns = () =>
               <Typography
                 variant="body2"
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: isPassed
                     ? "status.success.fg"
                     : isFailed
@@ -116,17 +129,18 @@ const useColumns = () =>
         header: "Improvement Note",
         meta: { flex: 2 },
         minSize: 200,
-        cell: ({ getValue }) => (
+        enableSorting: false,
+        cell: ({ row }) => (
           <Typography
             variant="body2"
             noWrap
             sx={{
-              fontSize: "12px",
+              fontSize: "11px",
               color: "text.secondary",
               fontStyle: "italic",
             }}
           >
-            {getValue() || "—"}
+            {feedbackNote(row.original) || "—"}
           </Typography>
         ),
       },
@@ -135,6 +149,7 @@ const useColumns = () =>
         accessorKey: "action_type",
         header: "Action",
         size: 120,
+        enableSorting: false,
         cell: ({ getValue }) => {
           const v = getValue();
           if (!v) return null;
@@ -142,7 +157,7 @@ const useColumns = () =>
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: "12px", color: "text.tertiary" }}
+              sx={{ fontSize: "11px", color: "text.tertiary" }}
             >
               {v === "retune"
                 ? "Re-tune"
@@ -158,6 +173,7 @@ const useColumns = () =>
         accessorKey: "source",
         header: "Source",
         size: 100,
+        enableSorting: false,
         cell: ({ getValue }) => {
           const v = getValue();
           if (!v) return null;
@@ -171,7 +187,7 @@ const useColumns = () =>
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: "12px", color: "text.tertiary" }}
+              sx={{ fontSize: "11px", color: "text.tertiary" }}
             >
               {label}
             </Typography>
@@ -183,11 +199,12 @@ const useColumns = () =>
         accessorKey: "user_name",
         header: "By",
         size: 120,
+        enableSorting: false,
         cell: ({ getValue }) => (
           <Typography
             variant="body2"
             noWrap
-            sx={{ fontSize: "12px", color: "text.secondary" }}
+            sx={{ fontSize: "11px", color: "text.secondary" }}
           >
             {getValue() || "—"}
           </Typography>
@@ -198,6 +215,7 @@ const useColumns = () =>
         accessorKey: "created_at",
         header: "Date",
         size: 140,
+        enableSorting: false,
         cell: ({ getValue }) => {
           const v = getValue();
           if (!v) return null;
@@ -206,7 +224,7 @@ const useColumns = () =>
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontSize: "12px", color: "text.disabled" }}
+              sx={{ fontSize: "11px", color: "text.disabled" }}
             >
               {d.toLocaleDateString(undefined, {
                 month: "short",
@@ -230,6 +248,7 @@ const EvalFeedbackTab = ({ templateId }) => {
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
   const queryClient = useQueryClient();
+  const { user } = useAuthContext();
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [searchQuery, setSearchQuery] = useState("");
@@ -244,16 +263,24 @@ const EvalFeedbackTab = ({ templateId }) => {
   const items = useMemo(() => data?.items || [], [data?.items]);
   const total = data?.total || 0;
 
+  // Clearing the field shows every row at once; typing still waits for the
+  // debounce.
+  const activeSearch = searchQuery.trim() ? debouncedSearch : "";
+
+  // Search covers the loaded page only (the field says so).
   const filteredItems = useMemo(() => {
-    if (!debouncedSearch) return items;
-    const q = debouncedSearch.toLowerCase();
+    if (!activeSearch) return items;
+    const q = activeSearch.toLowerCase();
     return items.filter(
       (f) =>
+        feedbackLabel(f.value).toLowerCase().includes(q) ||
         f.value?.toLowerCase().includes(q) ||
-        f.explanation?.toLowerCase().includes(q) ||
+        feedbackNote(f).toLowerCase().includes(q) ||
         f.user_name?.toLowerCase().includes(q),
     );
-  }, [items, debouncedSearch]);
+  }, [items, activeSearch]);
+  const noPageMatches =
+    Boolean(activeSearch) && items.length > 0 && filteredItems.length === 0;
 
   const columns = useColumns();
   const handleRowClick = useCallback(
@@ -265,6 +292,7 @@ const EvalFeedbackTab = ({ templateId }) => {
   );
 
   const detailRow = detailIndex !== null ? filteredItems[detailIndex] : null;
+  const editBlockedReason = feedbackEditBlockedReason(detailRow, user?.id);
 
   const handleFeedbackSubmitted = useCallback(() => {
     queryClient.invalidateQueries({
@@ -272,12 +300,16 @@ const EvalFeedbackTab = ({ templateId }) => {
     });
   }, [queryClient, templateId]);
 
+  useEvalDrawerSuppressEscape(detailIndex !== null);
+
   // j/k navigation
   React.useEffect(() => {
     if (detailIndex === null) return;
     const handler = (e) => {
       if (e.repeat) return;
+      if (e.defaultPrevented) return;
       if (isEditableElement(e)) return;
+      if (feedbackEditOpen) return;
       if (e.key === "k") {
         e.preventDefault();
         setDetailIndex((i) => Math.max(0, (i ?? 0) - 1));
@@ -285,12 +317,13 @@ const EvalFeedbackTab = ({ templateId }) => {
         e.preventDefault();
         setDetailIndex((i) => Math.min(filteredItems.length - 1, (i ?? 0) + 1));
       } else if (e.key === "Escape") {
+        e.preventDefault();
         setDetailIndex(null);
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [detailIndex, filteredItems.length]);
+  }, [detailIndex, feedbackEditOpen, filteredItems.length]);
 
   return (
     <Box sx={{ display: "flex", height: "100%", minHeight: 0 }}>
@@ -315,6 +348,14 @@ const EvalFeedbackTab = ({ templateId }) => {
         >
           <Typography variant="body2" fontWeight={600}>
             Feedback History
+            <Typography
+              component="span"
+              variant="caption"
+              color="text.secondary"
+              sx={{ ml: 1 }}
+            >
+              Newest first
+            </Typography>
             {isFetching && (
               <Typography
                 component="span"
@@ -330,7 +371,8 @@ const EvalFeedbackTab = ({ templateId }) => {
             <FormSearchField
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search..."
+              placeholder="Search this page"
+              inputProps={{ "aria-label": "Search this page" }}
               size="small"
             />
           </Box>
@@ -344,6 +386,22 @@ const EvalFeedbackTab = ({ templateId }) => {
             rowCount={total}
             onRowClick={handleRowClick}
             emptyMessage="No feedback submitted yet"
+            emptyContent={
+              noPageMatches ? (
+                <EmptyState
+                  compact
+                  icon="solar:magnifer-linear"
+                  title={`No feedback on this page matches "${activeSearch}"`}
+                  body="Search looks at this page only. Clear the search or go to another page."
+                  actions={[
+                    {
+                      label: "Clear search",
+                      onClick: () => setSearchQuery(""),
+                    },
+                  ]}
+                />
+              ) : undefined
+            }
           />
         </Box>
 
@@ -403,7 +461,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                       setDetailIndex((i) => Math.max(0, (i ?? 0) - 1))
                     }
                   >
-                    <Iconify icon="solar:arrow-up-linear" width={16} />
+                    <Iconify icon="solar:arrow-up-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -418,7 +476,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                       )
                     }
                   >
-                    <Iconify icon="solar:arrow-down-linear" width={16} />
+                    <Iconify icon="solar:arrow-down-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -437,7 +495,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                     px: 0.5,
                     py: 0.125,
                     borderRadius: "4px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -452,7 +510,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                     px: 0.5,
                     py: 0.125,
                     borderRadius: "4px",
-                    fontSize: "12px",
+                    fontSize: "11px",
                     fontFamily: "monospace",
                     border: "1px solid",
                     borderColor: "divider",
@@ -464,8 +522,12 @@ const EvalFeedbackTab = ({ templateId }) => {
                 </Box>
               </Box>
             </Box>
-            <IconButton size="small" onClick={() => setDetailIndex(null)}>
-              <Iconify icon="solar:close-linear" width={16} />
+            <IconButton
+              size="small"
+              aria-label="Close feedback details"
+              onClick={() => setDetailIndex(null)}
+            >
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Box>
 
@@ -478,11 +540,8 @@ const EvalFeedbackTab = ({ templateId }) => {
                   : detailRow.value;
               const detailIsPassed = detailValue === "passed";
               const detailIsFailed = detailValue === "failed";
-              const detailLabel = detailIsPassed
-                ? "Correct"
-                : detailIsFailed
-                  ? "Incorrect"
-                  : displayFeedbackValue(detailRow.value);
+              const detailLabel = feedbackLabel(detailRow.value);
+              const detailNote = feedbackNote(detailRow);
               return (
                 <Box
                   sx={{
@@ -547,7 +606,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                   </Box>
 
                   {/* Improvement note */}
-                  {detailRow.explanation && (
+                  {detailNote && (
                     <Box sx={{ mb: 2 }}>
                       <Typography
                         variant="caption"
@@ -559,13 +618,13 @@ const EvalFeedbackTab = ({ templateId }) => {
                       <Typography
                         variant="body2"
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color: "text.secondary",
                           lineHeight: 1.6,
                           whiteSpace: "pre-wrap",
                         }}
                       >
-                        {detailRow.explanation}
+                        {detailNote}
                       </Typography>
                     </Box>
                   )}
@@ -634,7 +693,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                         </Typography>
                         <Typography
                           variant="caption"
-                          sx={{ fontFamily: "monospace", fontSize: "12px" }}
+                          sx={{ fontFamily: "monospace", fontSize: "11px" }}
                         >
                           {detailRow.source_id}
                         </Typography>
@@ -647,16 +706,34 @@ const EvalFeedbackTab = ({ templateId }) => {
                     variant="outlined"
                     size="small"
                     fullWidth
+                    disabled={Boolean(editBlockedReason)}
+                    aria-describedby={
+                      editBlockedReason ? "feedback-edit-blocked" : undefined
+                    }
                     onClick={() => setFeedbackEditOpen(true)}
                     sx={{ gap: 1, color: "text.primary" }}
                   >
                     <Iconify
                       icon="solar:pen-linear"
-                      width={14}
-                      sx={{ color: "primary.main" }}
+                      width={13}
+                      sx={{
+                        color: editBlockedReason
+                          ? "text.disabled"
+                          : "primary.main",
+                      }}
                     />
                     Edit Feedback
                   </Button>
+                  {editBlockedReason && (
+                    <Typography
+                      id="feedback-edit-blocked"
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: "block", mt: 0.5 }}
+                    >
+                      {editBlockedReason}
+                    </Typography>
+                  )}
 
                   {/* Raw JSON */}
                   <Box sx={{ mt: 2 }}>
@@ -685,7 +762,7 @@ const EvalFeedbackTab = ({ templateId }) => {
                         options={{
                           readOnly: true,
                           minimap: { enabled: false },
-                          fontSize: 12,
+                          fontSize: 11,
                           fontFamily: "'Fira Code', Menlo, monospace",
                           lineNumbers: "off",
                           scrollBeyondLastLine: false,
@@ -706,13 +783,13 @@ const EvalFeedbackTab = ({ templateId }) => {
           {/* Edit feedback drawer */}
           {detailRow && (
             <AddEvalsFeedbackDrawer
-              open={feedbackEditOpen}
+              open={feedbackEditOpen && !editBlockedReason}
               onClose={(submitted) => {
                 setFeedbackEditOpen(false);
                 if (submitted) handleFeedbackSubmitted();
               }}
               selectedAddFeedback={{ id: detailRow.source_id || detailRow.id }}
-              output={{ reason: detailRow.explanation || "" }}
+              output={{ reason: feedbackEvalExplanation(detailRow) }}
               evalsId={templateId}
               existingFeedback={detailRow}
             />

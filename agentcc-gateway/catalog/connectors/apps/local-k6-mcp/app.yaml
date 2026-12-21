@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-k6-mcp"
+version: "1.0.0"
+name: "Grafana k6 Local MCP"
+description: "Local stdio MCP server for running local Grafana k6 load test scripts and parsing thresholds."
+vendor:
+  name: "Grafana Labs"
+  domains:
+    - "k6.io"
+    - "grafana.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "load-testing"
+  - "performance-testing"
+  - "mcp"
+tags:
+  - "k6"
+  - "load-testing"
+  - "cli"
+  - "stdio"
+docsUrl: "https://grafana.com/docs/k6/latest/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://grafana.com/docs/k6/latest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

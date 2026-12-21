@@ -174,18 +174,21 @@ def recordings_kept(artifact_level: str | None) -> bool:
     """Whether an environment at this artifact level keeps call recordings.
 
     Read from the ingestion tables so the two can never disagree about which
-    levels admit a recording. An unknown or legacy level, an empty one and
-    ``None`` count as kept: those jobs keep the offer they always had.
+    levels admit a recording. ``None`` (a run no harness environment owns)
+    and ``""`` (legacy jobs from before artifact levels existed) count as
+    kept; any other unrecognised level fails closed and returns ``False``.
     """
+    if artifact_level is None or artifact_level == "":
+        return True
     # Imported here: the ingestion module is above this one in the import graph.
     from simulate.services.hosted_harness_ingestion import (
         _ALLOWED_ARTIFACTS,
         _RECORDING_ARTIFACT_KINDS,
     )
 
-    allowed = _ALLOWED_ARTIFACTS.get(str(artifact_level or ""))
+    allowed = _ALLOWED_ARTIFACTS.get(artifact_level)
     if allowed is None:
-        return True
+        return False
     return not set(allowed).isdisjoint(_RECORDING_ARTIFACT_KINDS)
 
 
@@ -771,6 +774,18 @@ def require_recording_if_mapped(
 
 # Agent templates name no model and the default cannot read audio. Overridable per deployment.
 FALLBACK_EVAL_MODEL = "turing_large"
+_AUDIO_UNSUPPORTED_TURING_MODELS = frozenset({"turing_flash", "turing_small"})
+
+
+def resolve_simulation_eval_model(model: str | None, mapping: Any) -> str | None:
+    """Promote audio-unsupported Turing models to ``turing_large`` when an eval reads audio."""
+    if (
+        isinstance(model, str)
+        and model.strip().lower() in _AUDIO_UNSUPPORTED_TURING_MODELS
+        and reads_recording(mapping)
+    ):
+        return FALLBACK_EVAL_MODEL
+    return model
 
 
 def _with_call_context(
@@ -1103,7 +1118,15 @@ def selected_eval_configs(
         .select_related("eval_template")
         .order_by("created_at")
     )
-    return [config for config in configs if config.mapping] if mapping_only else configs
+    if not mapping_only:
+        return configs
+    from simulate.services.eval_config_edit import has_own_mapping, is_harness_managed
+
+    return [
+        config
+        for config in configs
+        if not is_harness_managed(config) and has_own_mapping(config)
+    ]
 
 
 def bound_eval_names(run_test: RunTest) -> set[str]:
@@ -1219,7 +1242,21 @@ def add_selected_eval(
                 # report a failure. The template name is matched too, for
                 # the same reason `available` subtracts on both.
                 return config
-        if len([config for config in current if config.mapping]) >= MOST_SELECTED_EVALS:
+        from simulate.services.eval_config_edit import (
+            has_own_mapping,
+            is_harness_managed,
+        )
+
+        if (
+            len(
+                [
+                    config
+                    for config in current
+                    if not is_harness_managed(config) and has_own_mapping(config)
+                ]
+            )
+            >= MOST_SELECTED_EVALS
+        ):
             raise EvalSelectionFull(
                 wanted,
                 f"an environment runs at most {MOST_SELECTED_EVALS} evals; "
@@ -1229,10 +1266,11 @@ def add_selected_eval(
 
 
 def runnable_eval_configs(run_test_id) -> QuerySet[SimulateEvalConfig]:
-    """Configs the evaluator can run, so the platform bills: a harness result column
-    carries an empty mapping (``{}``, the field's default, or none)."""
+    """Configs the evaluator can run, so the platform bills: user-owned configs
+    with an explicit input mapping (excludes harness-managed columns and
+    unmapped configs)."""
     return SimulateEvalConfig.objects.filter(
-        run_test_id=run_test_id, deleted=False
+        run_test_id=run_test_id, deleted=False, harness_managed=False
     ).exclude(Q(mapping__isnull=True) | Q(mapping={}))
 
 

@@ -493,7 +493,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("known failure")).toBeInTheDocument();
-    expect(screen.getByText("No")).toBeInTheDocument();
+    expect(screen.getByText("Pass → Fail")).toBeInTheDocument();
     expect(screen.getByText("Showing 20 of 20 tasks.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lock release" })).toBeDisabled();
 
@@ -937,7 +937,9 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     );
 
     expect(screen.getByRole("status")).toBeInTheDocument();
-    expect(screen.getByText("Waiting for a sandbox…")).toBeInTheDocument();
+    expect(
+      screen.getByText("Step 1 of 4 · Adapting tasks…"),
+    ).toBeInTheDocument();
 
     rerender(
       <ParityCheckStep
@@ -954,7 +956,9 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
       />,
     );
 
-    expect(screen.getByText("Preparing a sandbox…")).toBeInTheDocument();
+    expect(
+      screen.getByText("Step 3 of 4 · Preparing the run environment…"),
+    ).toBeInTheDocument();
     // The job's stage is a status badge, not a grey outlined chip.
     expect(screen.getByTestId("benchmark-job-status")).toHaveTextContent(
       "Provisioning",
@@ -976,7 +980,9 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
       />,
     );
 
-    expect(screen.getByText("Running the parity check…")).toBeInTheDocument();
+    expect(
+      screen.getByText("Step 3 of 4 · Preparing the run environment…"),
+    ).toBeInTheDocument();
 
     rerender(
       <ParityCheckStep
@@ -1008,6 +1014,78 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     );
 
     expect(screen.getByText("Live upstream world replay")).toBeInTheDocument();
+  });
+
+  it("collapses parity table to Task and Parity columns with a single tick mark for matches and inline diff for mismatches", () => {
+    render(
+      <ParityCheckStep
+        importDetail={{
+          id: "imp-compact",
+          benchmarkName: "τ-bench · Retail",
+          upstream: "sierra-research/tau-bench",
+          upstreamRevision: "59a200c",
+          graderLabel: "τ-bench DB-hash grader",
+          upstreamTotalTasks: 115,
+          sourceMode: "pinned_archive",
+          parity: {
+            matched: 2,
+            total: 3,
+            isMatched: false,
+            knownFailures: 1,
+            referenceAgent: "gpt-4o-ref",
+            verificationMode: "live_upstream_world_replay",
+            worldRuntime: null,
+            rows: [
+              {
+                task: "retail_test_0",
+                upstream: "pass",
+                hosted: "pass",
+                match: true,
+                knownFailure: false,
+              },
+              {
+                task: "retail_test_9",
+                upstream: "fail",
+                hosted: "fail",
+                match: true,
+                knownFailure: true,
+              },
+              {
+                task: "retail_test_2",
+                upstream: "pass",
+                hosted: "fail",
+                match: false,
+                knownFailure: false,
+              },
+            ],
+            mismatch: null,
+          },
+        }}
+        checking={false}
+        fixing={false}
+        onRerunCheck={vi.fn()}
+        onApplyFix={vi.fn()}
+      />,
+    );
+
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((el) => el.textContent);
+    expect(headers).toEqual(["Task", "Parity"]);
+    expect(screen.queryByText("Upstream grader")).not.toBeInTheDocument();
+    expect(screen.queryByText("Hosted here")).not.toBeInTheDocument();
+
+    expect(
+      screen.getByRole("img", {
+        name: "Matched (Upstream: Pass · Hosted here: Pass)",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", {
+        name: "Matched (Upstream: Fail · Hosted here: Fail)",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Pass → Fail")).toBeInTheDocument();
   });
 
   it("polls async E2B parity check (202 checking_parity -> Running parity in E2B sandbox -> parity_passed enables Lock release)", async () => {
@@ -1056,7 +1134,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Continue to check" }));
 
     expect(
-      await screen.findByText("Running the parity check…"),
+      await screen.findByText("Step 3 of 4 · Preparing the run environment…"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
     await waitFor(() => {
@@ -1215,7 +1293,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Lock release" }));
 
     expect(
-      await screen.findByText("Sealing the locked release…"),
+      await screen.findByText("Step 4 of 4 · Building the environment…"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sealing…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
@@ -1389,7 +1467,9 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     expect(
       await screen.findByText("Status poll failed (500)"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Running the parity check…")).toBeNull();
+    expect(
+      screen.queryByText("Step 3 of 4 · Preparing the run environment…"),
+    ).toBeNull();
 
     // The drawer stays closable after a poll failure; with an import under
     // way it asks before discarding it.
@@ -1478,7 +1558,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Continue to check" }));
 
     expect(
-      await screen.findByText("Running the parity check…"),
+      await screen.findByText("Step 3 of 4 · Preparing the run environment…"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Close" })).toBeEnabled();
 
@@ -1490,7 +1570,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
 
     // Stale parity_passed cache must not overwrite the 202 locking state.
     expect(
-      await screen.findByText("Sealing the locked release…"),
+      await screen.findByText("Step 4 of 4 · Building the environment…"),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sealing…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();

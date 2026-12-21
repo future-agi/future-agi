@@ -5,6 +5,7 @@ import {
   CODE_SECTIONS,
   FRAMEWORK_ITEMS,
   connectItemsFor,
+  connectNoteFor,
   searchCatalog,
 } from "../buildDrawerCatalog";
 
@@ -18,6 +19,7 @@ describe("build drawer catalog", () => {
     expect(inTab("other").map((it) => it.id)).toEqual([
       "livekit",
       "phone",
+      "chat_endpoint",
       "cua_endpoint",
       "url_to_gym",
     ]);
@@ -25,7 +27,13 @@ describe("build drawer catalog", () => {
 
   it("offers only the ways with a connector for the agent type", () => {
     const ids = (modality) => connectItemsFor(modality).map((it) => it.id);
-    expect(ids("text")).toEqual(["github", "upload", "retell", "cua_endpoint"]);
+    expect(ids("text")).toEqual([
+      "github",
+      "upload",
+      "retell",
+      "chat_endpoint",
+      "cua_endpoint",
+    ]);
     expect(ids("voice")).toEqual([
       "github",
       "upload",
@@ -34,6 +42,13 @@ describe("build drawer catalog", () => {
       "livekit",
       "phone",
     ]);
+  });
+
+  it("describes only platform-initiated calls for the voice phone option", () => {
+    const phone = connectItemsFor("voice").find((it) => it.id === "phone");
+    expect(phone.setup.panel).toBe("phone");
+    expect(phone.next).toMatch(/we can call it/i);
+    expect(phone.next).not.toMatch(/test number/i);
   });
 
   it("opens a setup for every way in", () => {
@@ -46,6 +61,7 @@ describe("build drawer catalog", () => {
     );
     expect(live.sort()).toEqual(
       [
+        "chat_endpoint",
         "cua_endpoint",
         "github",
         "livekit",
@@ -92,6 +108,18 @@ describe("build drawer catalog", () => {
       ...CODE_SECTIONS.flatMap((s) => [s.title, s.line]),
     ].filter(Boolean);
     for (const text of copy) expect(text).not.toMatch(/—/);
+  });
+
+  it("offers Vapi for voice agents only, and says why for chat", () => {
+    const ids = (modality) => connectItemsFor(modality).map((it) => it.id);
+    expect(ids("voice")).toContain("vapi");
+    expect(ids("text")).not.toContain("vapi");
+    expect(ids("text")).toContain("retell");
+    expect(connectNoteFor("text")).toBe(
+      "Vapi chat agents can't be connected yet.",
+    );
+    expect(connectNoteFor("voice")).toBeNull();
+    expect(connectNoteFor(null)).toBeNull();
   });
 
   it("says only the name on SDK rows", () => {

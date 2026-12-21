@@ -146,7 +146,9 @@ vi.mock(
 );
 
 const { default: AgentEpochsTab } = await import("../AgentEpochsTab");
-const { emptyDescriptionFor } = await import("../agentEpochsHelpers");
+const { emptyDescriptionFor, pickerReasonFor } = await import(
+  "../agentEpochsHelpers"
+);
 
 function renderTab(url = `/dashboard/agents/connected/${AGENT_ID}/epochs`) {
   const client = new QueryClient({
@@ -281,6 +283,17 @@ describe("AgentEpochsTab", () => {
     ["mcp", /runs outside Future AGI/],
   ])("formats per-agent-type empty state copy for %s", (source, pattern) => {
     expect(emptyDescriptionFor({ source })).toMatch(pattern);
+  });
+
+  it.each([
+    ["github", null],
+    ["archive", null],
+    [null, null],
+    ["vapi", "Runs outside Future AGI, so an epoch can't change it yet"],
+    ["phone", "Runs outside Future AGI, so an epoch can't change it yet"],
+    ["mcp", "Runs outside Future AGI, so an epoch can't change it yet"],
+  ])("gives the New epoch picker's reason for %s", (source, reason) => {
+    expect(pickerReasonFor({ source })).toBe(reason);
   });
 
   it("renders hosted-agent empty state and still opens New epoch drawer", async () => {

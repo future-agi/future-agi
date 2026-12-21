@@ -29,8 +29,9 @@ import json
 import os
 import threading
 import time
+from collections.abc import Iterable
 from datetime import UTC
-from typing import Any, Iterable
+from typing import Any
 
 import structlog
 
@@ -69,6 +70,12 @@ _TRACE_COLUMNS: tuple[str, ...] = (
 _client = None
 _client_lock = threading.Lock()
 
+# Insert settings for a block that must keep several rows of one sort key
+# (a span tombstone beside its live row, or two tombstones of one span id).
+# ClickHouse's insert-time dedup (optimize_on_insert, on by default) would
+# keep only the newest of them.
+NO_INSERT_DEDUP: dict[str, Any] = {"optimize_on_insert": 0}
+
 
 def _truthy(v: str | None) -> bool:
     return (
@@ -104,6 +111,10 @@ def _get_client():
                 password=cfg["password"] or "",
                 database=cfg["database"],
                 send_receive_timeout=15,
+                # Inserts only, from request, thread-pool and activity threads
+                # that share this client: a session id would make
+                # clickhouse-connect refuse a second in-flight insert.
+                autogenerate_session_id=False,
             )
     return _client
 
@@ -264,6 +275,25 @@ def _inspect_trace_source_store(client, payload_sha256):
         Store.TRACES,
         sha256(canonical_bytes(tables[0])),
         payload_sha256,
+    )
+
+
+def insert_rows(
+    table: str,
+    rows: Iterable[Any],
+    column_names: list[str] | tuple[str, ...],
+    *,
+    settings: dict[str, Any] | None = None,
+) -> Any:
+    """Best-effort ClickHouse insert helper for v2 tables.
+
+    ``settings``, when given, are sent with this insert only; without them
+    the insert is sent exactly as before.
+    """
+    if settings is None:
+        return _get_client().insert(table, rows, column_names=list(column_names))
+    return _get_client().insert(
+        table, rows, column_names=list(column_names), settings=dict(settings)
     )
 
 

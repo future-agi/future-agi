@@ -3,12 +3,17 @@ import json
 import os
 import re
 import time
+from contextlib import AsyncExitStack, ExitStack
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
 from model_hub.queries.tts_voices import resolve_voice_id
 
 from agentic_eval.core.utils.json_utils import extract_dict_from_string
 
+from agentic_eval.core_evals.run_prompt.otel_spans import (
+    record_run_prompt_result_on_span,
+    run_prompt_span,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
@@ -30,7 +35,7 @@ from model_hub.utils.custom_model_credentials import (
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     api_key_kwargs,
-    audio_api_key,
+    audio_credential_kwargs,
     aws_credential_kwargs,
     check_litellm_payload_credentials,
     log_dropped_credential_fields,
@@ -38,6 +43,11 @@ from model_hub.utils.custom_model_credentials import (
     require_string_api_key,
     service_account_info,
     vertex_location,
+    vertex_token_exchange_error,
+)
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
 )
 from model_hub.utils.utils import MyCustomLLM, convert_messages_to_text_only
 from model_hub.utils.websocket_manager import get_websocket_manager
@@ -90,8 +100,10 @@ from agentic_eval.core_evals.run_prompt.other_services.elevenlabs_response impor
 from model_hub.utils.utils import get_model_mode
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
+    auth_safe_cause,
     find_provider_auth_error,
     handle_api_error,
+    is_provider_auth_error,
     litellm_try_except,
 )
 
@@ -125,7 +137,86 @@ def _handler_failure_cause(handler_response):
     error = getattr(handler_response, "error", None)
     if not isinstance(error, BaseException):
         return None
-    return find_provider_auth_error(error)
+    if isinstance(error, CustomModelCredentialError):
+        return error
+    auth_error = find_provider_auth_error(error)
+    if auth_error is not None:
+        return auth_error
+    if is_provider_auth_error(error):
+        return error
+    return None
+
+
+_DEFAULT_JSON_SCHEMA_NAME = "response"
+
+
+def _normalize_json_schema_obj(spec: dict) -> dict:
+    """Build a non-mutated LiteLLM/OpenAI ``json_schema`` payload."""
+    raw_schema = spec.get("schema")
+    schema = dict(raw_schema) if isinstance(raw_schema, dict) else raw_schema
+    if isinstance(schema, dict) and "additional_properties" in schema:
+        schema["additionalProperties"] = schema.pop("additional_properties")
+    raw_name = spec.get("name")
+    name = (
+        raw_name.strip()
+        if isinstance(raw_name, str) and raw_name.strip()
+        else _DEFAULT_JSON_SCHEMA_NAME
+    )
+    strict = spec.get("strict")
+    json_schema_obj: dict = {
+        "name": name,
+        "strict": True if strict is None else bool(strict),
+        "schema": schema,
+    }
+    if spec.get("description") is not None:
+        json_schema_obj["description"] = spec["description"]
+    return json_schema_obj
+
+
+def _normalize_response_format(raw_response_format) -> dict:
+    """Normalize flat or nested ``response_format`` into LiteLLM's expected dict
+    without mutating caller input or emitting ``name: None``."""
+    if isinstance(raw_response_format, dict):
+        if raw_response_format.get("type") == "json_schema" and isinstance(
+            raw_response_format.get("json_schema"), dict
+        ):
+            return {
+                "type": "json_schema",
+                "json_schema": _normalize_json_schema_obj(
+                    raw_response_format["json_schema"]
+                ),
+            }
+        if raw_response_format.get("schema"):
+            return {
+                "type": "json_schema",
+                "json_schema": _normalize_json_schema_obj(raw_response_format),
+            }
+        if "type" in raw_response_format:
+            format_type = raw_response_format["type"]
+            if format_type in ("text", "json_object", "json_schema"):
+                return {"type": format_type}
+            logger.error(
+                "invalid_response_format_type",
+                response_format=raw_response_format,
+                format_type=format_type,
+                message="Invalid response_format type",
+            )
+            raise ValueError(f"Invalid response_format type '{format_type}'")
+    elif isinstance(raw_response_format, str):
+        logger.warning(
+            "deprecated_response_format_string",
+            response_format=raw_response_format,
+            message="String response_format is deprecated. Use dict format instead.",
+        )
+        return {
+            "type": ("text" if raw_response_format.lower() == "text" else "json_object")
+        }
+    logger.error(
+        "invalid_response_format",
+        response_format=raw_response_format,
+        message="Invalid response_format. Must be dict with 'type' or 'schema' key",
+    )
+    raise ValueError("Invalid response_format format")
 
 
 class RunPrompt:
@@ -146,6 +237,11 @@ class RunPrompt:
         ws_manager=None,
         run_prompt_config=None,
         workspace_id=None,
+        dataset_id=None,
+        run_id=None,
+        source=None,
+        timeout=None,
+        num_retries=None,
     ):
         self.model = model
         self.messages = messages
@@ -184,6 +280,42 @@ class RunPrompt:
         self.organization_id = organization_id
         self.workspace_id = workspace_id
         self.ws_manager = ws_manager
+        self.dataset_id = (
+            str(dataset_id)
+            if dataset_id is not None
+            else (
+                str(self.run_prompt_config["dataset_id"])
+                if self.run_prompt_config.get("dataset_id")
+                else None
+            )
+        )
+        self.run_id = (
+            str(run_id)
+            if run_id is not None
+            else (
+                str(
+                    self.run_prompt_config.get("run_id")
+                    or self.run_prompt_config.get("experiment_id")
+                )
+                if (
+                    self.run_prompt_config.get("run_id")
+                    or self.run_prompt_config.get("experiment_id")
+                )
+                else None
+            )
+        )
+        self.source = (
+            str(source)
+            if source is not None
+            else (
+                str(self.run_prompt_config["source"])
+                if self.run_prompt_config.get("source")
+                else None
+            )
+        )
+
+        self.timeout = timeout
+        self.num_retries = num_retries
 
         # Extract reasoning parameters from run_prompt_config
         # Note: Config can have either camelCase (from frontend/DB) or snake_case (from converted requests)
@@ -231,6 +363,8 @@ class RunPrompt:
             Exception: If all retries are exhausted
         """
         last_exception = None
+        if self.num_retries is not None:
+            max_retries = max(1, int(self.num_retries) + 1)
 
         for attempt in range(max_retries):
             try:
@@ -347,7 +481,7 @@ class RunPrompt:
                                 total_frames += frame.samples
                         duration_seconds = total_frames / float(audio_stream.rate)
                 container.close()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             logger.warning(f"Unable to estimate audio duration: {str(e)}")
 
         s3_url = upload_audio_to_s3(audio_data_to_upload)
@@ -412,14 +546,15 @@ class RunPrompt:
         }
         return formatted_output, value_info
 
-    def _speech_response(self, start_time, api_key):
+    def _speech_response(self, start_time, api_key, provider=None):
         input_text = self._get_input_text_from_messages()
 
         speech_params = {
             "model": self.model,
             "input": input_text,
-            "api_key": api_key,
         }
+        cred_kwargs = audio_credential_kwargs(api_key, provider, self.model)
+        speech_params.update(cred_kwargs)
 
         # Provider-specific handling
         # Frontend sends: { "voice": "My Custom Voice", "voice_id": "resolved-provider-id" }
@@ -558,12 +693,25 @@ class RunPrompt:
             image_params["api_key"] = require_string_api_key(api_key)
             if api_key.get("api_base"):
                 image_params["api_base"] = api_key["api_base"]
+            if api_key.get("aws_region_name"):
+                image_params["aws_region_name"] = api_key["aws_region_name"]
         else:
             image_params["api_key"] = api_key
         has_credential = api_key not in (None, "")
         if has_credential and provider:
             # A saved key always goes to its own provider.
             image_params["custom_llm_provider"] = provider
+        if (
+            has_credential
+            and str(provider or "").strip().lower().startswith("bedrock")
+            and not image_params.get("aws_region_name")
+        ):
+            from model_hub.utils.custom_model_credentials import (
+                AWS_CREDENTIALS_REQUIRED,
+                CustomModelCredentialError,
+            )
+
+            raise CustomModelCredentialError(AWS_CREDENTIALS_REQUIRED)
         check_litellm_payload_credentials(
             image_params, provider, org_credential=has_credential
         )
@@ -596,8 +744,9 @@ class RunPrompt:
         if "style" in config:
             image_params["style"] = config["style"]
 
-        # Handle n parameter (number of images)
-        if "n" in config:
+        # Handle n parameter (number of images). A null count means the
+        # provider default of one image, which is also what is priced.
+        if config.get("n") is not None:
             image_params["n"] = config["n"]
         else:
             image_params["n"] = 1
@@ -611,7 +760,12 @@ class RunPrompt:
 
         # Call litellm image_generation
         try:
-            response = litellm.image_generation(**image_params, drop_params=True)
+            with guarded_litellm_client(
+                image_params, provider=provider, operation="image_generation"
+            ) as client_kwargs:
+                response = litellm.image_generation(
+                    **image_params, drop_params=True, **client_kwargs
+                )
         except Exception as e:
             logger.error(f"Image generation failed: {str(e)}")
             raise
@@ -628,7 +782,7 @@ class RunPrompt:
                 # Upload provider URL to our S3 for consistency
                 try:
                     image_url = upload_image_to_s3(image_data.url)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001
                     logger.warning(
                         f"Failed to upload image URL to S3, using original URL: {e}"
                     )
@@ -765,8 +919,9 @@ class RunPrompt:
         )
         raise ValueError("No audio input found in messages for STT.")
 
-    def _transcription_response(self, start_time, api_key):
+    def _transcription_response(self, start_time, api_key, provider=None):
         """Handles Speech-to-Text using litellm.transcription."""
+        cred_kwargs = audio_credential_kwargs(api_key, provider, self.model)
         audio_input = self._get_input_audio_from_messages()
         try:
             if isinstance(audio_input, dict):
@@ -781,7 +936,9 @@ class RunPrompt:
             pass
 
         # Normalize audio input using shared utility
-        audio_bytes = audio_bytes_from_url_or_base64(audio_input)
+        audio_bytes = audio_bytes_from_url_or_base64(
+            audio_input, organization_id=getattr(self, "organization_id", None)
+        )
 
         try:
             logger.info(f"[STT] Normalized bytes length={len(audio_bytes)}")
@@ -827,7 +984,7 @@ class RunPrompt:
         buf.seek(0)
 
         response = litellm.transcription(
-            model=self.model, file=buf, api_key=api_key, drop_params=True
+            model=self.model, file=buf, **cred_kwargs, drop_params=True
         )
 
         end_time = time.time()
@@ -1092,7 +1249,7 @@ class RunPrompt:
             return response_content, value_info, "completed"
         except Exception as e:
             logger.exception(f"An error occurred: {str(e)}")
-            return str(e), {}, "error"
+            return vertex_token_exchange_error(e) or str(e), {}, "error"
 
     def _streaming_response(
         self, payload, template_id, version, index, max_index, run_type
@@ -1162,10 +1319,14 @@ class RunPrompt:
 
         # Buffer for accumulating chunks before sending
         chunk_buffer = ""
+        guard_stack = ExitStack()
         try:
+            client_kwargs = guard_stack.enter_context(guarded_litellm_client(payload))
             response = None
             with litellm_try_except():
-                response = litellm.completion(**payload, drop_params=True)
+                response = litellm.completion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
             tool_calls = []
             tool_calls_str = ""
@@ -1394,7 +1555,9 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
+        finally:
+            guard_stack.close()
 
         # Send any remaining buffered chunks
         if chunk_buffer:
@@ -1489,8 +1652,8 @@ class RunPrompt:
             return response_content, value_info
 
         response = None
-        with litellm_try_except():
-            response = litellm.completion(**payload, drop_params=True)
+        with litellm_try_except(), guarded_litellm_client(payload) as client_kwargs:
+            response = litellm.completion(**payload, drop_params=True, **client_kwargs)
 
         # Validate that response is not None
         if response is None:
@@ -1596,7 +1759,7 @@ class RunPrompt:
 
         return response, value_info
 
-    def _create_payload(self, provider, api_key):
+    def _create_payload(self, provider, api_key, *, custom_goes_to_http=True):
         """
         Creates the payload for litellm.completion, handling various parameters
         and provider-specific adjustments.
@@ -1651,61 +1814,7 @@ class RunPrompt:
             "image_generation",
         )
         if self.response_format and not is_non_text_output:
-            #'json_object', 'json_schema', and 'text'
-
-            # Handle json_schema format (structured outputs)
-            if isinstance(self.response_format, dict) and self.response_format.get(
-                "schema"
-            ):
-                schema = self.response_format.get("schema", {})
-                if schema and "additional_properties" in schema:
-                    schema["additionalProperties"] = schema.pop("additional_properties")
-                json_schema_obj = {
-                    "name": self.response_format.get("name"),
-                    "strict": True,
-                    "schema": self.response_format.get("schema"),
-                }
-                response_format = {
-                    "type": "json_schema",
-                    "json_schema": json_schema_obj,
-                }
-            # Handle dict with explicit type
-            elif (
-                isinstance(self.response_format, dict)
-                and "type" in self.response_format
-            ):
-                format_type = self.response_format["type"]
-                if format_type in ("text", "json_object", "json_schema"):
-                    response_format = {"type": format_type}
-                else:
-                    logger.error(
-                        "invalid_response_format_type",
-                        response_format=self.response_format,
-                        format_type=format_type,
-                        message="Invalid response_format type",
-                    )
-                    raise ValueError(f"Invalid response_format type '{format_type}'")
-            # Handle string values (DEPRECATED - backward compatibility)
-            elif isinstance(self.response_format, str):
-                logger.warning(
-                    "deprecated_response_format_string",
-                    response_format=self.response_format,
-                    message="String response_format is deprecated. Use dict format instead.",
-                )
-                response_format = {
-                    "type": (
-                        "text"
-                        if self.response_format.lower() == "text"
-                        else "json_object"
-                    )
-                }
-            else:
-                logger.error(
-                    "invalid_response_format",
-                    response_format=self.response_format,
-                    message="Invalid response_format. Must be dict with 'type' or 'schema' key",
-                )
-                raise ValueError("Invalid response_format format")
+            response_format = _normalize_response_format(self.response_format)
 
         # OpenAI requires the word "json" in messages when using json_object response_format
         if response_format and response_format.get("type") == "json_object":
@@ -1946,7 +2055,7 @@ class RunPrompt:
         check_litellm_payload_credentials(
             payload,
             provider,
-            custom_goes_to_http=True,
+            custom_goes_to_http=custom_goes_to_http,
             org_credential=api_key not in (None, ""),
         )
         return payload
@@ -2004,7 +2113,7 @@ class RunPrompt:
                         transcription_handler, self, start_time, self.api_key
                     )
                 return self._retry_on_timeout(
-                    self._transcription_response, start_time, self.api_key
+                    self._transcription_response, start_time, self.api_key, provider
                 )
 
             # Handle image generation models based on model mode
@@ -2014,7 +2123,11 @@ class RunPrompt:
                     self._image_generation_response, start_time, api_key, provider
                 )
 
-            payload = self._create_payload(provider, api_key)
+            payload = self._create_payload(
+                provider,
+                api_key,
+                custom_goes_to_http=self.output_format != "audio",
+            )
             start_time = time.time()
 
             if self.output_format == "audio":
@@ -2110,9 +2223,14 @@ class RunPrompt:
                                     ]
 
                         completion_response = None
-                        with litellm_try_except():
+                        with (
+                            litellm_try_except(),
+                            guarded_litellm_client(
+                                fallback_payload, provider=provider
+                            ) as client_kwargs,
+                        ):
                             completion_response = litellm.completion(
-                                **fallback_payload, drop_params=True
+                                **fallback_payload, drop_params=True, **client_kwargs
                             )
 
                         audio_data = completion_response.choices[0].message.audio.data
@@ -2130,9 +2248,7 @@ class RunPrompt:
                     logger.info(
                         f"Attempting audio generation via litellm.speech() for model {self.model}"
                     )
-                    return self._speech_response(
-                        start_time, audio_api_key(api_key, provider, self.model)
-                    )
+                    return self._speech_response(start_time, api_key, provider)
                 except Exception as e:
                     error_str = str(e).lower()
                     # Fallback only for OpenAI audio-preview models
@@ -2179,9 +2295,16 @@ class RunPrompt:
 
                             # Call completion endpoint
                             completion_response = None
-                            with litellm_try_except():
+                            with (
+                                litellm_try_except(),
+                                guarded_litellm_client(
+                                    fallback_payload, provider=provider
+                                ) as client_kwargs,
+                            ):
                                 completion_response = litellm.completion(
-                                    **fallback_payload, drop_params=True
+                                    **fallback_payload,
+                                    drop_params=True,
+                                    **client_kwargs,
                                 )
 
                             # Extract audio data from the correct location in the response (OpenAI)
@@ -2250,11 +2373,11 @@ class RunPrompt:
             except Exception as retry_error:
                 # If retry fails, use error handler on the retry error
                 concise_error = handle_api_error(retry_error, logger, context)
-                raise Exception(concise_error)
+                raise Exception(concise_error) from auth_safe_cause(retry_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _litellm_response_async_old(
         self,
@@ -2325,7 +2448,7 @@ class RunPrompt:
                     else:
                         response, value_info = await sync_to_async(
                             self._transcription_response
-                        )(start_time, self.api_key)
+                        )(start_time, self.api_key, provider)
 
                     # Stream the transcript in chunks (like LLM streaming)
                     if ws_manager and response:
@@ -2362,7 +2485,7 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format=self.output_format,
@@ -2415,14 +2538,18 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format="image",
                         )
                     raise
 
-            payload = self._create_payload(provider, api_key)
+            payload = self._create_payload(
+                provider,
+                api_key,
+                custom_goes_to_http=self.output_format != "audio",
+            )
 
             if self.output_format == "audio":
                 ws_manager = self.ws_manager
@@ -2466,7 +2593,7 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(e),
+                                error=vertex_token_exchange_error(e) or str(e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2556,9 +2683,12 @@ class RunPrompt:
                                         {"type": "text", "text": content}
                                     ]
 
-                        completion_response = await litellm.acompletion(
-                            **fallback_payload, drop_params=True
-                        )
+                        async with async_guarded_litellm_client(
+                            fallback_payload, provider=provider
+                        ) as client_kwargs:
+                            completion_response = await litellm.acompletion(
+                                **fallback_payload, drop_params=True, **client_kwargs
+                            )
 
                         audio_data = completion_response.choices[0].message.audio.data
                         response, value_info = await sync_to_async(
@@ -2591,7 +2721,8 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(completion_e),
+                                error=vertex_token_exchange_error(completion_e)
+                                or str(completion_e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2604,7 +2735,7 @@ class RunPrompt:
                         f"Attempting audio generation via litellm.speech() for model {self.model}"
                     )
                     response, value_info = await sync_to_async(self._speech_response)(
-                        start_time, api_key
+                        start_time, api_key, provider
                     )
                     if ws_manager:
                         # Send the actual output (audio URL) as a running message before completed
@@ -2669,9 +2800,14 @@ class RunPrompt:
                                     ]
 
                             # Call completion endpoint
-                            completion_response = await litellm.acompletion(
-                                **fallback_payload, drop_params=True
-                            )
+                            async with async_guarded_litellm_client(
+                                fallback_payload, provider=provider
+                            ) as client_kwargs:
+                                completion_response = await litellm.acompletion(
+                                    **fallback_payload,
+                                    drop_params=True,
+                                    **client_kwargs,
+                                )
 
                             # Extract audio data from the correct location in the response (OpenAI)
                             audio_data = completion_response.choices[
@@ -2713,7 +2849,8 @@ class RunPrompt:
                                 await ws_manager.send_error_message(
                                     template_id=str(template_id),
                                     version=version,
-                                    error=str(completion_e),
+                                    error=vertex_token_exchange_error(completion_e)
+                                    or str(completion_e),
                                     result_index=index,
                                     num_results=max_index,
                                     output_format="audio",
@@ -2725,7 +2862,7 @@ class RunPrompt:
                             await ws_manager.send_error_message(
                                 template_id=str(template_id),
                                 version=version,
-                                error=str(e),
+                                error=vertex_token_exchange_error(e) or str(e),
                                 result_index=index,
                                 num_results=max_index,
                                 output_format="audio",
@@ -2778,7 +2915,7 @@ class RunPrompt:
                         await ws_manager.send_error_message(
                             template_id=str(template_id),
                             version=version,
-                            error=str(e),
+                            error=vertex_token_exchange_error(e) or str(e),
                             result_index=index,
                             num_results=max_index,
                             output_format="image",
@@ -2823,11 +2960,11 @@ class RunPrompt:
                         )
             except Exception as retry_error:
                 concise_error = handle_api_error(retry_error, logger, context)
-                raise Exception(concise_error)
+                raise Exception(concise_error) from auth_safe_cause(retry_error)
 
             # Use error handler for concise message and verbose logging
             concise_error = handle_api_error(e, logger, context)
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _streaming_response_async(
         self, payload, template_id, version, index, max_index, type
@@ -2890,8 +3027,14 @@ class RunPrompt:
         payload["stream_options"] = {"include_usage": True}
 
         chunk_buffer = ""
+        guard_stack = AsyncExitStack()
         try:
-            response = await litellm.acompletion(**payload, drop_params=True)
+            client_kwargs = await guard_stack.enter_async_context(
+                async_guarded_litellm_client(payload)
+            )
+            response = await litellm.acompletion(
+                **payload, drop_params=True, **client_kwargs
+            )
             tool_calls = []
             tool_calls_str = ""
 
@@ -3118,7 +3261,9 @@ class RunPrompt:
             except Exception as cache_error:
                 logger.error(f"Failed to cache error response: {str(cache_error)}")
 
-            raise Exception(concise_error)
+            raise Exception(concise_error) from auth_safe_cause(e)
+        finally:
+            await guard_stack.aclose()
 
         if chunk_buffer:
             await ws_manager.send_running_message(
@@ -3260,6 +3405,9 @@ class RunPrompt:
                 api_key=api_key,
             )
             context.uses_saved_provider_key = key_entry is not None
+            context.uses_gateway_provider_key = bool(
+                getattr(model_manager, "uses_gateway_provider_key", False)
+            )
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3277,6 +3425,8 @@ class RunPrompt:
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
                 cause = _handler_failure_cause(handler_response)
+                if isinstance(cause, CustomModelCredentialError):
+                    raise cause
                 if cause is not None:
                     raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
@@ -3291,6 +3441,7 @@ class RunPrompt:
             MissingProviderKeyError,
             UnavailableModelError,
             ProviderKeyRejectedError,
+            CustomModelCredentialError,
         ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
@@ -3308,12 +3459,14 @@ class RunPrompt:
             )
             concise_error = handle_api_error(e, logger, context)
             auth_error = find_provider_auth_error(e)
-            if key_entry is not None and auth_error is not None:
+            if key_entry is not None and (
+                auth_error is not None or is_provider_auth_error(e)
+            ):
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
-                record_auth_failure(key_entry, auth_error.__class__.__name__)
-                raise ProviderKeyRejectedError(provider) from e
-            raise Exception(concise_error) from e
+                record_auth_failure(key_entry, (auth_error or e).__class__.__name__)
+                raise ProviderKeyRejectedError(provider) from None
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     async def _litellm_response_async_new(
         self,
@@ -3376,6 +3529,9 @@ class RunPrompt:
                 api_key=api_key,
             )
             context.uses_saved_provider_key = key_entry is not None
+            context.uses_gateway_provider_key = bool(
+                getattr(model_manager, "uses_gateway_provider_key", False)
+            )
 
             # Get the appropriate handler for this model type
             handler = ModelHandlerFactory.create_handler(context)
@@ -3393,6 +3549,8 @@ class RunPrompt:
             # Raise if handler returned a failure so it propagates to frontend
             if handler_response.failure:
                 cause = _handler_failure_cause(handler_response)
+                if isinstance(cause, CustomModelCredentialError):
+                    raise cause
                 if cause is not None:
                     raise Exception(handler_response.failure) from cause
                 raise Exception(handler_response.failure)
@@ -3407,6 +3565,7 @@ class RunPrompt:
             MissingProviderKeyError,
             UnavailableModelError,
             ProviderKeyRejectedError,
+            CustomModelCredentialError,
         ):
             # Expected setup failure: preserve the type for the run boundary.
             # Logging here would multiply the warning for multi-row runs.
@@ -3424,14 +3583,16 @@ class RunPrompt:
             )
             concise_error = handle_api_error(e, logger, context)
             auth_error = find_provider_auth_error(e)
-            if key_entry is not None and auth_error is not None:
+            if key_entry is not None and (
+                auth_error is not None or is_provider_auth_error(e)
+            ):
                 # The org's saved key was rejected: only the org can fix it,
                 # so say that instead of the provider's raw message.
                 await sync_to_async(record_auth_failure)(
-                    key_entry, auth_error.__class__.__name__
+                    key_entry, (auth_error or e).__class__.__name__
                 )
-                raise ProviderKeyRejectedError(provider) from e
-            raise Exception(concise_error) from e
+                raise ProviderKeyRejectedError(provider) from None
+            raise Exception(concise_error) from auth_safe_cause(e)
 
     # =========================================================================
     # PUBLIC API - WRAPPER METHODS THAT TOGGLE BETWEEN OLD AND NEW
@@ -3472,30 +3633,43 @@ class RunPrompt:
             streaming=streaming,
         )
 
-        if USE_NEW_RUNPROMPT_HANDLERS:
-            logger.info(
-                "[RunPrompt] Using NEW handler implementation",
-                model=self.model,
-                streaming=streaming,
-                template_id=template_id,
-            )
-            return self._litellm_response_new(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                run_type=run_type,
-            )
-        else:
-            return self._litellm_response_old(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                run_type=run_type,
-            )
+        self._last_span_context = None
+        with run_prompt_span(
+            model=self.model,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+            run_prompt_config=self.run_prompt_config,
+            streaming=streaming,
+            run_type=run_type,
+        ) as span_ctx:
+            self._last_span_context = span_ctx
+            if USE_NEW_RUNPROMPT_HANDLERS:
+                logger.info(
+                    "[RunPrompt] Using NEW handler implementation",
+                    model=self.model,
+                    streaming=streaming,
+                    template_id=template_id,
+                )
+                result = self._litellm_response_new(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    run_type=run_type,
+                )
+            else:
+                result = self._litellm_response_old(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    run_type=run_type,
+                )
+            if isinstance(result, tuple) and len(result) >= 2:
+                record_run_prompt_result_on_span(span_ctx, result[1])
+            return result
 
     async def litellm_response_async(
         self,
@@ -3535,27 +3709,40 @@ class RunPrompt:
             streaming=streaming,
         )
 
-        if USE_NEW_RUNPROMPT_HANDLERS:
-            logger.info(
-                "[RunPrompt] Using NEW handler implementation (async)",
-                model=self.model,
-                streaming=streaming,
-                template_id=template_id,
-            )
-            return await self._litellm_response_async_new(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                type=type,
-            )
-        else:
-            return await self._litellm_response_async_old(
-                streaming=streaming,
-                template_id=template_id,
-                version=version,
-                index=index,
-                max_index=max_index,
-                type=type,
-            )
+        self._last_span_context = None
+        with run_prompt_span(
+            model=self.model,
+            organization_id=self.organization_id,
+            workspace_id=self.workspace_id,
+            run_prompt_config=self.run_prompt_config,
+            streaming=streaming,
+            run_type=type,
+        ) as span_ctx:
+            self._last_span_context = span_ctx
+            if USE_NEW_RUNPROMPT_HANDLERS:
+                logger.info(
+                    "[RunPrompt] Using NEW handler implementation (async)",
+                    model=self.model,
+                    streaming=streaming,
+                    template_id=template_id,
+                )
+                result = await self._litellm_response_async_new(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    type=type,
+                )
+            else:
+                result = await self._litellm_response_async_old(
+                    streaming=streaming,
+                    template_id=template_id,
+                    version=version,
+                    index=index,
+                    max_index=max_index,
+                    type=type,
+                )
+            if isinstance(result, tuple) and len(result) >= 2:
+                record_run_prompt_result_on_span(span_ctx, result[1])
+            return result

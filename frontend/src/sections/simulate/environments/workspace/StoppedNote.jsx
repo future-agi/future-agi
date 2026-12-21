@@ -15,13 +15,15 @@ export default function StoppedNote({ wait, sx }) {
     >
       <Iconify
         icon="solar:stop-circle-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.tertiary", flexShrink: 0 }}
       />
       <Typography
         sx={{ typography: "s2", color: "text.secondary", minWidth: 0 }}
       >
-        {STOPPED_NOTE_COPY.text(wait.step)}
+        {wait.held
+          ? STOPPED_NOTE_COPY.neverStarted
+          : STOPPED_NOTE_COPY.text(wait.step)}
       </Typography>
       {wait.reason && (
         <CustomTooltip
@@ -38,7 +40,7 @@ export default function StoppedNote({ wait, sx }) {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled" }}
             />
           </Box>
@@ -51,6 +53,7 @@ export default function StoppedNote({ wait, sx }) {
 StoppedNote.propTypes = {
   wait: PropTypes.shape({
     step: PropTypes.string,
+    held: PropTypes.bool,
     reason: PropTypes.string,
   }).isRequired,
   sx: PropTypes.object,

@@ -9,21 +9,17 @@ import { flowAnnotation } from '../../lib/flow-meta';
 const SETUP = '/setup';
 const LOGIN = /\/auth\/jwt\/login$/;
 const SETUP_ORG = /\/auth\/jwt\/setup-org/;
-// futureagi/tfc/urls.py setup-checks; frontend/src/api/ossSetup/oss-setup.js sends
-// the launch mode as `mode`, LAUNCH_MODE.EXPERIMENT (oss-first-run/constants.js).
-const SETUP_CHECKS = '/api/setup-checks/';
-const TEST_FLIGHT = 'experiment';
+// futureagi/tfc/urls.py deployment-info; frontend/src/hooks/useDeploymentMode.js reads
+// result.account_exists, and OssSetupView.jsx:42-46 redirects /setup to login when true.
+const DEPLOYMENT_INFO = '/api/deployment-info/';
 // frontend/src/utils/axios.js endpoints.auth.login; jwt-login-view.jsx posts { email, password, … }.
 const TOKEN = '/accounts/token/';
-// oss-first-run/constants.js accountStep: the next step once an account exists.
-const SIGN_IN_STEP = 'This instance already has an account: sign in with it on the next screen.';
-// tfc/views/setup_checks.py SNAPSHOT_TTL_SECONDS (3 s): a snapshot cached before the
-// owner existed can still answer for that long.
-const SNAPSHOT_FRESH = 15_000;
+// Small poll budget for deployment-info to observe the seeded owner in PG.
+const DEPLOYMENT_FRESH = 15_000;
 const UI_READY = 60_000; // README Writing a flow: browser action/first-paint budget.
 
-// tfc/utils/api_serializers.py SetupChecksResponseSerializer, in success_response's envelope.
-interface SetupChecks { result: { account_exists: boolean; setup: string; checks: { id: string; status: string }[] } }
+// tfc/utils/api_serializers.py DeploymentInfoResponseSerializer, in success_response's envelope.
+interface DeploymentInfo { result: { mode: string; account_exists: boolean | null } }
 
 // Deliberately NOT using lib/fixtures: the first-run screen and sign-in are
 // signed-out pages, so this starts from a clean, unauthenticated context.
@@ -31,19 +27,19 @@ base('AUTH-E2E-003: first-run setup sends an existing owner to sign in', {
   tag: ['@flow'],
   annotation: flowAnnotation({
     id: 'AUTH-E2E-003', area: 'auth',
-    userGoal: 'An operator whose install already created the owner account runs the first-run checks at /setup and is sent to sign in with that account instead of signing up again',
+    userGoal: 'An operator whose install already created the owner account visits /setup and is sent to sign in with that account instead of running first-run signup again',
     steps: ['an owner account exists before the first visit (signed up over the API; ./bin/install runs create_user)',
-            'open /setup in a fresh, signed-out browser', 'choose Test flight and continue',
-            'read the pre-flight checks and the next step, which says to sign in', 'press Continue',
-            'land on the sign-in page and sign in with the existing account'],
+            'open /setup in a fresh, signed-out browser',
+            'land directly on /auth/jwt/login without showing the first-run wizard',
+            'sign in with the existing account'],
     backendChecks: ['the owner is an active accounts_user row in PG, which is what account_exists reads',
-                    'the GET /api/setup-checks/?mode=experiment response the screen used reports account_exists: true',
-                    'Continue routes to /auth/jwt/login, not /auth/jwt/register',
+                    'the GET /api/deployment-info/ response the screen used reports mode: oss and account_exists: true',
+                    'visiting /setup routes directly to /auth/jwt/login, not /auth/jwt/register or the first-run wizard',
                     'signing in as the owner returns a token pair from POST /accounts/token/ and moves on to organization setup'],
   }),
 }, async ({ page }, testInfo) => {
-  // 15 s snapshot wait + 8 × UI_READY (480 s), plus provisioning and navigation.
-  base.setTimeout(540_000);
+  // 15 s deployment-info poll + UI_READY waits, plus provisioning and navigation.
+  base.setTimeout(360_000);
   const req = await pwRequest.newContext({ baseURL: E2E.apiUrl });
   const owner = await provisionActor(req, 'first-run');
   const probe = new StateProbe({ api: owner.api, chUrl: E2E.chUrl, chDatabase: E2E.chDatabase,
@@ -56,30 +52,23 @@ base('AUTH-E2E-003: first-run setup sends an existing owner to sign in', {
       [owner.email])).toEqual([{ is_active: true }]);
     // Readiness, not an assertion: the screen reads the same public endpoint below.
     const anon = new ApiClient(req, E2E.apiUrl);
-    await expect.poll(async () => (await anon.get<SetupChecks>(SETUP_CHECKS, { mode: TEST_FLIGHT })).result.account_exists,
-      { timeout: SNAPSHOT_FRESH }).toBe(true);
+    await expect.poll(async () => (await anon.get<DeploymentInfo>(DEPLOYMENT_INFO)).result.account_exists,
+      { timeout: DEPLOYMENT_FRESH }).toBe(true);
 
+    const deploymentResponse = page.waitForResponse(r =>
+      new URL(r.url()).pathname === DEPLOYMENT_INFO && r.request().method() === 'GET',
+    { timeout: UI_READY });
     await page.goto(SETUP);
-    await expect(page.getByRole('heading', { name: 'Plan your launch' })).toBeVisible({ timeout: UI_READY });
-    // Launch modes are radio options; pick one by its visible title.
-    await page.getByText('Test flight', { exact: true }).click();
-    await expect(page.getByRole('radio', { name: /^Test flight/ })).toBeChecked({ timeout: UI_READY });
-    const checksResponse = page.waitForResponse(r => {
-      const url = new URL(r.url());
-      return url.pathname === SETUP_CHECKS && url.searchParams.get('mode') === TEST_FLIGHT;
-    }, { timeout: UI_READY });
-    await page.getByRole('button', { name: 'Continue', exact: true }).click();
-    const checks = await checksResponse;
-    expect(checks.status()).toBe(200);
-    const snapshot: SetupChecks = await checks.json();
-    await testInfo.attach('setup-checks', { contentType: 'application/json', body: JSON.stringify(snapshot.result) });
-    expect(snapshot.result.account_exists).toBe(true);
+    const infoResp = await deploymentResponse;
+    expect(infoResp.status()).toBe(200);
+    const info: DeploymentInfo = await infoResp.json();
+    await testInfo.attach('deployment-info', { contentType: 'application/json', body: JSON.stringify(info.result) });
+    expect(info.result.mode).toBe('oss');
+    expect(info.result.account_exists).toBe(true);
 
-    await expect(page.getByText(SIGN_IN_STEP, { exact: true })).toBeVisible({ timeout: UI_READY });
-    const next = page.getByRole('button', { name: 'Continue', exact: true });
-    await expect(next).toBeEnabled({ timeout: UI_READY });
-    await next.click();
+    // OssSetupView.jsx closes /setup once isOSS && accountExists and redirects to login.
     await expect(page).toHaveURL(LOGIN, { timeout: UI_READY });
+    await expect(page.getByRole('heading', { name: 'Plan your launch' })).toHaveCount(0);
 
     await page.getByLabel(/email/i).fill(owner.email);
     await page.getByLabel('Password', { exact: true }).fill(owner.password);
@@ -91,7 +80,8 @@ base('AUTH-E2E-003: first-run setup sends an existing owner to sign in', {
     expect(signIn.request().postDataJSON().email).toBe(owner.email);
     const pair: Tokens = await signIn.json();
     expect(pair.access).toMatch(/.+/);
-    expect(pair.refresh).toMatch(/.+/);
+    // The refresh token is only in the HttpOnly fi_refresh cookie.
+    expect(pair.refresh).toBeUndefined();
     // A freshly signed-up org has is_new = true, so sign-in moves on to organization setup.
     await expect(page).toHaveURL(SETUP_ORG, { timeout: UI_READY });
   } finally {
