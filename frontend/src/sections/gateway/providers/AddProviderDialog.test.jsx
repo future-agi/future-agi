@@ -1543,12 +1543,8 @@ describe("AddProviderDialog saved Base URL guidance", () => {
         target: { value: "/discovery" },
       });
       act(() => vi.advanceTimersByTime(700));
-      expect(fetchMutate).toHaveBeenCalledTimes(2);
-      expect(fetchMutate.mock.calls[1][0]).toEqual({
-        providerName: "custom",
-        apiFormat: "openai",
-        apiPathPrefix: "/discovery",
-      });
+      // Stored-key prefix refetch is skipped once the destination has moved.
+      expect(fetchMutate).toHaveBeenCalledTimes(1);
       for (const [payload] of fetchMutate.mock.calls) {
         expect(payload).not.toHaveProperty("baseUrl");
         expect(payload).not.toHaveProperty("base_url");
@@ -1560,8 +1556,8 @@ describe("AddProviderDialog saved Base URL guidance", () => {
         target: { value: "replacement-key" },
       });
       act(() => vi.advanceTimersByTime(700));
-      expect(fetchMutate).toHaveBeenCalledTimes(3);
-      expect(fetchMutate.mock.calls[2][0]).toEqual({
+      expect(fetchMutate).toHaveBeenCalledTimes(2);
+      expect(fetchMutate.mock.calls[1][0]).toEqual({
         providerName: "custom",
         baseUrl: "https://edited.example.com",
         apiKey: "replacement-key",
@@ -1655,6 +1651,51 @@ describe("AddProviderDialog model discovery", () => {
     });
     // A blank key still means "keep the stored one", so none is sent.
     expect(fetchMutate.mock.calls[1][0].apiKey).toBeUndefined();
+  });
+
+  it("does not list with the stored key after a prefix edit and a format change", async () => {
+    renderEditDialogFor("my-proxy", {
+      base_url: "https://proxy.example.test",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    // The same address spelled differently, which on its own lists again with
+    // the stored key, so only the format change can be what stops it here.
+    fireEvent.change(connectionField("API path prefix"), {
+      target: { value: "v1/" },
+    });
+    fireEvent.mouseDown(connectionField(/^API format/));
+    fireEvent.click(screen.getByRole("option", { name: /^Anthropic/ }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not list with the stored key after a prefix edit and a new base URL", async () => {
+    // A by-name fetch lists at the saved base URL, so it would show that
+    // host's models under the new one, where the key is needed again anyway.
+    renderEditDialogFor("my-proxy", {
+      base_url: "https://proxy.example.test",
+      api_format: "openai",
+      api_path_prefix: "/v1",
+      models: ["sonar"],
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalledTimes(1));
+
+    // The same address spelled differently, which on its own lists again with
+    // the stored key, so only the base URL change can be what stops it here.
+    fireEvent.change(connectionField("API path prefix"), {
+      target: { value: "v1/" },
+    });
+    fireEvent.change(connectionField(/^Base URL/), {
+      target: { value: "https://other-proxy.example.test" },
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 900)));
+
+    expect(fetchMutate).toHaveBeenCalledTimes(1);
   });
 
   it("does not list again when the dialog merely hydrates the prefix", async () => {

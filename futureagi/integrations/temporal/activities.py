@@ -1,9 +1,11 @@
+import json
 import time
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.db import DatabaseError
 from django.db.models import F, Q
+from django.db.models.expressions import RawSQL
 
 from integrations.models.integration_connection import EXPORT_PLATFORMS
 from integrations.services.export_failures import (
@@ -800,12 +802,14 @@ def sync_integration_connection(connection_id: str, retry: bool = False):
             if not connection.backfill_completed:
                 connection.backfill_completed = True
                 update_fields.append("backfill_completed")
-        # A sync that succeeds ends an unsupported-version stop.
-        if UNSUPPORTED_SINCE in (connection.sync_cursor or {}):
+        # A sync that succeeds ends an unsupported-version stop and any pending
+        # error-alert retries for unreached admins.
+        cursor = connection.sync_cursor or {}
+        if UNSUPPORTED_SINCE in cursor or PENDING_ERROR_ALERT_RECIPIENTS_KEY in cursor:
             connection.sync_cursor = {
                 key: value
-                for key, value in connection.sync_cursor.items()
-                if key != UNSUPPORTED_SINCE
+                for key, value in cursor.items()
+                if key not in (UNSUPPORTED_SINCE, PENDING_ERROR_ALERT_RECIPIENTS_KEY)
             }
         connection.save(update_fields=update_fields)
 
@@ -1650,6 +1654,44 @@ def _retry_on_429(fn, *args, max_retries=3, label="api_call", **kwargs):
                 raise
 
 
+PENDING_ERROR_ALERT_RECIPIENTS_KEY = "pending_error_alert_recipients"
+
+
+def _set_pending_error_alert_recipients(conn, failed_recipients: list[str]) -> None:
+    """Atomically set or clear only the pending-alert key in sync_cursor.
+
+    Uses a single-key PostgreSQL JSONB expression so concurrent sync/export
+    watermark updates on other keys in ``sync_cursor`` are never overwritten.
+    """
+    from integrations.models import IntegrationConnection
+
+    try:
+        if failed_recipients:
+            unique_failed = list(dict.fromkeys(failed_recipients))
+            IntegrationConnection.no_workspace_objects.filter(id=conn.id).update(
+                sync_cursor=RawSQL(
+                    "COALESCE(sync_cursor, '{}'::jsonb) || jsonb_build_object(%s, %s::jsonb)",
+                    (PENDING_ERROR_ALERT_RECIPIENTS_KEY, json.dumps(unique_failed)),
+                )
+            )
+        else:
+            IntegrationConnection.no_workspace_objects.filter(
+                id=conn.id,
+                sync_cursor__has_key=PENDING_ERROR_ALERT_RECIPIENTS_KEY,
+            ).update(
+                sync_cursor=RawSQL(
+                    "sync_cursor - %s",
+                    (PENDING_ERROR_ALERT_RECIPIENTS_KEY,),
+                )
+            )
+    except DatabaseError:
+        logger.warning(
+            "Failed to update pending error alert recipients",
+            connection_id=str(conn.id),
+            exc_info=True,
+        )
+
+
 @temporal_activity(
     time_limit=ERROR_ALERT_TIME_LIMIT_SECONDS, queue="tasks_s", max_retries=0
 )
@@ -1657,7 +1699,9 @@ def check_integration_error_alerts():
     """Send email alerts for connections that have been in error state > 1 hour.
 
     The hour counts from the first failed sync in the connection's current run
-    of failures, so the scheduler's retries never postpone the alert."""
+    of failures, so the scheduler's retries never postpone the alert. When some
+    admins' emails fail while others succeed, the failed addresses are recorded
+    and retried on subsequent passes without re-emailing reached admins."""
     from integrations.models import ConnectionStatus, IntegrationConnection
     from integrations.services.sync_retry import in_error_since
 
@@ -1671,6 +1715,7 @@ def check_integration_error_alerts():
     ).filter(
         Q(last_error_notified_at__isnull=True)
         | Q(last_error_notified_at__lte=twenty_four_hours_ago)
+        | Q(sync_cursor__has_key=PENDING_ERROR_ALERT_RECIPIENTS_KEY)
     )
 
     for conn in connections_in_error:
@@ -1680,35 +1725,83 @@ def check_integration_error_alerts():
         if in_error_since(conn) > one_hour_ago:
             continue
         recipients = _reachable_admin_emails(conn)
+        is_fresh_cycle = (
+            conn.last_error_notified_at is None
+            or conn.last_error_notified_at <= twenty_four_hours_ago
+        )
         if not recipients:
+            if not is_fresh_cycle:
+                _set_pending_error_alert_recipients(conn, [])
             logger.info(
                 "integration_error_alert_no_recipients", connection_id=str(conn.id)
             )
             continue
-        notified_at = datetime.now(UTC)
-        claimed = False
-        try:
-            claimed = bool(
-                IntegrationConnection.no_workspace_objects.filter(id=conn.id)
-                .filter(
-                    Q(last_error_notified_at__isnull=True)
-                    | Q(last_error_notified_at__lte=twenty_four_hours_ago)
+
+        if is_fresh_cycle:
+            notified_at = datetime.now(UTC)
+            claimed = False
+            try:
+                claimed = bool(
+                    IntegrationConnection.no_workspace_objects.filter(id=conn.id)
+                    .filter(
+                        Q(last_error_notified_at__isnull=True)
+                        | Q(last_error_notified_at__lte=twenty_four_hours_ago)
+                    )
+                    .update(last_error_notified_at=notified_at)
                 )
-                .update(last_error_notified_at=notified_at)
+                if not claimed:
+                    continue
+                send_result = _send_error_notification(conn, recipients)
+                failed = (
+                    list(send_result)
+                    if isinstance(send_result, (list, tuple, set))
+                    else []
+                )
+                _set_pending_error_alert_recipients(conn, failed)
+            except Exception as e:  # noqa: BLE001 - email delivery boundary; release stamp for retry
+                # _send_error_notification raises when no admin was reached, so
+                # the stamp is given back below and a later pass retries.
+                logger.warning(
+                    "Failed to send error notification",
+                    connection_id=str(conn.id),
+                    **exception_fields(e),
+                )
+                if claimed:
+                    _release_error_notified_at(conn, notified_at)
+        else:
+            cursor = conn.sync_cursor if isinstance(conn.sync_cursor, dict) else {}
+            pending = cursor.get(PENDING_ERROR_ALERT_RECIPIENTS_KEY)
+            pending_set = set(pending) if isinstance(pending, list) else set()
+            retry_recipients = [e for e in recipients if e in pending_set]
+            claimed = bool(
+                IntegrationConnection.no_workspace_objects.filter(
+                    id=conn.id,
+                    sync_cursor__has_key=PENDING_ERROR_ALERT_RECIPIENTS_KEY,
+                ).update(
+                    sync_cursor=RawSQL(
+                        "sync_cursor - %s",
+                        (PENDING_ERROR_ALERT_RECIPIENTS_KEY,),
+                    )
+                )
             )
-            if not claimed:
+            if not claimed or not retry_recipients:
                 continue
-            _send_error_notification(conn, recipients)
-        except Exception as e:
-            # email_helper raises only when no admin was reached, so the stamp
-            # is given back below and a later pass retries.
-            logger.warning(
-                "Failed to send error notification",
-                connection_id=str(conn.id),
-                **exception_fields(e),
-            )
-            if claimed:
-                _release_error_notified_at(conn, notified_at)
+            try:
+                send_result = _send_error_notification(conn, retry_recipients)
+                still_failed = (
+                    list(send_result)
+                    if isinstance(send_result, (list, tuple, set))
+                    else []
+                )
+                if still_failed:
+                    _set_pending_error_alert_recipients(conn, still_failed)
+            except Exception as e:
+                logger.warning(
+                    "Failed to resend error notification",
+                    connection_id=str(conn.id),
+                    **exception_fields(e),
+                )
+                _set_pending_error_alert_recipients(conn, retry_recipients)
 
 
 def _admin_emails(connection) -> list[str]:
@@ -1760,8 +1853,10 @@ def _reachable_admin_emails(connection) -> list[str]:
     ]
 
 
-def _send_error_notification(connection, recipient_emails=None):
-    """Send email notification for a connection in error state."""
+def _send_error_notification(connection, recipient_emails=None) -> list[str]:
+    """Send email notification per admin recipient and return any failed addresses.
+
+    Raises if every recipient failed so the caller can release its 24h claim."""
     from integrations.services.diagnostic_projection import public_status_message
     from tfc.utils.email import email_helper
     from tfc.utils.email_unsubscribe import INTEGRATION_ERRORS
@@ -1769,21 +1864,38 @@ def _send_error_notification(connection, recipient_emails=None):
     if recipient_emails is None:
         recipient_emails = _admin_emails(connection)
     if not recipient_emails:
-        return
+        return []
 
     subject = f"Integration Error: {connection.display_name}"
-
-    email_helper(
-        subject,
-        "integration_error.html",
-        {
-            "connection_name": connection.display_name,
-            "platform": connection.get_platform_display(),
-            "error_message": public_status_message(connection) or "Unknown error",
-        },
-        recipient_emails,
-        notification_category=INTEGRATION_ERRORS,
-    )
+    template_data = {
+        "connection_name": connection.display_name,
+        "platform": connection.get_platform_display(),
+        "error_message": public_status_message(connection) or "Unknown error",
+    }
+    failed: list[str] = []
+    reached = 0
+    last_exc: Exception | None = None
+    for email in recipient_emails:
+        try:
+            email_helper(
+                subject,
+                "integration_error.html",
+                template_data,
+                [email],
+                notification_category=INTEGRATION_ERRORS,
+            )
+            reached += 1
+        except Exception as exc:  # noqa: BLE001 - per-recipient delivery boundary; record failure for retry
+            failed.append(email)
+            last_exc = exc
+            logger.warning(
+                "Failed to send error notification to admin recipient",
+                connection_id=str(connection.id),
+                **exception_fields(exc),
+            )
+    if reached == 0 and last_exc is not None:
+        raise last_exc
+    return failed
 
 
 def dispatch_connection_sync(connection_id: str, *, retry: bool = False):

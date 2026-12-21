@@ -152,6 +152,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     sourceId,
     sourceRowType,
     sourceColumns,
+    excludeModels,
     setSelectedEval,
     setStep,
     onFiltersChange,
@@ -1289,6 +1290,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     openModelMenuSignal={openModelMenuSignal}
                     outputType={outputType}
                     choiceCount={Object.keys(choiceScores || {}).length}
+                    excludeModels={excludeModels}
                     value={instructions}
                     onChange={handleInstructionsChange}
                     model={model}
@@ -1320,6 +1322,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     openModelMenuSignal={openModelMenuSignal}
                     outputType={outputType}
                     choiceCount={Object.keys(choiceScores || {}).length}
+                    excludeModels={excludeModels}
                     messages={messages}
                     onMessagesChange={(msgs) => {
                       setMessages(msgs);
