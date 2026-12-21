@@ -252,8 +252,8 @@ def _dispatch_one(
     return outcome
 
 
-
 _DEFAULT_DISPATCH_ONE = _dispatch_one
+
 
 def _dispatch_chunk_async(
     chunk: list[tuple[str, list[str]]], test_execution_id: str
