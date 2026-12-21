@@ -63,9 +63,7 @@ class TestStrictFilterTranslation:
     @pytest.mark.parametrize(
         "builder_cls", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2]
     )
-    def test_mixed_valid_and_invalid_uuid_list_raises_in_strict_mode(
-        self, builder_cls
-    ):
+    def test_mixed_valid_and_invalid_uuid_list_raises_in_strict_mode(self, builder_cls):
         fb = builder_cls(table="spans")
         mixed_filter = {
             "column_id": "nonexistent_custom_column",
