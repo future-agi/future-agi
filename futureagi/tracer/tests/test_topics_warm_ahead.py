@@ -230,7 +230,70 @@ def test_every_grouping_with_a_layout_is_built_ahead(
     assert result["meta"]["state"] == "ok"
     assert built == []
 
-    # A warm builds again, whatever is kept.
+    # A warm keeps its own build while no session was read since it.
+    assert map_read.warm_project(live_project, config, maps.NOW) == 1
+    assert built == []
+
+
+def test_a_warm_builds_the_map_again_only_for_new_reads_or_an_old_build(
+    live_project, no_map_lobes, monkeypatch
+):
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    config = TopicConfig.objects.get(project=live_project)
+    built = counting(monkeypatch, map_read, "_build")
+
+    # A copy a read built is built again by the warm: it has no warm stamp.
+    assert maps.model_for(live_project)["meta"]["state"] == "ok"
+    assert built == [1]
+    assert map_read.warm_project(live_project, config, maps.NOW) == 1
+    assert built == [1, 1]
+    # The same newest read: the warm keeps its build, for WARM_TTL_S more.
+    touched = []
+    real_touch = cache.touch
+
+    def touch(key, timeout):
+        touched.append(timeout)
+        return real_touch(key, timeout)
+
+    monkeypatch.setattr(cache, "touch", touch)
+    assert map_read.warm_project(live_project, config, maps.NOW) == 1
+    assert built == [1, 1]
+    assert touched == [map_read.WARM_TTL_S, map_read.WARM_TTL_S]
+
+    # A session read since: built again.
+    maps.fact(live_project, "u-new", maps.NOW - timedelta(hours=1))
+    assert map_read.warm_project(live_project, config, maps.NOW) == 1
+    assert built == [1, 1, 1]
+    assert map_read.warm_project(live_project, config, maps.NOW) == 1
+    assert built == [1, 1, 1]
+
+    # A build WARM_REBUILD_S old is built again, whatever was read.
+    monkeypatch.setattr(map_read, "WARM_REBUILD_S", 0)
+    assert map_read.warm_project(live_project, config, maps.NOW) == 1
+    assert built == [1, 1, 1, 1]
+
+    # Each build the warm kept serves the next read without a build.
+    assert maps.model_for(live_project)["meta"]["state"] == "ok"
+    assert built == [1, 1, 1, 1]
+
+
+def test_a_warm_builds_again_when_the_newest_read_cannot_be_read(
+    live_project, no_map_lobes, monkeypatch
+):
+    refunds = topic(live_project, "Refund status")
+    maps.layout(live_project, "want")
+    maps.group(live_project, "want", refunds, 6, prefix="r")
+    config = TopicConfig.objects.get(project=live_project)
+    assert map_read.warm_project(live_project, config, maps.NOW) == 1
+    built = counting(monkeypatch, map_read, "_build")
+    from tracer.services.topics import analytics
+
+    def unreadable(project):
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(analytics, "_latest_read", unreadable)
     assert map_read.warm_project(live_project, config, maps.NOW) == 1
     assert built == [1]
 
