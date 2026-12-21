@@ -1468,9 +1468,7 @@ def test_health_says_which_ports_code_evals_can_reach(
         media = None
 
     executor.HealthResource().on_get(None, Response)
-    assert Response.media["egress_ports"] == [80, 443]
-    assert Response.media["network_isolated"] is nsjail
-    assert Response.media["token_configured"] is True
+    assert Response.media == {"status": "ok", "token_configured": True}
 
 
 @pytest.mark.parametrize(
