@@ -12,6 +12,7 @@ from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
+from pydantic import ValidationError
 
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
@@ -57,6 +58,8 @@ def tool_timeout_seconds(tool: Any, default: float) -> float:
     """Return the wall-clock budget for a tool: its declared timeout or default."""
     declared = getattr(tool, "timeout_seconds", None)
     return default if declared is None else declared
+
+
 TURN_BUDGET_NOTICE = (
     "I stopped here because this reply reached its per-turn token limit. "
     "Ask me to continue and I will pick up from what I have so far."
@@ -2014,7 +2017,7 @@ class AgentLoop:
         """Run an async MCP tool using its declared timeout or the MCP default."""
         try:
             params = tool.input_model.model_validate(args or {})
-        except Exception as exc:
+        except (ValidationError, TypeError, ValueError) as exc:
             return f"Invalid parameters: {exc}", True, None
         timeout = tool_timeout_seconds(tool, self.MCP_TOOL_TIMEOUT_SECONDS)
         try:
