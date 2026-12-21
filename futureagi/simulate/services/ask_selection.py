@@ -27,6 +27,7 @@ from typing import Any
 import structlog
 from django.db.models import Q
 
+from simulate.constants.hosted_harness import SCENARIO_KEY
 from simulate.models.test_execution import CallExecution, TestExecution
 from simulate.services.call_evidence import (
     CallDeleted,
@@ -535,41 +536,35 @@ def _checked_questions(questions: Sequence[Question]) -> list[Question]:
     return checked
 
 
-def _call_base_name(call: CallExecution) -> str:
-    scenario = getattr(call, "scenario", None)
-    scenario_name = getattr(scenario, "name", None)
-    if isinstance(scenario_name, str) and scenario_name.strip():
-        return scenario_name.strip()
-    metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
-    for key in ("scenario_name", "scenario_key"):
-        value = metadata.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return str(call.id)[:8]
+UNTITLED_SCENARIO = "Untitled scenario"
+
+
+def format_call_label(
+    *,
+    harness_scenario_key: Any = None,
+    scenario_name: Any = None,
+    trial_index: Any = None,
+) -> str:
+    """The call as the run's table and ask results name it: its scenario, and its trial."""
+    name = harness_scenario_key or scenario_name or UNTITLED_SCENARIO
+    return f"{name} · Trial {trial_index}" if trial_index else str(name)
 
 
 def _trial_labels(
     call_ids: Sequence[str], calls: Mapping[str, CallExecution]
 ) -> list[str]:
-    base_names = [_call_base_name(calls[cid]) for cid in call_ids]
-    totals = Counter(base_names)
-    seen: Counter[str] = Counter()
     labels: list[str] = []
-    for cid, base in zip(call_ids, base_names, strict=True):
+    for cid in call_ids:
         call = calls[cid]
         metadata = call.call_metadata if isinstance(call.call_metadata, dict) else {}
-        trial_index = metadata.get("trial_index")
-        if (
-            isinstance(trial_index, int)
-            and not isinstance(trial_index, bool)
-            and trial_index >= 1
-        ):
-            labels.append(f"{base} · Trial {trial_index}")
-        elif totals[base] > 1:
-            seen[base] += 1
-            labels.append(f"{base} · Trial {seen[base]}")
-        else:
-            labels.append(base)
+        scenario = getattr(call, "scenario", None)
+        labels.append(
+            format_call_label(
+                harness_scenario_key=metadata.get(SCENARIO_KEY),
+                scenario_name=getattr(scenario, "name", None),
+                trial_index=metadata.get("harness_trial_index"),
+            )
+        )
     return labels
 
 
@@ -589,8 +584,12 @@ def _count(
         for kind in question.kinds
     }
     ready = unmeasured = not_applicable = 0
-    for idx, call in enumerate(states):
-        label = labels[idx] if labels is not None and idx < len(labels) else None
+    paired = (
+        zip(states, labels, strict=True)
+        if labels is not None
+        else ((call, None) for call in states)
+    )
+    for call, label in paired:
         seen = [call[kind] for kind in question.kinds]
         for kind, (state, cause) in zip(question.kinds, seen, strict=True):
             row = by_kind[kind.value]

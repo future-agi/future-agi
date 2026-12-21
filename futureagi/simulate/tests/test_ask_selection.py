@@ -1684,7 +1684,7 @@ def test_check_before_launch_names_skipped_trials_by_cause_and_not_applicable(
     transcript_row = counted["by_kind"]["transcript"]
     world_row = counted["by_kind"]["world_changes"]
 
-    expected_labels = [f"{scenario.name} · Trial 1", f"{scenario.name} · Trial 2"]
+    expected_labels = [scenario.name, scenario.name]
     assert transcript_row["not_captured"] == {"no_record": 2}
     assert transcript_row["trials_by_cause"] == {"no_record": expected_labels}
     assert transcript_row["not_applicable_trials"] == []
@@ -1696,3 +1696,67 @@ def test_check_before_launch_names_skipped_trials_by_cause_and_not_applicable(
     for row in (transcript_row, world_row):
         serializer = AskKindCountsSerializer(data=row)
         assert serializer.is_valid(), serializer.errors
+
+
+@pytest.mark.django_db
+def test_check_before_launch_uses_harness_scenario_key_and_trial_index_matching_ask_results(
+    organization, workspace, run, scenario
+):
+    from simulate.selectors.run_asks import _call_name
+
+    scenario.name = "Refund"
+    scenario.save(update_fields=["name"])
+
+    entries = [
+        ("refund_over_limit", 2),
+        ("refund_over_limit", 3),
+        ("cancel_order", 1),
+    ]
+    created = []
+    for scenario_key, trial_index in entries:
+        (call,) = _calls(
+            run,
+            scenario,
+            1,
+            recording_url="https://example.com/r.mp3",
+            call_metadata={
+                "harness_scenario_key": scenario_key,
+                "harness_trial_index": trial_index,
+            },
+        )
+        created.append(call)
+
+    frozen = _freeze(
+        organization, workspace, SelectionKind.CALLS, [run], call_ids=_ids(created)
+    )
+    question = Question(
+        name="Did the agent verify the order?",
+        kinds=(Kind.TRANSCRIPT, Kind.WORLD_CHANGES),
+        decision_model="jev-latest",
+    )
+
+    check = check_before_launch(
+        frozen, [question], organization=organization, workspace_id=workspace.id
+    )
+    (counted,) = check["questions"]
+    expected_labels = [
+        _call_name(
+            {
+                "call_execution__call_metadata__harness_scenario_key": key,
+                "call_execution__scenario__name": scenario.name,
+                "call_execution__call_metadata__harness_trial_index": trial,
+            }
+        )
+        for key, trial in entries
+    ]
+    assert expected_labels == [
+        "refund_over_limit · Trial 2",
+        "refund_over_limit · Trial 3",
+        "cancel_order · Trial 1",
+    ]
+    assert counted["by_kind"]["transcript"]["trials_by_cause"] == {
+        "no_record": expected_labels
+    }
+    assert counted["by_kind"]["world_changes"]["not_applicable_trials"] == (
+        expected_labels
+    )
