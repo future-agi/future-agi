@@ -302,7 +302,7 @@ def call_outcome(
     }:
         return "error"
     if not call.eval_outputs and is_concurrency_limit_failure(
-        call.ended_reason, call.error_message
+        getattr(call, "ended_reason", None), getattr(call, "error_message", None)
     ):
         return "error"
     if call.status != CallExecution.CallStatus.COMPLETED:
@@ -1129,7 +1129,9 @@ _ERROR_CODE_PREFIX = re.compile(r"^(?:[a-z][a-z0-9_]*:(?:\s+|$))+")
 
 def _concurrency_limit_reason(call: CallExecution) -> str | None:
     """User-facing reason when a call failed due to a provider concurrency limit."""
-    if is_concurrency_limit_failure(call.ended_reason, call.error_message):
+    if is_concurrency_limit_failure(
+        getattr(call, "ended_reason", None), getattr(call, "error_message", None)
+    ):
         return CONCURRENCY_LIMIT_REASON
     return None
 
