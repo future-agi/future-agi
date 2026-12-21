@@ -1354,6 +1354,11 @@ const AddProviderDialog = ({
       !isSystemOne &&
       (fetchScheduled || fetchModels.isPending));
 
+  // Once models have been entered by hand, a slow or hanging provider lookup
+  // must not keep Save disabled; only initial saved-model hydration still blocks.
+  const saveBlockedByModelLookup =
+    savedModelsPending || (modelsLoading && !manualModels);
+
   const canRefreshModels =
     PROVIDER_MODEL_DISCOVERY_ENABLED &&
     !isAwsAuth &&
@@ -2346,7 +2351,7 @@ const AddProviderDialog = ({
             missingConnectedConfig ||
             (isAwsAuth && !awsRegion) ||
             updateProvider.isPending ||
-            modelsLoading ||
+            saveBlockedByModelLookup ||
             savedModelsFailed ||
             typedKeyUnverified ||
             (models.length === 0 &&
@@ -2355,7 +2360,7 @@ const AddProviderDialog = ({
               !keepsHeldBackModels)
           }
         >
-          {modelsLoading
+          {saveBlockedByModelLookup
             ? "Loading models..."
             : updateProvider.isPending
               ? isEditMode
