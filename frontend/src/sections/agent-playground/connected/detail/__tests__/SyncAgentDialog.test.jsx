@@ -59,11 +59,11 @@ const CONFIG = {
   target_speaks_first: true,
 };
 
-const loaded = (config = CONFIG) => {
+const loaded = (config = CONFIG, check = "passed") => {
   mockVersion.current = {
     isLoading: false,
     isError: false,
-    data: { config },
+    data: { config, check },
   };
 };
 
@@ -119,6 +119,17 @@ describe("SyncAgentDialog", () => {
     expect(save()).toBeDisabled();
     fireEvent.click(screen.getByLabelText("Agent speaks first"));
     expect(save()).toBeEnabled();
+  });
+
+  it("allows saving unchanged settings when the active version has no runtime check yet", () => {
+    loaded(CONFIG, null);
+    renderDialog(LIVEKIT_AGENT);
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    expect(mockMutate).toHaveBeenCalledWith(
+      { kind: "manual", prompt: "You answer refill calls." },
+      expect.any(Object),
+    );
   });
 
   it("counts the trimmed prompt in the character counter, matching validation", () => {

@@ -14703,9 +14703,76 @@ export const AgentccRequestLogsSessionDetailResponse = zod.object({
 /**
  * Requests, errors and refusals per time bucket, under the list's own filters.
  */
+
+export const agentccRequestLogsVolumeQueryApiKeyIdMax = 255;
+
 export const agentccRequestLogsVolumeQueryTzMax = 64;
 
 export const AgentccRequestLogsVolumeQueryParams = zod.object({
+  status_code: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated HTTP status codes from 100 to 599."),
+  metadata_error: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Filter requests with (true) or without (false) a metadata validation warning or rejection.",
+    ),
+  page: zod.number().min(1).optional(),
+  limit: zod.number().min(1).optional(),
+  user_id: zod.string().optional(),
+  session_id: zod.string().optional(),
+  api_key_id: zod
+    .string()
+    .max(agentccRequestLogsVolumeQueryApiKeyIdMax)
+    .optional()
+    .describe("Gateway key id (not the API key's UUID primary key)."),
+  account_pool_id: zod
+    .string()
+    .optional()
+    .describe("Comma-separated connected account pool IDs."),
+  billing_mode: zod
+    .string()
+    .optional()
+    .describe("Comma-separated billing modes (managed, byok)."),
+  request_id: zod.string().optional(),
+  model: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated model names."),
+  provider: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Comma-separated provider names."),
+  min_status_code: zod.number().optional(),
+  max_status_code: zod.number().optional(),
+  is_error: zod.boolean().optional(),
+  cache_hit: zod.boolean().optional(),
+  fallback_used: zod.boolean().optional(),
+  guardrail_triggered: zod.boolean().optional(),
+  is_stream: zod.boolean().optional(),
+  started_after: zod.iso.datetime({ offset: true }).optional(),
+  started_before: zod.iso.datetime({ offset: true }).optional(),
+  min_latency: zod.number().optional(),
+  max_latency: zod.number().optional(),
+  min_cost: zod.number().optional(),
+  max_cost: zod.number().optional(),
+  min_tokens: zod.number().optional(),
+  max_tokens: zod.number().optional(),
+  q: zod.string().optional(),
+  search: zod.string().optional(),
+  ordering: zod.string().min(1).optional(),
+  error_category: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated error categories to count, as in the Errors view.",
+    ),
   start: zod.iso
     .datetime({ offset: true })
     .optional()
@@ -123660,7 +123727,7 @@ export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
     .min(simulateApiHarnessEnvironmentsVerifyDetailResponseHeldBackPassRateMin)
     .max(simulateApiHarnessEnvironmentsVerifyDetailResponseHeldBackPassRateMax)
     .describe(
-      "95% range of the trial pass rate, [low, high]; null until it ends.",
+      "95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).",
     ),
   limited_validation: zod
     .boolean()
@@ -136531,12 +136598,18 @@ export const SimulateApiRlAccessReadResponse = zod.object({
       split: zod.string().min(1).optional(),
       release: zod.union([zod.looseObject({}), zod.null()]).optional(),
       reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
+      weighted_reward_definition: zod
+        .union([zod.string().min(1), zod.null()])
+        .optional(),
       grading: zod.union([zod.looseObject({}), zod.null()]).optional(),
       status: zod.union([zod.string().min(1), zod.null()]).optional(),
       ended: zod.union([zod.string().min(1), zod.null()]).optional(),
       reward: zod.union([zod.number(), zod.null()]).optional(),
       scored: zod.boolean().optional(),
       cancel_reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+      training_run: zod.union([zod.string().min(1), zod.null()]).optional(),
+      round: zod.union([zod.number(), zod.null()]).optional(),
+      checkpoint: zod.union([zod.string().min(1), zod.null()]).optional(),
       opened_at: zod.union([zod.string().min(1), zod.null()]).optional(),
       finished_at: zod.union([zod.string().min(1), zod.null()]).optional(),
       ended_at: zod.union([zod.string().min(1), zod.null()]).optional(),
@@ -136581,6 +136654,18 @@ export const SimulateApiRlUiReadyAttemptsListResponse = zod.object({
       title: zod.string().min(1),
       result: zod.string().min(1),
       reward: zod.number(),
+      weighted_reward: zod
+        .object({
+          definition: zod.string().min(1),
+          value: zod.number(),
+          reason: zod.string().min(1).optional(),
+          partial_cap: zod.number().optional(),
+          progress: zod.record(zod.string(), zod.string()).optional(),
+          sub_goals: zod.record(zod.string(), zod.string()).optional(),
+          score: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .optional(),
+      weighted_reward_definition: zod.string().min(1).optional(),
       status: zod.string().min(1),
       not_scored_reason: zod.string().min(1),
       steps: zod.number(),
@@ -136607,6 +136692,18 @@ export const SimulateApiRlUiReadyAttemptsReadResponse = zod.object({
   result: zod.string().min(1),
   reward: zod.number(),
   reward_version: zod.string().min(1),
+  weighted_reward: zod
+    .object({
+      definition: zod.string().min(1),
+      value: zod.number(),
+      reason: zod.string().min(1).optional(),
+      partial_cap: zod.number().optional(),
+      progress: zod.record(zod.string(), zod.string()).optional(),
+      sub_goals: zod.record(zod.string(), zod.string()).optional(),
+      score: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .optional(),
+  weighted_reward_definition: zod.string().min(1).optional(),
   credits: zod.string().min(1),
   round: zod.number(),
   checkpoint: zod.string().min(1),
@@ -137249,6 +137346,18 @@ export const SimulateApiRlUiAttemptsListResponse = zod.object({
       title: zod.string().min(1),
       result: zod.string().min(1),
       reward: zod.number(),
+      weighted_reward: zod
+        .object({
+          definition: zod.string().min(1),
+          value: zod.number(),
+          reason: zod.string().min(1).optional(),
+          partial_cap: zod.number().optional(),
+          progress: zod.record(zod.string(), zod.string()).optional(),
+          sub_goals: zod.record(zod.string(), zod.string()).optional(),
+          score: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .optional(),
+      weighted_reward_definition: zod.string().min(1).optional(),
       status: zod.string().min(1),
       not_scored_reason: zod.string().min(1),
       steps: zod.number(),
@@ -137275,6 +137384,18 @@ export const SimulateApiRlUiAttemptsReadResponse = zod.object({
   result: zod.string().min(1),
   reward: zod.number(),
   reward_version: zod.string().min(1),
+  weighted_reward: zod
+    .object({
+      definition: zod.string().min(1),
+      value: zod.number(),
+      reason: zod.string().min(1).optional(),
+      partial_cap: zod.number().optional(),
+      progress: zod.record(zod.string(), zod.string()).optional(),
+      sub_goals: zod.record(zod.string(), zod.string()).optional(),
+      score: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .optional(),
+  weighted_reward_definition: zod.string().min(1).optional(),
   credits: zod.string().min(1),
   round: zod.number(),
   checkpoint: zod.string().min(1),

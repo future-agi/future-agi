@@ -65,7 +65,7 @@ def zip_upload(entries):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
         for path, text in entries.items():
-            archive.writestr(path, text.encode("utf-8"))
+            archive.writestr(path, text)
     return [("library.zip", output.getvalue())]
 
 
@@ -1007,3 +1007,63 @@ def test_fifty_item_plan(principal):
     with pytest.raises(SkillsHubError) as error:
         preview(principal, {"a/SKILL.md": skill_md("one-too-many")})
     assert error.value.code == "context_rate_limited" and error.value.status == 429
+
+
+def test_langfuse_lock_is_metadata_in_retained_upload(principal):
+    text = skill_md("example")
+    plan = preview(
+        principal,
+        {
+            "example/SKILL.md": text,
+            "langfuse-skills.lock": '{"lockVersion":1,"skills":[{"path":"example","name":"example","selector":{"version":3},"version":3}]}',
+            "unrelated.md": "Still unassigned.",
+        },
+    )
+    (item,) = plan.inventory["items"]
+    assert item["digest"] == manifest_digest([{"path": "SKILL.md", "content": text}])
+    assert "matched (v3)" in item["checks"]["items"][-1]["message"]
+    assert [finding["path"] for finding in plan.inventory["rejected"]] == [
+        "unrelated.md"
+    ]
+
+
+@pytest.mark.parametrize("zipped", [False, True])
+def test_rejected_langfuse_lock_matches_upload_preview(principal, zipped):
+    lock = ".agents/skills/langfuse-skills.lock"
+    entries = {
+        ".agents/skills/example/SKILL.md": skill_md("example").encode(),
+        lock: b"\xff",
+    }
+    uploads = zip_upload(entries) if zipped else list(entries.items())
+    (bundle,) = packages.parse_upload(uploads)["bundles"]
+    plan = preview_upload_plan(principal=principal, uploads=uploads)
+    (row,) = plan.inventory["items"]
+    assert bundle["checks"]["items"][-1]["message"] == "Langfuse lockfile invalid."
+    assert row["checks"] == bundle["checks"]
+    assert row["blockers"] == [
+        {"path": lock, "reason": "file_not_text", "source": row["upload_source"]}
+    ]
+
+
+def test_rejected_langfuse_lock_is_scoped_to_its_upload_group(principal):
+    lock = ".agents/skills/langfuse-skills.lock"
+    path = ".agents/skills/example/SKILL.md"
+    uploads = [
+        *zip_upload({path: skill_md("example"), lock: b"\xff"}),
+        *zip_upload({path: skill_md("example"), lock: '{"lockVersion":1,"skills":[]}'}),
+        (path, skill_md("example").encode()),
+    ]
+    plan = preview_upload_plan(principal=principal, uploads=uploads)
+    rows = {row["upload_source"]: row for row in plan.inventory["items"]}
+    assert {
+        source: row["checks"]["items"][-1]["message"] for source, row in rows.items()
+    } == {
+        "0:library.zip": "Langfuse lockfile invalid.",
+        "1:library.zip": "Langfuse lock entry missing for this path.",
+        "loose": "Langfuse lockfile missing.",
+    }
+    assert [
+        source
+        for source, row in rows.items()
+        if any(b["reason"] == "file_not_text" for b in row["blockers"])
+    ] == ["0:library.zip"]
