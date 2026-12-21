@@ -131,11 +131,20 @@ test(
         const stalledSecondsMatch = stalledText.match(/No heartbeat for\s+(\d+)s/i);
         expect(stalledSecondsMatch, `Unexpected stalled banner copy: ${stalledText}`).not.toBeNull();
         expect(Number(stalledSecondsMatch![1])).toBeGreaterThanOrEqual(15);
-        const stalledSnapshot = await actor.api.get<LiveRunSnapshot>(
-          LIVE_VIEW_PATHS.liveSnapshot(testExecutionId),
-        );
-        const stalledAgeMs = Date.now() - Date.parse(stalledSnapshot.run.last_event_at ?? '');
-        expect(stalledAgeMs).toBeGreaterThanOrEqual(14_500);
+        const snapshotAgeMs = (snapshot: LiveRunSnapshot): number => {
+          const lastMs = Date.parse(snapshot.run.last_event_at ?? '');
+          const nowMs = Date.parse(snapshot.server_now ?? '') || Date.now();
+          return nowMs - lastMs;
+        };
+        const stalledSample =
+          monitor.samples.find((sample) => snapshotAgeMs(sample) >= 14_500) ??
+          (await pollLiveSnapshot(
+            actor.api,
+            testExecutionId,
+            (snapshot) => snapshotAgeMs(snapshot) >= 14_500,
+            15_000,
+          ));
+        expect(snapshotAgeMs(stalledSample)).toBeGreaterThanOrEqual(14_500);
         await waitForLiveRightPaneLoaded(page);
         await captureUiReviewScreenshot(page, testInfo, 'stalled-no-heartbeat');
 

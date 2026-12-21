@@ -237,8 +237,8 @@ export default function RunAgainMenu({
           disabled={!canRun || !finished || runStarting || resolving}
           aria-haspopup="menu"
           aria-expanded={Boolean(anchor)}
-          startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           onClick={(event) => setAnchor(event.currentTarget)}
         >
           {RUN_AGAIN_COPY.buttonLabel}
@@ -254,7 +254,7 @@ export default function RunAgainMenu({
           {failedKeys.length > 0 && (
             <MenuItem onClick={handleRerunFailed}>
               <ListItemIcon>
-                <Iconify icon="solar:restart-linear" width={16} />
+                <Iconify icon="solar:restart-linear" width={14} />
               </ListItemIcon>
               <ListItemText
                 {...multiTrialItemText}
@@ -266,7 +266,7 @@ export default function RunAgainMenu({
           {flakyKeys.length > 0 && (
             <MenuItem onClick={handleRerunFlaky}>
               <ListItemIcon>
-                <Iconify icon="solar:shuffle-linear" width={16} />
+                <Iconify icon="solar:shuffle-linear" width={14} />
               </ListItemIcon>
               <ListItemText
                 {...multiTrialItemText}
@@ -277,7 +277,7 @@ export default function RunAgainMenu({
           )}
           <MenuItem onClick={handleRerunAll}>
             <ListItemIcon>
-              <Iconify icon="solar:play-linear" width={16} />
+              <Iconify icon="solar:play-linear" width={14} />
             </ListItemIcon>
             <ListItemText
               {...multiTrialItemText}
