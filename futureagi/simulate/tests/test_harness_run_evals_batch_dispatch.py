@@ -171,6 +171,10 @@ def test_dispatch_harness_run_eval_batch_task_dispatches_and_unstamps_on_failure
 
     with (
         patch("simulate.services.test_executor.close_old_connections"),
+        # The temporal_activity wrapper closes stale connections too; without a DB
+        # fixture that reaches the database whenever an earlier test on the same
+        # worker left a connection open.
+        patch("tfc.temporal.drop_in.decorator.close_old_connections"),
         patch(
             "simulate.services.harness_run_evals._dispatch_one",
             side_effect=_fail_second,

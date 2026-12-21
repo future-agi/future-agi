@@ -32,9 +32,10 @@ _ERRORS = {
 _GATED_ERRORS = {**_ERRORS, 403: ErrorResponseSerializer}
 
 
-def _error(message: str, status_code: int) -> Response:
+def _error(message: str, status_code: int, *, code: str | None = None) -> Response:
     return Response(
-        build_error_envelope(message, status_code=status_code), status=status_code
+        build_error_envelope(message, status_code=status_code, code=code),
+        status=status_code,
     )
 
 
@@ -79,7 +80,7 @@ class _CalibrationView(APIView):
 
     def handle_exception(self, exc):
         if isinstance(exc, calibration.CalibrationRefused):
-            return _error(exc.message, exc.status_code)
+            return _error(exc.message, exc.status_code, code=exc.code)
         return super().handle_exception(exc)
 
     def _run_or_404(self, request, test_execution_id):

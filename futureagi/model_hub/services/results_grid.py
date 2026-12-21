@@ -164,6 +164,22 @@ def median(values):
     return nums[middle] if len(nums) % 2 else _midpoint(nums[middle - 1], nums[middle])
 
 
+def _finite(values):
+    return [v for v in values if type(v) in (bool, int, float) and isfinite(v)]
+
+
+def lowest(values):
+    """The smallest finite value; None without one."""
+    nums = _finite(values)
+    return min(nums) if nums else None
+
+
+def highest(values):
+    """The largest finite value; None without one."""
+    nums = _finite(values)
+    return max(nums) if nums else None
+
+
 def failed_try_message(trials):
     """The first failed try's coded sentence; None when no failed try has a
     code. The grid's cells render it as given, so it is only ever a sentence
@@ -772,6 +788,10 @@ def summary(selection):
                 # The middle of the same row values (the
                 # page's Median).
                 "median": median(known),
+                # The smallest and largest of the same row values (the
+                # page's Minimum and Maximum). Same rows, no extra read.
+                "lowest": lowest(known),
+                "highest": highest(known),
                 # Most common, Best, pass@k, pass^k and
                 # at least n, each from the row's tries.
                 "reducers": per_try_aggregates(

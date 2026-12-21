@@ -20,6 +20,7 @@ from model_hub.models.ai_model import AIModel
 from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.project import Project
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailRead
+from tracer.services.observability_providers import ObservabilityService
 from tracer.views import trace as trace_view
 from tracer.views.trace import TraceView, UsersView
 
@@ -178,7 +179,10 @@ class TestTracerHelpersRequireRequestOrganization:
         monkeypatch.setattr(
             trace_view,
             "ObservabilityService",
-            SimpleNamespace(process_raw_logs=lambda *_a, **_kw: {}),
+            SimpleNamespace(
+                process_raw_logs=lambda *_a, **_kw: {},
+                resolve_voice_provider=ObservabilityService.resolve_voice_provider,
+            ),
         )
         monkeypatch.setattr(
             trace_view, "_simulation_context_for_voice_call", sim_context
