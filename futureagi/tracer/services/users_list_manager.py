@@ -874,20 +874,21 @@ class UsersListManager:
         )
         if not physical_presence.data:
             return [], 0, builder
-        pairs_query, pairs_params = builder.build_seeded_remap_pairs_query()
-        if pairs_query:
-            pairs = self._seeded_remap_rows(
-                analytics,
-                pairs_query,
-                pairs_params,
-                timeout_ms=(
-                    deadline.remaining_ms(USER_LIST_QUERY_TIMEOUT_MS)
-                    if deadline
-                    else None
-                ),
-            )
-            if builder.bind_seeded_remap_pairs(pairs):
-                query, params = builder.build_candidate_page_query()
+        if hasattr(builder, "build_seeded_remap_pairs_query"):
+            pairs_query, pairs_params = builder.build_seeded_remap_pairs_query()
+            if pairs_query:
+                pairs = self._seeded_remap_rows(
+                    analytics,
+                    pairs_query,
+                    pairs_params,
+                    timeout_ms=(
+                        deadline.remaining_ms(USER_LIST_QUERY_TIMEOUT_MS)
+                        if deadline
+                        else None
+                    ),
+                )
+                if builder.bind_seeded_remap_pairs(pairs):
+                    query, params = builder.build_candidate_page_query()
         result_row_cap = max_rows or limit or 1
         result = analytics.execute_ch_query(
             query,

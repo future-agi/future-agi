@@ -1544,9 +1544,7 @@ class UserListQueryBuilder(BaseQueryBuilder):
             if not any_id or not survivor_id:
                 continue
             read += 1
-            if survivors.setdefault(str(any_id), str(survivor_id)) != str(
-                survivor_id
-            ):
+            if survivors.setdefault(str(any_id), str(survivor_id)) != str(survivor_id):
                 return False
         if read > SEEDED_REMAP_PAIR_CAP:
             return False

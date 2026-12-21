@@ -349,9 +349,7 @@ def test_bound_pairs_page_and_cursor_equal_the_seeded_page(
         )
 
 
-@pytest.mark.parametrize(
-    "pagination", [{}, {"max_rows": 4}, {"limit": 3, "offset": 3}]
-)
+@pytest.mark.parametrize("pagination", [{}, {"max_rows": 4}, {"limit": 3, "offset": 3}])
 @pytest.mark.parametrize("empty_remap", [False, True])
 def test_bound_pairs_statement_equals_the_seeded_statement(
     remap_engine, pagination, empty_remap

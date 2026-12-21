@@ -504,18 +504,24 @@ def test_pairs_a_page_cannot_carry_keep_the_seeded_map(monkeypatch, rows):
         read = [PAIR, {"any_id": ALIAS, "survivor_id": other}]
     target = native_builder()
     assert not bind_dimension(target, read)
-    assert target.build_dimension_candidate_query(
-        limit=26, window_start=START, window_end=END
-    ) == native_page()
+    assert (
+        target.build_dimension_candidate_query(
+            limit=26, window_start=START, window_end=END
+        )
+        == native_page()
+    )
 
 
 def test_pairs_bound_for_another_seed_are_never_used():
     # Pairs are keyed by the exact statement and parameters they came from.
     target = native_builder()
     assert bind_dimension(target, [PAIR], window_start=START - timedelta(days=1))
-    assert target.build_dimension_candidate_query(
-        limit=26, window_start=START, window_end=END
-    ) == native_page()
+    assert (
+        target.build_dimension_candidate_query(
+            limit=26, window_start=START, window_end=END
+        )
+        == native_page()
+    )
     # Pairs of this window and project, offered to a workspace page.
     assert bind_dimension(target, [PAIR])
     workspace = native_builder(workspace=True)
