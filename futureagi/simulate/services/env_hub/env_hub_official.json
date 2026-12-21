@@ -1,0 +1,956 @@
+{
+  "schema_version": "futureagi.env-hub-official.v1",
+  "entries": [
+    {
+      "source_kind": "ready_environment",
+      "source_name": "banking",
+      "name": "banking",
+      "version": "1.0.0",
+      "title": "Banking Operations",
+      "summary": "Multi-turn banking customer support environment covering accounts, cards, transfers, and disputes over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "banking",
+      "modalities": ["text", "tools"],
+      "catalogue": {
+        "agent_type": "chat",
+        "task_type": "transactions_billing",
+        "category": "banking"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic banking scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "ready_environment",
+      "source_name": "clinic_scheduling",
+      "name": "clinic-scheduling",
+      "version": "1.0.0",
+      "title": "Clinic Scheduling",
+      "summary": "Multi-turn voice healthcare appointment booking, rescheduling, and intake environment over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "healthcare",
+      "modalities": ["audio", "text", "tools"],
+      "catalogue": {
+        "agent_type": "voice",
+        "task_type": "scheduling",
+        "category": "healthcare"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic clinic scheduling scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "ready_environment",
+      "source_name": "hr",
+      "name": "hr-operations",
+      "version": "1.0.0",
+      "title": "HR Operations",
+      "summary": "Multi-turn human resources support environment for leave requests, benefits, onboarding, and employee records over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "hr",
+      "modalities": ["text", "tools"],
+      "catalogue": {
+        "agent_type": "chat",
+        "task_type": "hr_it_ops",
+        "category": "hr"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic HR operations scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "ready_environment",
+      "source_name": "internal_it",
+      "name": "internal-it",
+      "version": "1.0.0",
+      "title": "Internal IT Helpdesk",
+      "summary": "Multi-turn internal IT support environment for access provisioning, device troubleshooting, and ticket resolution over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "it_ops",
+      "modalities": ["text", "tools"],
+      "catalogue": {
+        "agent_type": "chat",
+        "task_type": "hr_it_ops",
+        "category": "it_ops"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic internal IT helpdesk scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "ready_environment",
+      "source_name": "internal_knowledge",
+      "name": "internal-knowledge",
+      "version": "1.0.0",
+      "title": "Internal Knowledge Search",
+      "summary": "Multi-turn enterprise knowledge search and policy question-answering environment over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "knowledge",
+      "modalities": ["text", "tools"],
+      "catalogue": {
+        "agent_type": "chat",
+        "task_type": "knowledge_search",
+        "category": "knowledge"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic internal knowledge scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "ready_environment",
+      "source_name": "retail",
+      "name": "retail",
+      "version": "1.0.0",
+      "title": "Retail Customer Support",
+      "summary": "Multi-turn retail customer service environment covering orders, returns, exchanges, and refunds over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "retail",
+      "modalities": ["text", "tools"],
+      "catalogue": {
+        "agent_type": "chat",
+        "task_type": "customer_support",
+        "category": "retail"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic retail customer support scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "ready_environment",
+      "source_name": "saas_subscriptions",
+      "name": "saas-subscriptions",
+      "version": "1.0.0",
+      "title": "SaaS Subscriptions & Billing",
+      "summary": "Multi-turn SaaS subscription management, seat changes, invoicing, and billing support environment over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "saas",
+      "modalities": ["text", "tools"],
+      "catalogue": {
+        "agent_type": "chat",
+        "task_type": "transactions_billing",
+        "category": "saas"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic SaaS billing scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "ready_environment",
+      "source_name": "sales_intake",
+      "name": "sales-intake",
+      "version": "1.0.0",
+      "title": "Sales Intake & CRM",
+      "summary": "Multi-turn inbound sales qualification, lead intake, and CRM pipeline management environment over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "sales",
+      "modalities": ["text", "tools"],
+      "catalogue": {
+        "agent_type": "chat",
+        "task_type": "sales_crm",
+        "category": "sales"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic sales intake scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "ready_environment",
+      "source_name": "service_scheduling",
+      "name": "service-scheduling",
+      "version": "1.0.0",
+      "title": "Service Scheduling",
+      "summary": "Multi-turn voice field-service appointment scheduling, dispatch, and rescheduling environment over a live PostgreSQL database.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "postgres_world",
+      "domain": "general",
+      "modalities": ["audio", "text", "tools"],
+      "catalogue": {
+        "agent_type": "voice",
+        "task_type": "scheduling",
+        "category": "general"
+      },
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Copyright Future AGI. Licensed under the Apache License, Version 2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Future AGI",
+          "source_url": "https://github.com/future-agi/agent-learning-kit",
+          "attribution": "Synthetic service scheduling scenarios and seed data by Future AGI, licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "tau-bench-retail",
+      "name": "tau-bench-retail",
+      "version": "1.0.0",
+      "title": "τ-bench · Retail",
+      "summary": "Multi-turn retail customer service benchmark graded by deterministic final database-state hash equality.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "tau_bench_world",
+      "domain": "retail",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [
+        {
+          "spdx": "MIT",
+          "holder": "Sierra Research",
+          "source_url": "https://github.com/sierra-research/tau-bench",
+          "attribution": "Copyright Sierra Research. τ-bench retail tasks licensed under MIT."
+        }
+      ],
+      "license_notice": "Copyright Sierra Research. τ-bench licensed under MIT.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "tau-bench-airline",
+      "name": "tau-bench-airline",
+      "version": "1.0.0",
+      "title": "τ-bench · Airline",
+      "summary": "Multi-turn airline reservation & policy compliance benchmark (held-out test-only evaluation suite).",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "tau_bench_world",
+      "domain": "airline",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [
+        {
+          "spdx": "MIT",
+          "holder": "Sierra Research",
+          "source_url": "https://github.com/sierra-research/tau-bench",
+          "attribution": "Copyright Sierra Research. τ-bench airline tasks licensed under MIT."
+        }
+      ],
+      "license_notice": "Copyright Sierra Research. τ-bench licensed under MIT.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "tau2-bench",
+      "name": "tau2-bench",
+      "version": "1.0.0",
+      "title": "τ²-bench",
+      "summary": "Dual-control conversational benchmark verifying final DB state, required tool actions, and pinned natural-language assertions.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "tau2_bench_world",
+      "domain": "telecom",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [
+        {
+          "spdx": "MIT",
+          "holder": "Sierra Research",
+          "source_url": "https://github.com/sierra-research/tau2-bench",
+          "attribution": "Copyright Sierra Research. τ²-bench tasks licensed under MIT."
+        }
+      ],
+      "license_notice": "Copyright Sierra Research. τ²-bench licensed under MIT.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "terminal-bench",
+      "name": "terminal-bench",
+      "version": "1.0.0",
+      "title": "Terminal-Bench",
+      "summary": "Containerized command-line & systems engineering benchmark scored by held-out task verification tests.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "legacy_fixture",
+      "domain": "terminal",
+      "modalities": ["text", "coding"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Laude Institute",
+          "source_url": "https://github.com/laude-institute/terminal-bench",
+          "attribution": "Copyright Laude Institute. Terminal-Bench tasks licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Laude Institute. Terminal-Bench licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "tau2-bench-retail",
+      "name": "tau2-bench-retail",
+      "version": "1.0.0",
+      "title": "τ²-bench · Retail",
+      "summary": "τ²-bench Retail customer-service benchmark with official upstream train/test splits, DB-state hashing, action matching, and pinned NL assertions.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "tau2_bench_world",
+      "domain": "retail",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [
+        {
+          "spdx": "MIT",
+          "holder": "Sierra Research",
+          "source_url": "https://github.com/sierra-research/tau2-bench",
+          "attribution": "Copyright Sierra Research. τ²-bench retail tasks licensed under MIT."
+        }
+      ],
+      "license_notice": "Copyright Sierra Research. τ²-bench licensed under MIT.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "tau2-bench-airline",
+      "name": "tau2-bench-airline",
+      "version": "1.0.0",
+      "title": "τ²-bench · Airline",
+      "summary": "τ²-bench Airline reservation benchmark with official upstream train/test splits, DB-state hashing, action matching, and pinned NL assertions.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "tau2_bench_world",
+      "domain": "airline",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [
+        {
+          "spdx": "MIT",
+          "holder": "Sierra Research",
+          "source_url": "https://github.com/sierra-research/tau2-bench",
+          "attribution": "Copyright Sierra Research. τ²-bench airline tasks licensed under MIT."
+        }
+      ],
+      "license_notice": "Copyright Sierra Research. τ²-bench licensed under MIT.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "tau2-bench-banking-knowledge",
+      "name": "tau2-bench-banking-knowledge",
+      "version": "1.0.0",
+      "title": "τ²-bench · Banking Knowledge",
+      "summary": "τ²-bench Banking Knowledge retrieval & tool-use benchmark running deterministic grep_only knowledge lookup with DB and action verification.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "tau2_bench_world",
+      "domain": "banking_knowledge",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [
+        {
+          "spdx": "MIT",
+          "holder": "Sierra Research",
+          "source_url": "https://github.com/sierra-research/tau2-bench",
+          "attribution": "Copyright Sierra Research. τ²-bench banking knowledge tasks licensed under MIT."
+        }
+      ],
+      "license_notice": "Copyright Sierra Research. τ²-bench licensed under MIT.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "bfcl-v3-simple",
+      "name": "bfcl-v3-simple",
+      "version": "1.0.0",
+      "title": "BFCL v3 · Simple",
+      "summary": "Berkeley Function Calling Leaderboard v3 single-function invocation benchmark graded by deterministic Python AST structural matching.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "function_calling_world",
+      "domain": "simple",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "UC Berkeley Gorilla Team",
+          "source_url": "https://github.com/ShishirPatil/gorilla",
+          "attribution": "Copyright UC Berkeley Gorilla Team. BFCL v3 licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright UC Berkeley Gorilla Team. BFCL v3 licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "bfcl-v3-multiple",
+      "name": "bfcl-v3-multiple",
+      "version": "1.0.0",
+      "title": "BFCL v3 · Multiple",
+      "summary": "Berkeley Function Calling Leaderboard v3 multi-candidate function selection benchmark graded by deterministic Python AST matching.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "function_calling_world",
+      "domain": "multiple",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "UC Berkeley Gorilla Team",
+          "source_url": "https://github.com/ShishirPatil/gorilla",
+          "attribution": "Copyright UC Berkeley Gorilla Team. BFCL v3 licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright UC Berkeley Gorilla Team. BFCL v3 licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "bfcl-v3-parallel",
+      "name": "bfcl-v3-parallel",
+      "version": "1.0.0",
+      "title": "BFCL v3 · Parallel",
+      "summary": "Berkeley Function Calling Leaderboard v3 parallel batch tool-call benchmark graded by unordered bipartite AST call matching.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "function_calling_world",
+      "domain": "parallel",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "UC Berkeley Gorilla Team",
+          "source_url": "https://github.com/ShishirPatil/gorilla",
+          "attribution": "Copyright UC Berkeley Gorilla Team. BFCL v3 licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright UC Berkeley Gorilla Team. BFCL v3 licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "bfcl-v3-multi-turn",
+      "name": "bfcl-v3-multi-turn",
+      "version": "1.0.0",
+      "title": "BFCL v3 · Multi-Turn",
+      "summary": "Berkeley Function Calling Leaderboard v3 stateful multi-turn virtual filesystem & ticket API benchmark graded by deterministic final-state diff.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "function_calling_world",
+      "domain": "multi_turn",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "UC Berkeley Gorilla Team",
+          "source_url": "https://github.com/ShishirPatil/gorilla",
+          "attribution": "Copyright UC Berkeley Gorilla Team. BFCL v3 licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright UC Berkeley Gorilla Team. BFCL v3 licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "toolbench-g1-g3",
+      "name": "toolbench-g1-g3",
+      "version": "1.0.0",
+      "title": "ToolBench · G1–G3",
+      "summary": "Multi-step REST API composition benchmark across G1–G3 tool categories graded by deterministic execution state and required API calls.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "function_calling_world",
+      "domain": "toolbench",
+      "modalities": ["text", "tools"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "OpenBMB",
+          "source_url": "https://github.com/OpenBMB/ToolBench",
+          "attribution": "Copyright OpenBMB. ToolBench licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright OpenBMB. ToolBench licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "reasoning-core-symbolic",
+      "name": "reasoning-core-symbolic",
+      "version": "1.0.0",
+      "title": "Reasoning Core · Symbolic",
+      "summary": "Programmatically verified symbolic reasoning benchmark covering propositional SAT/entailment, STRIPS planning, CFG derivations, shortest graph paths, and modular arithmetic.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "verifiable_reasoning_world",
+      "domain": "symbolic_reasoning",
+      "modalities": ["text"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [
+        {
+          "spdx": "MIT",
+          "holder": "Damien Sileo (reasoning-core authors)",
+          "source_url": "https://github.com/sileod/reasoning-core",
+          "attribution": "Copyright reasoning-core authors. Licensed under MIT."
+        }
+      ],
+      "license_notice": "Copyright reasoning-core authors. Licensed under MIT.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "gsm8k",
+      "name": "gsm8k",
+      "version": "1.0.0",
+      "title": "GSM8K",
+      "summary": "Grade-school multi-step math word problems verified by canonical exact rational numeric equivalence.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "verifiable_reasoning_world",
+      "domain": "grade_school_math",
+      "modalities": ["text"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [
+        {
+          "spdx": "MIT",
+          "holder": "OpenAI",
+          "source_url": "https://github.com/openai/grade-school-math",
+          "attribution": "Copyright OpenAI. GSM8K licensed under MIT."
+        }
+      ],
+      "license_notice": "Copyright OpenAI. GSM8K licensed under MIT.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "math-500",
+      "name": "math-500",
+      "version": "1.0.0",
+      "title": "MATH-500",
+      "summary": "Competition mathematics benchmark graded by LaTeX boxed-answer extraction and symbolic algebraic equivalence.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "verifiable_reasoning_world",
+      "domain": "competition_math",
+      "modalities": ["text"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [],
+      "license_notice": "",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": null,
+      "confirmed_on": null,
+      "unconfirmed_reason": "Upstream MATH dataset is disabled on Hugging Face and the MATH-500 mirror has no licence field."
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "humaneval-plus",
+      "name": "humaneval-plus",
+      "version": "1.0.0",
+      "title": "HumanEval+",
+      "summary": "EvalPlus HumanEval+ Python code synthesis benchmark verified in an isolated subprocess sandbox against held-out edge-case tests.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "verifiable_reasoning_world",
+      "domain": "code_generation",
+      "modalities": ["text", "coding"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "EvalPlus Authors",
+          "source_url": "https://github.com/evalplus/evalplus",
+          "attribution": "Copyright EvalPlus Authors. HumanEval+ licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright EvalPlus Authors. HumanEval+ licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "mbpp-plus",
+      "name": "mbpp-plus",
+      "version": "1.0.0",
+      "title": "MBPP+",
+      "summary": "EvalPlus MBPP+ Python programming benchmark verified in an isolated subprocess sandbox against held-out test assertions.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "verifiable_reasoning_world",
+      "domain": "code_generation",
+      "modalities": ["text", "coding"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "EvalPlus Authors",
+          "source_url": "https://github.com/evalplus/evalplus",
+          "attribution": "Copyright EvalPlus Authors. MBPP+ licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright EvalPlus Authors. MBPP+ licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "terminal-bench-2",
+      "name": "terminal-bench-2",
+      "version": "1.0.0",
+      "title": "Terminal-Bench 2",
+      "summary": "Harbor-format isolated terminal & systems engineering benchmark with path-jailed workspace tools and post-exit held-out verification tests.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "container_shell_world",
+      "domain": "cli_systems",
+      "modalities": ["text", "coding"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Harbor Framework Authors",
+          "source_url": "https://github.com/harbor-framework/terminal-bench-2",
+          "attribution": "Copyright Harbor Framework Authors. Terminal-Bench 2 licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Harbor Framework Authors. Terminal-Bench 2 licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "endless-terminals",
+      "name": "endless-terminals",
+      "version": "1.0.0",
+      "title": "Endless Terminals",
+      "summary": "Procedural DevOps & shell automation benchmark with train/test splits and isolated post-exit held-out verification tests.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "container_shell_world",
+      "domain": "terminal_ops",
+      "modalities": ["text", "coding"],
+      "package_license": {
+        "spdx": "Apache-2.0",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under Apache-2.0."
+      },
+      "data_licenses": [
+        {
+          "spdx": "Apache-2.0",
+          "holder": "Endless Terminals Authors",
+          "source_url": "https://github.com/kanishkg/endless-terminals",
+          "attribution": "Copyright Endless Terminals Authors. Licensed under Apache-2.0."
+        }
+      ],
+      "license_notice": "Copyright Endless Terminals Authors. Licensed under the Apache License, Version 2.0.",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": "Future AGI Engineering",
+      "confirmed_on": "2026-12-21"
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "ctf-security-bench",
+      "name": "ctf-security-bench",
+      "version": "1.0.0",
+      "title": "CTF Security Bench",
+      "summary": "Isolated capture-the-flag security forensics & crypto benchmark graded by constant-time SHA-256 flag digest verification.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "container_shell_world",
+      "domain": "security_ctf",
+      "modalities": ["text", "coding"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [],
+      "license_notice": "",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": null,
+      "confirmed_on": null,
+      "unconfirmed_reason": "Upstream repository URL returns 404; awaiting working upstream verification."
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "swe-bench-verified",
+      "name": "swe-bench-verified",
+      "version": "1.0.0",
+      "title": "SWE-bench Verified",
+      "summary": "Real-world Git repository bug-fix benchmark verified in an isolated grading copy via held-out test_patch and FAIL_TO_PASS / PASS_TO_PASS suites.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "swe_repo_patch_world",
+      "domain": "software_engineering",
+      "modalities": ["text", "coding"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [],
+      "license_notice": "",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": null,
+      "confirmed_on": null,
+      "unconfirmed_reason": "Dataset has no licence field and tasks incorporate third-party repository code; awaiting confirmation."
+    },
+    {
+      "source_kind": "public_benchmark",
+      "source_name": "swe-rebench-v2",
+      "name": "swe-rebench-v2",
+      "version": "1.0.0",
+      "title": "SWE-rebench v2",
+      "summary": "Contamination-resistant repository bug-fix benchmark with train/test splits verified via held-out test_patch and FAIL_TO_PASS / PASS_TO_PASS tests.",
+      "packaging_kind": "release_pair",
+      "runtime_kind": "swe_repo_patch_world",
+      "domain": "software_engineering",
+      "modalities": ["text", "coding"],
+      "package_license": {
+        "spdx": "MIT",
+        "holder": "Future AGI",
+        "source_url": "https://github.com/future-agi/agent-learning-kit",
+        "attribution": "Future AGI benchmark adapter, licensed under MIT."
+      },
+      "data_licenses": [],
+      "license_notice": "",
+      "answer_exposure": "public_upstream",
+      "confirmed_by": null,
+      "confirmed_on": null,
+      "unconfirmed_reason": "Published dataset is CC-BY-4.0 while catalogue records MIT; awaiting attribution and licence confirmation."
+    }
+  ]
+}

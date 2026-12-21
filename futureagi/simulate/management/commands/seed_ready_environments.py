@@ -18,6 +18,7 @@ from pathlib import Path
 from django.core.management.base import BaseCommand, CommandError
 
 from simulate.services import ready_environments
+from simulate.services.env_hub.publishing import EnvHubPublishError
 from simulate.services.ready_environments import PINNED, ReadyEnvironmentError
 
 
@@ -46,12 +47,18 @@ class Command(BaseCommand):
                 seeded = ready_environments.seed(options["list"], lock_releases=True)
             else:
                 seeded = ready_environments.seed(options["list"])
-        except ReadyEnvironmentError as exc:
+        except (ReadyEnvironmentError, EnvHubPublishError) as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(
             f"ready environments: {len(seeded.registered)} registered, "
             f"{len(seeded.present)} already present, {len(seeded.locked)} locked, {len(seeded.failed)} failed"
         )
+        if seeded.hub is not None:
+            self.stdout.write(
+                f"env hub official: {len(seeded.hub.published)} published, "
+                f"{len(seeded.hub.unpublished)} unpublished, "
+                f"{len(seeded.hub.skipped_removed)} removed"
+            )
         for name, reason in seeded.failed.items():
             self.stderr.write(f"  {name}: {reason}")
         if seeded.failed:

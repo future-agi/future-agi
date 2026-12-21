@@ -20,7 +20,10 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from simulate.services.env_hub.publishing import SeedOfficialResult
 
 import httpx
 import structlog
@@ -56,6 +59,7 @@ class Seeded:
     present: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
     locked: list[str] = field(default_factory=list)
+    hub: SeedOfficialResult | None = None
 
 
 def pinned(path: Path = PINNED) -> dict[str, Any]:
@@ -186,6 +190,7 @@ def seed(
     *,
     fetch: Callable[..., bytes] | None = None,
     lock_releases: bool = False,
+    seed_hub: bool = True,
 ) -> Seeded:
     """Register every pinned ready environment not registered yet. One that fails is reported
     and the rest still register, except that once the download host cannot be reached the
@@ -226,6 +231,10 @@ def seed(
         seeded.registered.append(name)
         if lock_releases:
             _lock_registered(entry, seeded)
+    if seed_hub:
+        from simulate.services.env_hub.publishing import seed_official
+
+        seeded.hub = seed_official(ready_environments_path=path)
     return seeded
 
 

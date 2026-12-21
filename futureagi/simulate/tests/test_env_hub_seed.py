@@ -1,0 +1,1065 @@
+"""Tests for the official Environment Hub manifest, publish_version(), and official seed."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from django.core.management import call_command
+from django.utils import timezone
+
+from accounts.models.organization import Organization
+from omega_hub.models import Publisher
+from omega_hub.services.refs import REF as OMEGA_HUB_REF_RE
+from omega_hub.services.refs import semver_key
+from simulate.models import (
+    HarnessEnvironmentRelease,
+    HarnessReleaseLock,
+    HarnessSuiteRelease,
+)
+from simulate.models.env_hub import (
+    EnvHubEntry,
+    EnvHubEntryStatus,
+    EnvHubVersion,
+    EnvHubVisibility,
+)
+from simulate.selectors.env_hub import (
+    public_latest_versions,
+    public_notice_entry,
+    public_versions,
+)
+from simulate.serializers.env_hub import (
+    CatalogDataSource,
+    CatalogGroup,
+    serialize_catalog,
+    serialize_catalog_entry,
+    validate_catalog_document,
+)
+from simulate.services import harness_releases as releases
+from simulate.services import ready_environments as ready
+from simulate.services.env_hub.licenses import LicenseErrorCode
+from simulate.services.env_hub.publishing import (
+    OFFICIAL_MANIFEST_PATH,
+    OFFICIAL_MANIFEST_SCHEMA,
+    OFFICIAL_NAME_OVERRIDES,
+    OFFICIAL_PUBLISHER_HANDLE,
+    EnvHubPublishError,
+    OfficialSourceKind,
+    PublishErrorCode,
+    SuiteDataSource,
+    UnpublishedReason,
+    ensure_official_publisher,
+    load_official_manifest,
+    official_hub_name,
+    publish_version,
+    read_suite_facts,
+    register_hub_release,
+    require_non_system_organization,
+    seed_official,
+)
+from simulate.services.public_benchmark_runtime import (
+    SOURCE_MODE_BUNDLED_SUITE,
+    SOURCE_MODE_PINNED_ARCHIVE,
+)
+from simulate.tests.test_ready_environments import URL as READY_URL
+from simulate.tests.test_ready_environments import _pack, _sealed
+
+pytestmark = pytest.mark.django_db
+
+READY_ENVIRONMENTS_PATH = (
+    Path(__file__).resolve().parent.parent / "ready_environments.json"
+)
+PUBLIC_BENCHMARK_CATALOG_PATH = (
+    Path(__file__).resolve().parent.parent / "services" / "public_benchmark_catalog.json"
+)
+
+XE21_UNCONFIRMED_NAMES = frozenset(
+    {
+        "math-500",
+        "swe-rebench-v2",
+        "swe-bench-verified",
+        "ctf-security-bench",
+    }
+)
+
+
+def _digest(seed_text: str) -> str:
+    return "sha256:" + hashlib.sha256(seed_text.encode("utf-8")).hexdigest()
+
+
+def _create_system_release_pair(
+    *,
+    env_name: str,
+    suite_name: str,
+    env_manifest: dict[str, Any] | None = None,
+    suite_manifest: dict[str, Any] | None = None,
+    splits: dict[str, str] | None = None,
+    locked: bool = False,
+    organization: Organization | None = None,
+) -> tuple[HarnessEnvironmentRelease, HarnessSuiteRelease]:
+    env_digest = _digest(f"env:{env_name}:{organization}")
+    suite_digest = _digest(f"suite:{suite_name}:{organization}")
+    environment_release = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=organization,
+        workspace=None,
+        digest=env_digest,
+        name=env_name,
+        object_key=f"harness-releases/test/env/{env_name}.tar.gz",
+        manifest=env_manifest if env_manifest is not None else {"name": env_name},
+    )
+    suite_release = HarnessSuiteRelease.no_workspace_objects.create(
+        organization=organization,
+        workspace=None,
+        digest=suite_digest,
+        name=suite_name,
+        environment=environment_release,
+        object_key=f"harness-releases/test/suite/{suite_name}.tar.gz",
+        manifest=(
+            suite_manifest
+            if suite_manifest is not None
+            else {
+                "name": suite_name,
+                "scenarios": [
+                    {"key": "task-1", "path": "scenarios/task-1", "origin": "base"},
+                    {"key": "task-2", "path": "scenarios/task-2", "origin": "base"},
+                ],
+            }
+        ),
+        splits=splits,
+    )
+    if locked:
+        lock_splits = splits or {"task-1": "train", "task-2": "test"}
+        train_count = sum(1 for value in lock_splits.values() if value == "train")
+        test_count = sum(1 for value in lock_splits.values() if value == "test")
+        HarnessReleaseLock._base_manager.create(
+            suite=suite_release,
+            digest=_digest(f"lock:{suite_digest}"),
+            document={
+                "schema_version": "futureagi.ready-release-lock.v1",
+                "environment": env_digest,
+                "suite": suite_digest,
+                "splits": lock_splits,
+                "train": train_count,
+                "test": test_count,
+                "scorer": {"suite": suite_digest, "policy_profile": {}},
+                "proof_sha256": "0" * 64,
+            },
+            locked_at=datetime(2026, 12, 20, 12, 0, 0, tzinfo=UTC),
+        )
+    return environment_release, suite_release
+
+
+def _sample_official_row(**overrides: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "source_kind": OfficialSourceKind.READY_ENVIRONMENT.value,
+        "source_name": "retail",
+        "name": "retail",
+        "version": "1.0.0",
+        "title": "Retail Customer Support",
+        "summary": "Multi-turn retail support environment.",
+        "packaging_kind": EnvHubVersion.Packaging.RELEASE_PAIR.value,
+        "runtime_kind": "postgres_world",
+        "domain": "retail",
+        "modalities": ["text", "tools"],
+        "package_license": {
+            "spdx": "Apache-2.0",
+            "holder": "Future AGI",
+            "source_url": "https://github.com/future-agi/agent-learning-kit",
+            "attribution": "Copyright Future AGI. Licensed under Apache-2.0.",
+        },
+        "data_licenses": [
+            {
+                "spdx": "Apache-2.0",
+                "holder": "Future AGI",
+                "source_url": "https://github.com/future-agi/agent-learning-kit",
+                "attribution": "Retail scenarios by Future AGI, Apache-2.0.",
+            }
+        ],
+        "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
+        "answer_exposure": EnvHubVersion.AnswerExposure.PUBLIC_UPSTREAM.value,
+        "confirmed_by": "Future AGI Engineering",
+        "confirmed_on": "2026-12-21",
+    }
+    row.update(overrides)
+    return row
+
+
+def _write_manifest(tmp_path: Path, entries: list[dict[str, Any]]) -> Path:
+    manifest_path = tmp_path / "env_hub_official.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schema_version": OFFICIAL_MANIFEST_SCHEMA,
+                "entries": entries,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return manifest_path
+
+
+def _create_publisher(
+    organization: Organization,
+    *,
+    handle: str = "acme-org",
+    tier: str = Publisher.Tier.COMMUNITY,
+    suspended_at: datetime | None = None,
+    erased_at: datetime | None = None,
+) -> Publisher:
+    return Publisher.objects.create(
+        handle=handle,
+        kind=Publisher.Kind.ORGANIZATION,
+        owner_org=None if erased_at is not None else organization,
+        display_name=handle.replace("-", " ").title(),
+        website="https://example.com",
+        tier=tier,
+        suspended_at=suspended_at,
+        erased_at=erased_at,
+    )
+
+
+def _create_version(
+    entry: EnvHubEntry,
+    *,
+    version: str = "1.0.0",
+    license_spdx: str = "Apache-2.0",
+    data_licenses: list[dict[str, Any]] | None = None,
+    commercial_safe: bool = True,
+    byo_only: bool = False,
+    environment_release: HarnessEnvironmentRelease | None = None,
+    suite_release: HarnessSuiteRelease | None = None,
+    public_suite_release: HarnessSuiteRelease | None = None,
+    yanked_at: datetime | None = None,
+) -> EnvHubVersion:
+    return EnvHubVersion.objects.create(
+        entry=entry,
+        version=version,
+        semver_key=semver_key(version),
+        packaging_kind=EnvHubVersion.Packaging.RELEASE_PAIR,
+        runtime_kind="postgres_world",
+        license_spdx=license_spdx,
+        license_notice="Copyright Example. Licensed under Apache-2.0.",
+        data_licenses=data_licenses if data_licenses is not None else [],
+        commercial_safe=commercial_safe,
+        byo_only=byo_only,
+        domain="retail",
+        modalities=["text", "tools"],
+        answer_exposure=EnvHubVersion.AnswerExposure.PUBLIC_UPSTREAM,
+        environment_release=environment_release,
+        suite_release=suite_release,
+        public_suite_release=public_suite_release,
+        environment_digest=environment_release.digest if environment_release else "",
+        suite_digest=suite_release.digest if suite_release else "",
+        yanked_at=yanked_at,
+    )
+
+
+# --- 1. Official manifest structure, inventory, and name mapping ----------------------------
+
+
+def test_committed_official_manifest_has_exact_31_rows_matching_sources_and_name_map():
+    assert OFFICIAL_MANIFEST_PATH.is_file()
+    raw = json.loads(OFFICIAL_MANIFEST_PATH.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == OFFICIAL_MANIFEST_SCHEMA
+
+    rows = load_official_manifest(OFFICIAL_MANIFEST_PATH)
+    assert len(rows) == 31
+
+    ready_doc = json.loads(READY_ENVIRONMENTS_PATH.read_text(encoding="utf-8"))
+    expected_ready_names = {entry["name"] for entry in ready_doc["environments"]}
+    assert len(expected_ready_names) == 9
+
+    benchmark_doc = json.loads(
+        PUBLIC_BENCHMARK_CATALOG_PATH.read_text(encoding="utf-8")
+    )
+    expected_benchmark_ids = {entry["id"] for entry in benchmark_doc["benchmarks"]}
+    assert len(expected_benchmark_ids) == 22
+
+    ready_rows = [
+        row for row in rows if row.source_kind == OfficialSourceKind.READY_ENVIRONMENT
+    ]
+    benchmark_rows = [
+        row for row in rows if row.source_kind == OfficialSourceKind.PUBLIC_BENCHMARK
+    ]
+    assert len(ready_rows) == 9
+    assert len(benchmark_rows) == 22
+    assert {row.source_name for row in ready_rows} == expected_ready_names
+    assert {row.source_name for row in benchmark_rows} == expected_benchmark_ids
+
+    # Explicit name map: hr -> hr-operations, underscores -> hyphens; valid omega_hub refs.
+    by_source = {row.source_name: row for row in ready_rows}
+    assert by_source["hr"].name == "hr-operations"
+    assert by_source["clinic_scheduling"].name == "clinic-scheduling"
+    assert by_source["internal_it"].name == "internal-it"
+    assert by_source["internal_knowledge"].name == "internal-knowledge"
+    assert by_source["saas_subscriptions"].name == "saas-subscriptions"
+    assert by_source["sales_intake"].name == "sales-intake"
+    assert by_source["service_scheduling"].name == "service-scheduling"
+    assert by_source["banking"].name == "banking"
+    assert by_source["retail"].name == "retail"
+    assert OFFICIAL_NAME_OVERRIDES["hr"] == "hr-operations"
+    assert official_hub_name("hr") == "hr-operations"
+    assert official_hub_name("clinic_scheduling") == "clinic-scheduling"
+
+    for row in rows:
+        assert "_" not in row.name
+        assert OMEGA_HUB_REF_RE.fullmatch(f"{OFFICIAL_PUBLISHER_HANDLE}/{row.name}")
+
+    # data_source, task_count, and split_counts are NEVER typed by hand in env_hub_official.json.
+    for raw_entry in raw["entries"]:
+        assert "data_source" not in raw_entry
+        assert "task_count" not in raw_entry
+        assert "split_counts" not in raw_entry
+
+    # Exactly the 4 XE-21 rows ship unconfirmed; the remaining 27 are confirmed.
+    unconfirmed = {
+        row.name
+        for row in rows
+        if row.confirmed_by is None or row.confirmed_on is None or not row.data_licenses
+    }
+    assert unconfirmed == XE21_UNCONFIRMED_NAMES
+
+
+@pytest.mark.parametrize(
+    "forbidden_field",
+    [
+        {"data_source": "upstream_pinned"},
+        {"task_count": 40},
+        {"split_counts": {"train": 30, "test": 10}},
+    ],
+)
+def test_load_official_manifest_refuses_hand_typed_suite_facts(
+    tmp_path, forbidden_field
+):
+    manifest_path = _write_manifest(tmp_path, [_sample_official_row(**forbidden_field)])
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        load_official_manifest(manifest_path)
+    assert exc_info.value.code == PublishErrorCode.INVALID_MANIFEST
+
+
+# --- 2. Official seed: XE-21 unconfirmed rows and confirmation/licence gates ----------------
+
+
+def test_seed_official_publishes_27_confirmed_and_leaves_4_xe21_unpublished():
+    result = seed_official()
+
+    assert len(result.published) == 27
+    assert set(result.unpublished) == XE21_UNCONFIRMED_NAMES
+    assert result.skipped_removed == []
+    assert result.skipped_quarantined == []
+
+    publisher = Publisher.objects.get(handle=OFFICIAL_PUBLISHER_HANDLE)
+    assert publisher.tier == Publisher.Tier.OFFICIAL
+    assert publisher.kind == Publisher.Kind.ORGANIZATION
+
+    assert EnvHubEntry.no_workspace_objects.filter(publisher=publisher).count() == 31
+    assert EnvHubVersion.no_workspace_objects.filter(
+        entry__publisher=publisher
+    ).count() == 31
+    assert public_versions().count() == 27
+    assert public_latest_versions().count() == 27
+
+    for name in XE21_UNCONFIRMED_NAMES:
+        entry = EnvHubEntry.no_workspace_objects.get(publisher=publisher, name=name)
+        version = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
+        assert entry.latest_version_id is None
+        assert version.published_at is None
+        assert not public_versions().filter(entry=entry).exists()
+
+    # The 27 published rows serialize cleanly against futureagi.env-catalog.v1.
+    catalog = serialize_catalog(
+        public_latest_versions(include_preview=True),
+        include_preview=True,
+    )
+    validate_catalog_document(catalog)
+    assert len(catalog["entries"]) == 27
+    published_names = {entry["name"] for entry in catalog["entries"]}
+    assert published_names.isdisjoint(XE21_UNCONFIRMED_NAMES)
+    assert "hr-operations" in published_names
+    assert "clinic-scheduling" in published_names
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected_reason"),
+    [
+        ({"package_license": None}, UnpublishedReason.MISSING_PACKAGE_LICENSE.value),
+        (
+            {
+                "package_license": {
+                    "spdx": "",
+                    "holder": "Future AGI",
+                    "source_url": "https://github.com/future-agi",
+                    "attribution": "Attribution",
+                }
+            },
+            UnpublishedReason.MISSING_PACKAGE_LICENSE.value,
+        ),
+        (
+            {
+                "package_license": {
+                    "spdx": "UNVERIFIED",
+                    "holder": "Future AGI",
+                    "source_url": "https://github.com/future-agi",
+                    "attribution": "Attribution",
+                }
+            },
+            UnpublishedReason.MISSING_PACKAGE_LICENSE.value,
+        ),
+        ({"data_licenses": []}, UnpublishedReason.MISSING_DATA_LICENSES.value),
+        ({"data_licenses": None}, UnpublishedReason.MISSING_DATA_LICENSES.value),
+        ({"answer_exposure": None}, UnpublishedReason.MISSING_ANSWER_EXPOSURE.value),
+        ({"answer_exposure": ""}, UnpublishedReason.MISSING_ANSWER_EXPOSURE.value),
+        ({"confirmed_by": None}, UnpublishedReason.MISSING_CONFIRMATION.value),
+        ({"confirmed_by": "   "}, UnpublishedReason.MISSING_CONFIRMATION.value),
+        ({"confirmed_on": None}, UnpublishedReason.MISSING_CONFIRMATION.value),
+        (
+            {"confirmed_on": "not-a-date"},
+            UnpublishedReason.INVALID_CONFIRMATION_DATE.value,
+        ),
+        (
+            {
+                "data_licenses": [
+                    {
+                        "spdx": "CC-BY-NC-4.0",
+                        "holder": "Upstream",
+                        "source_url": "https://example.org/nc",
+                        "attribution": "Non-commercial data",
+                    }
+                ]
+            },
+            UnpublishedReason.LICENSE_NOT_ALLOWED.value,
+        ),
+        (
+            {
+                "data_licenses": [
+                    {
+                        "spdx": "CC-BY-ND-4.0",
+                        "holder": "Upstream",
+                        "source_url": "https://example.org/nd",
+                        "attribution": "No derivatives data",
+                    }
+                ]
+            },
+            UnpublishedReason.LICENSE_NOT_ALLOWED.value,
+        ),
+        (
+            {
+                "package_license": {
+                    "spdx": "LicenseRef-Proprietary",
+                    "holder": "Future AGI",
+                    "source_url": "https://example.org/prop",
+                    "attribution": "Proprietary",
+                }
+            },
+            UnpublishedReason.LICENSE_NOT_ALLOWED.value,
+        ),
+        (
+            {"license_notice": ""},
+            UnpublishedReason.MISSING_LICENSE_NOTICE.value,
+        ),
+    ],
+)
+def test_seed_official_refuses_to_publish_incomplete_or_disallowed_rows(
+    tmp_path, overrides, expected_reason
+):
+    manifest_path = _write_manifest(tmp_path, [_sample_official_row(**overrides)])
+
+    result = seed_official(manifest_path=manifest_path)
+
+    assert result.published == []
+    assert result.unpublished == {"retail": expected_reason}
+    assert public_versions().count() == 0
+
+    entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
+    )
+    assert entry.latest_version_id is None
+    for version in EnvHubVersion.no_workspace_objects.filter(entry=entry):
+        assert version.published_at is None
+
+
+# --- 3. Sealed suite facts: data_source, task_count, and immutable release names -----------
+
+
+def test_seed_official_reads_data_source_and_task_count_from_sealed_suites_without_renaming_releases():
+    hr_env, hr_suite = _create_system_release_pair(
+        env_name="hr",
+        suite_name="hr_base",
+        suite_manifest={
+            "name": "hr_base",
+            "scenarios": [
+                {"key": f"hr-{index}", "path": f"scenarios/hr-{index}", "origin": "base"}
+                for index in range(1, 13)
+            ],
+        },
+        splits={
+            **{f"hr-{index}": "train" for index in range(1, 9)},
+            **{f"hr-{index}": "test" for index in range(9, 13)},
+        },
+        locked=True,
+    )
+    tau_env, tau_suite = _create_system_release_pair(
+        env_name="tau-59a200c-retail",
+        suite_name="tau-59a200c-retail-suite",
+        env_manifest={
+            "source": "public_benchmark",
+            "benchmark_id": "tau-bench-retail",
+            "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
+            "upstream_total_tasks": 115,
+            "upstream_url": "https://github.com/sierra-research/tau-bench",
+        },
+        suite_manifest={
+            "name": "tau-59a200c-retail-suite",
+            "source": "public_benchmark",
+            "benchmark_id": "tau-bench-retail",
+            "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
+            "scenarios": [
+                {"key": f"tau-train-{index}", "path": f"scenarios/t{index}", "origin": "base", "split": "train"}
+                for index in range(1, 11)
+            ]
+            + [
+                {"key": f"tau-test-{index}", "path": f"scenarios/e{index}", "origin": "base", "split": "test"}
+                for index in range(1, 6)
+            ],
+        },
+    )
+    bfcl_env, bfcl_suite = _create_system_release_pair(
+        env_name="bfcl-v3-simple",
+        suite_name="bfcl-v3-simple-suite",
+        env_manifest={
+            "source": "public_benchmark",
+            "benchmark_id": "bfcl-v3-simple",
+            "source_mode": SOURCE_MODE_BUNDLED_SUITE,
+            "upstream_total_tasks": 400,
+            "upstream_url": "https://github.com/ShishirPatil/gorilla",
+            "test_only": True,
+        },
+        suite_manifest={
+            "name": "bfcl-v3-simple-suite",
+            "source": "public_benchmark",
+            "benchmark_id": "bfcl-v3-simple",
+            "source_mode": SOURCE_MODE_BUNDLED_SUITE,
+            "scenarios": [
+                {"key": f"bfcl-{index}", "path": f"scenarios/b{index}", "origin": "base", "split": "test"}
+                for index in range(1, 6)
+            ],
+        },
+    )
+
+    result = seed_official()
+
+    # Sealed release names are never changed.
+    hr_env.refresh_from_db()
+    hr_suite.refresh_from_db()
+    assert hr_env.name == "hr"
+    assert hr_suite.name == "hr_base"
+
+    # Ready environment: hr -> hr-operations, upstream_pinned, 12 tasks (8 train / 4 test), locked -> certified.
+    assert result.data_sources["hr-operations"] == SuiteDataSource.UPSTREAM_PINNED
+    assert result.task_counts["hr-operations"] == 12
+    hr_version = EnvHubVersion.no_workspace_objects.select_related(
+        "entry", "entry__publisher", "environment_release", "suite_release"
+    ).get(entry__name="hr-operations")
+    assert hr_version.environment_release_id == hr_env.id
+    assert hr_version.suite_release_id == hr_suite.id
+    assert hr_version.task_count == 12
+    assert hr_version.split_counts == {"train": 8, "test": 4}
+    assert hr_version.certification_status == EnvHubVersion.Certification.CERTIFIED
+    assert hr_version.certified_at is not None
+
+    hr_serialized = serialize_catalog_entry(hr_version, include_preview=False)
+    assert hr_serialized["ref"] == "@futureagi/hr-operations"
+    assert hr_serialized["ors_name"] == "hr@hr_base"
+    assert hr_serialized["data_source"] == CatalogDataSource.FULL.value
+    assert hr_serialized["group"] == CatalogGroup.ENVIRONMENTS.value
+    assert hr_serialized["task_count"] == 12
+
+    # Upstream-pinned public benchmark: data_source=upstream_pinned -> catalog "full" / "environments".
+    assert result.data_sources["tau-bench-retail"] == SuiteDataSource.UPSTREAM_PINNED
+    assert result.task_counts["tau-bench-retail"] == 15
+    tau_version = EnvHubVersion.no_workspace_objects.select_related(
+        "entry", "entry__publisher", "environment_release", "suite_release"
+    ).get(entry__name="tau-bench-retail")
+    assert tau_version.environment_release_id == tau_env.id
+    assert tau_version.suite_release_id == tau_suite.id
+    assert tau_version.task_count == 15
+    assert tau_version.split_counts == {"train": 10, "test": 5}
+    tau_serialized = serialize_catalog_entry(tau_version, include_preview=False)
+    assert tau_serialized["data_source"] == CatalogDataSource.FULL.value
+    assert tau_serialized["group"] == CatalogGroup.ENVIRONMENTS.value
+    assert tau_serialized["task_count"] == 15
+
+    # Bundled reference-tasks benchmark: data_source=reference_tasks -> catalog "reference_tasks" / "benchmark_preview".
+    assert result.data_sources["bfcl-v3-simple"] == SuiteDataSource.REFERENCE_TASKS
+    assert result.task_counts["bfcl-v3-simple"] == 5
+    bfcl_version = EnvHubVersion.no_workspace_objects.select_related(
+        "entry", "entry__publisher", "environment_release", "suite_release"
+    ).get(entry__name="bfcl-v3-simple")
+    assert bfcl_version.environment_release_id == bfcl_env.id
+    assert bfcl_version.suite_release_id == bfcl_suite.id
+    assert bfcl_version.task_count == 5
+    assert bfcl_version.split_counts == {"train": 0, "test": 5}
+    bfcl_serialized = serialize_catalog_entry(bfcl_version, include_preview=False)
+    assert bfcl_serialized["data_source"] == CatalogDataSource.REFERENCE_TASKS.value
+    assert bfcl_serialized["group"] == CatalogGroup.BENCHMARK_PREVIEW.value
+    assert bfcl_serialized["ors_name"] is None
+    assert bfcl_serialized["task_count"] == 5
+    assert bfcl_serialized["upstream_task_count"] == 400
+
+    # Unsealed benchmark has None task_count and None data_source (never fabricated).
+    assert result.data_sources["gsm8k"] is None
+    assert result.task_counts["gsm8k"] is None
+    gsm8k_version = EnvHubVersion.no_workspace_objects.get(entry__name="gsm8k")
+    assert gsm8k_version.task_count is None
+    assert gsm8k_version.split_counts == {}
+
+
+def test_read_suite_facts_handles_none_suite():
+    facts = read_suite_facts(None, None)
+    assert facts.data_source is None
+    assert facts.task_count is None
+    assert dict(facts.split_counts) == {}
+    assert facts.certification_status == EnvHubVersion.Certification.NONE
+    assert facts.certified_at is None
+
+
+# --- 4. Idempotency & removed entry preservation --------------------------------------------
+
+
+def test_seed_official_is_idempotent_on_repeat_runs():
+    first = seed_official()
+    snapshot_entries = list(
+        EnvHubEntry.no_workspace_objects.order_by("name").values(
+            "id", "name", "status", "title", "summary", "latest_version_id"
+        )
+    )
+    snapshot_versions = list(
+        EnvHubVersion.no_workspace_objects.order_by("entry__name", "version").values(
+            "id",
+            "entry_id",
+            "version",
+            "license_spdx",
+            "data_licenses",
+            "task_count",
+            "split_counts",
+            "published_at",
+        )
+    )
+
+    second = seed_official()
+
+    assert first.published == second.published
+    assert first.unpublished == second.unpublished
+    assert (
+        list(
+            EnvHubEntry.no_workspace_objects.order_by("name").values(
+                "id", "name", "status", "title", "summary", "latest_version_id"
+            )
+        )
+        == snapshot_entries
+    )
+    assert (
+        list(
+            EnvHubVersion.no_workspace_objects.order_by(
+                "entry__name", "version"
+            ).values(
+                "id",
+                "entry_id",
+                "version",
+                "license_spdx",
+                "data_licenses",
+                "task_count",
+                "split_counts",
+                "published_at",
+            )
+        )
+        == snapshot_versions
+    )
+    assert Publisher.objects.filter(handle=OFFICIAL_PUBLISHER_HANDLE).count() == 1
+
+
+def test_seed_official_preserves_removed_and_quarantined_entries():
+    seed_official()
+
+    removed_entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
+    )
+    removed_entry.status = EnvHubEntryStatus.REMOVED
+    removed_entry.save(update_fields=["status"])
+
+    quarantined_entry = EnvHubEntry.no_workspace_objects.get(
+        publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="banking"
+    )
+    quarantined_entry.status = EnvHubEntryStatus.QUARANTINED
+    quarantined_entry.save(update_fields=["status"])
+
+    second = seed_official()
+
+    assert "retail" in second.skipped_removed
+    assert "retail" not in second.published
+    assert "banking" in second.skipped_quarantined
+    assert "banking" not in second.published
+
+    removed_entry.refresh_from_db()
+    quarantined_entry.refresh_from_db()
+    assert removed_entry.status == EnvHubEntryStatus.REMOVED
+    assert quarantined_entry.status == EnvHubEntryStatus.QUARANTINED
+    assert not public_versions().filter(entry=removed_entry).exists()
+    assert not public_versions().filter(entry=quarantined_entry).exists()
+    assert public_notice_entry(OFFICIAL_PUBLISHER_HANDLE, "retail") == removed_entry
+    assert public_notice_entry(OFFICIAL_PUBLISHER_HANDLE, "banking") == quarantined_entry
+    assert public_latest_versions().count() == 25
+
+
+# --- 5. publish_version() atomicity, semver ordering, and guards ----------------------------
+
+
+def test_publish_version_sets_published_at_and_latest_version_atomically(
+    organization, monkeypatch
+):
+    publisher = _create_publisher(organization, handle="atomic-org")
+    entry = EnvHubEntry.objects.create(
+        publisher=publisher,
+        name="atomic-world",
+        visibility=EnvHubVisibility.PRIVATE,
+        owner_org=organization,
+        title="Atomic World",
+    )
+    env_rel, suite_rel = _create_system_release_pair(
+        env_name="atomic-world",
+        suite_name="atomic-world_base",
+        organization=organization,
+    )
+    v1 = _create_version(
+        entry,
+        version="1.0.0",
+        environment_release=env_rel,
+        suite_release=suite_rel,
+    )
+
+    # Simulate a failure while saving entry.latest_version: published_at must roll back too.
+    original_save = EnvHubEntry.save
+
+    def failing_entry_save(self, *args, **kwargs):
+        if "latest_version" in (kwargs.get("update_fields") or ()):
+            raise RuntimeError("simulated entry write failure")
+        return original_save(self, *args, **kwargs)
+
+    monkeypatch.setattr(EnvHubEntry, "save", failing_entry_save)
+    with pytest.raises(RuntimeError, match="simulated entry write failure"):
+        publish_version(v1)
+    monkeypatch.setattr(EnvHubEntry, "save", original_save)
+
+    v1.refresh_from_db()
+    entry.refresh_from_db()
+    assert v1.published_at is None
+    assert entry.latest_version_id is None
+
+    # Normal publish succeeds and is idempotent on repeat calls.
+    first_ts = datetime(2026, 12, 21, 10, 0, 0, tzinfo=UTC)
+    published = publish_version(v1, published_at=first_ts)
+    entry.refresh_from_db()
+    assert published.published_at == first_ts
+    assert entry.latest_version_id == v1.id
+
+    published_again = publish_version(
+        v1, published_at=datetime(2026, 12, 22, 10, 0, 0, tzinfo=UTC)
+    )
+    assert published_again.published_at == first_ts
+
+    # Higher semver advances latest_version; older semver does not downgrade latest_version.
+    v2 = _create_version(
+        entry,
+        version="2.0.0",
+        environment_release=env_rel,
+        suite_release=suite_rel,
+    )
+    publish_version(v2)
+    entry.refresh_from_db()
+    assert entry.latest_version_id == v2.id
+
+    v1_patch = _create_version(
+        entry,
+        version="1.1.0",
+        environment_release=env_rel,
+        suite_release=suite_rel,
+    )
+    publish_version(v1_patch)
+    entry.refresh_from_db()
+    assert v1_patch.published_at is not None
+    assert entry.latest_version_id == v2.id
+
+
+def test_publish_version_refuses_removed_quarantined_yanked_inactive_and_disallowed_license(
+    organization,
+):
+    publisher = _create_publisher(organization, handle="guards-org")
+    env_rel, suite_rel = _create_system_release_pair(
+        env_name="guards-world",
+        suite_name="guards-world_base",
+        organization=organization,
+    )
+
+    # Removed entry
+    removed_entry = EnvHubEntry.objects.create(
+        publisher=publisher,
+        name="removed-world",
+        visibility=EnvHubVisibility.PUBLIC,
+        status=EnvHubEntryStatus.REMOVED,
+        title="Removed",
+    )
+    removed_version = _create_version(
+        removed_entry, environment_release=env_rel, suite_release=suite_rel
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(removed_version)
+    assert exc_info.value.code == PublishErrorCode.ENTRY_REMOVED
+
+    # Quarantined entry
+    quarantined_entry = EnvHubEntry.objects.create(
+        publisher=publisher,
+        name="quarantined-world",
+        visibility=EnvHubVisibility.PUBLIC,
+        status=EnvHubEntryStatus.QUARANTINED,
+        title="Quarantined",
+    )
+    quarantined_version = _create_version(
+        quarantined_entry, environment_release=env_rel, suite_release=suite_rel
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(quarantined_version)
+    assert exc_info.value.code == PublishErrorCode.ENTRY_QUARANTINED
+
+    # Yanked version
+    live_entry = EnvHubEntry.objects.create(
+        publisher=publisher,
+        name="yanked-world",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Live",
+    )
+    yanked_version = _create_version(
+        live_entry,
+        environment_release=env_rel,
+        suite_release=suite_rel,
+        yanked_at=timezone.now(),
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(yanked_version)
+    assert exc_info.value.code == PublishErrorCode.VERSION_YANKED
+
+    # Disallowed license on public entry (LicenseRef-Proprietary)
+    proprietary_version = _create_version(
+        live_entry,
+        version="1.0.1",
+        license_spdx="LicenseRef-Proprietary",
+        commercial_safe=False,
+        environment_release=env_rel,
+        suite_release=suite_rel,
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(proprietary_version)
+    assert exc_info.value.code == PublishErrorCode.LICENSE_NOT_ALLOWED
+    assert exc_info.value.license_error == LicenseErrorCode.LICENSE_PRIVATE_ONLY
+
+    # Suspended publisher
+    suspended_publisher = _create_publisher(
+        organization, handle="suspended-org", suspended_at=timezone.now()
+    )
+    suspended_entry = EnvHubEntry.objects.create(
+        publisher=suspended_publisher,
+        name="suspended-world",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Suspended",
+    )
+    suspended_version = _create_version(
+        suspended_entry, environment_release=env_rel, suite_release=suite_rel
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(suspended_version)
+    assert exc_info.value.code == PublishErrorCode.PUBLISHER_INACTIVE
+
+
+# --- 6. Only the seed may use organization=None ---------------------------------------------
+
+
+def test_non_seed_publish_paths_refuse_organization_none(organization, tmp_path):
+    # Direct helper checks refuse organization=None.
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        require_non_system_organization(None)
+    assert exc_info.value.code == PublishErrorCode.SYSTEM_RELEASE_FORBIDDEN
+    assert require_non_system_organization(organization) == organization
+
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        register_hub_release(
+            tmp_path / "env", tmp_path / "suite", organization=None
+        )
+    assert exc_info.value.code == PublishErrorCode.SYSTEM_RELEASE_FORBIDDEN
+
+    # Non-seed publish_version refuses system releases (organization=None) for community,
+    # private, AND even direct calls on official entries.
+    system_env, system_suite = _create_system_release_pair(
+        env_name="system-world",
+        suite_name="system-world_base",
+        organization=None,
+    )
+    org_env, org_suite = _create_system_release_pair(
+        env_name="org-world",
+        suite_name="org-world_base",
+        organization=organization,
+    )
+    other_org = Organization.objects.create(name="Other Org For Env Hub Test")
+    other_env, other_suite = _create_system_release_pair(
+        env_name="other-org-world",
+        suite_name="other-org-world_base",
+        organization=other_org,
+    )
+
+    community_publisher = _create_publisher(organization, handle="community-pub")
+    community_entry = EnvHubEntry.objects.create(
+        publisher=community_publisher,
+        name="community-env",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Community Env",
+    )
+    community_system_version = _create_version(
+        community_entry,
+        version="1.0.0",
+        environment_release=system_env,
+        suite_release=system_suite,
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(community_system_version)
+    assert exc_info.value.code == PublishErrorCode.SYSTEM_RELEASE_FORBIDDEN
+    community_system_version.refresh_from_db()
+    assert community_system_version.published_at is None
+
+    # Public suite release with organization=None is also refused.
+    community_public_suite_version = _create_version(
+        community_entry,
+        version="1.0.1",
+        environment_release=org_env,
+        suite_release=org_suite,
+        public_suite_release=system_suite,
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(community_public_suite_version)
+    assert exc_info.value.code == PublishErrorCode.SYSTEM_RELEASE_FORBIDDEN
+
+    # Direct non-seed publish_version even on @futureagi official entry refuses organization=None.
+    official_publisher = ensure_official_publisher(owner_org=organization)
+    official_entry = EnvHubEntry.objects.create(
+        publisher=official_publisher,
+        name="direct-official-test",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Direct Official Test",
+    )
+    official_system_version = _create_version(
+        official_entry,
+        environment_release=system_env,
+        suite_release=system_suite,
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(official_system_version)
+    assert exc_info.value.code == PublishErrorCode.SYSTEM_RELEASE_FORBIDDEN
+
+    # Private entry linked to another organization's release is refused.
+    private_entry = EnvHubEntry.objects.create(
+        publisher=community_publisher,
+        name="private-env",
+        visibility=EnvHubVisibility.PRIVATE,
+        owner_org=organization,
+        title="Private Env",
+    )
+    wrong_org_version = _create_version(
+        private_entry,
+        environment_release=other_env,
+        suite_release=other_suite,
+    )
+    with pytest.raises(EnvHubPublishError) as exc_info:
+        publish_version(wrong_org_version)
+    assert exc_info.value.code == PublishErrorCode.RELEASE_ORG_MISMATCH
+
+    # Org-owned releases publish cleanly for both private and community public entries.
+    valid_community_version = _create_version(
+        community_entry,
+        version="1.1.0",
+        environment_release=org_env,
+        suite_release=org_suite,
+    )
+    publish_version(valid_community_version)
+    assert valid_community_version.published_at is not None
+
+
+# --- 7. Integration with ready_environments.seed() and seed_ready_environments command ------
+
+
+def test_seed_ready_environments_wires_official_hub_seed(tmp_path, monkeypatch):
+    objects: dict[str, bytes] = {}
+    monkeypatch.setattr(releases, "_upload", objects.__setitem__)
+
+    archives: dict[str, bytes] = {}
+    entries: list[dict[str, Any]] = []
+    for name in ("banking", "hr"):
+        env_digest, suite_digest = _sealed(tmp_path / "sealed" / name, name)
+        body = _pack(tmp_path / "sealed" / name)
+        archive = f"ready-environment-{name}.tar.gz"
+        archives[READY_URL + archive] = body
+        entries.append(
+            {
+                "name": name,
+                "archive": archive,
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "size": len(body),
+                "environment": env_digest,
+                "suite": suite_digest,
+            }
+        )
+    pinned = tmp_path / "ready_environments.json"
+    pinned.write_text(
+        json.dumps(
+            {
+                "schema_version": ready.SCHEMA,
+                "alk_version": "1.2.3",
+                "alk_source_revision": "abc123",
+                "download_url": READY_URL,
+                "environments": entries,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def fake_download(url: str, *, sha256: str, size: int) -> bytes:
+        body = archives[url]
+        assert len(body) == size and hashlib.sha256(body).hexdigest() == sha256
+        return body
+
+    monkeypatch.setattr(ready, "download", fake_download)
+    stdout = io.StringIO()
+    call_command(
+        "seed_ready_environments",
+        "--register-only",
+        "--list",
+        str(pinned),
+        stdout=stdout,
+    )
+
+    output = stdout.getvalue()
+    assert "2 registered, 0 already present, 0 locked, 0 failed" in output
+    assert "27 published, 4 unpublished, 0 removed" in output
+
+    # hr was mapped to hr-operations in the Hub while keeping hr / hr_base on sealed releases.
+    hr_version = EnvHubVersion.no_workspace_objects.select_related(
+        "environment_release", "suite_release"
+    ).get(entry__publisher__handle=OFFICIAL_PUBLISHER_HANDLE, entry__name="hr-operations")
+    assert hr_version.published_at is not None
+    assert hr_version.environment_release is not None
+    assert hr_version.environment_release.name == "hr"
+    assert hr_version.suite_release is not None
+    assert hr_version.suite_release.name == "hr_base"
+    assert hr_version.task_count == 1
