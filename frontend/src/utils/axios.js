@@ -37,7 +37,12 @@ import { SS_KEY_ORG_ID, SS_KEY_WORKSPACE_ID } from "./sessionKeys";
 
 // ----------------------------------------------------------------------
 //
-const axiosInstance = axios.create({ baseURL: HOST_API });
+const axiosInstance = axios.create({
+  baseURL: HOST_API,
+  // No global timeout: it would cap legitimately long-running calls (e.g. blob
+  // exports) on this shared instance. Individual calls that need a deadline
+  // can pass their own `timeout`.
+});
 const MAX_PICKER_GET_URL_LENGTH = 8192;
 // Shared with queryErrorHandler without a dependency on the Axios client.
 const AXIOS_ERROR_REQUEST = Symbol.for("futureagi.axios.errorRequest");
