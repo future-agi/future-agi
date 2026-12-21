@@ -209,9 +209,7 @@ def _normalize_response_format(raw_response_format) -> dict:
             message="String response_format is deprecated. Use dict format instead.",
         )
         return {
-            "type": (
-                "text" if raw_response_format.lower() == "text" else "json_object"
-            )
+            "type": ("text" if raw_response_format.lower() == "text" else "json_object")
         }
     logger.error(
         "invalid_response_format",
