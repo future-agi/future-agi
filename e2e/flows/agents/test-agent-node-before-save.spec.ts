@@ -50,7 +50,7 @@ test('AGENT-E2E-027: prompt node drawer opens Test this node panel without mutat
   expect(template).toBeDefined();
 
   const nodeId = randomUUID();
-  const nodeName = `${name}-prompt`;
+  const nodeName = `e2e_test_node_${testInfo.workerIndex}_${Date.now().toString(36)}_prompt`;
   const versionPath = `${GRAPHS}${graph.id}/versions/${versionId}/`;
   const testPath = `${versionPath}nodes/${nodeId}/test/`;
   await ownerA.api.post(`${versionPath}nodes/`, {
@@ -59,6 +59,16 @@ test('AGENT-E2E-027: prompt node drawer opens Test this node panel without mutat
     name: nodeName,
     node_template_id: template!.id,
     position: { x: 300, y: 120 },
+    prompt_template: {
+      model: 'gpt-4o-mini',
+      messages: [
+        {
+          id: 'msg-0',
+          role: 'user',
+          content: [{ type: 'text', text: 'Say hello in one word.' }],
+        },
+      ],
+    },
   });
 
   const route = `/dashboard/agents/playground/${graph.id}/build`;
