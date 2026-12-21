@@ -266,7 +266,7 @@ def test_production_disabled_refused_by_maybe_start_reproduce_and_sweep(
 
 
 def _put_proposal_archive(scenario_key: str) -> str:
-    object_key = f"proposals/{scenario_key}.tar.gz"
+    object_key = f"harness-suites/proposals/{scenario_key}.tar.gz"
     body = archives.pack_archive(
         {
             f"scenarios/{scenario_key}/scenario.json": json.dumps(
