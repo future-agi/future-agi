@@ -262,6 +262,7 @@ def test_orm_created_versions_snapshot_websocket_url_and_keep_voice_api_key_isol
         agent_definition=agent,
         version_number=1,
         version_name="v1",
+        status=AgentVersion.StatusChoices.ACTIVE,
         commit_message="v1",
         configuration_snapshot={},
     )
