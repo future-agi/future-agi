@@ -594,6 +594,7 @@ from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.temporal.activities.xl import (
     PATH_MISSING,
     TRANSCRIPT_DOT_ALIASES,
+    _bound_eval_transcript,
     assert_recording_slot_available,
     build_simulation_context_map,
     hosted_assistant_recording,
@@ -1633,6 +1634,40 @@ class TestExecutor:
                 "dataset_id": None,
             }
 
+    @staticmethod
+    def _extract_conversation_branch(row_data: dict[str, Any] | None) -> str:
+        """Return the trimmed scenario conversation branch from row_data, if present."""
+        if not row_data or not isinstance(row_data, dict):
+            return ""
+        for key in ("conversation_branch", "Conversation Branch"):
+            val = row_data.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        for key, val in row_data.items():
+            if (
+                isinstance(key, str)
+                and key.strip().lower().replace(" ", "_") == "conversation_branch"
+                and isinstance(val, str)
+                and val.strip()
+            ):
+                return val.strip()
+        return ""
+
+    @classmethod
+    def _format_conversation_branch_section(
+        cls, row_data: dict[str, Any] | None
+    ) -> str:
+        branch = cls._extract_conversation_branch(row_data)
+        if not branch:
+            return ""
+        return (
+            "## Conversation Flow to Follow\n\n"
+            f"Target conversation branch: {branch}\n\n"
+            "Guide your side of the conversation naturally along this branch "
+            "and keep your requests aligned with its goal. Do not read the "
+            "branch label or step names aloud verbatim.\n\n"
+        )
+
     def _format_persona_voice_text(
         self,
         persona_data: dict[str, Any],
@@ -1700,6 +1735,8 @@ class TestExecutor:
             )
         else:
             situation_section += "You are engaging in a routine conversation.\n\n"
+
+        situation_section += self._format_conversation_branch_section(row_data)
 
         call_type_lower = call_type.lower() if call_type else "inbound"
         situation_section += "## Your Role in This Call\n\n"
@@ -2057,6 +2094,8 @@ class TestExecutor:
             situation_section += f"{row_data['situation']}\n\n"
         else:
             situation_section += "You are engaging in a routine chat conversation.\n\n"
+
+        situation_section += self._format_conversation_branch_section(row_data)
 
         call_type_lower = call_type.lower() if call_type else "inbound"
         situation_section += "## Your Role in This Chat\n\n"
@@ -2608,6 +2647,14 @@ class TestExecutor:
 
             # Log the substitution for debugging
             # logger.info(f"Generated dynamic prompt: {dynamic_prompt[:100]}")
+
+            branch_section = self._format_conversation_branch_section(row_data)
+            if (
+                branch_section
+                and "Target conversation branch:" not in dynamic_prompt
+                and "{{conversation_branch}}" not in prompt_template
+            ):
+                dynamic_prompt = f"{dynamic_prompt}\n\n{branch_section.strip()}"
 
             # =================================================================
             # FINAL INSTRUCTIONS: CONVERSATION ENFORCEMENT
@@ -6257,12 +6304,15 @@ class TestExecutor:
                     if tool_lines:
                         transcript_text.append("=== TOOL CALLS ===")
                         transcript_text.extend(tool_lines)
-                    transcript_data["transcript"] = "\n".join(transcript_text)
-                    transcript_data["user_chat_transcript"] = "\n".join(
-                        user_chat_transcript_text
+                    transcript_data["transcript"] = _bound_eval_transcript(
+                        "\n".join(transcript_text)
                     )
-                    transcript_data["assistant_chat_transcript"] = "\n".join(
-                        assistant_chat_transcript_text
+                    transcript_data["user_chat_transcript"] = _bound_eval_transcript(
+                        "\n".join(user_chat_transcript_text)
+                    )
+                    assistant_text = "\n".join(assistant_chat_transcript_text)
+                    transcript_data["assistant_chat_transcript"] = (
+                        _bound_eval_transcript(assistant_text)
                     )
 
             # Track if we need to save the call_execution
