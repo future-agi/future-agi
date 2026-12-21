@@ -95,6 +95,16 @@ class ToolContext:
     def workspace_id(self):
         return self.workspace.id
 
+    @property
+    def is_authenticated(self) -> bool:
+        """True when both user and organization are bound on this context."""
+        return self.user is not None and self.organization is not None
+
+    @classmethod
+    def unauthenticated(cls) -> "ToolContext":
+        """Sentinel context for callers without an authenticated user/org/workspace."""
+        return cls(user=None, organization=None, workspace=None)
+
 
 @dataclass
 class ToolResult:
