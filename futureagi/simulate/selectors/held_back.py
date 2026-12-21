@@ -495,12 +495,9 @@ def _stage_label(failure: Mapping[str, Any]) -> str | None:
 
 
 def _is_retryable_platform_failure(failure: Mapping[str, Any]) -> bool:
-    return (
-        failure.get("retryable") is True
-        or (
-            failure.get("domain") == "infrastructure"
-            and failure.get("retryable") is not False
-        )
+    return failure.get("retryable") is True or (
+        failure.get("domain") == "infrastructure"
+        and failure.get("retryable") is not False
     )
 
 
