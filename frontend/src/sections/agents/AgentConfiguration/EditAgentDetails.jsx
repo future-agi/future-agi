@@ -274,15 +274,19 @@ const EditAgentDetails = ({
   useEffect(() => {
     // A code agent has no key or assistant id to wait for.
     if (isSourceAgent) return;
+    // Import that is already on keeps running on this deployment, so saving
+    // the form must not turn it off; only turning it on is unavailable.
+    const savedOn = control?._defaultValues?.observabilityEnabled === true;
     if (
       observabilityEnabled &&
-      (!apiKey || !assistantId || voiceProviderImportUnavailable)
+      (!apiKey || !assistantId || (voiceProviderImportUnavailable && !savedOn))
     ) {
       setValue("observabilityEnabled", false);
     }
   }, [
     apiKey,
     assistantId,
+    control,
     isSourceAgent,
     observabilityEnabled,
     setValue,
