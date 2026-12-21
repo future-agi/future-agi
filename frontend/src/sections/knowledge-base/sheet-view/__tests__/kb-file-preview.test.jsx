@@ -109,7 +109,7 @@ describe("Knowledge Base file preview", () => {
       screen.getByText("Preview unavailable for this file type"),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Download file" }),
+      screen.getByText("Download file").closest("button"),
     ).toBeInTheDocument();
     expect(document.querySelector("iframe")).toBeNull();
     expect(document.body.innerHTML).not.toContain("officeapps.live.com");
