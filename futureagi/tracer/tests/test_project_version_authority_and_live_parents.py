@@ -16,12 +16,12 @@ from tracer.serializers.project_version import ProjectVersionSerializer
 from tracer.views.project_version import ProjectVersionView
 
 
-def _make_request(method, path, *, user, organization, workspace, data=None):
+def _make_request(view, method, path, *, user, organization, workspace, data=None):
     factory = APIRequestFactory()
     fn = getattr(factory, method.lower())
-    request = fn(path, data or {}, format="json")
-    force_authenticate(request, user=user)
-    request.user = user
+    raw_request = fn(path, data or {}, format="json")
+    force_authenticate(raw_request, user=user)
+    request = view.initialize_request(raw_request)
     request.organization = organization
     request.workspace = workspace
     return request
