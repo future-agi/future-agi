@@ -538,6 +538,81 @@ class TestProvisionRunTest:
         )
         assert CallExecution.objects.get(id=call_id).row_id == rows[0].id
 
+    def test_grouped_binding_survives_deleting_the_first_execution(self, auth_client):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": "Sam", "scenario_name": "Shared"},
+                {"name": "Sam", "scenario_name": "Shared"},
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": "folder-alpha", "persona_name": "Sam"},
+            {"scenario_key": "folder-beta", "persona_name": "Sam"},
+        ]
+
+        first_id, _ = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors,
+        )
+        first = SimTestExecution.objects.get(id=first_id)
+        assert first.execution_metadata.get("alk_grouped_binding") is True
+        first.deleted = True
+        first.save(update_fields=["deleted"])
+
+        _, (call_id,) = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[1]]
+        )
+        assert CallExecution.objects.get(id=call_id).row_id == rows[1].id
+
+    def test_grouped_opaque_folder_keys_sharing_persona_distinguished_after_reorder(
+        self, auth_client
+    ):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {
+                    "name": "Sam",
+                    "scenario_key": "folder-alpha",
+                    "scenario_name": "Refund flow",
+                },
+                {
+                    "name": "Sam",
+                    "scenario_key": "folder-beta",
+                    "scenario_name": "Refund flow",
+                },
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": "folder-alpha", "persona_name": "Sam"},
+            {"scenario_key": "folder-beta", "persona_name": "Sam"},
+        ]
+
+        first_id, first_calls = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors[::-1],
+        )
+        assert [CallExecution.objects.get(id=cid).row_id for cid in first_calls] == [
+            rows[1].id,
+            rows[0].id,
+        ]
+        first = run_test.executions.get(id=first_id)
+        assert "alk_grouped_binding" not in first.execution_metadata
+
     def test_grouped_start_after_a_row_deletion_binds_no_shifted_row(self, auth_client):
         resp = self._provision(
             auth_client,
@@ -10861,7 +10936,9 @@ def _build_http_target(monkeypatch, creds):
     """Build the chat target as if a chat-endpoint source returned ``creds``."""
     from simulate.services import hosted_runner
 
-    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    monkeypatch.setattr(
+        hosted_runner, "_chat_target_credentials", lambda _a, **_kw: creds
+    )
     return hosted_runner._build_target(SimpleNamespace())
 
 

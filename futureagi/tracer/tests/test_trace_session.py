@@ -2892,6 +2892,41 @@ class TestTraceSessionCHOnlyDestroyPath:
         is_deleted_col_idx = 5
         assert row[is_deleted_col_idx] == 1
 
+    def test_delete_ch_only_session_retires_its_collector_spans(
+        self, auth_client, observe_project
+    ):
+        """The list, count and export aggregate live spans, so the
+        delete must tombstone the session's collector traces (keyed by the
+        survivor id), as the public thread delete does."""
+        session_id = uuid.uuid4()
+        survivor_id = str(uuid.uuid4())
+
+        with (
+            mock.patch(
+                "tracer.views.trace_session._resolve_ch_session_fields",
+                return_value={
+                    "project_id": observe_project.id,
+                    "canonical_session_id": survivor_id,
+                    "external_session_id": "ext-session-1",
+                    "first_seen": timezone.now(),
+                    "bookmarked": False,
+                    "display_name": None,
+                },
+            ),
+            mock.patch(
+                "tracer.services.clickhouse.v2.curated_writer._get_client"
+            ) as mock_ch_client,
+            mock.patch(
+                "tracer.services.clickhouse.v2.span_writer."
+                "retire_session_spans_on_commit"
+            ) as retire,
+        ):
+            mock_ch_client.return_value = mock.Mock()
+            response = auth_client.delete(f"/tracer/trace-session/{session_id}/")
+
+        assert response.status_code == status.HTTP_204_NO_CONTENT
+        retire.assert_called_once_with(observe_project.id, [survivor_id])
+
     def test_delete_ch_only_session_not_found_returns_404(
         self, auth_client, observe_project
     ):

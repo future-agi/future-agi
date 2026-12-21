@@ -53,12 +53,14 @@ const RunEvaluationChild = ({
           variant: "success",
         });
         compareRefreshGrid({ route: [] }, true);
-        queryClient.invalidateQueries([
-          "develop",
-          "compare-user-eval-list",
-          selectedDatasets,
-          isCompareDataset,
-        ]);
+        queryClient.invalidateQueries({
+          queryKey: [
+            "develop",
+            "compare-user-eval-list",
+            selectedDatasets,
+            isCompareDataset,
+          ],
+        });
       },
       onError: (err) => {
         logger.error("Failed to save compare eval", err);
