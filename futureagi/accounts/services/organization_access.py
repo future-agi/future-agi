@@ -17,9 +17,7 @@ def membership_level(user: User | None, organization: Organization | None) -> in
     return user.get_membership_level(organization) or 0
 
 
-def is_organization_admin(
-    user: User | None, organization: Organization | None
-) -> bool:
+def is_organization_admin(user: User | None, organization: Organization | None) -> bool:
     return membership_level(user, organization) >= Level.ADMIN
 
 

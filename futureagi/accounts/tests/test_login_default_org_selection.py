@@ -157,9 +157,9 @@ def test_returns_none_when_user_has_no_active_memberships():
         return_value=_mock_queryset([]),
     ):
         assert _select_login_membership(user) is None
-def _create_db_org_membership(
-    user, *, is_new: bool, role: str, level: int, created_at
-):
+
+
+def _create_db_org_membership(user, *, is_new: bool, role: str, level: int, created_at):
     suffix = uuid.uuid4().hex[:8]
     org = Organization.objects.create(name=f"login-org-{suffix}", is_new=is_new)
     membership = OrganizationMembership.all_objects.create(
