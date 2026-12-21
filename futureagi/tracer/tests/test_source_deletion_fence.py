@@ -272,7 +272,32 @@ def test_buffered_reconcile_cannot_write_after_retirement(
         # Retirement has updated the task, but the outer delete is uncommitted.
         apply.set()
         sql = blocked_query(pid[0])
-        assert EvalTask._meta.db_table in sql and "FOR UPDATE" in sql
+        assert sql.lstrip().upper().startswith("SELECT ")
+        assert EvalTask._meta.db_table in sql
+        # Prove the row lock via pg_stat_activity/pg_locks rather than a
+        # "FOR UPDATE" suffix that pg_stat_activity.query truncates at 1024 B.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT wait_event_type, pg_backend_pid() = ANY(pg_blocking_pids(pid)) "
+                "FROM pg_stat_activity WHERE pid = %s",
+                [pid[0]],
+            )
+            wait_event_type, blocked_by_us = cursor.fetchone()
+            assert wait_event_type == "Lock" and blocked_by_us
+            cursor.execute(
+                "SELECT EXISTS ("
+                "  SELECT 1 FROM pg_locks "
+                "  WHERE pid = %s AND NOT granted "
+                "    AND locktype IN ('transactionid', 'tuple')"
+                "), EXISTS ("
+                "  SELECT 1 FROM pg_locks "
+                "  WHERE pid = %s AND granted AND mode = 'RowShareLock' "
+                "    AND relation = %s::regclass"
+                ")",
+                [pid[0], pid[0], EvalTask._meta.db_table],
+            )
+            waiting_on_row_lock, holds_row_share_on_task = cursor.fetchone()
+            assert waiting_on_row_lock and holds_row_share_on_task
         return sweep(results)
 
     monkeypatch.setattr(reconciler, "resolve_desired_rows", resolve_then_wait)

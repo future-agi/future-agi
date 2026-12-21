@@ -432,6 +432,8 @@ _TRACE_UNIT_SETTINGS = {
 _REMAP_ID_BATCH = 2500
 # Span ids bound into one saved-tags lookup (same statement-size bound).
 _SAVED_TAGS_ID_BATCH = 2500
+_LIST_BY_IDS_HEAVY_BATCH_SIZE = 200
+_LIST_BY_IDS_LIGHT_BATCH_SIZE = 1000
 
 # FINAL merges every part covering the queried key range, so its cost tracks the
 # project's span volume, not the number of ids asked for. On dev: a 500-id heavy
@@ -3030,9 +3032,40 @@ class CHSpanReader:
                 f"WHERE {' AND '.join(where)} ORDER BY id"
             )
             settings = _FINAL_SKIP_INDEX_SETTINGS
-        rows = self._client.query(sql, parameters=params, settings=settings).result_rows
+        unique_ids = list(dict.fromkeys(span_ids))
+        reads_heavy = include_heavy and (
+            read is None or any(col in _HEAVY_COLUMNS for col in read)
+        )
+        should_chunk = dedup_via_limit_by or reads_heavy
+        batch_size = (
+            _LIST_BY_IDS_HEAVY_BATCH_SIZE
+            if reads_heavy
+            else _LIST_BY_IDS_LIGHT_BATCH_SIZE
+        )
+        if should_chunk and len(unique_ids) > batch_size:
+            rows = []
+            for start in range(0, len(unique_ids), batch_size):
+                batch_params = {
+                    **params,
+                    "ids": tuple(unique_ids[start : start + batch_size]),
+                }
+                rows.extend(
+                    self._client.query(
+                        sql, parameters=batch_params, settings=settings
+                    ).result_rows
+                )
+            chunked = True
+        else:
+            rows = self._client.query(
+                sql,
+                parameters={**params, "ids": tuple(unique_ids)},
+                settings=settings,
+            ).result_rows
+            chunked = False
         if effective_columns is not None and columns is not None:
             dicts = [_row_to_dict(effective_columns, r) for r in rows]
+            if chunked and "id" in effective_columns:
+                dicts.sort(key=lambda d: str(d.get("id") or ""))
             if needs_hydration and dicts:
                 self._hydrate_dict_rows(
                     dicts,
@@ -3050,8 +3083,11 @@ class CHSpanReader:
                 }
                 for d in dicts
             ]
+        spans = [_row_to_chspan(r) for r in rows]
+        if chunked:
+            spans.sort(key=lambda s: s.id)
         return self._hydrate_chspans(
-            [_row_to_chspan(r) for r in rows],
+            spans,
             scope=_ReadScope.of(project_id=project_id, project_ids=pids, org_id=org_id),
         )
 
@@ -4478,6 +4514,49 @@ class CHSpanReader:
             parameters=params,
         ).result_rows
         return int(rows[0][0]) if rows else 0
+
+    def recent_ids_with_filters(
+        self,
+        *,
+        project_id: str,
+        limit: int,
+        observation_type: list[str] | str | None = None,
+        created_at_gte: datetime | None = None,
+        created_at_range: tuple[datetime, datetime] | None = None,
+    ) -> list[str]:
+        """Ids of up to ``limit`` of a project's newest spans, narrowed by the
+        same eval-task filter subset ``count_with_filters`` takes.
+
+        A small sample read for a synchronous request: no FINAL, and a short
+        execution cap. Without FINAL a just-deleted or just-updated span can
+        still be listed; callers re-read the ids with ``list_by_ids``, which
+        reads the current row.
+        """
+        if not project_id or limit <= 0:
+            return []
+        where = ["is_deleted = 0", "project_id = %(pid)s"]
+        params: dict[str, Any] = {"pid": str(project_id), "lim": int(limit)}
+        if observation_type:
+            if isinstance(observation_type, list | tuple | set):
+                where.append("observation_type IN %(otypes)s")
+                params["otypes"] = tuple(observation_type)
+            else:
+                where.append("observation_type = %(otype)s")
+                params["otype"] = observation_type
+        if created_at_gte:
+            where.append("created_at >= %(cag)s")
+            params["cag"] = created_at_gte
+        if created_at_range:
+            where.append("created_at BETWEEN %(cr_s)s AND %(cr_e)s")
+            params["cr_s"], params["cr_e"] = created_at_range
+        rows = self._client.query(
+            "SELECT DISTINCT id, start_time FROM spans "
+            f"WHERE {' AND '.join(where)} "
+            "ORDER BY start_time DESC, id LIMIT %(lim)s",
+            parameters=params,
+            settings={"max_execution_time": 5},
+        ).result_rows
+        return [str(row[0]) for row in rows]
 
     # ─── Candidate session ids for a session-level eval (P3b step2, Slice C) ──
     def distinct_session_ids_with_filters(

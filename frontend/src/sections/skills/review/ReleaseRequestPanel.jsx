@@ -496,6 +496,29 @@ export default function ReleaseRequestPanel({
 }) {
   if (scopeKey && state === 'ready' && props.receipt) return <ReleaseReceipt receipt={props.receipt} request={request} />;
   if (
+    scopeKey &&
+    state === 'ready' &&
+    !preview &&
+    request &&
+    ['changes_requested', 'superseded'].includes(request.status)
+  ) {
+    const statusLabel =
+      request.status === 'changes_requested'
+        ? 'Changes were requested on this release request.'
+        : 'This release request was superseded.';
+    return (
+      <Stack spacing={2}>
+        <Alert severity="info">
+          <AlertTitle>Closed release request (read-only)</AlertTitle>
+          <Typography variant="s1" component="p">
+            {statusLabel} Attached evidence is no longer available, so the
+            historical packet cannot be displayed or renewed.
+          </Typography>
+        </Alert>
+      </Stack>
+    );
+  }
+  if (
     !scopeKey ||
     ["loading", "error", "forbidden", "unavailable", "empty"].includes(state) ||
     !preview
