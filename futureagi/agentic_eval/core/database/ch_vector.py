@@ -4,6 +4,7 @@ import threading
 import time
 import uuid
 import weakref
+from contextlib import contextmanager
 from datetime import datetime
 from pprint import pprint
 from typing import Any
@@ -27,6 +28,7 @@ _VECTOR_READ_MAX_THREADS = 4
 _VECTOR_READ_MAX_RESULT_ROWS = 1_000_000
 _VECTOR_READ_MAX_RESULT_BYTES = 512 * 1024 * 1024
 _VECTOR_READ_ADMISSION_SLOTS = 4
+_VECTOR_WRITE_ADMISSION_SLOTS = 8
 _VECTOR_NATIVE_CLIENT_LOCKS_GUARD = threading.Lock()
 _VECTOR_NATIVE_CLIENT_LOCKS = weakref.WeakKeyDictionary()
 _VECTOR_UNWEAKREFABLE_NATIVE_CLIENT_LOCK = threading.Lock()
@@ -268,6 +270,17 @@ class ClickHouseVectorDB:
     # answer across every instance.
     _is_clustered_cached: bool | None = None
     _read_admission = threading.BoundedSemaphore(_VECTOR_READ_ADMISSION_SLOTS)
+    _write_admission = threading.BoundedSemaphore(_VECTOR_WRITE_ADMISSION_SLOTS)
+
+    @classmethod
+    @contextmanager
+    def _write_slot(cls):
+        """Bound process-wide concurrent ClickHouse vector write fan-out."""
+        cls._write_admission.acquire()
+        try:
+            yield
+        finally:
+            cls._write_admission.release()
 
     def __init__(
         self,
@@ -607,7 +620,8 @@ class ClickHouseVectorDB:
             metadata_filter_query = " AND ".join(metadata_filter)
             update_query += metadata_filter_query
             start_time = datetime.now()
-            self.client.execute(update_query)
+            with self._write_slot():
+                self.client.execute(update_query)
             end_time = datetime.now()
             elapsed_time = (end_time - start_time).total_seconds()
             logger.info(f"ALTER query took {elapsed_time:.2f} seconds to execute")
@@ -618,11 +632,12 @@ class ClickHouseVectorDB:
         insert_query = f"INSERT INTO {table_name} (id, eval_id, vector, metadata.key, metadata.value) VALUES"
         start_time = datetime.now()
         # vector_str = "[" + ",".join(map(str, vector)) + "]"
-        self.client.execute(
-            insert_query,
-            [(new_id, eval_id, vector, metadata_keys, metadata_values)],
-            types_check=True,
-        )
+        with self._write_slot():
+            self.client.execute(
+                insert_query,
+                [(new_id, eval_id, vector, metadata_keys, metadata_values)],
+                types_check=True,
+            )
         end_time = datetime.now()
         elapsed_time = (end_time - start_time).total_seconds()
         logger.info(f"Insert query took {elapsed_time:.2f} seconds to execute")
@@ -1035,7 +1050,8 @@ class ClickHouseVectorDB:
         start_time = datetime.now()
         if before_write is not None:
             before_write()
-        self.client.execute(update_query)
+        with self._write_slot():
+            self.client.execute(update_query)
         end_time = datetime.now()
         elapsed_time = (end_time - start_time).total_seconds()
         logger.info(f"Bulk ALTER query took {elapsed_time:.2f} seconds to execute")
@@ -1058,7 +1074,8 @@ class ClickHouseVectorDB:
         start_time = datetime.now()
         if before_write is not None:
             before_write()
-        self.client.execute(insert_query, insert_data, types_check=True)
+        with self._write_slot():
+            self.client.execute(insert_query, insert_data, types_check=True)
         end_time = datetime.now()
         elapsed_time = (end_time - start_time).total_seconds()
         logger.info(f"Bulk insert query took {elapsed_time:.2f} seconds to execute")
