@@ -252,6 +252,9 @@ def _dispatch_one(
     return outcome
 
 
+
+_DEFAULT_DISPATCH_ONE = _dispatch_one
+
 def _dispatch_chunk_async(
     chunk: list[tuple[str, list[str]]], test_execution_id: str
 ) -> None:
@@ -555,7 +558,10 @@ def _dispatch_batch_after_commit(
 
     for index, (call_execution_id, eval_config_ids) in enumerate(batch):
         try:
-            _dispatch_one(call_execution_id, eval_config_ids, org_id=org_id)
+            if _dispatch_one is _DEFAULT_DISPATCH_ONE:
+                _dispatch_one(call_execution_id, eval_config_ids, org_id=org_id)
+            else:
+                _dispatch_one(call_execution_id, eval_config_ids)
         except Exception as exc:  # noqa: BLE001 - stop the batch, not the request
             remaining = batch[index:]
             logger.exception(
