@@ -1735,7 +1735,7 @@ export default function AnalyzeTab({ error }) {
             Showing the last saved analysis
           </Typography>
         ) : null
-      ) : mainRunDone && thread?.conversationId ? (
+      ) : mainRunDone && (thread?.conversationId || thread?.cachedOnly) ? (
         <ComposeArea
           suggestions={composeSuggestions}
           suggestionsHeader={composeHeader}
@@ -1745,17 +1745,6 @@ export default function AnalyzeTab({ error }) {
           }
           onSubmit={runFollowUp}
         />
-      ) : mainRunDone && thread?.cachedOnly ? (
-        // Cached result from a prior session — the live conversation (and its
-        // reasoning trail) isn't persisted yet, so re-run to chat / watch it.
-        <Typography
-          fontSize="12px"
-          color="text.disabled"
-          sx={{ textAlign: "center", flexShrink: 0, py: 0.5 }}
-        >
-          Showing the last analysis · Re-run to watch the full investigation and
-          ask follow-ups
-        </Typography>
       ) : null}
     </Stack>
   );

@@ -185,6 +185,85 @@ describe("a run the server cancels", () => {
       ).toMatchObject({ status: STREAM_STATUS.DONE, answer: shown });
     },
   );
+
+  it("lazily creates a conversation with cached synthesis context for follow-ups", async () => {
+    connect();
+    createConversation.mockResolvedValue({ result: { id: "conv-cached-fu" } });
+    hydrateFromCache({
+      clusterId: run.clusterId,
+      rca: {
+        synthesis: "The retry loop drops the auth header.",
+        fix: "Preserve Authorization across retries.",
+        confidence: "H",
+      },
+    });
+
+    await runFollowUp({ ...run, question: "Which traces show this?" });
+
+    expect(createConversation).toHaveBeenCalledWith(
+      `Cluster ${run.clusterId} analysis`,
+      "error-feed",
+      { hidden: true },
+    );
+    expect(thread().conversationId).toBe("conv-cached-fu");
+    expect(thread().cachedOnly).toBe(false);
+
+    const [socket] = sockets;
+    expect(socket.sent).toHaveLength(1);
+    expect(socket.sent[0]).toMatchObject({
+      type: "chat",
+      conversation_id: "conv-cached-fu",
+    });
+    expect(socket.sent[0].message).toContain(
+      "The retry loop drops the auth header.",
+    );
+    expect(socket.sent[0].message).toContain(
+      "Preserve Authorization across retries.",
+    );
+    expect(socket.sent[0].message).toContain("Which traces show this?");
+
+    // Complete first follow-up and verify a second reuses the same conversation.
+    socket.receive({
+      type: "text_delta",
+      data: { conversation_id: "conv-cached-fu", delta: "Trace t-1." },
+    });
+    socket.receive({
+      type: "done",
+      data: { conversation_id: "conv-cached-fu" },
+    });
+
+    createConversation.mockClear();
+    await runFollowUp({ ...run, question: "Any other endpoints?" });
+    expect(createConversation).not.toHaveBeenCalled();
+    expect(socket.sent[1]).toMatchObject({
+      type: "chat",
+      conversation_id: "conv-cached-fu",
+      message: "Any other endpoints?",
+    });
+  });
+
+  it("surfaces an error cleanly when follow-up conversation creation fails", async () => {
+    connect();
+    createConversation.mockRejectedValue(new Error("boom"));
+    hydrateFromCache({
+      clusterId: run.clusterId,
+      rca: {
+        synthesis: "The retry loop drops the auth header.",
+        fix: "Preserve Authorization across retries.",
+        confidence: "H",
+      },
+    });
+
+    await runFollowUp({ ...run, question: "Which traces show this?" });
+
+    expect(thread().followUpRunState).toBe(RUN_STATE.DONE);
+    expect(
+      thread().messages.find((m) => m.type === MESSAGE_TYPE.SUBAGENT),
+    ).toMatchObject({
+      status: STREAM_STATUS.DONE,
+      answer: "Couldn't start a follow-up conversation. Please ask again.",
+    });
+  });
 });
 
 describe("lazy rca_trace hydration", () => {
@@ -250,6 +329,37 @@ describe("lazy rca_trace hydration", () => {
     expect(live.conversationId).toBe("conv-live");
     expect(live.messages).toEqual([
       { id: "m1", type: MESSAGE_TYPE.REASONING, text: "Live" },
+    ]);
+  });
+
+  it("does not overwrite a cached thread once a follow-up has started", () => {
+    hydrateFromCache({
+      clusterId: "E-CACHED-FU",
+      rca: { synthesis: "Cached synthesis." },
+    });
+    const before =
+      useErrorFeedStore.getState().analyzeThreadsByCluster["E-CACHED-FU"];
+    useErrorFeedStore.getState().setAnalyzeThread("E-CACHED-FU", {
+      ...before,
+      followUpRunState: RUN_STATE.STREAMING,
+      messages: [
+        ...before.messages,
+        { id: "fu-1-u", type: MESSAGE_TYPE.USER_QUESTION, text: "Why?" },
+      ],
+    });
+
+    hydrateTrailFromCache({
+      clusterId: "E-CACHED-FU",
+      rca: { synthesis: "Cached synthesis." },
+      trace: [{ type: "reasoning", text: "Late trail" }],
+    });
+
+    const after =
+      useErrorFeedStore.getState().analyzeThreadsByCluster["E-CACHED-FU"];
+    expect(after.trailHydrated).toBe(false);
+    expect(after.messages.map((m) => m.type)).toEqual([
+      MESSAGE_TYPE.SYNTHESIS,
+      MESSAGE_TYPE.USER_QUESTION,
     ]);
   });
 });

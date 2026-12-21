@@ -12,6 +12,7 @@ from typing import Any
 
 import structlog
 from channels.db import database_sync_to_async
+from pydantic import ValidationError
 
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
@@ -48,6 +49,17 @@ logger = structlog.get_logger(__name__)
 
 SELF_CORRECTION_THRESHOLD = 3  # inject hint after this many consecutive errors
 REPETITION_THRESHOLD = 3  # warn if same tool called this many times
+
+BUILTIN_TOOL_TIMEOUT_SECONDS = 30
+MCP_TOOL_TIMEOUT_SECONDS = 45  # MCP tools get more time (network calls)
+
+
+def tool_timeout_seconds(tool: Any, default: float) -> float:
+    """Return the wall-clock budget for a tool: its declared timeout or default."""
+    declared = getattr(tool, "timeout_seconds", None)
+    return default if declared is None else declared
+
+
 TURN_BUDGET_NOTICE = (
     "I stopped here because this reply reached its per-turn token limit. "
     "Ask me to continue and I will pick up from what I have so far."
@@ -1369,6 +1381,7 @@ class AgentLoop:
                     if refusal is not None:
                         self.workspace_ended = True
                         return refusal.content, True
+                    budget: float = self.BUILTIN_TOOL_TIMEOUT_SECONDS
                     try:
                         tool = exec_info["tool"]
                         from ee.falcon_ai._compat import background_tool_denial
@@ -1378,18 +1391,25 @@ class AgentLoop:
                             return denial.content, denial.is_error
                         # MCP tools: use async path directly (no thread pool blocking)
                         if hasattr(tool, "async_execute"):
-                            try:
-                                params = tool.input_model.model_validate(
-                                    exec_info["args"] or {}
-                                )
-                            except Exception as e:
-                                return f"Invalid parameters: {e}", True
-                            result = await asyncio.wait_for(
-                                tool.async_execute(params, self.tool_context),
-                                timeout=45,  # MCP tools get more time (network calls)
+                            budget = tool_timeout_seconds(
+                                tool, self.MCP_TOOL_TIMEOUT_SECONDS
                             )
+                            (
+                                content,
+                                is_err,
+                                one_time_display,
+                            ) = await self._dispatch_mcp_tool(
+                                tool,
+                                exec_info["tool_name"],
+                                exec_info["args"],
+                            )
+                            exec_info["one_time_display"] = one_time_display
+                            return content, is_err
                         else:
                             # Built-in tools: run in thread pool with write reconciliation
+                            budget = tool_timeout_seconds(
+                                tool, self.BUILTIN_TOOL_TIMEOUT_SECONDS
+                            )
                             (
                                 content,
                                 is_err,
@@ -1403,16 +1423,10 @@ class AgentLoop:
                             return content, is_err
                     except TimeoutError:
                         return (
-                            f"Tool '{exec_info['tool_name']}' timed out after 30s",
+                            f"Tool '{exec_info['tool_name']}' timed out after "
+                            f"{budget:g}s",
                             True,
                         )
-                    exec_info["one_time_display"] = getattr(
-                        result, "one_time_display", None
-                    )
-                    return (
-                        result.content if result else "No result",
-                        result.is_error if result else True,
-                    )
                 elif tools_override is not None:
                     name = exec_info["tool_name"]
                     refusal = ToolResult.permission_denied(
@@ -1967,7 +1981,8 @@ class AgentLoop:
             self._entitlement_verdicts[tool.name] = bool(kept)
         return self._entitlement_verdicts[tool.name]
 
-    BUILTIN_TOOL_TIMEOUT_SECONDS = 30
+    BUILTIN_TOOL_TIMEOUT_SECONDS = BUILTIN_TOOL_TIMEOUT_SECONDS
+    MCP_TOOL_TIMEOUT_SECONDS = MCP_TOOL_TIMEOUT_SECONDS
 
     @staticmethod
     def _prepare_dataset_append_args(
@@ -1996,11 +2011,37 @@ class AgentLoop:
             raw["rows"] = prepared_rows
         return op_id, raw
 
+    async def _dispatch_mcp_tool(
+        self, tool, tool_name: str, args: dict[str, Any]
+    ) -> tuple[str, bool, Any]:
+        """Run an async MCP tool using its declared timeout or the MCP default."""
+        try:
+            params = tool.input_model.model_validate(args or {})
+        except (ValidationError, TypeError, ValueError) as exc:
+            return f"Invalid parameters: {exc}", True, None
+        timeout = tool_timeout_seconds(tool, self.MCP_TOOL_TIMEOUT_SECONDS)
+        try:
+            result = await asyncio.wait_for(
+                tool.async_execute(params, self.tool_context),
+                timeout=timeout,
+            )
+        except TimeoutError:
+            return (
+                f"Tool '{tool_name}' timed out after {timeout:g}s",
+                True,
+                None,
+            )
+        return (
+            result.content if result else "No result",
+            result.is_error if result else True,
+            getattr(result, "one_time_display", None) if result else None,
+        )
+
     async def _dispatch_builtin_tool(
         self, tool, tool_name: str, args: dict[str, Any]
     ) -> tuple[str, bool, Any]:
         """Run a built-in tool with deadline handling and write reconciliation."""
-        timeout = self.BUILTIN_TOOL_TIMEOUT_SECONDS
+        timeout = tool_timeout_seconds(tool, self.BUILTIN_TOOL_TIMEOUT_SECONDS)
         if tool_name == "add_dataset_rows":
             op_id, prepared_args = self._prepare_dataset_append_args(args)
             pending = self._pending_dataset_appends.get(op_id)
@@ -2010,7 +2051,7 @@ class AgentLoop:
                     done, _ = await asyncio.wait({task}, timeout=timeout)
                     if task not in done:
                         return (
-                            f"Tool '{tool_name}' is still running after {timeout}s; "
+                            f"Tool '{tool_name}' is still running after {timeout:g}s; "
                             "its outcome is unknown. Retry with "
                             f"operation_id='{op_id}' to reconcile without "
                             "creating duplicate rows.",
@@ -2041,7 +2082,7 @@ class AgentLoop:
                     "args": prepared_args,
                 }
                 return (
-                    f"Tool '{tool_name}' timed out after {timeout}s while the write "
+                    f"Tool '{tool_name}' timed out after {timeout:g}s while the write "
                     "was still running; its outcome is unknown. Retry with "
                     f"operation_id='{op_id}' to reconcile the committed result "
                     "without creating duplicate rows.",
@@ -2062,7 +2103,7 @@ class AgentLoop:
             )
         except TimeoutError:
             return (
-                f"Tool '{tool_name}' timed out after {timeout}s",
+                f"Tool '{tool_name}' timed out after {timeout:g}s",
                 True,
                 None,
             )

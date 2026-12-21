@@ -1021,7 +1021,15 @@ def _resolve_shared_error_issue(link):
 
     issue_data = FeedDetailCoreSerializer(detail).data
     if issue_data.get("rca") is not None:
-        rca_trace = feed_service.get_rca_trace(cluster_id, project_ids)
+        try:
+            rca_trace = feed_service.get_rca_trace(cluster_id, project_ids)
+        except Exception:
+            logger.exception(
+                "shared_error_issue_tab_failed",
+                link_id=str(link.id),
+                tab="rca_trace",
+            )
+            rca_trace = None
         if rca_trace is not None:
             issue_data["rca"]["trace"] = RcaTrailStepSerializer(
                 rca_trace, many=True
