@@ -435,7 +435,7 @@ test('DASH-E2E-021: a Distribution widget buckets one trace eval by score and co
     }, { timeout: UI_READY });
 
     await test.step('UI: add a widget, name it and choose 7D', async () => {
-      await page.getByRole('button', { name: /^add widget$/i }).first().click();
+      await page.getByTestId('empty-dashboard-custom-chart-card').click();
       await page.getByText('Untitled widget', { exact: true }).click();
       await page.getByPlaceholder('Untitled widget').fill(widgetName);
       await page.getByPlaceholder('Untitled widget').press('Enter');

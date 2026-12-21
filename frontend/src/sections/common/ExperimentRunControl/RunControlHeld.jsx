@@ -46,7 +46,7 @@ export function HeldRunAction({ label, icon, color, reason }) {
             color: color ?? "text.secondary",
           }}
         >
-          <Iconify icon={icon} width={14} />
+          <Iconify icon={icon} width={13} />
         </IconButton>
         <Box component="span" id={descriptionId} sx={visuallyHidden}>
           {reason}

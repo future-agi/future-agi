@@ -574,7 +574,7 @@ const StartReviewDialog = ({
             color: "text.secondary",
           }}
         >
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       )}
       <DialogTitle

@@ -132,7 +132,7 @@ const ModelDatabaseConfigTab = ({
     <Box>
       {confirmation}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:database-linear" width={24} />
+        <Icon icon="solar:database-linear" width={22} />
         <Typography variant="h6">Model database overrides</Typography>
       </Stack>
 
@@ -211,7 +211,7 @@ const ModelDatabaseConfigTab = ({
                 spacing={1}
                 sx={{ flex: 1 }}
               >
-                <Icon icon="solar:box-linear" width={18} />
+                <Icon icon="solar:box-linear" width={16} />
                 <Typography variant="subtitle1" fontWeight="600">
                   {modelId}
                 </Typography>
@@ -225,7 +225,7 @@ const ModelDatabaseConfigTab = ({
                     removeModel(modelId);
                   }}
                 >
-                  <Icon icon="solar:trash-bin-trash-linear" width={18} />
+                  <Icon icon="solar:trash-bin-trash-linear" width={16} />
                 </IconButton>
               </Stack>
             </AccordionSummary>

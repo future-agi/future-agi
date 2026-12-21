@@ -58,8 +58,8 @@ const GridMarks = () => (
         backgroundColor: t.palette.background.paper,
         color: t.palette.text.primary,
         boxShadow: t.customShadows?.z8 ?? t.shadows[4],
-        fontSize: 12,
-        lineHeight: "18px",
+        fontSize: 11,
+        lineHeight: "16px",
         whiteSpace: "normal",
       },
     })}
@@ -97,7 +97,7 @@ const ChangeChip = ({ count, label, active, dashed, tooltip, onClick }) => (
         })}
       >
         {count} {label}
-        {active && <Iconify icon="solar:close-linear" width={14} />}
+        {active && <Iconify icon="solar:close-linear" width={13} />}
       </Box>
     </span>
   </CustomTooltip>
@@ -240,7 +240,7 @@ const AsOfBanner = () => {
         <Stack direction="row" alignItems="center" gap={1} sx={frameSx}>
           <Iconify
             icon="solar:sort-from-top-to-bottom-linear"
-            width={18}
+            width={16}
             sx={{ color: "info.main" }}
           />
           <Box
@@ -264,7 +264,7 @@ const AsOfBanner = () => {
               onClick={() => setView(datasetId, { addedSince: null })}
               sx={{ p: 0.25 }}
             >
-              <Iconify icon="solar:close-linear" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </IconButton>
           </Box>
           <Typography typography="s2" color="text.secondary">
@@ -391,7 +391,7 @@ const AsOfLine = ({
     >
       <Iconify
         icon="solar:history-linear"
-        width={18}
+        width={16}
         sx={{ color: "info.main", flexShrink: 0 }}
       />
       <CustomTooltip
@@ -438,7 +438,7 @@ const AsOfLine = ({
             fontWeight: 600,
           }}
         >
-          <Iconify icon="solar:lock-linear" width={13} />
+          <Iconify icon="solar:lock-linear" width={12} />
           Read-only
         </Stack>
       </CustomTooltip>
@@ -450,7 +450,7 @@ const AsOfLine = ({
           data-asof-changes
           data-testid="as-of-changes"
           onClick={(e) => setAnchor(e.currentTarget)}
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           sx={{
             typography: "s2",
             color: active ? "info.dark" : "text.secondary",
@@ -473,7 +473,7 @@ const AsOfLine = ({
               aria-label="Clear the change filter"
               onClick={() => setView(datasetId, { change: null })}
             >
-              <Iconify icon="solar:close-linear" width={14} />
+              <Iconify icon="solar:close-linear" width={13} />
             </IconButton>
           </CustomTooltip>
         )}
@@ -603,7 +603,7 @@ const AsOfLine = ({
         <Stack direction="row" alignItems="flex-start" gap={0.5} sx={{ mt: 1 }}>
           <Iconify
             icon="solar:info-circle-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", mt: 0.25, flexShrink: 0 }}
           />
           <Typography typography="s3" color="text.secondary">
@@ -632,7 +632,7 @@ const AsOfLine = ({
             color="inherit"
             disabled={viewer}
             onClick={() => openRestore(version)}
-            startIcon={<Iconify icon="solar:restart-linear" width={16} />}
+            startIcon={<Iconify icon="solar:restart-linear" width={14} />}
             sx={{
               flexShrink: 0,
               whiteSpace: "nowrap",

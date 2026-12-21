@@ -216,7 +216,7 @@ export default function EndpointForm({ onBusyChange }) {
                     ? "solar:alt-arrow-up-linear"
                     : "solar:alt-arrow-down-linear"
                 }
-                width={12}
+                width={11}
               />
             }
             sx={{ ...BTN_SX, px: 0.75, color: "text.secondary" }}

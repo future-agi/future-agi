@@ -489,7 +489,7 @@ export default function ChipPopover({
       {source && (
         <Stack gap={1} data-testid="why-chip-popover">
           <Stack direction="row" alignItems="center" gap={0.75}>
-            <Iconify icon={LANE_ICON[source.lane]} width={14} />
+            <Iconify icon={LANE_ICON[source.lane]} width={13} />
             <Typography id={titleId} variant="m3" noWrap>
               {title}
             </Typography>

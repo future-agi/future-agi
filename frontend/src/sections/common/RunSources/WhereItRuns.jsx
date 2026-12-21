@@ -126,7 +126,7 @@ export default function WhereItRuns({
     >
       <Iconify
         icon={MODE_ICON[m.id] ?? "solar:map-point-wave-linear"}
-        width={16}
+        width={14}
         sx={{ mt: 0.25, color: "text.secondary" }}
       />
       <Box sx={{ minWidth: 0 }}>
@@ -157,7 +157,7 @@ export default function WhereItRuns({
     >
       <Iconify
         icon={MODE_ICON[mode] ?? "solar:map-point-wave-linear"}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       <Typography typography="s2" noWrap sx={{ minWidth: 0 }}>
