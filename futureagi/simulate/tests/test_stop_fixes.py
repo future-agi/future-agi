@@ -684,11 +684,9 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         assert job.cancel_requested_at is not None
         assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 1
 
-    def test_test_execution_cancel_post_handles_hosted_job_when_temporal_flag_is_false(
+    def test_test_execution_cancel_post_routes_hosted_and_classic_runs(
         self, user, workspace, auth_client
     ):
-        from django.test import override_settings
-
         from simulate.services.test_executor import TestExecutor
 
         run = RunTest.objects.create(
@@ -711,7 +709,6 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         job.save(update_fields=["test_execution", "state"])
 
         with (
-            override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=False),
             patch(
                 "simulate.temporal.client.cancel_hosted_harness_gateway_workflow"
             ) as cancel_gateway,
@@ -735,7 +732,7 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         assert job.cancel_reason == "user_canceled"
         assert RunStopRecord.no_workspace_objects.filter(job=job).count() == 1
 
-        # Signal failure with TEMPORAL_TEST_EXECUTION_ENABLED=False still defers cleanup.
+        # A failed workflow signal still defers cleanup.
         run_fail = RunTest.objects.create(
             name="Hosted stop defer without temporal flag",
             organization=user.organization,
@@ -756,7 +753,6 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         job_fail.save(update_fields=["test_execution", "state"])
 
         with (
-            override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=False),
             patch(
                 "simulate.temporal.client.cancel_hosted_harness_gateway_workflow",
                 side_effect=RuntimeError("temporal unavailable"),
@@ -782,7 +778,8 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
         assert job_fail.state == HostedHarnessJob.State.CLEANING_UP
         assert RunStopRecord.no_workspace_objects.filter(job=job_fail).count() == 1
 
-        # Non-hosted executions still route to legacy TestExecutor when Temporal is off.
+        # Non-hosted executions go through Temporal and fall back to DB
+        # cancellation when no workflow is found.
         classic_run = RunTest.objects.create(
             name="Classic run without temporal flag",
             organization=user.organization,
@@ -793,7 +790,14 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
             status=TestExecution.ExecutionStatus.RUNNING,
         )
         with (
-            override_settings(TEMPORAL_TEST_EXECUTION_ENABLED=False),
+            patch(
+                "simulate.temporal.client.cancel_test_execution",
+                return_value=False,
+            ) as temporal_cancel,
+            patch(
+                "simulate.temporal.client.cancel_simulation_runner_workflow",
+                return_value=False,
+            ),
             patch.object(
                 TestExecutor,
                 "cancel_test",
@@ -810,8 +814,9 @@ class TestCancelDuringLaunchAndSignalSafetyB19:
 
         assert classic_response.status_code == 200
         assert classic_response.json()["message"] == "Legacy cancelled"
+        temporal_cancel.assert_called_once_with(str(classic_execution.id))
         classic_cancel.assert_called_once_with(
-            run_test_id=str(classic_run.id), test_execution_id=classic_execution.id
+            test_execution_id=str(classic_execution.id)
         )
 
     def test_harness_provider_cancel_signal_failure_defers_and_falls_back_inline(
