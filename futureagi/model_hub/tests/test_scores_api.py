@@ -12,6 +12,7 @@ Tests cover:
 """
 
 import uuid
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from rest_framework import status
@@ -29,6 +30,7 @@ from model_hub.models.choices import (
     AnnotatorRole,
     QueueItemSourceType,
     QueueItemStatus,
+    ScoreSource,
 )
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
@@ -1104,6 +1106,127 @@ class TestListScores:
         )
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert "sourceType" in str(resp.data)
+
+    @staticmethod
+    def _seed_scores(organization, workspace, user, label, count=5):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from model_hub.models.ai_model import AIModel
+        from model_hub.models.develop_dataset import Dataset, Row
+
+        dataset = Dataset.objects.create(
+            name=f"Score Pagination Dataset {uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        )
+        rows = [
+            Row.objects.create(dataset=dataset, order=index) for index in range(count)
+        ]
+        base_time = timezone.now()
+        for index, row in enumerate(rows):
+            score = Score.objects.create(
+                source_type=QueueItemSourceType.DATASET_ROW.value,
+                dataset_row=row,
+                label=label,
+                annotator=user,
+                value={"rating": index + 1},
+                score_source=ScoreSource.HUMAN.value,
+                organization=organization,
+                workspace=workspace,
+            )
+            Score.no_workspace_objects.filter(pk=score.pk).update(
+                created_at=base_time + timedelta(seconds=index)
+            )
+
+    def test_list_scores_accepts_page_size(
+        self, auth_client, organization, workspace, user, star_label
+    ):
+        self._seed_scores(organization, workspace, user, star_label, count=5)
+
+        response = auth_client.get(SCORE_URL, {"page_size": 2})
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["count"] == 5
+        assert len(response.data["results"]) == 2
+        assert response.data["total_pages"] == 3
+        assert response.data["current_page"] == 1
+
+        max_response = auth_client.get(SCORE_URL, {"page_size": 1000})
+
+        assert max_response.status_code == status.HTTP_200_OK, max_response.data
+        assert max_response.data["count"] == 5
+        assert len(max_response.data["results"]) == 5
+
+    def test_list_scores_next_link_keeps_page_size(
+        self, auth_client, organization, workspace, user, star_label
+    ):
+        self._seed_scores(organization, workspace, user, star_label, count=5)
+
+        page_one_response = auth_client.get(SCORE_URL, {"page": 1, "page_size": 2})
+
+        assert page_one_response.status_code == status.HTTP_200_OK, (
+            page_one_response.data
+        )
+        next_url = page_one_response.data["next"]
+        assert next_url is not None
+        next_query = parse_qs(urlparse(next_url).query)
+        assert next_query["page"] == ["2"]
+        assert next_query["page_size"] == ["2"]
+        assert "limit" not in next_query
+
+        page_two_response = auth_client.get(next_url)
+
+        assert page_two_response.status_code == status.HTTP_200_OK, (
+            page_two_response.data
+        )
+        assert page_two_response.data["current_page"] == 2
+        assert len(page_two_response.data["results"]) == 2
+        page_one_ids = {row["id"] for row in page_one_response.data["results"]}
+        page_two_ids = {row["id"] for row in page_two_response.data["results"]}
+        assert page_one_ids.isdisjoint(page_two_ids)
+        page_two_next_query = parse_qs(urlparse(page_two_response.data["next"]).query)
+        assert page_two_next_query["page"] == ["3"]
+        assert page_two_next_query["page_size"] == ["2"]
+
+    def test_list_scores_limit_wins_over_page_size(
+        self, auth_client, organization, workspace, user, star_label
+    ):
+        self._seed_scores(organization, workspace, user, star_label, count=5)
+
+        response = auth_client.get(SCORE_URL, {"limit": 3, "page_size": 2})
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["count"] == 5
+        assert len(response.data["results"]) == 3
+        assert response.data["total_pages"] == 2
+
+    @pytest.mark.parametrize("invalid_page_size", [0, 1001, -1, "abc"])
+    def test_list_scores_rejects_invalid_page_size(
+        self, auth_client, invalid_page_size
+    ):
+        response = auth_client.get(SCORE_URL, {"page_size": invalid_page_size})
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
+        assert "page_size" in response.data["details"]
+
+    def test_list_scores_limit_alone_unchanged(
+        self, auth_client, organization, workspace, user, star_label
+    ):
+        self._seed_scores(organization, workspace, user, star_label, count=5)
+
+        response = auth_client.get(SCORE_URL, {"limit": 2})
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.data["count"] == 5
+        assert len(response.data["results"]) == 2
+        assert response.data["total_pages"] == 3
+        next_query = parse_qs(urlparse(response.data["next"]).query)
+        assert next_query["page"] == ["2"]
+        assert next_query["limit"] == ["2"]
+        assert "page_size" not in next_query
 
 
 @pytest.mark.django_db
