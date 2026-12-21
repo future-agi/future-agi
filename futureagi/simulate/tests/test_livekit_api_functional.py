@@ -928,6 +928,26 @@ class TestValidateCredentials:
             for request in livekit_server.sent
         )
 
+    @pytest.mark.parametrize("status", [400, 401, 403, 500, 503])
+    def test_validate_credentials_fails_when_the_named_agent_dispatch_fails(
+        self, auth_client, fake_dns, livekit_server, status
+    ):
+        livekit_server.answers["CreateDispatch"] = (status, {})
+
+        response = auth_client.post(
+            self.URL, self._payload(agent_name="support-agent"), format="json"
+        )
+
+        assert self._result(response) == {
+            "valid": False,
+            "error": LIVEKIT_CHECK_FAILED_MESSAGE,
+        }
+        assert _sent_methods(livekit_server) == [
+            "CreateRoom",
+            "CreateDispatch",
+            "DeleteRoom",
+        ]
+
     def test_validate_credentials_reports_an_agent_the_server_does_not_know(
         self, auth_client, fake_dns, livekit_server
     ):

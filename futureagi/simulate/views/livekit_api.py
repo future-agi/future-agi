@@ -1409,10 +1409,10 @@ class ValidateLiveKitCredentialsView(APIView):
                         # An unavailable worker does not invalidate the credentials.
                         pass
                     else:
-                        if 300 <= dispatched < 400:
-                            raise ValueError(LIVEKIT_CHECK_FAILED_MESSAGE)
                         if dispatched in LIVEKIT_AGENT_MISSING_STATUSES:
                             raise LiveKitAgentMissing()
+                        if not 200 <= dispatched < 300:
+                            raise ValueError(LIVEKIT_CHECK_FAILED_MESSAGE)
             finally:
                 try:
                     deleted = call(
