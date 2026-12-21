@@ -3,9 +3,9 @@ import json
 import math
 import os
 import re
-import sys
 import string
 import subprocess
+import sys
 import tempfile
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
