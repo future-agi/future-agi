@@ -351,7 +351,8 @@ describe("connected presets", () => {
     expect(screen.getByLabelText("API path prefix")).toHaveValue("/saved");
     expect(screen.getByLabelText("Timeout")).toHaveValue("42");
     expect(screen.getByLabelText("Max concurrent")).toHaveValue(7);
-    expect(screen.getByLabelText(/^API key/)).toHaveValue("");
+    expect(screen.getByLabelText(/^API key/)).toHaveAttribute("readonly");
+    expect(screen.getByLabelText(/^API key/)).toHaveValue("••••••••");
     await screen.findByText("gpt-4o");
     expect(screen.queryByText("untrusted-legacy-id")).toBeNull();
     expect(save).not.toHaveBeenCalled();

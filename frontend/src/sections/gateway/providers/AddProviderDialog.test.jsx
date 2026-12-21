@@ -516,12 +516,9 @@ describe("AddProviderDialog validation", () => {
       /^Failed to fetch models from provider\. Save keeps this provider's current models\.$/,
     );
     expect(save).toBeEnabled();
-    // The key field is not in an error state: blank keeps the stored key.
+    // The key field is read-only and not in an error state: saved key is kept.
     const key = screen.getByLabelText(/API Key/i);
-    expect(key).toHaveAttribute(
-      "placeholder",
-      "Leave blank to keep current key",
-    );
+    expect(key).toHaveAttribute("readonly");
     expect(key).toHaveAttribute("aria-invalid", "false");
     expect(
       screen.queryByText(/Enter a new API key, or add model IDs manually/i),
@@ -1070,6 +1067,7 @@ describe("AddProviderDialog blank credential payloads", () => {
         api_format: "openai",
         models: ["model-a"],
       });
+      fireEvent.click(screen.getByRole("button", { name: "Update key" }));
       fireEvent.change(screen.getByLabelText(/^API key/), {
         target: { value: blank },
       });
@@ -1105,6 +1103,7 @@ describe("AddProviderDialog blank credential payloads", () => {
           base_url: "https://saved.example.com",
           models: ["model-a"],
         });
+        fireEvent.click(screen.getByRole("button", { name: "Update key" }));
         fireEvent.change(screen.getByLabelText(/^API key/), {
           target: { value: typed },
         });
