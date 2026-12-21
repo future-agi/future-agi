@@ -52,6 +52,9 @@ VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify run's payload metadata key: how many of the lock's test split it left out
 # because a coding agent had read them before the lock.
 VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
+# A verify run's payload metadata key: total held-back cases available before capping
+# to one run's execution cap, set only when the held-back set exceeded that cap.
+VERIFY_HELD_BACK_TOTAL_KEY = "held_back_total_cases"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -390,10 +393,23 @@ CAUSE_WORDS = {
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
     ),
+    FailureCause.VOICE_AGENT_NEVER_ANSWERED: (
+        "Stopped — the voice agent never answered the call. "
+        "Check that the voice endpoint is reachable and answers incoming calls, "
+        "then run it again."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_SPOKE: (
+        "Stopped — the voice agent connected but never spoke. "
+        "Check that the agent greets or responds on the call, then run it again."
+    ),
     FailureCause.TOOL_NOT_BOUND: (
         "We couldn't connect your agent's tools to the test world. "
         "Your agent started and answered, so this isn't a start-up problem. "
         "Change the unbindable tools to a shape the world can bind, then build again."
+    ),
+    FailureCause.CAPABILITY_LOST: (
+        "Stopped — a capability this run needed was lost during the run, "
+        "not because of an agent failure. Run it again."
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
@@ -660,7 +676,7 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         "total": total,
         "trials": int(metadata.get("trials") or 0),
         "held_back_pass_rate": rate,
-        "limited_validation": cases < HELD_BACK_VERIFIED_MIN,
+        "limited_validation": 0 < cases < HELD_BACK_VERIFIED_MIN,
         "held_back_by": "lock" if lock is not None else "sample",
         "locked_version": (
             locked_version_ref(locked_version_id, *lock) if lock is not None else None

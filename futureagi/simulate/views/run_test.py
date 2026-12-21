@@ -25,6 +25,7 @@ from django.db.models import (
     Avg,
     Case,
     Count,
+    Exists,
     F,
     Max,
     OuterRef,
@@ -2804,6 +2805,14 @@ class RunTestKPIsView(APIView):
                 # A hosted run whose calls have not been made yet: its job knows how many scenarios it runs.
                 scenario_count = planned_scenario_count(test_execution_id)
 
+            include_debug_counts = str(
+                request.query_params.get("include_debug_counts", "true")
+            ).strip().lower() not in {"0", "false", "no"}
+            compute_debug_counts = (
+                include_debug_counts
+                and test_executor.status in _FINISHED_EXECUTION_STATUSES
+            )
+
             # Prepare response
             kpi_data = {
                 "total_calls": total_calls,
@@ -2853,19 +2862,17 @@ class RunTestKPIsView(APIView):
                 # which `connected_calls` above is not.
                 "debug_failures_connected_calls": (
                     connected_call_count(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    if compute_debug_counts
                     else None
                 ),
                 "failing_calls": (
-                    failing_call_count(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
-                    else None
+                    failing_call_count(test_executor) if compute_debug_counts else None
                 ),
                 # Debug failures opens a run's earlier analysis even when the rule
                 # would refuse a new one.
                 "has_debug_failures_analysis": (
                     has_debug_failures_analysis(test_executor)
-                    if test_executor.status in _FINISHED_EXECUTION_STATUSES
+                    if compute_debug_counts
                     else None
                 ),
                 "total_duration": total_duration,
@@ -6832,38 +6839,59 @@ class RunTestExecutionsView(APIView):
             # Apply search filter if search query is provided
             if search_query:
                 pattern = rf"(?i){re.escape(search_query)}"
+                base_executions = user_executions().filter(run_test=run_test)
+                calls_match = CallExecution.objects.filter(
+                    test_execution=OuterRef("pk"),
+                    deleted=False,
+                    scenario__name__regex=pattern,
+                )
 
-                # Search in status
-                status_filtered_ids = test_executions.filter(
+                direct_q = (
                     models.Q(status__regex=pattern)
-                ).values_list("id", flat=True)
+                    | models.Q(agent_definition__agent_name__regex=pattern)
+                    | models.Q(run_test__name__regex=pattern)
+                    | models.Q(Exists(calls_match))
+                )
+                version_match = re.fullmatch(r"v?(\d+)", search_query, re.IGNORECASE)
+                if version_match:
+                    direct_q |= models.Q(
+                        agent_version__version_number=int(version_match.group(1))
+                    )
+
+                direct_filtered_ids = list(
+                    base_executions.filter(direct_q).values_list("id", flat=True)
+                )
 
                 # Search in scenario names by getting scenario IDs and filtering
                 matching_scenario_ids = {
                     str(sid)
                     for sid in Scenarios.objects.filter(
-                        name__regex=pattern, deleted=False
+                        organization=user_organization,
+                        name__regex=pattern,
+                        deleted=False,
                     ).values_list("id", flat=True)
                 }
 
-                # Get test executions that have any of the matching scenarios in their scenario_ids
-                # Use a more efficient approach - filter in DB where possible
+                # Also support matching execution IDs and scenario_ids JSON list
                 scenario_filtered_ids = []
-                if matching_scenario_ids:
-                    # Only iterate over executions if we have matching scenarios
-                    for execution_id, scenario_ids in test_executions.values_list(
-                        "id", "scenario_ids"
-                    ):
-                        if scenario_ids and any(
+                search_lower = search_query.lower()
+                for execution_id, scenario_ids in base_executions.values_list(
+                    "id", "scenario_ids"
+                ):
+                    if search_lower in str(execution_id).lower():
+                        scenario_filtered_ids.append(execution_id)
+                        continue
+                    if (
+                        matching_scenario_ids
+                        and scenario_ids
+                        and any(
                             str(scenario_id) in matching_scenario_ids
                             for scenario_id in scenario_ids
-                        ):
-                            scenario_filtered_ids.append(execution_id)
+                        )
+                    ):
+                        scenario_filtered_ids.append(execution_id)
 
-                # Combine both filter results
-                combined_ids = list(
-                    set(list(status_filtered_ids) + scenario_filtered_ids)
-                )
+                combined_ids = list(set(direct_filtered_ids + scenario_filtered_ids))
                 test_executions = test_executions.filter(id__in=combined_ids)
 
             # Apply status filter if provided

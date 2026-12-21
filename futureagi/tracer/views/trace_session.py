@@ -1135,6 +1135,28 @@ def _soft_delete_trace_session_tree(trace_sessions):
 
             span_writer.retire_trace_spans_on_commit(project_id, trace_ids)
 
+            # Mark the already-locked sessions deleted before retiring analysis
+            # sources so deleted_source_ids() sees them and retires every change
+            # explanation holding an example pair.
+            TraceSession.no_workspace_objects.filter(
+                pk__in=session_ids,
+                project_id=project_id,
+            ).update(deleted=True, deleted_at=now)
+
+            # Retire Instant eval runs (InstantEvalRun -> EvalTask) before
+            # locking EvalLogger entries so every path keeps the canonical
+            # InstantEvalRun -> EvalTask -> EvalLogger -> InstantEvalAnswer order.
+            project_trace_ids = list(
+                Trace._base_manager.filter(
+                    project_id=project_id, session_id__in=session_ids
+                ).values_list("id", flat=True)
+            )
+            retire_analysis_sources(
+                project_id=project_id,
+                trace_ids=project_trace_ids,
+                session_ids=session_ids,
+            )
+
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
             )
@@ -1171,18 +1193,6 @@ def _soft_delete_trace_session_tree(trace_sessions):
                     trace__isnull=True,
                     observation_span__isnull=True,
                 ).order_by("pk")
-            )
-            TraceSession.no_workspace_objects.filter(
-                pk__in=session_ids,
-                project_id=project_id,
-            ).update(deleted=True, deleted_at=now)
-            project_trace_ids = Trace._base_manager.filter(
-                project_id=project_id, session_id__in=session_ids
-            ).values_list("id", flat=True)
-            retire_analysis_sources(
-                project_id=project_id,
-                trace_ids=project_trace_ids,
-                session_ids=session_ids,
             )
 
             # The durable PG session marker denies grants even if CH cleanup fails.
@@ -1524,6 +1534,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             retire_analysis_sources(
                 project_id=project_id, session_ids=[canonical_session_id]
+            )
+            # The session list, count and export aggregate live spans, so the
+            # session only leaves them once its spans are tombstoned, as the
+            # public thread delete does. Queued on commit; the task widens the
+            # survivor id to its remap group. Only the PG overlay marker and
+            # these ClickHouse tombstones are written: PG Trace rows stamped
+            # with this session id (if any) are not soft-deleted here.
+            from tracer.services.clickhouse.v2 import span_writer
+
+            span_writer.retire_session_spans_on_commit(
+                project_id, [canonical_session_id]
             )
 
         # Mark as deleted in the CH trace_sessions RMT: INSERT a row with
