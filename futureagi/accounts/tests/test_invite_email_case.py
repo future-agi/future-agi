@@ -101,6 +101,7 @@ class TestWorkspaceInviteEmailCase:
             name="Pending Case",
             organization=other_org,
             organization_role=OrganizationRoles.MEMBER,
+            invited_by=user,
             is_active=False,
         )
         pending.set_unusable_password()
