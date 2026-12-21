@@ -2111,6 +2111,38 @@ class TestBrief:
         ):
             assert line in instructions
 
+    def test_never_names_a_case_held_back_by_another_epoch_on_the_run(
+        self, coding_client, auth_client, both_failing
+    ):
+        other_epoch = _fix_run(both_failing, state=State.NO_IMPROVEMENT)
+        AgentFixRun.no_workspace_objects.filter(id=other_epoch.id).update(
+            request={
+                **other_epoch.request,
+                "target_scenario_keys": KEYS,
+                "held_back_scenario_keys": [SEEN],
+            }
+        )
+
+        coding_resp = coding_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(both_failing.test_execution_id)},
+        )
+        assert coding_resp.status_code == 200, coding_resp.content
+        coding_body = coding_resp.json()
+        coding_text = json.dumps(coding_body)
+        assert HELD not in coding_text
+        assert SEEN not in coding_text
+        assert coding_body["targets"] == []
+        assert coding_body["failures"] == []
+
+        full_resp = auth_client.get(
+            f"{EPOCHS}/coding-agent-brief/",
+            {"source_run_id": str(both_failing.test_execution_id)},
+        )
+        assert full_resp.status_code == 200, full_resp.content
+        full_body = full_resp.json()
+        assert {one["key"] for one in full_body["targets"]} == set(KEYS)
+
     def test_a_run_with_no_case_held_back_promises_no_unseen_check(
         self, auth_client, both_failing
     ):

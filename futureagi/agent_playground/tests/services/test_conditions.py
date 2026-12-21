@@ -341,3 +341,31 @@ def test_branch_ports_labels() -> None:
         ("else_if_2", {"branch_label": "Else if 2", "branch_index": 2}),
         ("else", {"branch_label": "Else", "branch_index": 3}),
     ]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("{{a.b}}", "a.b"),
+        ("  {{  a.b  }}  ", "a.b"),
+        ("{{}}", None),
+        ("{{ }}", None),
+        ("{{{a}}}", None),
+        ("{{a}} and {{b}}", None),
+        ("plain text", None),
+        (42, None),
+    ],
+)
+def test_single_reference_parses_one_ref(value, expected) -> None:
+    assert conditions.single_reference(value) == expected
+
+
+@pytest.mark.unit
+def test_single_reference_is_linear_on_long_whitespace() -> None:
+    import time
+
+    hostile = "{{" + " " * 20_000 + "x" + " " * 20_000
+    started = time.monotonic()
+    assert conditions.single_reference(hostile) is None
+    assert time.monotonic() - started < 1.0

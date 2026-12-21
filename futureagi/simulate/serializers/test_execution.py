@@ -1149,6 +1149,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             if hasattr(self, "context") and self.context
             else False
         )
+        visible_eval_template_ids = (
+            self.context.get("visible_eval_template_ids")
+            if hasattr(self, "context") and self.context
+            else None
+        )
         if eval_configs is None:
             logger.debug(
                 "eval_outputs_serialized_without_live_config_context",
@@ -1194,6 +1199,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
                             getattr(eval_config.eval_template, "template_type", None)
                             if eval_config
                             and getattr(eval_config, "eval_template", None)
+                            and (
+                                visible_eval_template_ids is None
+                                or str(eval_config.eval_template_id)
+                                in visible_eval_template_ids
+                            )
                             else None
                         )
                     ),
