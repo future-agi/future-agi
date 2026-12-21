@@ -1624,9 +1624,12 @@ When you upgrade from an earlier release, note these changes:
   `fa-code-executor` AppArmor profile. `./bin/install` loads it automatically,
   but existing Standalone installs that update via `./bin/update` do not run
   the installer's profile step, so Docker cannot start `code-executor` until
-  the profile is loaded on the host. Run `sudo bash bin/lib/sandbox-profile.sh`
-  to load it, or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
-  (or `unconfined`) in `.env`; see
+  the profile is loaded on the host. `./bin/update check` and `apply` refuse
+  the update while the host has not loaded it, so the running release keeps
+  serving code evals. Run `sudo bash bin/lib/sandbox-profile.sh --no-recreate`
+  to load it (`--no-recreate` leaves the running code-executor to the update),
+  or set `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed`
+  (or `unconfined`) in `.env`, then check again; see
   [Code evals and the sandbox](#code-evals-and-the-sandbox).
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,

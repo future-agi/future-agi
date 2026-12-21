@@ -863,6 +863,15 @@ If your `deploy/.env.production` predates the required `BASE_URL`, add it first
 (`BASE_URL=https://<api-host>`, the public HTTPS address of the API): Compose
 refuses to start the production overlay without it.
 
+On a Linux host with AppArmor, `code-executor` now runs unprivileged under the
+`fa-code-executor` AppArmor profile, and Docker does not start it until the
+host has loaded that profile. Load it once from the checkout of the release,
+before you apply: `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (it
+leaves the running `code-executor` to the update). `./bin/update --production`
+and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
+`CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
+`unconfined` in `deploy/.env.production`.
+
 ```bash
 COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
   -f docker-compose.distributed.yml -f deploy/docker-compose.production.yml"
