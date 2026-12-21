@@ -64,6 +64,36 @@ def test_zip_preserves_the_top_level_python_package(package):
         assert paths == [f"{package}/__init__.py", f"{package}/main.py"]
 
 
+@pytest.mark.parametrize("filename", ["06-support-desk-v2.zip", "06-support-desk.zip"])
+def test_zip_strips_a_single_wrapper_folder_whatever_its_name(filename):
+    archive = source_zip(
+        [
+            ("06-support-desk/agent.py", "print(1)"),
+            ("06-support-desk/tools/search.py", "def search(): ..."),
+            ("06-support-desk/.DS_Store", "junk"),
+            ("__MACOSX/06-support-desk/._agent.py", "junk"),
+        ],
+        filename=filename,
+    )
+    with unpack_source_zip(archive, 4096, 10) as (_, paths, name):
+        assert paths == ["agent.py", "tools/search.py"]
+        assert name == filename.removesuffix(".zip")
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [("agent/main.py", "print(1)"), ("tools/search.py", "def search(): ...")],
+        [("06-support-desk/agent.py", "print(1)"), ("README.md", "# Agent")],
+        [("agent.py", "print(1)"), ("requirements.txt", "httpx")],
+    ],
+    ids=["two_top_level_folders", "wrapper_beside_a_file", "flat"],
+)
+def test_zip_keeps_paths_without_a_single_wrapper_folder(entries):
+    with unpack_source_zip(source_zip(entries), 4096, 10) as (_, paths, _):
+        assert paths == [path for path, _ in entries]
+
+
 def test_zip_strips_single_common_root_when_zip_was_renamed():
     archive = source_zip(
         [
