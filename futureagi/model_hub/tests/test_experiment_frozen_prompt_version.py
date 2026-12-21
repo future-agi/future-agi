@@ -2,9 +2,9 @@ import pytest
 
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.experiments import (
-    Experiment,
-    ExperimentDataset,
+    ExperimentDatasetTable,
     ExperimentPromptConfig,
+    ExperimentsTable,
 )
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 
@@ -34,7 +34,6 @@ def _make_prompt_and_experiment(organization, workspace, user, *, is_draft=False
         name="Frozen prompt test",
         organization=organization,
         workspace=workspace,
-        created_by=user,
         variable_names={"name": ["Ada"]},
     )
     version = PromptVersion.no_workspace_objects.create(
@@ -50,20 +49,23 @@ def _make_prompt_and_experiment(organization, workspace, user, *, is_draft=False
         name="Frozen prompt dataset",
         organization=organization,
         workspace=workspace,
-        created_by=user,
     )
-    experiment = Experiment.no_workspace_objects.create(
+    experiment = ExperimentsTable.no_workspace_objects.create(
         name="Frozen prompt experiment",
         organization=organization,
         workspace=workspace,
         dataset=dataset,
-        created_by=user,
+        user=user,
     )
-    exp_dataset = ExperimentDataset.no_workspace_objects.create(
+    exp_dataset = ExperimentDatasetTable.no_workspace_objects.create(
+        name="Prompt A",
+        organization=organization,
+        workspace=workspace,
         experiment=experiment,
-        dataset=dataset,
     )
-    epc = ExperimentPromptConfig.objects.create(
+    epc = ExperimentPromptConfig.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
         experiment_dataset=exp_dataset,
         prompt_template=template,
         prompt_version=version,
@@ -99,12 +101,12 @@ def test_running_edited_committed_version_forks_draft_and_keeps_experiment_froze
     )
 
     edited = _prompt_config("Updated prompt text {{name}}")
-    response = auth_client.put(
-        f"/model-hub/prompt-templates/{template.id}/",
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/run_template/",
         {
             "name": template.name,
             "prompt_config": [edited],
-            "version_to_run": "v1",
+            "version": "v1",
             "is_run": "prompt",
         },
         format="json",
@@ -116,7 +118,7 @@ def test_running_edited_committed_version_forks_draft_and_keeps_experiment_froze
 
     # Committed v1 and the pinned experiment snapshot remain untouched.
     assert v1.prompt_config_snapshot == _prompt_config("Original v1 prompt {{name}}")
-    assert epc.effective_messages == _prompt_config("Original v1 prompt {{name}}")
+    assert epc.get_messages() == _prompt_config("Original v1 prompt {{name}}")
 
     # Edited run executes on a newly forked draft version.
     created_version = response.json()["result"]["created_version"]
@@ -149,12 +151,12 @@ def test_running_unchanged_committed_version_does_not_fork(
         fake_submit,
     )
 
-    response = auth_client.put(
-        f"/model-hub/prompt-templates/{template.id}/",
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/run_template/",
         {
             "name": template.name,
             "prompt_config": [_prompt_config("Original v1 prompt {{name}}")],
-            "version_to_run": "v1",
+            "version": "v1",
             "is_run": "prompt",
         },
         format="json",
@@ -184,12 +186,12 @@ def test_running_edited_draft_version_updates_draft_in_place(
     )
 
     edited = _prompt_config("Edited draft prompt {{name}}")
-    response = auth_client.put(
-        f"/model-hub/prompt-templates/{template.id}/",
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/run_template/",
         {
             "name": template.name,
             "prompt_config": [edited],
-            "version_to_run": "v1",
+            "version": "v1",
             "is_run": "prompt",
         },
         format="json",
