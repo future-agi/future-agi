@@ -248,31 +248,6 @@ def operation_permission(request, view):
     return "edit"
 
 
-_SCORE_SOURCE_PROJECT_FIELDS = (
-    "tracer_project_id",
-    "queue_item__project_id",
-    "queue_item__queue__project_id",
-)
-
-
-def _scores_in_their_own_organization(queryset):
-    """Exclude scores whose source project belongs to another organization."""
-    from django.db.models import Exists, OuterRef
-
-    from tracer.models.project import Project
-
-    return queryset.filter(
-        *(
-            ~Exists(
-                Project._base_manager.filter(pk=OuterRef(field)).exclude(
-                    organization_id=OuterRef("organization_id")
-                )
-            )
-            for field in _SCORE_SOURCE_PROJECT_FIELDS
-        )
-    )
-
-
 def parent_ids(kind, values, request):
     valid_values = []
     for v in values:
@@ -289,12 +264,9 @@ def parent_ids(kind, values, request):
     name, field = PARENTS[kind]
     model = apps.get_model("model_hub", name)
     if kind == "score":
-        from model_hub.utils import annotation_queue_helpers
-
-        scores_in_their_own_organization = getattr(
-            annotation_queue_helpers,
-            "scores_in_their_own_organization",
-            _scores_in_their_own_organization,
+        # Imported here: the helpers module pulls in simulate and tracer.
+        from model_hub.utils.annotation_queue_helpers import (
+            scores_in_their_own_organization,
         )
 
         # Resolve only tenant-visible scores, before applying dataset access.

@@ -1339,7 +1339,8 @@ _TEXT_TOKENS = tuple(
     )
 )
 # ``attributes_extra`` also holds the flat marks and the raw provider log.
-_EXTRA_TOKENS = (*_TEXT_TOKENS, _MARK_PREFIX, f'"{_RAW_LOG_KEY}"')
+_EXTRA_TOKENS_WITHOUT_RAW_LOG = (*_TEXT_TOKENS, _MARK_PREFIX)
+_EXTRA_TOKENS = (*_EXTRA_TOKENS_WITHOUT_RAW_LOG, f'"{_RAW_LOG_KEY}"')
 # The top-level span attributes the resolver reads; a row decided from its
 # text hands these over with its ``attributes_extra``.
 _ATTRIBUTE_KEYS = tuple(
@@ -1773,7 +1774,9 @@ EVIDENCE_COLUMNS: tuple[str, ...] = (
 )
 
 
-def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
+def evidence_candidate_aliases(
+    *, provider_ids: bool = True
+) -> tuple[tuple[str, str], ...]:
     """The candidate test of the evidence read: ``WITH`` aliases as
     ``(name, expression)`` pairs, in order, ending in ``ev_cand``, whether a
     row is one the read decodes.
@@ -1781,14 +1784,22 @@ def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
     A row is a candidate where a typed map key is a link spelling or a
     ``fi.simulator.``/``fi.simulation.`` key; a ``metadata`` or
     ``resource_attrs`` path is one; ``attributes_extra``, or the
-    ``eval_attributes`` or ``metadata`` attribute text, holds a token; or it
-    has a ``raw_log`` attribute. The one source of the test: the staged
-    evidence statement (``evidence_row_select_sql``), the alias form
-    (``evidence_aliases_sql``), and the detail's candidate probe
+    ``eval_attributes`` or ``metadata`` attribute text, holds a token; or,
+    when ``provider_ids`` is true, it has a ``raw_log`` attribute (when
+    ``provider_ids`` is false, ``raw_log`` selects a row only where its text
+    holds a direct link or simulation-mark token). The one source of the
+    test: the staged evidence statement (``evidence_row_select_sql``), the
+    alias form (``evidence_aliases_sql``), and the detail's candidate probe
     (``candidate_probe_statement``) are all built from it.
     """
     key_test = _named("ev_key")
     text_tokens = _sql_array(_TEXT_TOKENS)
+    extra_tokens = _EXTRA_TOKENS if provider_ids else _EXTRA_TOKENS_WITHOUT_RAW_LOG
+    raw_test = (
+        f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})"
+        if provider_ids
+        else f"multiSearchAny(attrs_string[{_sql_text(_RAW_LOG_KEY)}], {text_tokens})"
+    )
     path_test = _named("ev_path")
     return (
         (
@@ -1798,7 +1809,7 @@ def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
                 for column in ("attrs_string", "attrs_number", "attrs_bool")
             ),
         ),
-        ("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(_EXTRA_TOKENS)})"),
+        ("ev_c_x", f"multiSearchAny(attributes_extra, {_sql_array(extra_tokens)})"),
         (
             "ev_c_s_eval",
             f"multiSearchAny(attrs_string[{_sql_text(_EVAL_ATTRIBUTES_KEY)}], "
@@ -1808,7 +1819,7 @@ def evidence_candidate_aliases() -> tuple[tuple[str, str], ...]:
             "ev_c_s_meta",
             f"multiSearchAny(attrs_string[{_sql_text(_METADATA_KEY)}], {text_tokens})",
         ),
-        ("ev_c_s_raw", f"mapContains(attrs_string, {_sql_text(_RAW_LOG_KEY)})"),
+        ("ev_c_s_raw", raw_test),
         ("ev_c_m", f"arrayExists(ev_path -> {path_test}, JSONAllPaths(metadata))"),
         ("ev_c_r", recording_resource_path_sql()),
         (
@@ -1923,8 +1934,8 @@ PROBE_ROW_SETTINGS: tuple[tuple[str, str], ...] = (
 )
 
 
-@lru_cache(maxsize=1)
-def candidate_probe_statement() -> str:
+@lru_cache(maxsize=2)
+def candidate_probe_statement(*, provider_ids: bool = True) -> str:
     """The candidate probe of a detail: ``ev_candidate``, whether any
     physical row of each listed trace, every version included, is a
     candidate of the evidence read, by the read's own candidate test
@@ -1948,8 +1959,13 @@ def candidate_probe_statement() -> str:
     row_settings = ", ".join(
         f"any({expression}) AS {name}" for name, expression in PROBE_ROW_SETTINGS
     )
+    aliases = (
+        evidence_candidate_aliases()
+        if provider_ids
+        else evidence_candidate_aliases(provider_ids=False)
+    )
     return (
-        f"WITH\n    {_aliases_sql(evidence_candidate_aliases())}\n"
+        f"WITH\n    {_aliases_sql(aliases)}\n"
         f"SELECT {_KEY_COLUMNS}, max(ev_cand) AS ev_candidate, "
         f"count() AS ev_rows, max(ignore({read})) AS ev_read, {modes}, "
         f"{row_settings}\n"
@@ -1957,7 +1973,7 @@ def candidate_probe_statement() -> str:
     )
 
 
-def capped_candidate_probe_statement() -> str:
+def capped_candidate_probe_statement(*, provider_ids: bool = True) -> str:
     """``candidate_probe_statement`` as a detail sends it: under the settings
     of the evidence statement of one trace (``evidence_statement_settings``),
     its read and result caps included, at half its memory cap, written in
@@ -1975,7 +1991,10 @@ def capped_candidate_probe_statement() -> str:
         **evidence_statement_settings(1),
         "max_memory_usage": EVIDENCE_MAX_MEMORY_USAGE // 2,
     }
-    return f"{candidate_probe_statement()}\n{_settings_clause(settings)}"
+    return (
+        f"{candidate_probe_statement(provider_ids=provider_ids)}\n"
+        f"{_settings_clause(settings)}"
+    )
 
 
 def evidence_statement(cap: int) -> str:
@@ -2479,7 +2498,11 @@ def _probe_rows_hidden(row: Mapping[str, Any]) -> bool:
 
 
 def _detail_trace_needs_read(
-    analytics: Any, key: TraceKey, deadline: ReadDeadline
+    analytics: Any,
+    key: TraceKey,
+    deadline: ReadDeadline,
+    *,
+    provider_ids: bool = False,
 ) -> bool:
     """Whether the evidence read of the trace ``key`` runs, by one probe of
     every stored row of it, older and deleted versions included
@@ -2521,7 +2544,7 @@ def _detail_trace_needs_read(
     try:
         remaining_ms = deadline.remaining_ms(_QUERY_TIMEOUT_MS)
         result = analytics.execute_ch_query(
-            capped_candidate_probe_statement(),
+            capped_candidate_probe_statement(provider_ids=provider_ids),
             _key_params([key]),
             timeout_ms=remaining_ms,
             settings={**_READ_SETTINGS, "max_result_rows": 2},
@@ -2653,7 +2676,9 @@ def read_detail_trace_evidence(
     # or a table filter that may have hidden a row from it, and an overrun of
     # its own caps.
     linked = spans_may_link_a_call(organization, list(spans), memo)
-    if not linked and not _detail_trace_needs_read(analytics, key, wall()):
+    if not linked and not _detail_trace_needs_read(
+        analytics, key, wall(), provider_ids=False
+    ):
         return DetailTraceEvidence()
     try:
         evidence = read_trace_evidence([key], execute=evidence_execute, deadline=wall())

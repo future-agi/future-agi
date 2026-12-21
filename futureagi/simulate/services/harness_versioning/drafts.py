@@ -502,6 +502,7 @@ def _sealed_files(key: str) -> dict[str, bytes] | None:
 RESEAL_INPUTS = frozenset(
     {"contract.json", "sub_goals.json", "world.sqlite", "reviewed-source.json"}
 )
+RESEAL_INPUTS_WITH_STATE = RESEAL_INPUTS | frozenset({"state.json"})
 # The authoring world's own bookkeeping, which no v2 bundle carries.
 UNBUNDLED = frozenset(
     {
@@ -514,16 +515,29 @@ UNBUNDLED = frozenset(
 )
 
 
-def sealed_from(files: Mapping[str, bytes]) -> str:
+def sealed_from(files: Mapping[str, bytes], *, include_state: bool = False) -> str:
     """The digest ALK stamps for the reseal inputs among ``files``."""
+    inputs = RESEAL_INPUTS_WITH_STATE if include_state else RESEAL_INPUTS
     return canonical_digest(
         {
             path: archives.sha256_hex(data)
             for path, data in files.items()
-            if (path in RESEAL_INPUTS or path.startswith("scenarios/"))
+            if (path in inputs or path.startswith("scenarios/"))
             and not {"__pycache__", "outbound-spool", "telemetry"}
             & set(path.split("/"))
         }
+    )
+
+
+def stamp_matches(stamp: Any, files: Mapping[str, bytes]) -> bool:
+    """Whether ``stamp`` matches ``files`` with or without ``state.json``.
+
+    Accepting both digests lets kits start including ``state.json`` in their
+    reseal stamp without breaking rolling deploys.
+    """
+    return isinstance(stamp, str) and stamp in (
+        sealed_from(files),
+        sealed_from(files, include_state=True),
     )
 
 
@@ -538,9 +552,9 @@ def _sealed_metadata(split: archives.SplitArchive) -> dict[str, Any]:
 
 def _stamped(split: archives.SplitArchive) -> bool:
     """Whether the bundle says it was sealed from this tree's reseal inputs."""
-    stamp = _sealed_metadata(split).get("sealed_from")
-    return isinstance(stamp, str) and stamp == sealed_from(
-        {**split.environment, **split.suite}
+    return stamp_matches(
+        _sealed_metadata(split).get("sealed_from"),
+        {**split.environment, **split.suite},
     )
 
 

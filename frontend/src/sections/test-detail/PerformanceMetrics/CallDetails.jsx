@@ -113,7 +113,7 @@ const CallDetails = ({ data, expanded, handleSetFilter, agentType }) => {
 
   return (
     <CardWrapper expanded={expanded} title={cardTitle}>
-      <Stack direction="column" gap={3} sx={{ my: 1.375 }}>
+      <Stack direction="column" gap={3}>
         {Object.entries(data).map(([key, value]) => {
           const { label, icon, iconColor, suffix } = getMetricConfig(
             key,
