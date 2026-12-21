@@ -16097,7 +16097,7 @@ def _snapshot_regressed(snapshot: dict[str, Any], kept: dict[str, Any]) -> bool:
             try:
                 kept_val = float(kept_stage.get(counter) or 0)
                 fresh_val = float(fresh_stage.get(counter) or 0)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             if fresh_val < kept_val:
                 return True

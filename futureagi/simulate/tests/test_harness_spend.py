@@ -839,3 +839,38 @@ def test_record_harness_spend_archives_equal_total_resets(organization):
     spend_missing = _spend(job_missing)
     assert spend_missing["total_usd"] == 1.0
     assert spend_missing["attempts"]["1"]["completed_sources"]["cli"] == [first_missing]
+
+
+def test_snapshot_regressed_handles_overflow_int_without_raising():
+    """Oversized integer stage counters must not raise OverflowError on float()."""
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 100,
+                "tokens_out": 50,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 1,
+            }
+        ],
+    }
+    fresh_huge = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 10**400,
+                "tokens_out": 50,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 1,
+            }
+        ],
+    }
+    assert _snapshot_regressed(fresh_huge, kept) is False
