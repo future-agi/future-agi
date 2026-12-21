@@ -54,6 +54,7 @@ def read_observe_page(job, cursor):
     Do not call the bounded CSV endpoint: it deliberately resets pagination.
     Sorting is presentation only; use the list's stable default keyset ordering.
     """
+    from accounts.models.workspace import Workspace
     from tfc.middleware.workspace_context import workspace_context
     from tracer.serializers.bulk_export import validate_export_query
     from tracer.services.clickhouse.read_budget import ReadDeadline
@@ -70,11 +71,32 @@ def read_observe_page(job, cursor):
         or not user.can_access_organization(project.organization)
     ):
         raise ValueError("Export principal is no longer available")
-    if project.workspace_id and (
-        not project.workspace.is_active
-        or not user.can_access_workspace(project.workspace)
-    ):
-        raise ValueError("Export workspace is no longer available")
+    workspace = project.workspace
+    if workspace is not None:
+        if (
+            workspace.deleted
+            or not workspace.is_active
+            or workspace.organization_id != project.organization_id
+            or not user.can_access_workspace(workspace)
+        ):
+            raise ValueError("Export workspace is no longer available")
+    else:
+        default_ws = (
+            Workspace.no_workspace_objects.filter(
+                organization_id=project.organization_id,
+                is_default=True,
+                is_active=True,
+                deleted=False,
+            )
+            .select_related("organization")
+            .first()
+        )
+        if default_ws is not None:
+            if not user.can_access_workspace(default_ws):
+                raise ValueError("Export workspace is no longer available")
+            workspace = default_ws
+        elif not user.has_global_workspace_access(project.organization):
+            raise ValueError("Export workspace is no longer available")
     options = validate_export_query(job.row_type, job.filters, job.project_id)
     options.update(
         page_number=0, page_size=PAGE_SIZE, cursor_mode=True, page_wall=False
@@ -85,7 +107,7 @@ def read_observe_page(job, cursor):
     request_obj: Any = SimpleNamespace(
         user=user,
         organization=project.organization,
-        workspace=project.workspace,
+        workspace=workspace,
         validated_query_data=options,
         query_params={},
         data={},
@@ -103,9 +125,7 @@ def read_observe_page(job, cursor):
     view.request = request_obj
     view.action = method
     view.kwargs = {}
-    with workspace_context(
-        project.workspace, organization=project.organization, user=user
-    ):
+    with workspace_context(workspace, organization=project.organization, user=user):
         # Background pages are not bound by the interactive header's wall,
         # but still have a finite per-page deadline inside the job deadline.
         deadline_key = (
