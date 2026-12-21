@@ -346,10 +346,25 @@ def test_the_call_is_the_one_on_the_earliest_span_that_names_one(
     (read,) = clickhouse.calls
     assert (
         "argMinIf(attrs_string[%(call_mark_key)s], start_time, "
-        "mapContains(attrs_string, %(call_mark_key)s)) "
+        "notEmpty(attrs_string[%(call_mark_key)s])) "
         "AS call_execution_id" in read.query
     )
+    assert "mapContains(attrs_string, %(call_mark_key)s)" not in read.query
     assert "argMax" not in read.query
+
+
+def test_empty_call_mark_counts_as_no_mark_in_trace_list_and_usage_sql():
+    from simulate.services import run_traces_v3
+
+    trace_sql = run_traces_v3.run_traces_sql()
+    usage_sql = run_traces_v3.run_usage_sql()
+    predicate = "notEmpty(attrs_string[%(call_mark_key)s])"
+
+    assert predicate in trace_sql
+    assert f"max({predicate}) AS names_call" in usage_sql
+    assert f"minIf(start_time, {predicate}) AS marked_start" in usage_sql
+    assert "mapContains(attrs_string, %(call_mark_key)s)" not in trace_sql
+    assert "mapContains(attrs_string, %(call_mark_key)s)" not in usage_sql
 
 
 def test_a_first_launch_is_listed_by_the_job_id_alone(
