@@ -4,6 +4,7 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+
 from accounts.models import Organization, OrganizationMembership, User, Workspace
 from accounts.models.workspace import WorkspaceUser
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
@@ -27,9 +28,7 @@ def _make_org_context(suffix: str):
     OrganizationMembership.objects.create(
         user=user, organization=org, role="admin", is_active=True
     )
-    WorkspaceUser.objects.create(
-        user=user, workspace=ws, role="admin", is_active=True
-    )
+    WorkspaceUser.objects.create(user=user, workspace=ws, role="admin", is_active=True)
     project = Project.objects.create(
         name=f"Project {suffix}", organization=org, workspace=ws
     )
