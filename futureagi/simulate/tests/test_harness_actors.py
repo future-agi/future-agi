@@ -483,11 +483,9 @@ def test_an_actor_a_scenario_includes_is_not_removed(
 
     assert counts == {"manager": 1, "colleague": 1, "coworker": 0}
     assert (manager.status_code, manager.json()["error"]) == (409, "actor_in_use")
-    assert (
-        "Priya Raman is in 1 scenario (book-ride-airport)" in manager.json()["message"]
-    )
+    assert manager.json()["scenario_names"] == ["book-ride-airport"]
     assert (colleague.status_code, colleague.json()["error"]) == (409, "actor_in_use")
-    assert "cancel-active-ride" in colleague.json()["message"]
+    assert colleague.json()["scenario_names"] == ["cancel-active-ride"]
     assert coworker.status_code == 200, coworker.content
     assert sorted(one["id"] for one in coworker.json()["actors"]) == [
         "colleague",

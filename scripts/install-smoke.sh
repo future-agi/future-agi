@@ -8,6 +8,25 @@
 SMOKE_API=${SMOKE_API:-http://127.0.0.1:8000}
 SMOKE_OTLP=${SMOKE_OTLP:-http://127.0.0.1:4318}
 
+# >>> object store migration rehearsal >>>
+# In the Standalone install job (GITHUB_JOB=standalone-install), sourcing this
+# file also runs deploy/tests/standalone_object_migration_rehearsal.sh once:
+# deploy/standalone/migrate-object-store from a MinIO-era release to the image
+# the job built, on containers, networks and volumes of its own (the install
+# the smoke test checks is left alone). Sourcing fails when the rehearsal does.
+# Every other job and caller only gets the functions below;
+# FAGI_OBJECT_MIGRATION_REHEARSAL=skip skips it.
+if [ "${GITHUB_JOB:-}" = standalone-install ] \
+    && [ "${FAGI_OBJECT_MIGRATION_REHEARSAL:-}" != skip ] \
+    && [ "${FAGI_OBJECT_MIGRATION_REHEARSAL:-}" != done ]; then
+  export FAGI_OBJECT_MIGRATION_REHEARSAL=done
+  if ! bash "$(dirname -- "${BASH_SOURCE[0]}")/../deploy/tests/standalone_object_migration_rehearsal.sh"; then
+    echo "::error::object store migration rehearsal failed (deploy/tests/standalone_object_migration_rehearsal.sh)" >&2
+    return 1 2>/dev/null || exit 1
+  fi
+fi
+# <<< object store migration rehearsal <<<
+
 # seconds, command...: rerun the command until it succeeds
 eventually() {
   local deadline=$((SECONDS + $1))

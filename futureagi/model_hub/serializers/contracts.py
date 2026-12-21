@@ -1604,6 +1604,16 @@ class DatasetEvalStatsItemSerializer(serializers.Serializer):
     output_type = serializers.CharField()
     result = DatasetEvalStatsMetricSerializer(many=True)
     total_pass_rate = serializers.FloatField(required=False, allow_null=True)
+    total_fail_rate = serializers.FloatField(required=False, allow_null=True)
+    total_error_rate = serializers.FloatField(required=False, allow_null=True)
+    total_unknown_rate = serializers.FloatField(required=False, allow_null=True)
+    total_error_count = serializers.IntegerField(required=False, allow_null=True)
+    total_unknown_count = serializers.IntegerField(required=False, allow_null=True)
+    status = serializers.ChoiceField(
+        choices=("ok", "error", "unknown"),
+        required=False,
+        allow_null=True,
+    )
     total_avg = serializers.JSONField(required=False, allow_null=True)
     total_choices_avg = serializers.JSONField(required=False, allow_null=True)
     is_numeric_eval = serializers.BooleanField(required=False)
@@ -2723,6 +2733,49 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
     )
 
 
+class EvaluatorDocumentConfigSerializer(serializers.Serializer):
+    """Allowlisted config of an evaluator document; llm or code fields only."""
+
+    instructions = serializers.CharField(required=False, allow_blank=True)
+    messages = serializers.ListField(
+        child=serializers.DictField(), required=False, allow_null=True
+    )
+    model = serializers.CharField(required=False)
+    output_type = serializers.ChoiceField(
+        choices=["pass_fail", "percentage", "deterministic"], required=False
+    )
+    pass_threshold = serializers.FloatField(
+        required=False, allow_null=True, min_value=0, max_value=1
+    )
+    choice_scores = serializers.DictField(
+        child=serializers.FloatField(), required=False, allow_null=True
+    )
+    multi_choice = serializers.BooleanField(required=False)
+    template_format = serializers.ChoiceField(
+        choices=["mustache", "jinja"], required=False
+    )
+    check_internet = serializers.BooleanField(required=False)
+    code = serializers.CharField(required=False, allow_blank=True)
+    code_language = serializers.ChoiceField(
+        choices=["python", "javascript"], required=False
+    )
+
+
+class EvaluatorDocumentSerializer(serializers.Serializer):
+    """A portable evaluator: format futureagi-evaluator/1. Unknown fields are 400."""
+
+    format = serializers.ChoiceField(choices=["futureagi-evaluator/1"])
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True, allow_null=True)
+    kind = serializers.ChoiceField(choices=["llm", "code"])
+    config = EvaluatorDocumentConfigSerializer()
+
+
+class EvaluatorExportResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = EvaluatorDocumentSerializer()
+
+
 class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
     jev_mapping = serializers.JSONField(required=False, allow_null=True)
     input_data_types = serializers.JSONField(required=False, allow_null=True)
@@ -2818,6 +2871,7 @@ class EvalTemplateVersionCreateRequestSerializer(serializers.Serializer):
     )
     model = serializers.CharField(required=False, allow_null=True, allow_blank=True)
     config_snapshot = serializers.JSONField(required=False, allow_null=True)
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionItemSerializer(serializers.Serializer):
@@ -2830,6 +2884,7 @@ class EvalTemplateVersionItemSerializer(serializers.Serializer):
     config_snapshot = serializers.JSONField(required=False)
     created_by_name = serializers.CharField(required=False, allow_blank=True)
     created_at = serializers.CharField(required=False, allow_blank=True)
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionListResponseResultSerializer(serializers.Serializer):
@@ -2847,6 +2902,7 @@ class EvalTemplateVersionResponseResultSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     version_number = serializers.IntegerField()
     is_default = serializers.BooleanField()
+    test_mapping = serializers.JSONField(required=False, allow_null=True)
 
 
 class EvalTemplateVersionResponseSerializer(serializers.Serializer):

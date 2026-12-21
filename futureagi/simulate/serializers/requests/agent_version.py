@@ -210,6 +210,7 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(
         choices=("sync", "upload", "credentials", "manual", "skills", "move")
     )
+    source_version_id = serializers.UUIDField(required=False)
     archive_artifact_id = serializers.UUIDField(required=False)
     prompt = serializers.CharField(required=False, max_length=65_536)
     settings = HarnessAgentConfigChangeSerializer(required=False)
@@ -258,7 +259,12 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         allowed = {
             "upload": ("archive_artifact_id",),
             "manual": ("prompt", "settings"),
-            "credentials": ("secret_values", "remove_names", "files"),
+            "credentials": (
+                "secret_values",
+                "remove_names",
+                "files",
+                "source_version_id",
+            ),
             "skills": ("attach", "detach"),
             "move": ("provider", "assistant_id", "secret_values"),
         }.get(kind, ())
@@ -279,6 +285,7 @@ class AgentVersionChangeRequestSerializer(serializers.Serializer):
         extra = [
             name
             for name in (
+                "source_version_id",
                 "archive_artifact_id",
                 "prompt",
                 "settings",

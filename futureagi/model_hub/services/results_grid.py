@@ -164,6 +164,22 @@ def median(values):
     return nums[middle] if len(nums) % 2 else _midpoint(nums[middle - 1], nums[middle])
 
 
+def _finite(values):
+    return [v for v in values if type(v) in (bool, int, float) and isfinite(v)]
+
+
+def lowest(values):
+    """The smallest finite value; None without one."""
+    nums = _finite(values)
+    return min(nums) if nums else None
+
+
+def highest(values):
+    """The largest finite value; None without one."""
+    nums = _finite(values)
+    return max(nums) if nums else None
+
+
 def failed_try_message(trials):
     """The first failed try's coded sentence; None when no failed try has a
     code. The grid's cells render it as given, so it is only ever a sentence
@@ -422,9 +438,22 @@ def build_rows(selection):
         inputs, expected = (
             view(example) if view else (example.input, {"value": example.expected})
         )
+        meta_dict = example.metadata if isinstance(example.metadata, dict) else {}
+        legacy_row_id = (
+            str(example.legacy_row_id)
+            if getattr(example, "legacy_row_id", None)
+            else (
+                str(meta_dict.get("legacy_row_id") or meta_dict.get("row_id"))
+                if (meta_dict.get("legacy_row_id") or meta_dict.get("row_id"))
+                else None
+            )
+        )
         rows.append(
             {
                 "example_id": eid,
+                # row_id carries the legacy dataset Row ID (matching legacy_row_id).
+                "row_id": legacy_row_id,
+                "legacy_row_id": legacy_row_id,
                 "row_order": position,
                 "row_label": example.external_id or str(position + 1),
                 "inputs": inputs,
@@ -759,6 +788,10 @@ def summary(selection):
                 # The middle of the same row values (the
                 # page's Median).
                 "median": median(known),
+                # The smallest and largest of the same row values (the
+                # page's Minimum and Maximum). Same rows, no extra read.
+                "lowest": lowest(known),
+                "highest": highest(known),
                 # Most common, Best, pass@k, pass^k and
                 # at least n, each from the row's tries.
                 "reducers": per_try_aggregates(

@@ -614,6 +614,24 @@ for verifying workspace deployment ownership before linking Observe monitors.
     setups = ["S", "D", "H"]
     text = "Shared bearer/service token authenticating internal deployment-ownership checks and service-to-service ensure requests with Omega EE. Helm: `secrets.omegaEeInternalToken` (or `secrets.extra.OMEGA_EE_INTERNAL_TOKEN`)."
 
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL"]
+    default = "`redis://:<REDIS_PASSWORD>@app:6379/0` in the Standalone Omega overlay; `redis://redis:6379/0` in the Distributed Omega overlay"
+    setups = ["S", "D", "H"]
+    text = 'Dedicated Django auth-revocation Redis URL (`redis://` or `rediss://`) used by `omega-gateway` to verify the Django revocation heartbeat and enable API-key assertion pooling. Defaults to stack Redis DB 0 in `deploy/docker-compose.omega.standalone.yml` (pointing at `app:6379/0` with `REDIS_PASSWORD`, `REDIS_BIND=0.0.0.0`, and the shared host-events keyring staged into `app`), `deploy/docker-compose.omega.distributed.yml` (`redis://redis:6379/0` alongside the shared `backend` host-events keyring), and Helm (`futureagi.redis.url` DB 0, also setting `OMEGA_GATEWAY_ALLOW_INSECURE_REDIS_IN_CLOUD=on` for non-TLS stack Redis unless explicitly set to `off`; `omega.gateway.authRevocationRedis.existingSecret` or explicit `extraEnv` overrides). Set `OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL=""` to disable assertion pooling explicitly, or set a `rediss://...` URL to use TLS/external Redis.'
+
+    [[part.section.row]]
+    keys = ["OMEGA_HOST_EVENTS_KEY_ID"]
+    default = "selfhost-1 in the Standalone and Distributed Omega overlays"
+    setups = ["S", "D", "H"]
+    text = 'Key identifier selecting the active shared HMAC secret from `OMEGA_HOST_EVENTS_SECRETS_FILE` (Compose) or `OMEGA_HOST_EVENTS_SECRET_FILE` (Helm) so Django signs the Redis revocation heartbeat and verifies gateway API-key assertion batch requests.'
+
+    [[part.section.row]]
+    keys = ["REDIS_BIND"]
+    default = "127.0.0.1 (0.0.0.0 in the Standalone Omega overlay)"
+    setups = ["S"]
+    text = "Bind address for the Standalone bundled Redis (`127.0.0.1` or `0.0.0.0`). Base `docker-compose.yml` binds loopback only; `deploy/docker-compose.omega.standalone.yml` sets `0.0.0.0` (requiring a non-empty `REDIS_PASSWORD` and never publishing port 6379 to the host) so `omega-gateway` can reach the Django revocation Redis feed over the Compose network."
+
   [[part.section]]
   heading = "Agent simulations in hosted sandboxes"
   body = '''
@@ -641,7 +659,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HOSTED_SANDBOX_PROVIDER"]
     default = "`daytona`"
     setups = ["S", "D", "H"]
-    text = "`daytona` or `e2b`. Any other value is refused."
+    text = "`daytona`, `e2b` or `boxd`. Any other value is refused."
 
     [[part.section.row]]
     keys = ["HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT"]
@@ -734,10 +752,46 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "Your E2B plan's limit on a sandbox's lifetime. Required for E2B: at `0` every E2B job fails with a configuration error. A simulation run must fit in it: 360 seconds for each wave of scenarios the sandbox runs at once, so a larger run is refused with `run_too_large`."
 
     [[part.section.row]]
+    keys = ["ALK_E2B_LEASE_TTL_SECONDS"]
+    default = "`1800`"
+    setups = ["S", "D", "H"]
+    text = "Bounded E2B sandbox lease duration in seconds for hosted runs with active poll renewal. Initial launch and poll renewals cap the provider timeout at this window while long runs keep renewing until their job deadline."
+
+    [[part.section.row]]
     keys = ["AGENT_FIX_E2B_TEMPLATE_REFERENCE"]
     default = "empty"
     setups = ["S", "D", "H"]
     text = "E2B template reference for the Epoch improvement engine sandbox (built on the hosted ALK template). Required to launch full Epoch runs; while empty, full Epoch launches fail with `fix_sandbox_unavailable`."
+
+    [[part.section.row]]
+    keys = ["BOXD_API_KEY"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "boxd API key. An org key makes machines owned by the org rather than by a person."
+
+    [[part.section.row]]
+    keys = ["BOXD_ORG", "BOXD_REGION"]
+    default = "the key's org and its default region"
+    setups = ["S", "D", "H"]
+    text = "boxd org and region (`fra` or `nyc`) the sandboxes are created in. The region must hold `ALK_BOXD_SNAPSHOT`."
+
+    [[part.section.row]]
+    keys = ["BOXD_MACHINE_NAME_PREFIX"]
+    default = "`futureagi-`"
+    setups = ["S", "D", "H"]
+    text = "Start of each sandbox machine's name; the rest is random."
+
+    [[part.section.row]]
+    keys = ["ALK_BOXD_SNAPSHOT", "ALK_BOXD_SNAPSHOT_DIGEST"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "boxd snapshot of a machine that runs the hosted ALK image as the `futureagi-alk` container ([Hosted agent runs on boxd](repo:INSTALLATION.md#hosted-agent-runs-on-boxd)), and that container's image ID (`sha256:...`). Name a saved version (`alk-hosted@1`) to pin the snapshot. A sandbox whose container runs another image is refused."
+
+    [[part.section.row]]
+    keys = ["ALK_BOXD_SNAPSHOT_CPU_UNITS", "ALK_BOXD_SNAPSHOT_MEMORY_MB", "ALK_BOXD_SNAPSHOT_DISK_GB"]
+    default = "`4`, `16384`, `100`"
+    setups = ["S", "D", "H"]
+    text = "Size of the machine the boxd snapshot was taken from. Every sandbox has that size; a job that needs more is refused."
 
     [[part.section.row]]
     keys = ["HARNESS_PROVIDER"]
@@ -780,6 +834,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "empty (falls back to `AGENTCC_INTERNAL_API_KEY`)"
     setups = ["S", "D", "H"]
     text = "Platform-owned gateway key for sandbox authoring."
+
+    [[part.section.row]]
+    keys = ["AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY"]
+    default = "`false` on self-hosted installs; `true` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    setups = ["S", "D", "H"]
+    text = "What a hosted sandbox launch does when its per-run gateway key (minted through `AGENTCC_ADMIN_TOKEN`, scoped to the run's models, spend-capped, revoked when the run ends) cannot be minted. Off, the launch still starts: normal builds, certify/prove validations and release runs fall back to the shared `AGENTCC_HARNESS_API_KEY`, and launches that place no calls use a per-run reading token. On (`true`, `1`, `yes` or `on`), the launch is refused with HTTP `503` (`sandbox_ephemeral_key_unavailable`, `sandbox_ephemeral_key_org_required` or `sandbox_ephemeral_key_issue_failed`), whether or not it places calls, and never falls back to `AGENTCC_HARNESS_API_KEY`. Unset or blank, it follows the deployment: on when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region, off on a self-hosted install, where no platform organization may resolve. Any other value wins in either direction, so `false` turns it off on Cloud. Turn it on for hosted or multi-tenant self-hosted installs, where sandboxes run code you do not control. Set it on the backend and the simulation-runner worker. Before turning it on, set `AGENTCC_ADMIN_TOKEN` on both, make sure a platform organization resolves (`RL_METERING_PLATFORM_ORG_ID`, or an active stored gateway key matching `AGENTCC_HARNESS_API_KEY`), and leave `AGENTCC_SANDBOX_EPHEMERAL_KEYS` on (the default): with it off no per-run key is minted, so calling launches are refused."
 
     [[part.section.row]]
     keys = ["SIMULATOR_LLM_PROVIDER", "SIMULATOR_LLM_MODEL"]
@@ -911,7 +971,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["ALK_HARNESS_SANDBOX_TOKEN"]
     default = { "S D" = "Empty", dev = "Required by the `local-sandbox` profile" }
     setups = ["S", "D", "dev"]
-    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled. In Distributed dev with the `local-sandbox` profile, one shared value in `.env` sets both sides (any long random string, with no spaces or quotes); `alk-harness-sandbox-check` refuses to start the profile when it is empty."
+    text = "Bearer token for the ALK harness HTTP service. Set it to the secret expected by that service when authentication is enabled. In Distributed dev with the `local-sandbox` profile, one shared value in `.env` sets both sides (any long random string, with no spaces or quotes); `alk-harness-sandbox-check` refuses to start the profile when it is empty or contains whitespace."
 
     [[part.section.row]]
     keys = ["HARNESS_READINESS_FIX_ENABLED"]
@@ -1061,7 +1121,7 @@ keeps its default below, so parallelism stays off until you turn it on.
     keys = ["HARNESS_PARALLEL_SNAPSHOT_DIGESTS"]
     default = "empty: no image qualifies"
     setups = ["S", "D", "H"]
-    text = "Sandbox images cleared for parallel scenarios, comma-separated: Daytona snapshot digests (`ALK_DAYTONA_SNAPSHOT_DIGEST`, or a profile's `snapshot_digest`) and E2B template build IDs (`ALK_E2B_TEMPLATE_BUILD_ID`)."
+    text = "Sandbox images cleared for parallel scenarios, comma-separated: Daytona snapshot digests (`ALK_DAYTONA_SNAPSHOT_DIGEST`, or a profile's `snapshot_digest`), E2B template build IDs (`ALK_E2B_TEMPLATE_BUILD_ID`) and boxd image IDs (`ALK_BOXD_SNAPSHOT_DIGEST`)."
 
     [[part.section.row]]
     keys = ["HARNESS_MAX_WORLD_SLOTS"]
@@ -1122,6 +1182,12 @@ Distributed's `backend` read them too.
     text = "LiveKit project the simulator joins. Must own the SIP trunk below. The API also hands it to phone runs in hosted sandboxes, which is why Standalone's `app` reads it."
 
     [[part.section.row]]
+    keys = ["LIVEKIT_NEXT_API_KEY", "LIVEKIT_NEXT_API_SECRET"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Optional secondary LiveKit API key and secret accepted alongside `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET` when verifying inbound LiveKit webhooks during key rotation."
+
+    [[part.section.row]]
     keys = ["INTERNAL_API_SECRET"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -1170,6 +1236,18 @@ Distributed's `backend` read them too.
     text = "E.164 caller id provisioned on that trunk."
 
     [[part.section.row]]
+    keys = ["TELEPHONY_PROVIDER"]
+    default = "`twilio`"
+    setups = ["D", "H"]
+    text = "Phone carrier for hosted phone simulations: `twilio` or `telnyx`. `twilio` uses `LIVEKIT_OUTBOUND_TRUNK_ID`, `PSTN_CALLER_NUMBER` and the default lease pool. `telnyx` uses only the `_TELNYX` settings below and the Telnyx lease pool, and never falls back to the Twilio values. Any other value fails hosted phone runs at build time; web and chat runs ignore it."
+
+    [[part.section.row]]
+    keys = ["LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX", "PSTN_CALLER_NUMBER_TELNYX"]
+    default = "empty"
+    setups = ["D", "H"]
+    text = "Outbound SIP trunk and E.164 caller id on the Telnyx carrier, read when `TELEPHONY_PROVIDER` is `telnyx`. A missing value fails the run's build rather than dialing over the Twilio trunk. The caller id also counts as a simulator number, like `PSTN_CALLER_NUMBER`."
+
+    [[part.section.row]]
     keys = ["SIP_OUTBOUND_TRUNK_ID", "SIP_OUTBOUND_FROM_NUMBER"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -1204,6 +1282,12 @@ Distributed's `backend` read them too.
     default = "the lease script's own per-container default"
     setups = ["D", "H"]
     text = "Where that script records leases; point every runner at one shared location. Read by the lease script, not by the platform."
+
+    [[part.section.row]]
+    keys = ["SIM_SLOT_LEASE_STORE_TELNYX"]
+    default = "the lease script's own default, next to its default store"
+    setups = ["D", "H"]
+    text = "Where that script records Telnyx pool leases when `TELEPHONY_PROVIDER` is `telnyx`, kept apart from the default pool. The runner passes it to the script; carrier credentials stay in the script's own configuration and are never passed by the runner."
 
     [[part.section.row]]
     keys = ["HOSTED_RUNNER_ENABLED"]
@@ -1336,10 +1420,31 @@ sends and when (nothing when it is off), and how to see what your install sent:
 '''
 
     [[part.section.row]]
+    keys = ["FUTURE_AGI_ANALYTICS"]
+    default = { "S D" = "unset", H = "`false`; `true` with `config.telemetry=true` unless `global.airgap` is on" }
+    setups = ["S", "D", "H"]
+    text = '`true` turns telemetry on (`1`, `yes` and `on` also work); it is the only way to opt in. Unset, empty or any other value keeps telemetry off. An off switch still wins: `FUTURE_AGI_TELEMETRY_DISABLED=true`, or `DO_NOT_TRACK` set to anything other than `0`, keeps it off even when this is `true`, so on Docker Compose set `FUTURE_AGI_TELEMETRY_DISABLED=false` in `.env` with it (`./bin/install --no-telemetry` writes `true` there). Turning it on does not share any email address; that is `FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS`. Helm sets it from `config.telemetry`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
     keys = ["FUTURE_AGI_TELEMETRY_DISABLED"]
     default = "`true`"
     setups = ["S", "D", "H"]
     text = '`true` keeps telemetry off (`1`, `yes` and `on` also work): nothing is sent, not even a registration, so no email addresses, heartbeats or journey events, and buffered telemetry is deleted. Telemetry is opt-in via `FUTURE_AGI_ANALYTICS=true`; setting `FUTURE_AGI_TELEMETRY_DISABLED=false` alone does not opt in. `./bin/install --no-telemetry` (`.\bin\install.ps1 -NoTelemetry`) writes `true` explicitly. Helm: `config.telemetry=false`. The telemetry opt-outs do not cover licensing: using a managed model (Turing, Falcon AI or Protect) sends the instance id and version, plus a hash of the license key when one is set, for license activation, and an install with an Enterprise license key sends a daily license heartbeat with its instance id, license id, version, deployment type and usage counts unless `FUTURE_AGI_ENTERPRISE_HEARTBEAT_DISABLED=true`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
+    keys = ["DO_NOT_TRACK"]
+    default = "unset"
+    setups = ["S", "D", "H"]
+    text = 'Any value other than `0` keeps telemetry off, even with `FUTURE_AGI_ANALYTICS=true`: nothing is sent, not even a registration. Unset, empty or `0` leaves the choice to `FUTURE_AGI_ANALYTICS` and `FUTURE_AGI_TELEMETRY_DISABLED`. Set it in `.env`; on Helm, in `config.extraEnv`.'
+    tag = "telemetry"
+
+    [[part.section.row]]
+    keys = ["FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Opt-in (`1`, `true`, `yes`, `on`): includes `users[]` (`email` and `domain` of active owner, admin, staff, and superuser accounts) in the registration payload when telemetry is enabled. Off by default: registration carries no email or domain. Changing it re-registers once to update or drop stored emails. Helm: `config.telemetryShareAdminEmails`."
     tag = "telemetry"
 
     [[part.section.row]]
@@ -1415,6 +1520,18 @@ matters in an image built with a PostHog key.
     default = "empty: skipped"
     setups = ["S", "D", "H"]
     text = "Slack incoming webhook for new-signup notices."
+
+    [[part.section.row]]
+    keys = ["LAUNCH_WAITLIST_ENABLED"]
+    default = "false"
+    setups = ["S"]
+    text = "Gates new self-serve signups behind the launch waitlist (Cloud only). Set it in the shared config that every Django role reads (backend, grpc, ASGI, temporal-worker, migration job). true or false (1/yes/on and 0/no/off also read); any other value stops startup. Turning it on gates nobody until staff turn the waitlist on in admin (or manage.py waitlist on). Turning it off releases everyone waiting within minutes (the waitlist-sweep schedule)."
+
+    [[part.section.row]]
+    keys = ["WAITLIST_SLACK_WEBHOOK_URL"]
+    default = "empty: skipped"
+    setups = ["S"]
+    text = "Slack incoming webhook for #waitlist-priority alerts."
 
     [[part.section.row]]
     keys = ["ERROR_LOGS_WEBHOOK"]
@@ -2061,6 +2178,12 @@ executor port on `0.0.0.0` (only its `app` HTTP/collector gateway and `serving` 
     text = "How long a span, trace or session list page may search before it answers with the rows found so far and a cursor for the rest (marked degraded). Standalone's ClickHouse runs two threads a query, so it waits longer. Between 100 and 60000."
 
     [[part.section.row]]
+    keys = ["TRACE_LIST_SKILL_PROBE_WAIT_MS"]
+    default = "`1000`"
+    setups = ["S", "D", "H"]
+    text = "How long a page-zero Observe trace list waits for the optional skill-links probe before returning the completed page without the skill-links hint. Also caps the probe's ClickHouse statement budget. Between 50 and 30000."
+
+    [[part.section.row]]
     keys = ["FI_ADOPT_DISTRIBUTED_INSTALL_DATA"]
     default = "unset"
     setups = ["S"]
@@ -2377,7 +2500,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["TRACE_RETENTION_GRACE_DAYS"]
     default = "`90`"
     setups = ["S", "D", "H"]
-    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365, so a plan change or a mistaken window can still be undone. With the defaults, data with a 30-day window goes after 120 days."
+    text = "Days `ch_trace_retention` waits past the retention window before deleting, 0 to 365. The grace counts from the data's age, not from a plan change: after a downgrade (say 365 to 30 days), data older than the new window plus the grace goes on the next `--apply`, so check recent downgrades before running it. With the defaults, data with a 30-day window goes after 120 days."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_CH_CLUSTER"]
@@ -2402,6 +2525,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "`true` in both compose files; Helm: `true` with `objectStorage.mode=bundled`, else `false`; unset: `false`"
     setups = ["S", "D", "H"]
     text = "`true` says the MinIO is the bundled one, so the app owns its upload bucket's policy and keeps it current: agent source archives stay private to the app's own credentials. With `false`, the app adds nothing to an existing bucket's policy (on MinIO it still cuts anonymous writes and listings back to reads, as before); see [Object storage](repo:deploy/helm/futureagi/README.md#object-storage) for the statement to add yourself. A compose override that points `S3_*` at your own MinIO sets it `false`."
+
+    [[part.section.row]]
+    keys = ["PRIVATE_STORAGE_BUCKET"]
+    default = "`futureagi-private` in both compose files and bundled Helm; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
+    setups = ["S", "D", "H"]
+    text = "Dedicated private object-storage bucket with no public or anonymous access for agent source archives, harness artifacts, knowledge-base documents, Falcon attachments and RL logs. Must differ from `UPLOAD_BUCKET_NAME`. Bundled MinIO creates this bucket privately on startup. Helm: `objectStorage.privateBucket`."
+
+    [[part.section.row]]
+    keys = ["PRIVATE_STORAGE_LEGACY_FALLBACK"]
+    default = "`true`"
+    setups = ["S", "D", "H"]
+    text = "When `true`, private-object reads check `PRIVATE_STORAGE_BUCKET` first and fall back to `UPLOAD_BUCKET_NAME` on missing objects while backfilling existing data. Set `false` once backfill completes."
+
+    [[part.section.row]]
+    keys = ["ALLOW_INSECURE_GCS_SINGLE_BUCKET"]
+    default = "`false`"
+    setups = ["S", "D", "H"]
+    text = "Temporary break-glass opt-in to bypass fail-closed enforcement when `STORAGE_BACKEND=gcs` and `PRIVATE_STORAGE_BUCKET` is unset. Provision a private GCS bucket instead."
 
     [[part.section.row]]
     keys = ["PGSSLMODE"]
@@ -2432,6 +2573,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "unset"
     setups = ["S", "D", "H"]
     text = "A direct (unpooled) Postgres connection for migrations when `PGBOUNCER_HOST` is a transaction-mode pooler. Helm sets it on the bootstrap job when `postgres.pooler` is on."
+
+    [[part.section.row]]
+    keys = ["PG_MIGRATION_LOCK_TIMEOUT_MS", "PG_MIGRATION_STATEMENT_TIMEOUT_MS"]
+    default = "`20000` and `0`"
+    setups = ["S", "D", "H"]
+    text = "Limits, in milliseconds, that `migrate` sets with `SET LOCAL` inside each atomic migration's transaction, on whichever connection it migrates (also through a transaction-mode `PGBOUNCER_HOST`, where nothing stays on the pooled connection). A migration that waits longer than the lock timeout for a table lock fails and rolls back instead of holding up every query on that table; run `migrate` again once the blocking transaction has ended. `0` keeps the server's value; the statement timeout is off by default so a long backfill is not cut off. `PG_MIGRATION_LOCK_TIMEOUT_MS` is also set when `default_direct` connects (`PG_DIRECT_HOST`). Non-atomic migrations (`CREATE INDEX CONCURRENTLY`) keep the server's values."
 
     [[part.section.row]]
     keys = ["FI_ALLOW_UNKNOWN_MIGRATIONS"]
@@ -2573,7 +2720,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["AUTH_TRUSTED_PROXY_CIDRS"]
     default = { "S D H" = "empty", dev = "Distributed dev: `10.238.0.10/32` (follows `DEV_API_PROXY_IP_ADDRESS`); otherwise empty" }
     setups = ["S", "D", "H", "dev"]
-    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. Empty: no proxy is listed, so X-Forwarded-For is ignored and every request is keyed on the address of its connection; behind a reverse proxy that is the proxy's own address, so set this whenever the API runs behind one. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
+    text = "Addresses (CIDRs, comma-separated) of the reverse proxy that connects to the API, plus every proxy that appends to X-Forwarded-For on the way. When set, the API takes the client's address from X-Forwarded-For only on connections from them, walking the header from the right through listed addresses; any other connection is keyed on its own address. Failed-login monitoring, the login, activation and two-factor limits, the MCP OAuth throttles and request logs use that address. This list also governs X-Forwarded-Proto trust: listed proxies must overwrite X-Forwarded-Proto, and on connections from a listed peer the rightmost non-empty X-Forwarded-Proto value `https` upgrades the request scheme to `https`. Empty: no proxy is listed, so X-Forwarded-For and X-Forwarded-Proto are ignored and every request is keyed on the address of its connection; behind a reverse proxy that is the proxy's own address, so set this whenever the API runs behind one. An entry that does not parse turns the whole list off, so no proxy is trusted, and is logged at startup. Behind a cloud load balancer, list every hop the pods see: its documented proxy ranges, the load balancer's own address and, for Envoy-based load balancers, the region's proxy-only subnet. Derive the list from the X-Forwarded-For chain that actually reaches the pods. Forwarded entries may carry the client's port (`IPv4:port`, `[IPv6]:port`). A supplied value with no usable entry trusts no proxy and is logged at startup. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["FI_ADMIN_ENV_DIR"]
@@ -2747,7 +2894,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["SIMULATOR_PHONE_NUMBERS"]
     default = "Future AGI's simulator caller numbers"
     setups = ["S", "D", "H"]
-    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
+    text = "List only dedicated voice simulator numbers, separated by commas. This list replaces the built-in list, and provider-call redaction keeps exact matches in phone fields. A voice call your observed agent's provider reports is recognised as simulated when one of its numbers is in this list, or is `PSTN_CALLER_NUMBER`, `PSTN_CALLER_NUMBER_TELNYX` or `SIP_OUTBOUND_FROM_NUMBER`: the customer number for Vapi, the from or to number for Retell, Bland and Twilio. That check ignores spaces, dashes, dots and parentheses on both sides. The simulated-call filters of the Voice list and chart select calls in ClickHouse by the number as the provider reports it: there a call with no simulation mark matches only when that number equals a list entry as written or with those characters removed. In Exclude mode the Voice list then checks each call it is about to return with both numbers normalized and drops those that match, so it can also leave out an unmarked call whose number differs from a list entry only in formatting."
 
     [[part.section.row]]
     keys = ["SIM_COLLECTOR_OTLP_ENDPOINT"]
@@ -2804,10 +2951,16 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Mark a run summary or Fix My Agent job failed when its worker dies. Turn on only after every worker runs this release; before rolling workers back, turn it off and wait out the longest job (about two hours)."
 
     [[part.section.row]]
-    keys = ["FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"]
+    keys = ["EVAL_ONLY_RERUN_OWNER_STAMP_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "Write Model Hub provider, secret and custom model credentials as `enc::` Fernet ciphertext sealed with `INTEGRATION_ENCRYPTION_KEY` instead of legacy salted base64. Both formats remain readable regardless of this flag. Keep `false` during a rolling upgrade while older pods still run; turn on only after every backend and worker pod runs this release, then run `manage.py encrypt_provider_credentials` or `manage.py reconcile_oss_upgrade_data --phase post-rollout`. Before rolling back to an earlier release, turn it off and run `manage.py encrypt_provider_credentials --reverse`."
+    text = "Stamp eval-only reruns with an owner id so cancelled or superseded children cannot overwrite results and stalled analyzing calls can be recovered. Read where reruns start (web). Turn on only after every web pod and Temporal worker runs this release; before rolling workers back, turn it off and wait for in-flight eval-only reruns to finish."
+
+    [[part.section.row]]
+    keys = ["FI_MODEL_HUB_CREDENTIAL_WRITE_FERNET"]
+    default = "unset: Fernet writes (legacy encoding only without a persistent key)"
+    setups = ["S", "D", "H"]
+    text = "Model Hub provider, secret and custom model credentials are written as `enc::` Fernet ciphertext sealed with `INTEGRATION_ENCRYPTION_KEY` by default, and the post-rollout step (`manage.py reconcile_oss_upgrade_data --phase post-rollout`, run by every install) converts credentials stored in the legacy salted base64. Both formats remain readable. Set `false` only as an opt-out while pods from a release that cannot read `enc::` still run during a rolling upgrade, then unset it. `true` forces Fernet writes and refuses to save a credential without a persistent, valid key; unset, a missing or invalid key keeps the legacy encoding and logs a warning. Before rolling back to a release that cannot read `enc::`, set `false` and run `manage.py encrypt_provider_credentials --reverse`."
 
     [[part.section.row]]
     keys = ["ERROR_LOCALIZER_BACKEND"]
@@ -2862,6 +3015,12 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     default = "empty (the built-in deny list only)"
     setups = ["S", "D", "H"]
     text = "Deployment internal IPv4 or IPv6 CIDRs, comma-separated, blocked in addition to the built-in private, loopback, metadata and reserved deny list inside `code-executor`. Only the nsjail `code-executor` reads this variable."
+
+    [[part.section.row]]
+    keys = ["CODE_EVAL_EXTRA_MODULES"]
+    default = "empty (no check)"
+    setups = ["S", "D", "H"]
+    text = "Python modules your code evals depend on, comma-separated (for example `yaml,bs4`). It allows nothing extra: evals can import whatever the `code-executor` image has installed. At start the executor logs any listed module the image lacks, and `/health` returns 503 until it is installed, so the container turns unhealthy. Only `code-executor` reads it; set it in that service's environment. See [INSTALLATION.md](repo:INSTALLATION.md#code-evals-and-the-sandbox)."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_APPARMOR_PROFILE"]
@@ -3475,9 +3634,15 @@ nothing. Change what they are derived from instead, or use a
 
     [[part.section.row]]
     keys = ["STARTUP_DB_MUTATION_MODE"]
-    default = "fixed (`operator` on the bootstrap process only)"
+    default = "fixed (`operator` on one-shot operator processes only)"
     setups = ["S", "D"]
-    text = "Set only on the Standalone `[program:bootstrap]` process (never service-wide on `app`, API, workers, or `docker compose exec`) so bootstrap migrations run when `ENV_TYPE=production`."
+    text = "Set only on one-shot operator processes: the Standalone `[program:bootstrap]` process and, outside the production overlay, the Distributed `post-rollout-reconcile` job (never service-wide on `app`, API, workers, or `docker compose exec`). With `SERVICE_TYPE=bootstrap` it authorizes their management commands (migrations, upgrade data reconciliation), also when `ENV_TYPE=production`."
+
+    [[part.section.row]]
+    keys = ["FI_UPGRADE_RECONCILE_PHASE"]
+    default = "fixed"
+    setups = ["S", "D"]
+    text = "Which upgrade data reconciliation step a process runs: `expand` on `postgres-schema-bootstrap`, `post-rollout` on `post-rollout-reconcile` once the backend, workers and fi-collector have started, and `all` in the Standalone bootstrap."
 
     [[part.section.row]]
     keys = ["FI_BOOTSTRAP_MAX_RETRIES"]

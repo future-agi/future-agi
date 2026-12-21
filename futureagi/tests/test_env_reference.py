@@ -54,6 +54,7 @@ LEGACY_ENV_EXAMPLE_KEYS: dict[str, str] = {}
 # ("KEY"), shell and config files on the bare word.
 PYTHON_READER_ROOT = ROOT / "futureagi"
 GO_READER_ROOTS = (ROOT / "fi-collector", ROOT / "agentcc-gateway")
+JS_READER_ROOTS = (ROOT / "services" / "omega-gateway" / "src",)
 WORD_READER_FILES = (
     "bin/install",
     "bin/install.ps1",
@@ -149,6 +150,9 @@ def read_keys() -> frozenset[str]:
     sources += [
         (path, quoted) for root in GO_READER_ROOTS for path in _walk(root, ".go")
     ]
+    sources += [
+        (path, quoted) for root in JS_READER_ROOTS for path in _walk(root, ".mjs")
+    ]
     sources += [(ROOT / name, word) for name in WORD_READER_FILES]
     sources += [
         (path, word)
@@ -222,6 +226,22 @@ def test_optional_admin_token_documents_its_deployment_modes() -> None:
     ]
     assert row["default"] == "empty"
     assert set(row["setups"]) == {"S", "D", "H"}
+
+
+def test_ephemeral_sandbox_key_requirement_is_documented() -> None:
+    [row] = [
+        row
+        for row in env_reference.rows(reference())
+        if "AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY" in row["keys"]
+    ]
+    assert row["default"].startswith("`false` on self-hosted installs")
+    cloud_default = "`true` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
+    assert cloud_default in row["default"]
+    assert set(row["setups"]) == {"S", "D", "H"}
+    assert "503" in row["text"]
+    assert "sandbox_ephemeral_key_unavailable" in row["text"]
+    assert "`false` turns it off on Cloud" in row["text"]
+    assert "AGENTCC_HARNESS_API_KEY" in row["text"]
 
 
 def test_admin_token_reference_covers_configuration_and_retirement() -> None:
@@ -529,3 +549,27 @@ def test_collector_redaction_and_id_token_settings_are_documented() -> None:
     page = docs_site.render_reference(reference())
     for key in ("FI_PII_SCRUB", "FI_REQUIRE_ID_TOKEN_SECRET", "ID_TOKEN_SECRET"):
         assert f"`{key}`" in page, key
+
+
+def test_alk_harness_sandbox_token_is_documented() -> None:
+    rows_by_key = {
+        key: row
+        for row in env_reference.rows(reference())
+        for key in row.get("keys", ())
+    }
+    assert "ALK_HARNESS_SANDBOX_TOKEN" in rows_by_key
+    row = rows_by_key["ALK_HARNESS_SANDBOX_TOKEN"]
+
+    assert row["setups"] == ["S", "D", "dev"]
+    assert row["default"] == {
+        "S D": "Empty",
+        "dev": "Required by the `local-sandbox` profile",
+    }
+    text = row["text"].lower()
+    assert "local-sandbox" in text
+    assert "alk-harness-sandbox-check" in text
+    assert "no spaces" in text
+    assert "whitespace" in text
+
+    page = docs_site.render_reference(reference())
+    assert "`ALK_HARNESS_SANDBOX_TOKEN`" in page

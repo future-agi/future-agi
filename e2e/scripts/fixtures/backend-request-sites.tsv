@@ -23,6 +23,9 @@ flows/annotations/catalog-score-lifecycle.parts.ts	factory extraContext=browser	
 flows/annotations/catalog-score-lifecycle.spec.ts	binding browser,page,request,actor,probe	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/annotations/digest-email-links.spec.ts	send request.post expiredSnooze	1	reviewed first-hop expression
+flows/annotations/queue-export.spec.ts	factory anonymous=browser	1	browser; not an API context
+flows/annotations/queue-export.spec.ts	factory secondContext=browser	1	browser; not an API context
+flows/annotations/queue-export.spec.ts	factory secondRequest=pwRequest	1	ApiClient
 flows/annotations/session-score-lifecycle.spec.ts	binding browser,request,scopeActors:scopes,scopeProbe:probe	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/auth/email-unsubscribe-guards.spec.ts	send request.post link	1	reviewed first-hop expression
@@ -84,6 +87,7 @@ flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed 
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
+flows/evals/version-test-mapping.spec.ts	factory req=request	1	collector
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/guardrail-rule-beside-policy.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/key-guardrail-policy-builtins.parts.ts	factory gateway=request	1	gateway → mock-LLM
@@ -95,6 +99,12 @@ flows/gateway/key-guardrail-policy.spec.ts	factory gateway=request	1	gateway →
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.get '/-/orgs/configs'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/chat/completions'	2	reviewed first-hop expression
 flows/gateway/key-guardrail-policy.spec.ts	send gateway.post '/v1/responses'	1	reviewed first-hop expression
+flows/gateway/key-secret-rotation.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-secret-rotation.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory context=browser	1	browser; not an API context
+flows/gateway/notification-channel-edit-and-test.spec.ts	factory gateway=request	1	gateway admin config read
+flows/gateway/notification-channel-edit-and-test.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
 flows/gateway/org-fail-open.spec.ts	factory accounts=request	1	ApiClient
 flows/gateway/org-fail-open.spec.ts	factory context=browser	1	browser; not an API context
 flows/gateway/org-fail-open.spec.ts	factory gateway=request	1	gateway → mock-LLM
@@ -135,8 +145,10 @@ flows/observe/catalog-trace-filter-parity.spec.ts	factory req=request	1	collecto
 flows/observe/catalog-user-parity.parts.ts	factory context=browser	1	browser; not an API context
 flows/observe/catalog-user-parity.parts.ts	factory requestContext=request	1	collector
 flows/observe/copilot-agent-usage-timing.spec.ts	binding page,request,actor,probe	1	backendRequestContext
+flows/observe/custom-date-picker-future-dates.spec.ts	factory req=request	1	collector
 flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
+flows/observe/input-output-search.spec.ts	factory req=request	1	collector
 flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
 flows/observe/list-pagination-boundaries.spec.ts	factory req=request	3	collector
 flows/observe/list-pagination-interaction.spec.ts	factory req=request	2	collector
@@ -167,6 +179,7 @@ flows/observe/trace-attachments.spec.ts	attached page.context().request	1	browse
 flows/observe/trace-attachments.spec.ts	factory anonymous=request	1	raw; attachments HTTPS origin
 flows/observe/trace-attachments.spec.ts	send anonymous.get path	1	raw; attachments HTTPS origin
 flows/observe/trace-attachments.spec.ts	send anonymous.post F01.resolve(voiceProject	1	raw; attachments HTTPS origin
+flows/observe/trace-delete.spec.ts	factory req=request	1	collector
 flows/observe/trace-graph-as-it-ran.spec.ts	factory req=request	2	collector
 flows/observe/trace-ingestion.spec.ts	factory req=request	1	collector
 flows/observe/user-code-literal.spec.ts	factory req=request	1	collector
@@ -177,6 +190,9 @@ flows/settings/audit-logs-list.spec.ts	factory req=pwRequest	1	ApiClient
 flows/settings/api-key-expiry.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/settings/api-key-expiry.spec.ts	send request.get `${E2E.apiUrl}${HEALTH}`	3	reviewed first-hop expression
 flows/settings/api-key-expiry.spec.ts	send request.post `${E2E.collectorUrl}/v1/traces`	1	reviewed first-hop expression
+flows/settings/api-key-scope.spec.ts	binding actor,probe,request	1	backendRequestContext
+flows/settings/api-key-scope.spec.ts	send request.get `${E2E.apiUrl}${OBSERVE_READ_PROJECTS}`	1	reviewed first-hop expression
+flows/settings/api-key-scope.spec.ts	send request.post `${E2E.apiUrl}${CREATE_KEY}`	1	reviewed first-hop expression
 flows/settings/client-libraries.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/settings/client-libraries.spec.ts	send request.get `${E2E.apiUrl}${USER_INFO}`	1	reviewed first-hop expression
 flows/settings/early-access-request.spec.ts	binding actor,probe,request	1	backendRequestContext
@@ -204,6 +220,9 @@ flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${envLogEndpo
 flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${runLogEndpoint}`	1	backendRequestContext
 flows/skills/archived-restore.spec.ts	binding browser,request,scopeActors	1	backendRequestContext
 flows/skills/archived-restore.spec.ts	send request.fetch `${E2E.apiUrl}${SKILLS}${path}`	1	backendRequestContext
+flows/skills/file-read-evidence-nested-values.spec.ts	binding actor,request,probe	1	collector
+flows/skills/file-read-evidence-read-paths.spec.ts	binding actor,probe,request	1	collector
+flows/skills/files-read.spec.ts	binding actor,request,probe,page	1	backendRequestContext
 flows/skills/install-turn.spec.ts	binding actor,request,page,probe	1	backendRequestContext
 flows/skills/install-turn.spec.ts	send request.fetch E2E.apiUrl + base + path	1	backendRequestContext
 flows/skills/j1-packet-context.spec.ts	factory context=browser	1	browser; not an API context
@@ -243,6 +262,9 @@ flows/skills/j6-reviewed-rollback.spec.ts	send request.fetch `${E2E.apiUrl}${API
 flows/skills/label-consequence-rollback.spec.ts	binding scopeActors,request,scopeProbe:probe	1	collector
 flows/skills/label-move-rollback.spec.ts	binding scopeActors,browser,request,scopeProbe:probe	1	backendRequestContext
 flows/skills/label-move-rollback.spec.ts	send request.fetch `${E2E.apiUrl}${SKILLS}${rollbackPath}`	1	backendRequestContext
+flows/skills/label-move-webhooks.spec.ts	binding browser,request,scopeActors	1	backendRequestContext
+flows/skills/label-move-webhooks.spec.ts	send request.fetch `${E2E.apiUrl}${path}`	1	backendRequestContext
+flows/skills/library-lifecycle.spec.ts	binding page,request,probe	1	provisionActor via ApiClient firstHopOptions
 flows/skills/runtime-bootstrap.spec.ts	binding actor,request,probe	1	collector
 flows/skills/skill-traces.spec.ts	binding actor,request,page,probe,mockModel	1	raw; backendRequestContext
 flows/skills/skill-traces.spec.ts	binding scopeActors,browser,request	1	backendRequestContext
@@ -325,3 +347,6 @@ scripts/journey-check.test.mjs	factory c=browser	3	journey-check test text in st
 scripts/journey-check.test.mjs	factory context=browser	1	journey-check test text in strings; never run
 stack/check-skills-capabilities.ts	factory req=request	1	ApiClient
 stack/skills-failure-screenshot.test.mjs	factory -=browser	2	browser; not an API context
+flows/simulate/rl-weighted-reward.spec.ts	binding actor,probe,request	1	backendRequestContext
+flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE_SESSION	1	backendRequestContext
+flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE	1	backendRequestContext

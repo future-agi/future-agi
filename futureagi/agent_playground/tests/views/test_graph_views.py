@@ -516,6 +516,56 @@ class TestGraphPartialUpdate:
         assert response.status_code == status.HTTP_200_OK
         assert response.data["result"]["description"] is None
 
+    def test_update_max_concurrent_nodes(self, authenticated_client, graph):
+        """Test updating agent step concurrency."""
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 3}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert response.data["result"]["max_concurrent_nodes"] == 3
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 3
+
+    def test_update_rejects_zero_max_concurrent_nodes(
+        self, authenticated_client, graph
+    ):
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 0}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "greater than zero" in str(response.data)
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 10
+
+    def test_update_rejects_too_large_max_concurrent_nodes(
+        self, authenticated_client, graph
+    ):
+        """A value the integer column cannot hold is a clean 400, not a 500."""
+        url = reverse("graph-detail", kwargs={"pk": str(graph.id)})
+        response = authenticated_client.patch(
+            url, data={"max_concurrent_nodes": 2_147_483_648}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at most 2147483647" in str(response.data)
+        graph.refresh_from_db()
+        assert graph.max_concurrent_nodes == 10
+
+    def test_create_rejects_too_large_max_concurrent_nodes(self, authenticated_client):
+        url = reverse("graph-list")
+        response = authenticated_client.post(
+            url,
+            data={"name": "Too Wide", "max_concurrent_nodes": 2_147_483_648},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "at most 2147483647" in str(response.data)
+
     def test_update_does_not_touch_versions(
         self, authenticated_client, graph, graph_version, node, input_port
     ):

@@ -4,15 +4,8 @@
 // on the dataset in view and opens RerunWithChangesDialog.
 import React, { Suspense, lazy, useEffect, useMemo } from "react";
 import { useLocation } from "react-router-dom";
-import {
-  DialogContent,
-  DialogTitle,
-  IconButton,
-  Stack,
-  Typography,
-} from "@mui/material";
+import { DialogContent, DialogTitle, Typography } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
-import Iconify from "src/components/iconify";
 import { useDatasetRuns } from "src/api/develop/runs";
 import { useGetExperimentDetails } from "src/hooks/useGetExperimentDetails";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
@@ -98,18 +91,9 @@ export default function RerunWithChangesHost() {
         data-testid="rerun-dialog-pending"
       >
         <DialogTitle component="div">
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="space-between"
-          >
-            <Typography typography="m3" fontWeight="fontWeightSemiBold">
-              Rerun with changes…
-            </Typography>
-            <IconButton size="small" aria-label="Close" onClick={close}>
-              <Iconify icon="solar:close-linear" width={18} />
-            </IconButton>
-          </Stack>
+          <Typography typography="m3" fontWeight="fontWeightSemiBold">
+            Rerun with changes…
+          </Typography>
         </DialogTitle>
         <DialogContent>
           <Typography typography="s2" color="text.secondary">

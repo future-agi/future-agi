@@ -14,6 +14,7 @@ from tracer.services.eval_tasks.sampling.policy import (
     validate_policy,
 )
 from tracer.services.eval_tasks.sampling.query import READ_SETTINGS, SamplingQuery
+from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 
 NOW = datetime(2026, 10, 21, tzinfo=UTC)
 
@@ -99,6 +100,58 @@ def test_attribute_sampling_without_project_contact_attribute_names_the_fix():
         contact_attribute="",
     )
     assert explicit["unit_attribute"] == {"source": "span", "key": "contact.id"}
+
+
+SKILL_EVIDENCE_KEYS = (
+    "fi.skill.files_read",
+    "fi.skill.files_read.0.content",
+    "fi.skill",
+    "fi",
+)
+ATTRIBUTE_POSITIONS = ("group_by", "stratum", "unit_attribute")
+
+
+def _naming(position, source, key):
+    item = {"source": source, "key": key}
+    return {
+        "group_by": {"group_by": [item]},
+        "stratum": {"strata": [{"name": "a", "filters": [{**item, "op": "exists"}]}]},
+        "unit_attribute": {"sampling_unit": "attribute", "unit_attribute": item},
+    }[position]
+
+
+@pytest.mark.parametrize("position", ATTRIBUTE_POSITIONS)
+@pytest.mark.parametrize("source", ["span", "resource", "metadata"])
+@pytest.mark.parametrize("key", SKILL_EVIDENCE_KEYS)
+def test_skill_file_evidence_keys_are_refused_in_every_attribute_position(
+    position, source, key
+):
+    with pytest.raises(InvalidSamplingPolicy) as refused:
+        validate_policy(policy(**_naming(position, source, key)), now=NOW)
+    assert str(refused.value) == RESERVED_KEY_MESSAGE
+
+
+@pytest.mark.parametrize("key", SKILL_EVIDENCE_KEYS)
+def test_skill_file_evidence_contact_attribute_is_refused(key):
+    with pytest.raises(InvalidSamplingPolicy) as refused:
+        validate_policy(
+            policy(sampling_unit="attribute"), now=NOW, contact_attribute=key
+        )
+    assert str(refused.value) == RESERVED_KEY_MESSAGE
+
+
+@pytest.mark.parametrize("position", ATTRIBUTE_POSITIONS)
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fi.skill.files_read_count",
+        "fi.skills",
+        "fi.skill.name",
+        "fi.simulator.call_execution_id",
+    ],
+)
+def test_neighbouring_keys_remain_sampling_attributes(position, key):
+    assert validate_policy(policy(**_naming(position, "span", key)), now=NOW)
 
 
 @pytest.mark.parametrize(

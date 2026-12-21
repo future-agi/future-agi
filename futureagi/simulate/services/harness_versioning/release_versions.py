@@ -25,6 +25,7 @@ from typing import Any, NamedTuple
 import structlog
 from django.db import transaction
 from django.db.models import Q
+from django.utils import timezone
 
 from simulate.models import (
     HarnessEnvironmentVersion,
@@ -207,6 +208,49 @@ def _carry_digests(job: Any, moved: Mapping[str, tuple[str, str]]) -> None:
     for pin in pins:
         pin.pinned_digest = moved[pin.scenario_key][1]
     HarnessNamedSuiteMember._base_manager.bulk_update(pins, ["pinned_digest"])
+
+
+def number_unnumbered_scenarios(job: Any) -> int:
+    """Assign sequential numbers to unnumbered live scenario rows of ``job`` in its
+    current suite release's order, starting after the highest existing number on ``job``
+    (including soft-deleted rows). Returns how many rows were numbered."""
+    composition = _composition(job)
+    if composition is None:
+        raise ReleasePairError("not a composition")
+    try:
+        _environment_digest, suite_digest = release_digests(composition)
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ReleasePairError(f"malformed composition: {exc!r}") from exc
+    keys = _suite_keys(job, suite_digest)
+    all_rows = list(
+        HostedHarnessScenario._base_manager.filter(job_id=job.id).order_by(
+            "created_at", "id"
+        )
+    )
+    next_number = (
+        max((row.number for row in all_rows if row.number is not None), default=0) + 1
+    )
+    live_by_key = {row.scenario_key: row for row in all_rows if not row.deleted}
+    to_number: list[Any] = []
+    seen_ids: set[Any] = set()
+    for key in keys:
+        row = live_by_key.get(key)
+        if row is not None and row.number is None and row.id not in seen_ids:
+            to_number.append(row)
+            seen_ids.add(row.id)
+    for row in all_rows:
+        if not row.deleted and row.number is None and row.id not in seen_ids:
+            to_number.append(row)
+            seen_ids.add(row.id)
+    if not to_number:
+        return 0
+    now = timezone.now()
+    for row in to_number:
+        row.number = next_number
+        row.updated_at = now
+        next_number += 1
+    HostedHarnessScenario._base_manager.bulk_update(to_number, ["number", "updated_at"])
+    return len(to_number)
 
 
 def land_release_pair(
@@ -433,7 +477,9 @@ def _fill_sealed(job: Any) -> tuple[bool, bool]:
     return filled, unread
 
 
-def _backfill_one(job_id: Any) -> ReleaseBackfillResult:
+def _backfill_one(
+    job_id: Any, *, number_unnumbered: bool = False
+) -> ReleaseBackfillResult:
     """Land one composition's pair in its own transaction, under its row lock, and give
     its suite versions the scenario documents their suite releases sealed."""
     try:
@@ -445,6 +491,8 @@ def _backfill_one(job_id: Any) -> ReleaseBackfillResult:
             )
             if job is None:
                 return ReleaseBackfillResult(str(job_id), "present", "deleted")
+            if number_unnumbered:
+                number_unnumbered_scenarios(job)
             landed = land_release_pair(job).landed
             filled, unread = _fill_sealed(job)
     except UnnumberedScenarios as exc:
@@ -465,15 +513,21 @@ def _backfill_one(job_id: Any) -> ReleaseBackfillResult:
 
 def backfill_release_versions(
     job_ids: list[Any] | None = None,
+    *,
+    number_unnumbered: bool = False,
 ) -> Iterator[ReleaseBackfillResult]:
     """Land the pair of every live composition, or only these ids, one environment
     per transaction; re-running it lands only what is missing. One that can't be
     indexed is logged and skipped, never stopping the rest. A named id that is no live,
-    completed copy is reported with the reason, never dropped."""
+    completed copy is reported with the reason, never dropped.
+
+    When ``number_unnumbered`` is true, legacy copies whose scenario rows predate
+    numbering have their unnumbered live rows numbered in suite-release order before
+    landing their release-backed versions."""
     read = set()
     for job_id in _heads(job_ids):
         read.add(job_id)
-        yield _backfill_one(job_id)
+        yield _backfill_one(job_id, number_unnumbered=number_unnumbered)
     for job_id in dict.fromkeys(job_ids or []):
         if job_id not in read:
             yield ReleaseBackfillResult(str(job_id), _not_a_copy(job_id))

@@ -33,6 +33,7 @@ MANIFEST_FIELDS = (
 # Contract §5, the same rule as `fi.alk.harness.releases.compare`.
 COMPARABLE_FIELDS = ("environment", "suite", "simulator", "scorer", "runtime")
 ENVIRONMENT_FAULT = "errored"
+_CONCLUSIVE_OUTCOMES = frozenset({"passed", "failed"})
 
 
 def run_manifest(run: HostedHarnessJob) -> dict[str, Any] | None:
@@ -113,7 +114,8 @@ def _scenario(
         "passed_all": scenario_result(outcomes) == "passed",
         "_passed": passed,
         "_failed": failed,
-        "_eligible_k": ENVIRONMENT_FAULT not in outcomes and "no_score" not in outcomes,
+        "_eligible_k": bool(outcomes)
+        and all(outcome in _CONCLUSIVE_OUTCOMES for outcome in outcomes),
     }
 
 
@@ -125,6 +127,7 @@ def _summary(scenarios: list[dict[str, Any]]) -> dict[str, Any]:
         "scenarios": len(scenarios),
         "pass_1": _rate(passed, passed + failed),
         "pass_k": _rate(sum(one["passed_all"] for one in eligible), len(eligible)),
+        "pass_k_excluded": len(scenarios) - len(eligible),
     }
 
 
@@ -139,7 +142,8 @@ def run_report(
     """The report of `run`, a run of the composition `environment` frozen as `manifest`.
 
     A trial without a receipt yet is `null`: it is neither passed nor failed, so it stays out of
-    `pass_1`, and its scenario has not passed all of its trials.
+    `pass_1`, and its scenario is excluded from `pass_k` until every trial has a conclusive
+    outcome (`passed` or `failed`).
 
     Read from what the run froze, never the composition's current state: a later chat edit gives
     the composition another suite, which must not change an earlier run's scenarios or coverage.

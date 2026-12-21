@@ -16,10 +16,11 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation, StatusChoices
 from model_hub.tasks.user_evaluation import trigger_error_localization_for_standalone
 from sdk.utils.helpers import (
+    _detect_routable_modalities,
     _emit_jev_usage,
     _get_api_call_type,
     _get_billing_event_type,
-    _is_deterministic_code_eval,
+    _reconcile_turing_api_call_type,
     _without_unconfigured_jev_label,
 )
 from tfc.constants.api_calls import APICallStatusChoices
@@ -62,6 +63,34 @@ class StandaloneEvalRequestError(ValueError):
         self.status_code = status_code
         self.code = code
         self.message = message
+
+
+SYNC_EVAL_TIMEOUT_CODE = "eval_sync_timeout"
+SYNC_EVAL_TIMEOUT_MESSAGE = (
+    "Synchronous batch stopped at the time limit before every item ran. "
+    "Finished items are in completed_results; resend only the items from "
+    "failed_index onward, or use is_async=true."
+)
+
+
+class StandaloneEvalTimeoutError(StandaloneEvalRequestError):
+    """A synchronous batch ran out of time before starting its next item.
+
+    Raised only between items: an item that started is always finished and
+    returned (it may already be charged), so ``completed_results`` holds every
+    charged item and ``failed_index`` is the first item that never ran.
+    """
+
+    def __init__(
+        self,
+        message: str = SYNC_EVAL_TIMEOUT_MESSAGE,
+        *,
+        completed_results: list[Any] | None = None,
+        failed_index: int | None = None,
+    ):
+        super().__init__(504, SYNC_EVAL_TIMEOUT_CODE, message)
+        self.completed_results = completed_results
+        self.failed_index = failed_index
 
 
 def _mark_log_row_error(api_call_log_row, reason):
@@ -139,7 +168,13 @@ def _log_and_deduct_cost_for_standalone_eval(
         "error_localizer": False,
     }
 
-    api_call_type = _get_api_call_type(model, template=eval_template)
+    api_call_type = _get_api_call_type(
+        model,
+        template=eval_template,
+        detected_media_types=_detect_routable_modalities(
+            run_params, runtime_config=runtime_config, template=eval_template
+        ),
+    )
     if runtime_config is not None:
         # Can only remove the Jev label the run is not configured with.
         api_call_type = _without_unconfigured_jev_label(
@@ -194,6 +229,24 @@ def _log_and_deduct_cost_for_standalone_eval(
             # Any other non-processing status is an unexpected metering state:
             # a server fault, left as a logged 500.
             raise ValueError(f"API call not allowed: {api_call_log_row.status}")
+
+        logged_call_type = getattr(
+            getattr(api_call_log_row, "api_call_type", None), "name", None
+        )
+        if (
+            isinstance(logged_call_type, str)
+            and logged_call_type
+            and logged_call_type != api_call_type
+            and check_usage is not None
+        ):
+            usage_check = check_usage(str(organization.id), logged_call_type)
+            if not usage_check.allowed:
+                from ee.usage.exceptions import UsageLimitExceeded
+
+                api_call_log_row.status = APICallStatusChoices.ERROR.value
+                if hasattr(api_call_log_row, "save"):
+                    api_call_log_row.save(update_fields=["status"])
+                raise UsageLimitExceeded(usage_check)
 
     # NOTE: No pre-eval UsageEvent emission. The cost isn't known until the
     # eval finishes, and UsageEvent.amount defaults to 1 — emitting here
@@ -770,6 +823,13 @@ def _run_eval(
                 _get_api_call_type(model), model, eval_template, _engine_runtime_config
             )
             evaluator = getattr(result, "evaluator", None)
+            api_call_type = _reconcile_turing_api_call_type(
+                api_call_type,
+                model,
+                evaluator=evaluator,
+                model_used=getattr(result, "model_used", None),
+                api_call_log_row=api_call_log_row,
+            )
             if (
                 emit is not None
                 and UsageEvent is not None
@@ -794,21 +854,9 @@ def _run_eval(
                     evaluator=evaluator,
                     eval_template=eval_template,
                 )
-                # Deterministic hosted code checks emit 1 completed check count
-                # (rated at $0.0005/check in Pricing V2), not fractional credit
-                # quantities on a judge meter.
-                is_code_check = _is_deterministic_code_eval(
-                    eval_template=eval_template,
-                    evaluator=evaluator,
-                    model=model,
-                    model_used=getattr(result, "model_used", None),
-                )
                 event_props = {
                     "source": "standalone_v2",
                     "source_id": str(eval_template.id),
-                    "unit": "check" if is_code_check else "run",
-                    "count_is_runs": True,
-                    "legacy_credits": str(credits),
                     "log_id": str(api_call_log_row.log_id)
                     if api_call_log_row
                     else None,
@@ -822,7 +870,7 @@ def _run_eval(
                 usage_event_kwargs: dict[str, Any] = {
                     "org_id": str(organization.id),
                     "event_type": event_type,
-                    "amount": 1,
+                    "amount": credits,
                     "properties": event_props,
                 }
                 if evaluation_id:
@@ -1060,7 +1108,16 @@ def _run_batched_standalone_eval(
     *,
     organization=None,
     workspace_unpinned: bool = False,
+    timeout_seconds: float | None = None,
 ):
+    """Run a batch item by item, stopping at the first failed item.
+
+    ``timeout_seconds`` bounds the batch only between items: once the budget is
+    spent, the next item is not started and the batch stops with
+    ``StandaloneEvalTimeoutError`` carrying the completed (charged) items. An
+    item that has started always runs to completion, so a charged result is
+    never reported as timed out.
+    """
     results: list[Any] = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
         raise ValueError("Inputs must be a list")
@@ -1080,7 +1137,44 @@ def _run_batched_standalone_eval(
     if workspace_unpinned:
         hook["workspace_unpinned"] = True
 
+    deadline: float | None = None
+    if timeout_seconds is not None and timeout_seconds > 0:
+        deadline = time.monotonic() + timeout_seconds
+
+    template_id = str(getattr(eval_template, "id", "") or "")
+    template_name = getattr(eval_template, "name", "")
+
+    def _log_item_timing(index: int, started_at: float, outcome: str) -> None:
+        # Payload-free: ids, sizes and timings only, never inputs or outputs.
+        logger.info(
+            "sdk_standalone_eval_item_timed",
+            eval_template_id=template_id,
+            eval_name=template_name,
+            model=model,
+            item_index=index,
+            batch_size=num_items,
+            duration_ms=round((time.monotonic() - started_at) * 1000.0, 2),
+            outcome=outcome,
+        )
+
     for i in range(num_items):
+        if deadline is not None and time.monotonic() >= deadline:
+            logger.warning(
+                "sdk_standalone_eval_batch_timeout",
+                eval_template_id=template_id,
+                eval_name=template_name,
+                model=model,
+                completed_count=len(results),
+                failed_index=i,
+                batch_size=num_items,
+                timeout_seconds=timeout_seconds,
+            )
+            raise StandaloneEvalTimeoutError(
+                completed_results=results,
+                failed_index=i,
+            )
+
+        item_started_at = time.monotonic()
         try:
             input_item = {key: inputs[key][i] for key in keys}
             result = _run_standalone_eval(
@@ -1100,6 +1194,7 @@ def _run_batched_standalone_eval(
         except StandaloneEvaluationError as failure:
             refusal = input_too_large_refusal(failure)
             if refusal is None:
+                _log_item_timing(i, item_started_at, "error")
                 # The batch stops here: earlier items were graded and charged,
                 # this one was not charged, and later ones are not run.
                 failure.completed_results = results
@@ -1108,15 +1203,18 @@ def _run_batched_standalone_eval(
             # Refused before any model call and not charged: the item is its own
             # entry and the batch goes on. A 400 would be resent by the SDK
             # client, grading and charging the earlier items again.
+            _log_item_timing(i, item_started_at, "refused")
             results.append(_refused_batch_entry(eval_template, refusal))
             continue
         except Exception as failure:
+            _log_item_timing(i, item_started_at, "error")
             try:
                 failure.completed_results = results  # type: ignore[attr-defined]
                 failure.failed_index = i  # type: ignore[attr-defined]
             except (AttributeError, TypeError):
                 pass
             raise
+        _log_item_timing(i, item_started_at, "ok")
         results.append(result)
 
     return results
@@ -1309,9 +1407,6 @@ def _run_protect(
                     prot_props = {
                         "source": "standalone_v2",
                         "source_id": str(eval_template.id),
-                        "unit": "check",
-                        "count_is_runs": True,
-                        "legacy_credits": str(credits),
                         **token_usage_properties(token_usage),
                     }
                     prot_props["raw_cost_usd"] = str(actual_cost)
@@ -1323,7 +1418,7 @@ def _run_protect(
                             event_type=_get_api_call_type(
                                 "protect_flash" if protect_flash else "protect"
                             ),
-                            amount=1,
+                            amount=credits,
                             properties=prot_props,
                         )
                     )

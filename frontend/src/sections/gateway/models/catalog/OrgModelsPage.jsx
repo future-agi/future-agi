@@ -45,6 +45,38 @@ const providerName = (provider) =>
   provider?.display_name || provider?.name || providerId(provider);
 const listOf = (value) => (Array.isArray(value) ? value : []);
 
+const DISCOVERY_TIME_FIELDS = [
+  "models_discovered_at",
+  "discovered_at",
+  "last_synced_at",
+  "synced_at",
+  "updated_at",
+];
+
+function resolveModelsDiscoveredAt(providerList, dataUpdatedAt) {
+  let latestMs = 0;
+  for (const item of listOf(providerList)) {
+    for (const field of DISCOVERY_TIME_FIELDS) {
+      const raw = item?.[field];
+      if (!raw) continue;
+      const parsed = Date.parse(raw);
+      if (Number.isFinite(parsed) && parsed > latestMs) latestMs = parsed;
+    }
+  }
+  if (latestMs > 0) return latestMs;
+  return Number.isFinite(dataUpdatedAt) && dataUpdatedAt > 0
+    ? dataUpdatedAt
+    : null;
+}
+
+function formatDiscoveredTime(timestampMs) {
+  if (!timestampMs) return null;
+  return new Date(timestampMs).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 // A long name or id is cut to the column with an ellipsis; the full value is
 // on hover (a block link, so noWrap can draw the ellipsis).
 function ModelCell({ data }) {
@@ -242,6 +274,14 @@ export default function OrgModelsPage({ catalogOffered = false }) {
   const stacked = useCardLayout();
   const failed = providerAccessState === "error";
   const loading = !gatewayId || providerAccessState === "pending";
+  const discoveredAt = useMemo(
+    () =>
+      providerAccessState === "ready"
+        ? resolveModelsDiscoveredAt(providerList, providers.dataUpdatedAt)
+        : null,
+    [providerAccessState, providerList, providers.dataUpdatedAt],
+  );
+  const discoveredLabel = formatDiscoveredTime(discoveredAt);
 
   let body;
   if (failed && !providers.data) {
@@ -286,15 +326,41 @@ export default function OrgModelsPage({ catalogOffered = false }) {
           onSearchChange={setSearch}
           searchPlaceholder="Search your models"
           actions={
-            <Typography
-              typography="s2"
-              color="text.secondary"
-              aria-live="polite"
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: 1.5,
+              }}
             >
-              {visible.length === rows.length
-                ? `${rows.length} models`
-                : `${visible.length} of ${rows.length} models`}
-            </Typography>
+              <Typography
+                typography="s2"
+                color="text.secondary"
+                aria-live="polite"
+              >
+                {visible.length === rows.length
+                  ? `${rows.length} configured ${rows.length === 1 ? "model" : "models"}`
+                  : `${visible.length} of ${rows.length} configured ${rows.length === 1 ? "model" : "models"}`}
+              </Typography>
+              {discoveredLabel && (
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  data-testid="org-models-last-discovered"
+                >
+                  Last discovered: {discoveredLabel}
+                </Typography>
+              )}
+              <Button
+                size="small"
+                variant="text"
+                disabled={providers.isFetching}
+                onClick={() => providers.refetch()}
+              >
+                Refresh
+              </Button>
+            </Box>
           }
         >
           <TextField
@@ -360,12 +426,58 @@ export default function OrgModelsPage({ catalogOffered = false }) {
               description:
                 failed && !rows.length
                   ? "Try the provider read again to check your current models."
-                  : "Try another search or provider.",
+                  : "This search covers configured provider models only. Try another search, or set up a provider to add more models.",
               actionLabel: search || provider ? "Clear filters" : undefined,
               onAction: clearFilters,
             }}
           />
         )}
+        {!failed &&
+          rows.length > 0 &&
+          visible.length === 0 &&
+          (search || provider) && (
+            <Box
+              data-testid="org-models-no-match-guidance"
+              sx={{
+                p: 1.5,
+                borderRadius: 1,
+                border: "1px solid",
+                borderColor: "divider",
+                bgcolor: "background.paper",
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: 1.5,
+              }}
+            >
+              <Typography typography="s2" color="text.secondary">
+                {search.trim()
+                  ? `"${search.trim()}" is not configured on your connected providers.`
+                  : "No configured models match the selected provider."}
+              </Typography>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  component={RouterLink}
+                  href={paths.dashboard.gateway.providers}
+                >
+                  {canEdit ? "Set up a provider" : "View providers"}
+                </Button>
+                {catalogOffered && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    component={RouterLink}
+                    href={paths.dashboard.gateway.models}
+                  >
+                    Browse provider catalog
+                  </Button>
+                )}
+              </Box>
+            </Box>
+          )}
         <Typography typography="s2" color="text.secondary" component="p">
           Model type, pricing and context limits are not reported by this
           provider list. Configured does not verify that a request will succeed.

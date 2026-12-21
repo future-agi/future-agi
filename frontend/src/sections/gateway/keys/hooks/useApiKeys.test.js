@@ -39,6 +39,28 @@ describe("normalizeApiKey", () => {
     expect(normalized.gateway_key_id).toBe("gateway-key-id");
   });
 
+  it("maps the snake_case secret rotation fields the serializers send", () => {
+    const normalized = normalizeApiKey({
+      id: "key-id",
+      status: "active",
+      previous_key_prefix: "sk-agentcc-old",
+      previous_key_expires_at: "2099-06-25T01:02:03Z",
+      previous_secret_active: true,
+      secret_rotated_at: "2026-05-25T01:02:03Z",
+      previous_secret_last_used_at: "2026-05-25T02:03:04Z",
+      previous_secret_request_count: 3,
+    });
+
+    expect(normalized).toMatchObject({
+      previousKeyPrefix: "sk-agentcc-old",
+      previousKeyExpiresAt: "2099-06-25T01:02:03Z",
+      previousSecretActive: true,
+      secretRotatedAt: "2026-05-25T01:02:03Z",
+      previousSecretLastUsedAt: "2026-05-25T02:03:04Z",
+      previousSecretRequestCount: 3,
+    });
+  });
+
   it("preserves existing camelCase values when both shapes are present", () => {
     const normalized = normalizeApiKey({
       gatewayKeyId: "ui-gateway-key-id",

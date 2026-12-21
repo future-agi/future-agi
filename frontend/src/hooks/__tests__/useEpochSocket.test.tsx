@@ -152,6 +152,21 @@ describe("useEpochSocket", () => {
     expect(onEventA).toHaveBeenCalledWith(frame);
     expect(onEventB).toHaveBeenCalledWith(frame);
 
+    const envFrame = {
+      type: "environment_update",
+      data: {
+        resource: "harness_job",
+        organization_id: "org-1",
+        job_id: "job-1",
+        environment_id: "job-1",
+        workspace_id: "ws-1",
+        state: "completed",
+      },
+    };
+    act(() => ws.emitMessage(envFrame));
+    expect(onEventA).toHaveBeenCalledWith(envFrame);
+    expect(onEventB).toHaveBeenCalledWith(envFrame);
+
     // Keepalive ping every 30s
     act(() => vi.advanceTimersByTime(30_000));
     expect(ws.sent).toEqual([JSON.stringify({ type: "ping" })]);
@@ -260,5 +275,30 @@ describe("useEpochSocket", () => {
       });
     }
     expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  it("scopes socket query and connection pool by environmentId and fixRunId when provided", () => {
+    sessionStorage.setItem("workspaceId", "ws-1");
+    const envA = renderHook(() =>
+      useEpochSocket({ environmentId: "env-a", onEvent: vi.fn() }),
+    );
+    const envB = renderHook(() =>
+      useEpochSocket({
+        environmentId: "env-b",
+        fixRunId: "fix-2",
+        onEvent: vi.fn(),
+      }),
+    );
+
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(FakeWebSocket.instances[0].url).toBe(
+      "wss://api.example.test/ws/simulation-updates/?scope=epochs&workspace_id=ws-1&organization_id=org-1&environment_id=env-a",
+    );
+    expect(FakeWebSocket.instances[1].url).toBe(
+      "wss://api.example.test/ws/simulation-updates/?scope=epochs&workspace_id=ws-1&organization_id=org-1&environment_id=env-b&fix_run_id=fix-2",
+    );
+
+    envA.unmount();
+    envB.unmount();
   });
 });

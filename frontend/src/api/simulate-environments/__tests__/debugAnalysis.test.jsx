@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import isEqual from "lodash/isEqual";
+import { MIN_FALLBACK_POLL_MS } from "src/hooks/useEnvironmentStatusSocket";
 
 // Real endpoints (so the path must exist in the generated contract); only the
 // transport is stubbed.
@@ -84,6 +85,20 @@ describe("mapDebugAnalysis", () => {
     });
     expect(analysis.goals[0].ways.map((w) => w.callIds.length)).toEqual([2, 1]);
     expect(analysis.oneOffs[0]).toMatchObject({ id: "f9", callIds: ["c4"] });
+    // An older response without the group reads as none.
+    expect(analysis.evalDisagreements).toEqual([]);
+  });
+
+  it("keeps issues on goals the evals passed apart from one-offs", () => {
+    const analysis = mapDebugAnalysis({
+      ...RAW,
+      eval_disagreements: [way("d1", "asks for the PIN twice", ["c5"])],
+    });
+
+    expect(analysis.evalDisagreements).toEqual([
+      expect.objectContaining({ id: "d1", callIds: ["c5"] }),
+    ]);
+    expect(analysis.oneOffs.map((w) => w.id)).toEqual(["f9"]);
   });
 
   it("carries why the diagnosis failed", () => {
@@ -303,5 +318,65 @@ describe("useDebugAnalysis", () => {
       await new Promise((resolve) => setTimeout(resolve, 400));
     });
     expect(result.current.analysis.status).toBe("running");
+  });
+
+  it("does not poll while poll is false even when diagnosis is running", async () => {
+    vi.useFakeTimers();
+    try {
+      axios.get.mockResolvedValue({
+        data: { status: "running", findings: [] },
+      });
+
+      const { result } = renderHook(
+        () => useDebugAnalysis("ex1", { poll: false }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.analysis.status).toBe("running");
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("falls back to polling while poll is true, the socket is down and diagnosis is running", async () => {
+    vi.useFakeTimers();
+    try {
+      axios.get.mockResolvedValue({
+        data: { status: "running", findings: [] },
+      });
+
+      const { result } = renderHook(
+        () => useDebugAnalysis("ex1", { poll: true }),
+        { wrapper },
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(result.current.analysis.status).toBe("running");
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      // With no live socket the poll starts at the fallback floor.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(MIN_FALLBACK_POLL_MS - 1);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

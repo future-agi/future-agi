@@ -33,6 +33,7 @@ from typing import Any
 from django.db import transaction
 from django.db.models import prefetch_related_objects
 
+from evaluations.usage_step import log_unreadable_step
 from model_hub.models.choices import (
     CellStatus,
     ModelChoices,
@@ -89,6 +90,17 @@ class CompositeEvaluationRunner:
         self.children: list[CompositeEvalChild] = []
         self.organization = None
         self.workspace = None
+        self.jury_version: Any = None
+        self.jury_run: Any = None
+        try:
+            from model_hub.views.eval_runner import _workflow_run
+
+            self._usage_run = _workflow_run()
+        except ImportError:
+            self._usage_run = None
+        except Exception:  # noqa: BLE001 - fail open so step-id lookup never blocks eval billing
+            log_unreadable_step()
+            self._usage_run = None
 
         self._load()
 
@@ -115,16 +127,26 @@ class CompositeEvaluationRunner:
         self.workspace = self.dataset.workspace if self.dataset else None
 
         from evaluations.engine.version_switch import build_from_version_enabled
+        from model_hub.services.jury_versions import resolve_jury_runtime
+
+        self.template, saved_links, self.jury_version = resolve_jury_runtime(
+            self.user_eval_metric, self.organization, self.workspace
+        )
+        self.jury_run = None
 
         # Avoid joining the version table on unpinned composites when the switch is off.
         build_from_version = build_from_version_enabled()
         child_related = (
             ("child", "pinned_version") if build_from_version else ("child",)
         )
-        self.children = list(
-            CompositeEvalChild.objects.filter(parent=self.template, deleted=False)
-            .select_related(*child_related)
-            .order_by("order")
+        self.children = (
+            saved_links
+            if saved_links is not None
+            else list(
+                CompositeEvalChild.objects.filter(parent=self.template, deleted=False)
+                .select_related(*child_related)
+                .order_by("order")
+            )
         )
         if not self.children:
             raise ValueError(f"Composite template {self.template.id} has no children.")
@@ -148,6 +170,7 @@ class CompositeEvaluationRunner:
         experiment_dataset=None,
         column: Column | None = None,
         optimize=None,
+        template: EvalTemplate | None = None,
     ) -> dict:
         """Build the result-column config for a composite metric.
 
@@ -158,8 +181,10 @@ class CompositeEvaluationRunner:
         Aggregation on → numeric score column. Aggregation off → text
         (the cell carries the summary string; individual child values
         live on the child Evaluation rows linked via `parent_evaluation`).
+
+        A jury binding's column follows the aggregation of the jury version
+        it runs; the runner passes the template it resolved.
         """
-        template = user_eval_metric.template
         source = SourceChoices.EVALUATION.value
         source_id = str(user_eval_metric.id)
         name = user_eval_metric.name
@@ -175,7 +200,20 @@ class CompositeEvaluationRunner:
             source_id = f"{optimize.id}-sourceid-{user_eval_metric.id}"
             name = f"{user_eval_metric.name}-{column.name}"
 
-        data_type = infer_eval_result_column_data_type(template)
+        if template is not None:
+            data_type = infer_eval_result_column_data_type(template)
+        else:
+            from rest_framework.exceptions import ValidationError
+
+            from model_hub.services.jury_versions import jury_result_column_type
+
+            data_type = infer_eval_result_column_data_type(user_eval_metric.template)
+            try:
+                data_type = jury_result_column_type(user_eval_metric, data_type)
+            except ValidationError:
+                # An unavailable jury version is refused when the run starts;
+                # pre-creation keeps the live type, as before.
+                pass
 
         return {
             "name": name,
@@ -192,6 +230,7 @@ class CompositeEvaluationRunner:
             experiment_dataset=self.experiment_dataset,
             column=self.column,
             optimize=self.optimize,
+            template=self.template,
         )
 
     def _get_or_create_column(self) -> Column:
@@ -254,7 +293,17 @@ class CompositeEvaluationRunner:
             eval_template_name=self.template.name,
         )
 
-        return dict(zip(required_field, mapping_values, strict=False))
+        mapping: dict[str, Any] = dict(
+            zip(required_field, mapping_values, strict=False)
+        )
+        template = self.template
+        if template is not None and (template.config or {}).get("jury"):
+            # A jury reads its steps and checks columns as JSON arrays.
+            from model_hub.services.jury_dataset_reports import decode_jury_mapping
+
+            decoded: dict[str, Any] = decode_jury_mapping(mapping)
+            return decoded
+        return mapping
 
     # ------------------------------------------------------------------
     # Persistence
@@ -323,6 +372,19 @@ class CompositeEvaluationRunner:
                 "status": cell_status,
             },
         )
+        from model_hub.services.native_eval_score_sync import (
+            sync_native_eval_score_ref,
+        )
+
+        sync_native_eval_score_ref(
+            source_configs=self.source_configs,
+            user_eval_metric_id=self.user_eval_metric_id,
+            row_id=row.id,
+            value=cell_value,
+            response=value_infos,
+            status=cell_status,
+            output_column_id=self.column.id if self.column is not None else None,
+        )
 
         # Mirror the composite outcome onto the paired reason cell so its
         # column is never left empty / stuck in a loading state.
@@ -385,6 +447,8 @@ class CompositeEvaluationRunner:
             status=StatusChoices.COMPLETED,
             input_data={"row_id": str(row.id)},
             eval_config={
+                # The dataset jury report finds a run's rows by this key.
+                **({"jury_run_id": str(self.jury_run.id)} if self.jury_run else {}),
                 "composite": True,
                 "aggregation_enabled": self.template.aggregation_enabled,
                 "aggregation_function": self.template.aggregation_function,
@@ -393,6 +457,11 @@ class CompositeEvaluationRunner:
                 "aggregate_score": outcome.aggregate_score,
                 "aggregate_pass": outcome.aggregate_pass,
                 "summary": outcome.summary,
+                **(
+                    {"jury": outcome.jury_report}
+                    if outcome.jury_report is not None
+                    else {}
+                ),
             },
             reason=outcome.summary or "",
             value=(
@@ -506,8 +575,16 @@ class CompositeEvaluationRunner:
 
             weight_overrides = self.user_eval_metric.composite_weight_overrides or None
 
+            from model_hub.services.jury_dataset_reports import begin_run
+
+            self.jury_run = begin_run(self, rows)
+
             for row in rows:
                 self._run_single_row(row, column, weight_overrides)
+
+            if self.jury_run:
+                self.jury_run.status = StatusChoices.COMPLETED
+                self.jury_run.save(update_fields=["status"])
 
             if not row_ids:
                 column.status = StatusType.COMPLETED.value

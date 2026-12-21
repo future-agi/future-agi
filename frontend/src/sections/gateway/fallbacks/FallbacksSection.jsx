@@ -248,11 +248,17 @@ const StatusCodeChips = ({ codes, onChange, defaults }) => {
           type="number"
           disabled={readOnly}
         />
-        <Button onClick={handleAdd} disabled={readOnly || !input.trim()}>
+        <Button
+          variant="outlined"
+          size="small"
+          onClick={handleAdd}
+          disabled={readOnly || !input.trim()}
+        >
           Add
         </Button>
         <Button
-          variant="text"
+          variant="outlined"
+          size="small"
           color="inherit"
           onClick={handleReset}
           disabled={readOnly}
@@ -451,6 +457,8 @@ const FallbackChainEditor = ({
           </TextField>
           <GatewayAdminOnly allowed={!readOnly}>
             <Button
+              variant="outlined"
+              size="small"
               onClick={handleAddFallback}
               disabled={
                 readOnly ||
@@ -594,6 +602,8 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           sx={{ width: 140 }}
         />
         <Button
+          variant="outlined"
+          size="small"
           onClick={handleAdd}
           disabled={readOnly || !newModel || !newTimeout.trim()}
         >
@@ -916,7 +926,11 @@ const FallbacksSection = () => {
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" onClick={() => refetch?.()}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={() => refetch?.()}
+              >
                 Try config again
               </Button>
             }
@@ -930,6 +944,7 @@ const FallbacksSection = () => {
             severity="warning"
             action={
               <Button
+                variant="outlined"
                 color="inherit"
                 disabled={providersFetching}
                 onClick={() => refetchProviders?.()}

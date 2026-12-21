@@ -14,12 +14,14 @@ import threading
 import urllib.request
 import uuid
 from pathlib import Path
+from socketserver import ThreadingMixIn
 from types import SimpleNamespace
 from unittest.mock import patch
-from wsgiref.simple_server import WSGIRequestHandler, make_server
+from wsgiref.simple_server import WSGIRequestHandler, WSGIServer, make_server
 
 import pytest
 from django.core.handlers.wsgi import WSGIHandler
+from django.db import connections
 from django.test import RequestFactory
 from django.urls import resolve
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -1035,19 +1037,43 @@ def test_real_django_add_gateway_probe_call_and_ledger_tavily_and_brave_search(
     connectors_addr = f"127.0.0.1:{connectors_port}"
     connectors_url = f"http://{connectors_addr}"
 
-    # Start a live WSGI server backed by Django's real URLconf + views.
+    # Pre-warm ROOT_URLCONF before starting the WSGI server / Go gateway so the
+    # first live HTTP request (/agentcc/internal/mcp/tool-price-cards/, 5s client
+    # timeout) does not absorb ~5s cold URLconf import latency while racing with
+    # StartAutoRefresh.
+    resolve("/agentcc/internal/mcp/tool-price-cards/")
+
+    # Start a threaded live WSGI server backed by Django's real URLconf + views so
+    # StartAutoRefresh and ToolPrices.RefreshFromURL never head-of-line block each other.
     hit_paths: list[str] = []
+    hit_paths_lock = threading.Lock()
     wsgi_app = WSGIHandler()
 
     def _recording_wsgi(environ, start_response):
-        hit_paths.append(environ.get("PATH_INFO", ""))
+        with hit_paths_lock:
+            hit_paths.append(environ.get("PATH_INFO", ""))
         return wsgi_app(environ, start_response)
+
+    class _ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
+        daemon_threads = True
+
+        def finish_request(self, request, client_address):
+            try:
+                super().finish_request(request, client_address)
+            finally:
+                connections.close_all()
 
     class _QuietHandler(WSGIRequestHandler):
         def log_message(self, format, *args):  # noqa: A002
             return
 
-    httpd = make_server("127.0.0.1", 0, _recording_wsgi, handler_class=_QuietHandler)
+    httpd = make_server(
+        "127.0.0.1",
+        0,
+        _recording_wsgi,
+        server_class=_ThreadingWSGIServer,
+        handler_class=_QuietHandler,
+    )
     django_url = f"http://127.0.0.1:{httpd.server_port}"
     server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     server_thread.start()
@@ -1146,7 +1172,8 @@ def test_real_django_add_gateway_probe_call_and_ledger_tavily_and_brave_search(
             env=env,
             capture_output=True,
             text=True,
-            timeout=120,
+            # Cold `go test ./cmd/agentcc` module compilation takes ~90s under xdist load.
+            timeout=240,
             check=False,
         )
         assert proc.returncode == 0, (

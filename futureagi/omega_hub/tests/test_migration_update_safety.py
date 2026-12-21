@@ -19,7 +19,18 @@ from django.db import migrations
 ROOT = Path(__file__).resolve().parents[3]
 PROBE = ROOT / "scripts" / "rehearse_update_compatibility.py"
 APP = "omega_hub"
-DECLARED: dict[str, list[str]] = {}
+DECLARED: dict[str, list[str]] = {
+    "0002_repair_pre_squash_schema": [
+        "postgres:omega_hub_audit_event",
+        "postgres:omega_hub_check_job",
+        "postgres:omega_hub_checker_presence",
+        "postgres:omega_hub_email_outbox",
+        "postgres:omega_hub_email_verification",
+        "postgres:omega_hub_publisher",
+        "postgres:omega_hub_report",
+        "postgres:omega_hub_version",
+    ],
+}
 
 
 def probe_reader():

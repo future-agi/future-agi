@@ -80,6 +80,7 @@ func (p *Pricer) tokenCost(
 		return 0, false
 	}
 	table := p.table.Load()
+	at := pricedAt(ctx)
 	alias, fromDotted := claudeAlias(model)
 	if p.custom != nil && orgID != "" {
 		// Read only the authenticated workspace's view of the org's prices;
@@ -97,6 +98,12 @@ func (p *Pricer) tokenCost(
 		if !catalogued && fromDotted {
 			_, catalogued = table.Cost(alias, promptTokens, completionTokens)
 		}
+		if !catalogued {
+			_, catalogued = table.ProviderPrefixedCostAt(model, promptTokens, completionTokens, at)
+		}
+		if !catalogued && fromDotted {
+			_, catalogued = table.ProviderPrefixedCostAt(alias, promptTokens, completionTokens, at)
+		}
 		perMillion := catalogued || types[projectID] == auth.ProjectTypeObserve
 		lookupCtx := ctx
 		if pricingname.SavedNamesFrom(ctx).Redacts(projectID) {
@@ -108,21 +115,21 @@ func (p *Pricer) tokenCost(
 			return c, true
 		}
 	}
-	if c, ok := table.Cost(model, promptTokens, completionTokens); ok {
+	if c, ok := table.CostAt(model, promptTokens, completionTokens, at); ok {
 		return c, true
 	}
 	if viaOpenRouter {
-		if c, ok := table.OpenRouterCost(model, promptTokens, completionTokens); ok {
+		if c, ok := table.OpenRouterCostAt(model, promptTokens, completionTokens, at); ok {
 			return c, true
 		}
 	}
-	if c, ok := table.ProviderPrefixedCost(model, promptTokens, completionTokens); ok {
+	if c, ok := table.ProviderPrefixedCostAt(model, promptTokens, completionTokens, at); ok {
 		return c, true
 	}
 	if alias == "" {
 		return 0, false
 	}
-	if c, ok := table.Cost(alias, promptTokens, completionTokens); ok {
+	if c, ok := table.CostAt(alias, promptTokens, completionTokens, at); ok {
 		return c, true
 	}
 	// A dotted alias is an exact key only. The dashed spelling of a dotted
@@ -131,9 +138,9 @@ func (p *Pricer) tokenCost(
 		return 0, false
 	}
 	if viaOpenRouter {
-		if c, ok := table.OpenRouterCost(alias, promptTokens, completionTokens); ok {
+		if c, ok := table.OpenRouterCostAt(alias, promptTokens, completionTokens, at); ok {
 			return c, true
 		}
 	}
-	return table.ProviderPrefixedCost(alias, promptTokens, completionTokens)
+	return table.ProviderPrefixedCostAt(alias, promptTokens, completionTokens, at)
 }

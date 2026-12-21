@@ -46,6 +46,7 @@ vi.mock("src/api/develop/develop-detail", async (importOriginal) => ({
   useGetDatasetColumns: (dataset, options) => ({
     data: options?.enabled ? h.columns[dataset] : undefined,
     isLoading: false,
+    refetch: vi.fn(),
   }),
 }));
 /* eslint-disable react/prop-types */

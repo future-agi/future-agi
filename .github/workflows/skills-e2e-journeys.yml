@@ -5,9 +5,10 @@ name: Skills registered journeys
 # credentials, no SSH and nothing to tear down. The default is a free
 # GitHub-hosted ubuntu-24.04 runner (4 vCPU, 16 GB, Docker moved to /mnt).
 # Only the repository variable SKILLS_JOURNEY_RUNNER set to 'blacksmith'
-# (Actions == ignores case) selects the paid blacksmith-8vcpu-ubuntu-2404 runner
-# (8 vCPU, 32 GB, 160 GB disk), for occasional use; unset or any other value
-# stays on the hosted runner.
+# (Actions == ignores case) together with allow_blacksmith == true selects the
+# paid blacksmith-8vcpu-ubuntu-2404 runner (8 vCPU, 32 GB, 160 GB disk), for
+# occasional use; unset, any other value, or a merge group with fork code or
+# unresolvable members stays on the hosted runner and records the fallback.
 # runs-on, RUNNER_LABEL and JOURNEY_ENVIRONMENT below share one condition, so
 # the recorded identity always names the runner this job asked for.
 on:
@@ -19,6 +20,8 @@ on:
       application_sha256: {required: true, type: string}
       # JSON list of the journeys this change selects (all seven off pull requests).
       journeys: {required: true, type: string}
+      # Only true when merge-group fork verification proved no fork members (or off merge_group).
+      allow_blacksmith: {required: false, type: boolean, default: false}
 
 permissions:
   contents: read
@@ -28,7 +31,7 @@ jobs:
     # !cancelled(): the calling job's ancestors include E2E CI's queue-pool job,
     # skipped on every run without the merge-queue opt-in.
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && inputs.allow_blacksmith) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
     # The same on both runners: the journeys start after the package producers
     # and must finish inside the merge queue's 240-minute check timeout
     # (e2e-ci.yml error-feed). 170 minutes for the case, 15 for setup/upload.
@@ -41,13 +44,19 @@ jobs:
         journey: ${{ fromJSON(inputs.journeys) }}
     env:
       JOURNEY: ${{ matrix.journey }}
-      RUNNER_LABEL: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-      JOURNEY_ENVIRONMENT: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith' || 'github' }}
+      RUNNER_LABEL: ${{ (vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && inputs.allow_blacksmith) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+      JOURNEY_ENVIRONMENT: ${{ (vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && inputs.allow_blacksmith) && 'blacksmith' || 'github' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
           persist-credentials: false
+      - name: Note runner fallback in summary
+        if: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && !inputs.allow_blacksmith }}
+        run: |
+          msg="Skills journey \`$JOURNEY\` fell back from Blacksmith to \`$RUNNER_LABEL\`: the merge group contains fork code or its members could not be resolved (see \`queue-forks\`)."
+          echo "::notice title=Skills journey runner fallback::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
       - name: Reclaim runner disk
         # Hosted only. / is the small volume and the backend image alone unpacks
         # ~15GB of CUDA/nvidia libs, so Docker moves to /mnt (~65GB free), as in
@@ -113,8 +122,8 @@ jobs:
         # Step env wins over anything the worker step wrote to GITHUB_ENV, so
         # the identity checked here comes from the workflow, not from PR code.
         env:
-          RUNNER_LABEL: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
-          JOURNEY_ENVIRONMENT: ${{ vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && 'blacksmith' || 'github' }}
+          RUNNER_LABEL: ${{ (vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && inputs.allow_blacksmith) && 'blacksmith-8vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+          JOURNEY_ENVIRONMENT: ${{ (vars.SKILLS_JOURNEY_RUNNER == 'blacksmith' && inputs.allow_blacksmith) && 'blacksmith' || 'github' }}
           BASE: ${{ steps.source.outputs.base }}
           TREE: ${{ steps.source.outputs.tree }}
         run: |
