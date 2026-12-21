@@ -43,6 +43,7 @@ from simulate.views.prompt_simulation import (
 )
 from simulate.views.reading_model import AgentReadingModelView
 from simulate.views.rl_front_door import (
+    HarnessCorporaView,
     ReadyRlAccessView,
     RlAccessView,
 )
@@ -494,6 +495,11 @@ urlpatterns = [
         name="hosted-harness-ingress-proxy-path",
     ),
     *build_rl_urlpatterns(_RL),
+    path(
+        "api/harness-corpora/",
+        HarnessCorporaView.as_view(),
+        name="harness-corpora",
+    ),
     path(
         "api/rl-access/<uuid:environment_id>/",
         RlAccessView.as_view(),

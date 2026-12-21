@@ -97,8 +97,10 @@ def validate_version_for_activation(version) -> None:
     from agent_playground.services.handlers.conditional import (
         conditional_activation_errors,
     )
+    from agent_playground.services.handlers.eval_node import eval_activation_errors
 
     errors.extend(conditional_activation_errors(nodes, version))
+    errors.extend(eval_activation_errors(nodes, version))
 
     if errors:
         raise ValidationError(errors)
