@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -165,9 +165,21 @@ export default function TrialAnswersView({
   const [focus, setFocus] = useState(null);
   const [confirmStop, setConfirmStop] = useState(false);
   const [rowsShown, setRowsShown] = useState(ROWS_STEP);
+  const [unreadNotice, setUnreadNotice] = useState(null);
+  useEffect(() => {
+    setUnreadNotice(null);
+  }, [qi, focus]);
   const questions = ask.questions || [];
   const q = questions[Math.min(qi, questions.length - 1)];
   const toggle = (mark) => setFocus((f) => (f === mark ? null : mark));
+  const handleOpenTrial = (one) => {
+    if (one.cannotOpen) {
+      setUnreadNotice(one);
+      return;
+    }
+    setUnreadNotice(null);
+    onOpenCall?.(one.id);
+  };
 
   const trials = useMemo(
     () => (q ? trialsOf(ask, q, calls) : []),
@@ -417,10 +429,7 @@ export default function TrialAnswersView({
                       component="button"
                       type="button"
                       aria-disabled={one.cannotOpen || undefined}
-                      onClick={() => {
-                        if (one.cannotOpen) return;
-                        onOpenCall?.(one.id);
-                      }}
+                      onClick={() => handleOpenTrial(one)}
                       aria-label={`${g.name}, ${label || "waiting"}`}
                       data-failed={one.failed ? "true" : undefined}
                       sx={{
@@ -592,6 +601,26 @@ export default function TrialAnswersView({
             )
           }
         />
+        {unreadNotice && (
+          <Alert
+            severity="info"
+            onClose={() => setUnreadNotice(null)}
+            data-testid="not-read-trial-notice"
+            sx={{ mb: 1.5 }}
+          >
+            {(() => {
+              const reason = unreadNotice.notRead
+                ? unreadNotice.row?.reason ||
+                  whyOfUnreadRow(unreadNotice.row) ||
+                  "No transcript for this trial."
+                : "This call is no longer available to open.";
+              const trialLabel = [unreadNotice.scenario, unreadNotice.trial]
+                .filter(Boolean)
+                .join(" · ");
+              return trialLabel ? `${reason} (${trialLabel})` : reason;
+            })()}
+          </Alert>
+        )}
         {!rows.length ? (
           <EmptyState
             variant="no-results"
@@ -630,9 +659,7 @@ export default function TrialAnswersView({
                     <TableRow
                       key={one.id}
                       hover={!one.cannotOpen}
-                      onClick={
-                        one.cannotOpen ? undefined : () => onOpenCall?.(one.id)
-                      }
+                      onClick={() => handleOpenTrial(one)}
                       sx={{
                         height: ROW_HEIGHT.default,
                         cursor: one.cannotOpen ? "default" : "pointer",

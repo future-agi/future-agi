@@ -15,7 +15,10 @@ import { LoadingButton } from "@mui/lab";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import ConditionalInput from "./ConditionalInput";
 import { useParams } from "react-router";
-import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
+import {
+  useDatasetColumnConfig,
+  useGetJsonColumnSchema,
+} from "src/api/develop/develop-detail";
 import {
   Controller,
   useFieldArray,
@@ -53,6 +56,7 @@ const COLUMN_TYPE_OPTIONS = buildColumnTypeOptions(EXECUTE_CODE_COLUMN_OFFERED);
 const ConditionalNodeBranch = ({ index, setOpenForm, handleDeleteBranch }) => {
   const { dataset } = useParams();
   const allColumns = useDatasetColumnConfig(dataset);
+  const { data: jsonSchemas = {} } = useGetJsonColumnSchema(dataset);
   const {
     control,
     setValue,
@@ -156,6 +160,7 @@ const ConditionalNodeBranch = ({ index, setOpenForm, handleDeleteBranch }) => {
           control={control}
           fieldName={`config.${index}.condition`}
           allColumns={allColumns}
+          jsonSchemas={jsonSchemas}
         />
       )}
       <Box sx={{ mt: 2 }}>

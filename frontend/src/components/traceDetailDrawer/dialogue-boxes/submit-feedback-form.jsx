@@ -15,7 +15,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { palette } from "src/theme/palette";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { LoadingButton } from "@mui/lab";
 import { useSnackbar } from "src/components/snackbar";
@@ -83,6 +83,7 @@ const FeedbackSubmissionModal = memo(
       FEEDBACK_OPTIONS.RETUNE,
     );
     const { enqueueSnackbar } = useSnackbar();
+    const queryClient = useQueryClient();
 
     // Memoized callbacks to prevent unnecessary re-renders
     const handleOptionChange = useCallback((event) => {
@@ -100,11 +101,16 @@ const FeedbackSubmissionModal = memo(
         [],
       ),
       onSuccess: useCallback(() => {
+        queryClient.invalidateQueries({ queryKey: ["observationSpan"] });
+        queryClient.invalidateQueries({
+          queryKey: ["observationSpan-loading"],
+        });
+        queryClient.invalidateQueries({ queryKey: ["trace-detail"] });
         onClose();
         enqueueSnackbar("Your feedback has been applied", {
           variant: "success",
         });
-      }, [onClose, enqueueSnackbar]),
+      }, [onClose, enqueueSnackbar, queryClient]),
       onError: useCallback(
         (error) => {
           logger.error("Feedback submission failed:", error);
