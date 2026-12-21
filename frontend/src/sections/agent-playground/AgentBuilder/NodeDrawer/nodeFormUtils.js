@@ -1,5 +1,8 @@
 import { getRandomId } from "src/utils/getRandomId";
-import { NODE_TYPES } from "../../utils/constants";
+import {
+  NODE_TYPES,
+  DEFAULT_CONDITIONAL_BRANCHES,
+} from "../../utils/constants";
 
 /**
  * Normalize responseFormat to always return a string (for dropdown/form use).
@@ -212,6 +215,35 @@ export function getDefaultValues(nodeData) {
     };
   }
 
+  if (nodeData?.type === NODE_TYPES.CONDITIONAL) {
+    const rawBranches = Array.isArray(mergedConfig?.branches)
+      ? mergedConfig.branches
+      : [];
+    const branches =
+      rawBranches.length > 0
+        ? rawBranches.map((branch, idx) => ({
+            id: branch.id || (idx === 0 ? "if" : `else_if_${idx}`),
+            label: branch.label ?? (idx === 0 ? "If" : `Else if ${idx}`),
+            logical_operator: branch.logical_operator === "or" ? "or" : "and",
+            conditions: Array.isArray(branch.conditions)
+              ? branch.conditions.map((cond) => ({
+                  left: cond?.left ?? "",
+                  operator: cond?.operator || "==",
+                  right: cond?.right ?? "",
+                }))
+              : [],
+          }))
+        : DEFAULT_CONDITIONAL_BRANCHES.map((branch) => ({
+            ...branch,
+            conditions: [...branch.conditions],
+          }));
+
+    return {
+      ...baseValues,
+      branches,
+    };
+  }
+
   return baseValues;
 }
 
@@ -391,6 +423,21 @@ export function mapNodeDetailToNodeData(apiNode, existingNode) {
             inputMappings,
           },
         },
+      },
+    };
+  }
+
+  if (
+    nodeType === NODE_TYPES.HTTP_REQUEST ||
+    nodeType === NODE_TYPES.CONDITIONAL
+  ) {
+    return {
+      ...existingNode,
+      data: {
+        ...existingNode?.data,
+        label: apiNode.name || existingNode?.data?.label,
+        ports: apiNode.ports || existingNode?.data?.ports || [],
+        config: apiNode.config ?? existingNode?.data?.config ?? {},
       },
     };
   }
