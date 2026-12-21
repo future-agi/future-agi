@@ -2207,10 +2207,10 @@ class TestUpdateNodeSerializer:
         assert s.is_valid(), s.errors
         assert s.validated_data["config"] == {"param1": "x"}
 
-    def test_config_rejects_null(self):
+    def test_config_null_clears_to_empty_object(self):
         s = UpdateNodeSerializer(data={"config": None})
-        assert not s.is_valid()
-        assert "config" in s.errors
+        assert s.is_valid(), s.errors
+        assert s.validated_data["config"] == {}
 
     def test_config_rejects_list(self):
         s = UpdateNodeSerializer(data={"config": [1, 2]})
