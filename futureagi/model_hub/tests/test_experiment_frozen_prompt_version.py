@@ -120,13 +120,14 @@ def test_running_edited_committed_version_forks_draft_and_keeps_experiment_froze
     assert v1.prompt_config_snapshot == _prompt_config("Original v1 prompt {{name}}")
     assert epc.get_messages() == _prompt_config("Original v1 prompt {{name}}")
 
-    # Edited run executes on a newly forked draft version.
+    # Edited run executes on a newly forked version, committed as soon as
+    # _mark_prompt_run_started marks the run started.
     created_version = response.json()["result"]["created_version"]
     assert created_version == "v2"
     v2 = PromptVersion.no_workspace_objects.get(
         original_template=template, template_version="v2"
     )
-    assert v2.is_draft is True
+    assert v2.is_draft is False
     assert v2.prompt_config_snapshot == edited
     assert submitted["execution_id"] == v2.id
     assert submitted["version_str"] == "v2"
@@ -204,3 +205,47 @@ def test_running_edited_draft_version_updates_draft_in_place(
         PromptVersion.no_workspace_objects.filter(original_template=template).count()
         == 1
     )
+
+
+@pytest.mark.django_db
+def test_running_edited_committed_version_with_api_key_updates_in_place(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    template, v1, _epc = _make_prompt_and_experiment(
+        organization, workspace, user, is_draft=False
+    )
+
+    submitted = {}
+
+    def fake_submit(_executor, _func, _tpl, execution, _org_id, version_str, *_args):
+        submitted["execution_id"] = execution.id
+        submitted["version_str"] = version_str
+
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.submit_with_retry",
+        fake_submit,
+    )
+
+    edited = _prompt_config("SDK updated prompt {{name}}")
+    response = auth_client.post(
+        f"/model-hub/prompt-templates/{template.id}/run_template/",
+        {
+            "name": template.name,
+            "prompt_config": [edited],
+            "version": "v1",
+            "is_run": "prompt",
+        },
+        format="json",
+        HTTP_X_API_KEY="synthetic-sdk-key",
+    )
+
+    assert response.status_code == 200
+    assert "created_version" not in response.json()["result"]
+    v1.refresh_from_db()
+    assert v1.prompt_config_snapshot == edited
+    assert (
+        PromptVersion.no_workspace_objects.filter(original_template=template).count()
+        == 1
+    )
+    assert submitted["execution_id"] == v1.id
+    assert submitted["version_str"] == "v1"
