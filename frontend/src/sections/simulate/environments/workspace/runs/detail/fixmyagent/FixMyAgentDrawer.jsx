@@ -95,10 +95,17 @@ export default function FixMyAgentDrawer({
     request,
   ]);
 
-  // One-offs carry Omega's own prose; their calls give its call ids readable labels.
+  // One-offs and eval disagreements carry Omega's own prose; their calls give
+  // its call ids readable labels.
   const citedIds = useMemo(
-    () => [...new Set(analysis.oneOffs.flatMap((way) => way.callIds))],
-    [analysis.oneOffs],
+    () => [
+      ...new Set(
+        [...analysis.oneOffs, ...(analysis.evalDisagreements ?? [])].flatMap(
+          (way) => way.callIds,
+        ),
+      ),
+    ],
+    [analysis.oneOffs, analysis.evalDisagreements],
   );
   const { tasks: citedCalls } = useRunCalls(
     citedIds.length ? executionId : null,

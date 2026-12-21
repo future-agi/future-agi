@@ -205,7 +205,9 @@ class BootSummaryTest(RunDir):
         # Opting in via FUTURE_AGI_ANALYTICS=true turns full usage telemetry on.
         self.assertEqual(
             self.row("Telemetry", FUTURE_AGI_ANALYTICS="true"),
-            "on: owner, admin and staff emails once, then usage counts every 6 h "
+            "on: one registration with no email "
+            "(FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS=true adds owner, admin and "
+            "staff emails), then usage counts every 6 h "
             "and content-free journey events, such as sign-ins, API key creation "
             "and one per request made with a sign-in, an API key, or an agent or "
             "MCP client header (including its route template, method, status, "
@@ -213,6 +215,22 @@ class BootSummaryTest(RunDir):
             "and workspace ids), never content, to api.futureagi.com. Recording "
             "an event starts a best-effort send; events not yet sent are retried "
             "every 60 s. FUTURE_AGI_TELEMETRY_DISABLED=true turns it off",
+        )
+        # Owner, admin and staff emails are a separate opt-in on top of telemetry.
+        self.assertTrue(
+            self.row(
+                "Telemetry",
+                FUTURE_AGI_ANALYTICS="true",
+                FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS="true",
+            ).startswith(
+                "on: one registration with owner, admin and staff emails, then "
+                "usage counts every 6 h and"
+            )
+        )
+        # The email opt-in alone does not turn telemetry on.
+        self.assertEqual(
+            self.row("Telemetry", FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS="true"),
+            off,
         )
         # The sender's own rules: an interval it does not accept falls back to 6.
         for hours, shown in (("12", "12 h"), ("5", "6 h"), ("often", "6 h")):

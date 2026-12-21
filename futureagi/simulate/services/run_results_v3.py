@@ -95,6 +95,7 @@ from simulate.utils.processing_outcomes import (
     SILENT_AGENT_SKIP_REASON,
     is_harness_verdict_withheld,
 )
+from simulate.utils.scenario_rows import org_cells
 
 OUTCOME_LABELS = {
     "queued": "Queued",
@@ -480,11 +481,21 @@ ROW_DIMENSION_COLUMNS = (
 )
 
 
+def _loaded_relation(instance: Any, name: str) -> Any:
+    """``instance``'s already-loaded ``name`` relation, or None; never a query."""
+    state = getattr(instance, "_state", None)
+    fields_cache = getattr(state, "fields_cache", None)
+    return fields_cache.get(name) if isinstance(fields_cache, dict) else None
+
+
 def _row_dimensions(
     calls: list[CallExecution],
     extra_row_ids: set[str] | None = None,
     names: tuple[str, ...] = ROW_DIMENSION_COLUMNS,
+    *,
+    execution: TestExecution | None = None,
 ) -> dict[str, dict[str, Any]]:
+    """Each row's dimension cells, scoped to live rows of ``execution``'s org when known."""
     row_ids: set[str] = set()
     for call in calls:
         metadata = call_row_metadata(call)
@@ -494,11 +505,23 @@ def _row_dimensions(
     if not row_ids:
         return {}
     dimensions: dict[str, dict[str, Any]] = defaultdict(dict)
+    organization_id = None
+    if execution is not None:
+        organization_id = execution.run_test.organization_id
+    elif calls:
+        # Only relations already loaded are read; a plain row object (or an
+        # unloaded relation) reads no organization and adds no query.
+        first_te = _loaded_relation(calls[0], "test_execution")
+        first_rt = _loaded_relation(first_te, "run_test")
+        organization_id = getattr(first_rt, "organization_id", None)
+    matching_cells = (
+        org_cells(organization_id).filter(row_id__in=row_ids, column__name__in=names)
+        if organization_id is not None
+        else Cell.all_objects.filter(row_id__in=row_ids, column__name__in=names)
+    )
     # Cell's default order, newest first: the oldest cell for a column wins.
-    cells = (
-        Cell.all_objects.filter(row_id__in=row_ids, column__name__in=names)
-        .order_by("-created_at")
-        .values_list("row_id", "column__name", "value")
+    cells = matching_cells.order_by("-created_at").values_list(
+        "row_id", "column__name", "value"
     )
     for row_id, column_name, value in cells:
         dimensions[str(row_id)][column_name] = value

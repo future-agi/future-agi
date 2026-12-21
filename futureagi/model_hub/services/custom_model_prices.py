@@ -10,7 +10,11 @@ from datetime import timedelta
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from model_hub.models.custom_models import CustomAIModel, CustomAIModelPrice
+from model_hub.models.custom_models import (
+    CustomAIModel,
+    CustomAIModelPrice,
+    invalidate_custom_model_pricing_cache,
+)
 
 # Clock skew allowed between a client's "now" and the server's for a new price.
 PRICE_BACKDATE_SKEW = timedelta(minutes=5)
@@ -60,6 +64,11 @@ def add_price(ai_model, data, *, created_by):
             CustomAIModel.no_workspace_objects.filter(id=ai_model.id).update(
                 input_token_cost=current.input_token_cost,
                 output_token_cost=current.output_token_cost,
+            )
+            # update() skips save(), so clear the rate cached at span ingest
+            # here; the clear runs once the outer transaction commits.
+            invalidate_custom_model_pricing_cache(
+                ai_model.organization_id, ai_model.workspace_id, ai_model.user_model_id
             )
     except IntegrityError:
         raise PriceRefused(DUPLICATE_MESSAGE) from None

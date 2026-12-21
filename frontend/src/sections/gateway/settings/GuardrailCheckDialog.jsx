@@ -139,7 +139,7 @@ const GuardrailCheckDialog = ({
         const pf = {};
         const mc = {};
         const cfgObj = initialData.config || {};
-        providerMeta.fields.forEach(({ key, defaultValue, type }) => {
+        providerMeta.fields.forEach(({ key, defaultValue, type, aliases }) => {
           const val = initialData[key] ?? cfgObj[key];
           if (CREDENTIAL_KEYS.has(key) && val) {
             pf[key] = CREDENTIAL_MASK;
@@ -151,6 +151,13 @@ const GuardrailCheckDialog = ({
             pf[key] = listValue;
           } else if (type === "topic-list") {
             pf[key] = topicListToText(val);
+          } else if (aliases && Array.isArray(val)) {
+            // Values saved under an alias load as their option, once each.
+            pf[key] = [
+              ...new Set(
+                val.map((v) => (Object.hasOwn(aliases, v) ? aliases[v] : v)),
+              ),
+            ];
           } else if (type === "multiselect" || type === "async-multiselect") {
             pf[key] = Array.isArray(val) ? val : [];
           } else if (val !== undefined && val !== "") {
@@ -549,7 +556,12 @@ const GuardrailCheckDialog = ({
               ))
             }
             renderInput={(params) => (
-              <TextField {...params} label={label} size="small" />
+              <TextField
+                {...params}
+                label={label}
+                size="small"
+                helperText={helperText}
+              />
             )}
           />
         );

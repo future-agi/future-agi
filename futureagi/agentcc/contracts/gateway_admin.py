@@ -1351,6 +1351,7 @@ class KeyListResponse(GatewayAdminContractModel):
 
 
 class SyncedKey(GatewayAdminContractModel):
+    key_type: Literal["byok", "internal"] | None = Field(None, validation_alias=AliasChoices('key_type', 'keyType'))
     metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     id: str
     name: str | None = None
@@ -1362,6 +1363,8 @@ class SyncedKey(GatewayAdminContractModel):
     metadata: dict[str, str] | None = None
     created_at: str | None = Field(None, validation_alias=AliasChoices('created_at', 'createdAt'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    previous_key_hash: str | None = Field(None, validation_alias=AliasChoices('previous_key_hash', 'previousKeyHash'))
+    previous_key_expires_at: str | None = Field(None, validation_alias=AliasChoices('previous_key_expires_at', 'previousKeyExpiresAt'))
 
 
 class ImportKeysRequest(GatewayAdminContractModel):

@@ -37,6 +37,8 @@ BACKEND_READS = (
     # tests/test_oss_seamless_upgrade_migration.py runs its SQL and shell check.
     "docs/ops/guardrail-credential-blob-check.md",
     "docs/readme/**",
+    # simulate/tests/test_rl_billing_staging_lane.py checks the fixture runbook.
+    "docs/rl-billing-staging-fixture.md",
     # simulate/tests/test_e2e_seed_chat_eval.py loads and runs it.
     "e2e/lib/harness_environment_seed.py",
     "e2e/lib/managed-mock-background.py",
@@ -73,6 +75,7 @@ GLOBAL_INPUTS = (
     "futureagi/.ci/**",
     ".github/actions/backend-test-packages/**",
     ".github/actions/checkout-ee/**",
+    ".github/actions/release-pointer/**",
     ".github/workflows/backend-ci.yml",
     ".github/scripts/ci_scope.py",
 )
@@ -213,6 +216,7 @@ UPDATE_CI_PR_PATHS = tuple(
     "futureagi/tracer/models/trace_error_analysis.py",
     "futureagi/tracer/models/trace_investigation.py",
     "futureagi/tracer/models/trace_session.py",
+    "tests/slots/test_*.py",
 )
 
 

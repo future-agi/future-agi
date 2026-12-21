@@ -57,15 +57,23 @@ class FakeStorageSDK:
     def get_bucket_policy(self, bucket):
         return '{"Statement": []}'
 
-    def put_object(self, bucket, object_key, data, size, content_type, metadata=None):
+    def put_object(
+        self,
+        bucket_name,
+        object_name,
+        data,
+        length,
+        content_type="application/octet-stream",
+        metadata=None,
+    ):
         if self.put_error is not None:
             raise self.put_error
         self.put_calls.append(
             {
-                "bucket": bucket,
-                "object_key": object_key,
+                "bucket": bucket_name,
+                "object_key": object_name,
                 "data": data.read(),
-                "size": size,
+                "size": length,
                 "content_type": content_type,
                 "metadata": metadata,
             }
@@ -362,6 +370,7 @@ class TestFileUploadView:
     def test_upload_uses_the_platform_storage_backend(
         self,
         auth_client,
+        settings,
         monkeypatch,
         storage,
         backend,
@@ -373,8 +382,16 @@ class TestFileUploadView:
         """No MinIO endpoint is configured in a hosted deployment: the upload
         goes to the backend STORAGE_BACKEND names, never to minio:9000."""
         from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils.private_storage import reset_private_storage_state
 
+        reset_private_storage_state()
         monkeypatch.setattr(storage, "STORAGE_BACKEND", backend)
+        expected_bucket = UPLOAD_BUCKET_NAME
+        if backend == "gcs":
+            expected_bucket = "fi-content-private"
+            settings.PRIVATE_STORAGE_BUCKET = expected_bucket
+        else:
+            settings.PRIVATE_STORAGE_BUCKET = ""
         upload = SimpleUploadedFile(
             "falcon notes.txt",
             b"Falcon file upload text",
@@ -390,9 +407,7 @@ class TestFileUploadView:
         falcon_file = FalconFile.objects.get(id=resp.data["result"]["id"])
         assert falcon_file.text_content == "Falcon file upload text"
         assert falcon_file.storage_key.endswith("/falcon notes.txt")
-        expected_url = storage.get_object_url(
-            UPLOAD_BUCKET_NAME, falcon_file.storage_key
-        )
+        expected_url = storage.get_object_url(expected_bucket, falcon_file.storage_key)
         assert falcon_file.storage_url == expected_url
         assert resp.data["result"]["url"] == f"/falcon-ai/files/{falcon_file.id}/"
         [client] = FakeStorageSDK.instances
@@ -402,10 +417,10 @@ class TestFileUploadView:
         # The proxy-aware transport the app's own storage client uses.
         assert type(client.http_client) is type(storage_http_client())
         assert client.bucket_exists_calls == (
-            [UPLOAD_BUCKET_NAME] if checks_bucket else []
+            [expected_bucket] if checks_bucket else []
         )
         [put] = client.put_calls
-        assert put["bucket"] == UPLOAD_BUCKET_NAME
+        assert put["bucket"] == expected_bucket
         assert put["object_key"] == falcon_file.storage_key
         assert put["data"] == b"Falcon file upload text"
         assert put["content_type"] == "text/plain"

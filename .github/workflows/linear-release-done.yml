@@ -32,6 +32,7 @@ jobs:
     # Skip on forks — secrets aren't available there.
     if: github.repository == 'future-agi/future-agi'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/setup-node@v4
         with:
