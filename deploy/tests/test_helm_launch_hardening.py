@@ -25,6 +25,21 @@ def _render(*args: str) -> list[dict[str, Any]]:
     return [doc for doc in yaml.safe_load_all(proc.stdout) if doc]
 
 
+def _render_notes(*args: str) -> str:
+    cmd = [
+        "helm",
+        "template",
+        "futureagi",
+        str(CHART),
+        *RENDER_ONLY_PEPPER,
+        "--show-only",
+        "templates/NOTES.txt",
+        *args,
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    return proc.stdout
+
+
 def _by_kind_and_suffix(
     docs: list[dict[str, Any]], kind: str, suffix: str
 ) -> dict[str, Any]:
@@ -309,6 +324,19 @@ class HelmLaunchHardeningTests(unittest.TestCase):
 
         # NetworkPolicies are enabled in the large profile.
         self.assertTrue(any(doc.get("kind") == "NetworkPolicy" for doc in docs))
+
+    def test_notes_warn_builtin_code_evals_disabled_by_default(self) -> None:
+        default_notes = _render_notes("-f", str(CHART / "examples" / "bundled.yaml"))
+        self.assertIn("built-in function evals such as is_json", default_notes)
+        self.assertIn("codeExecutor.enabled=true", default_notes)
+
+        enabled_notes = _render_notes(
+            "-f",
+            str(CHART / "examples" / "bundled.yaml"),
+            "--set",
+            "codeExecutor.enabled=true",
+        )
+        self.assertNotIn("built-in function evals such as is_json", enabled_notes)
 
 
 if __name__ == "__main__":
