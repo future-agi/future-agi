@@ -1751,7 +1751,7 @@ def check_integration_error_alerts():
                     else []
                 )
                 _set_pending_error_alert_recipients(conn, failed)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - email delivery boundary; release stamp for retry
                 # _send_error_notification raises when no admin was reached, so
                 # the stamp is given back below and a later pass retries.
                 logger.warning(
@@ -1878,7 +1878,7 @@ def _send_error_notification(connection, recipient_emails=None) -> list[str]:
                 notification_category=INTEGRATION_ERRORS,
             )
             reached += 1
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - per-recipient delivery boundary; record failure for retry
             failed.append(email)
             last_exc = exc
             logger.warning(

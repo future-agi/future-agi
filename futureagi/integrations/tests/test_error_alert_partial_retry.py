@@ -64,16 +64,16 @@ def test_partial_send_failure_retries_only_failed_admin_without_waiting_24h(
         check_integration_error_alerts()
         error_connection.refresh_from_db()
         assert error_connection.last_error_notified_at is not None
-        assert error_connection.sync_cursor.get(
-            PENDING_ERROR_ALERT_RECIPIENTS_KEY
-        ) == [second_admin.email]
+        assert error_connection.sync_cursor.get(PENDING_ERROR_ALERT_RECIPIENTS_KEY) == [
+            second_admin.email
+        ]
         assert delivered == [user.email]
 
         # Second pass (within 24h): retries ONLY second_admin, never re-emails user.
         check_integration_error_alerts()
         error_connection.refresh_from_db()
-        assert (
-            PENDING_ERROR_ALERT_RECIPIENTS_KEY not in (error_connection.sync_cursor or {})
+        assert PENDING_ERROR_ALERT_RECIPIENTS_KEY not in (
+            error_connection.sync_cursor or {}
         )
         assert delivered == [user.email, second_admin.email]
 
@@ -93,15 +93,13 @@ def test_total_send_failure_releases_stamp_and_retries_all_admins(
         sync_cursor={},
     )
 
-    with patch(
-        "tfc.utils.email.email_helper", side_effect=RuntimeError("smtp down")
-    ):
+    with patch("tfc.utils.email.email_helper", side_effect=RuntimeError("smtp down")):
         check_integration_error_alerts()
 
     error_connection.refresh_from_db()
     assert error_connection.last_error_notified_at is None
-    assert (
-        PENDING_ERROR_ALERT_RECIPIENTS_KEY not in (error_connection.sync_cursor or {})
+    assert PENDING_ERROR_ALERT_RECIPIENTS_KEY not in (
+        error_connection.sync_cursor or {}
     )
 
     delivered: list[str] = []
