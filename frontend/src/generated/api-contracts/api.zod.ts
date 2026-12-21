@@ -23084,7 +23084,48 @@ export const ModelHubAnnotationQueuesExportAnnotationsResponse = zod.object({
   status: zod
     .boolean()
     .default(modelHubAnnotationQueuesExportAnnotationsResponseStatusDefault),
-  result: zod.array(zod.looseObject({})),
+  result: zod.array(
+    zod.object({
+      item_id: zod.string().min(1),
+      source_type: zod.string().min(1),
+      source_id: zod.string(),
+      status: zod.string().min(1),
+      order: zod.number(),
+      review: zod.object({
+        requires_review: zod.boolean(),
+        status: zod.string(),
+        notes: zod.string(),
+        reviewed_at: zod.string().min(1),
+        reviewed_by_id: zod.string().min(1),
+        reviewed_by_name: zod.string(),
+        reviewed_by_email: zod.string(),
+      }),
+      item_notes: zod.string(),
+      annotations: zod.array(
+        zod.object({
+          label_id: zod.string().min(1),
+          label_name: zod.string().min(1),
+          value: zod.looseObject({}).describe("Any valid JSON value."),
+          notes: zod.string(),
+          annotator_id: zod.string().min(1),
+          annotator_name: zod.string(),
+          annotator_email: zod.string(),
+          score_source: zod.string(),
+          created_at: zod.string().min(1),
+          updated_at: zod.string().min(1),
+        }),
+      ),
+      annotation_metrics: zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+      evals: zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+      source: zod.looseObject({}).describe("Any valid JSON value."),
+    }),
+  ),
 });
 
 /**
@@ -96802,6 +96843,8 @@ export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyNameMax = 255;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyModalityDefault = `text`;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax = 255;
 
+export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax = 255;
+
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioNameMax = 255;
 
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemRoleMax = 255;
@@ -96827,6 +96870,12 @@ export const SimulateApiAlkSimulateRunTestsProvisionRunTestBody = zod.object({
           .string()
           .max(
             simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax,
+          )
+          .optional(),
+        scenario_key: zod
+          .string()
+          .max(
+            simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax,
           )
           .optional(),
         scenario_name: zod
