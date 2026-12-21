@@ -220,9 +220,7 @@ function HeldShared({ groups }) {
                   data-testid="org-shared-held-part"
                 >
                   <Box sx={{ minWidth: 0 }}>
-                    <Typography variant="s1" noWrap>
-                      {heldLine(110)}
-                    </Typography>
+                    <Typography variant="s1" noWrap>{heldLine(110)}</Typography>
                     {named && (
                       <Typography variant="s3" noWrap component="div">
                         {heldLine(90)}
