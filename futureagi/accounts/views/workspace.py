@@ -609,8 +609,7 @@ class WorkspaceManagementView(APIView):
 
                 if member is not None:
                     has_active_org_membership = (
-                        member.is_active
-                        and OrganizationMembership.no_workspace_objects.filter(
+                        OrganizationMembership.no_workspace_objects.filter(
                             user=member, organization=organization, is_active=True
                         ).exists()
                     )

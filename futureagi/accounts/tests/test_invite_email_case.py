@@ -85,36 +85,30 @@ class TestWorkspaceInviteEmailCase:
     def test_pending_invite_in_another_case_is_not_rebound_or_mailed(
         self, auth_client, user
     ):
+        from accounts.models.organization import Organization
         from accounts.models.organization_invite import (
             InviteStatus,
             OrganizationInvite,
         )
-        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import WorkspaceMembership
         from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
         from tfc.utils.error_codes import get_error_message
 
+        other_org = Organization.objects.create(name="Other Pending Org")
         pending = User.objects.create(
             email="Pending.Case@example.test",
             name="Pending Case",
-            organization=user.organization,
+            organization=other_org,
             organization_role=OrganizationRoles.MEMBER,
             is_active=False,
         )
         pending.set_unusable_password()
         pending.save()
-        OrganizationMembership.no_workspace_objects.create(
-            user=pending,
-            organization=user.organization,
-            role=OrganizationRoles.MEMBER,
-            level=Level.MEMBER,
-            is_active=True,
-        )
         OrganizationInvite.objects.create(
-            organization=user.organization,
+            organization=other_org,
             target_email="Pending.Case@example.test",
-            org_role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
             status=InviteStatus.PENDING,
             invited_by=user,
             accepted_by=pending,
