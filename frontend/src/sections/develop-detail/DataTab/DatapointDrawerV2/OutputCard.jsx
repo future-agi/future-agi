@@ -155,6 +155,8 @@ const OutputCard = ({
     : (column.origin_type ?? column.originType) === "conditional"
       ? "Re-running individual conditional cells is not supported. Existing values remain readable."
       : null;
+  const isRunPromptOrigin =
+    (column.origin_type ?? column.originType) === "run_prompt";
   const footer = outputFooter(cell);
   const expected =
     expectedOptions.find((e) => e.column.id === compareWithId) ??
@@ -277,6 +279,7 @@ const OutputCard = ({
           </Typography>
           {canEdit &&
             !rerunOff &&
+            isRunPromptOrigin &&
             status !== "error" &&
             status !== "running" &&
             onRerun && (

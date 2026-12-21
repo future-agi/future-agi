@@ -119,5 +119,18 @@ describe("OutputCard single-cell prompt re-run", () => {
     expect(
       screen.queryByRole("button", { name: "Re-run Conditional Output" }),
     ).toBeNull();
+    cleanup();
+
+    renderCard({
+      column: {
+        id: "col-rag",
+        name: "Retrieval Output",
+        origin_type: "vector_db",
+        data_type: "text",
+      },
+    });
+    expect(
+      screen.queryByRole("button", { name: "Re-run Retrieval Output" }),
+    ).toBeNull();
   });
 });
