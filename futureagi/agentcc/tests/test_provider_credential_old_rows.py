@@ -434,6 +434,27 @@ def test_gateway_config_read_gives_no_weight(auth_client, organization, extra_co
     assert "weight" not in entry
 
 
+def test_generated_gateway_config_provider_contract_omits_weight():
+    import re
+    from pathlib import Path
+
+    schemas_path = (
+        Path(__file__).resolve().parents[3]
+        / "frontend"
+        / "src"
+        / "generated"
+        / "api-contracts"
+        / "api.schemas.ts"
+    )
+    schemas_text = schemas_path.read_text(encoding="utf-8")
+    match = re.search(
+        r"export interface GatewayConfigProviderApi \{([^}]*)\}",
+        schemas_text,
+    )
+    assert match is not None, "GatewayConfigProviderApi interface not found"
+    assert re.search(r"^\s*weight\??\s*:", match.group(1), re.MULTILINE) is None
+
+
 # ----------------------------------------------------------------------------
 # A read sent back through PATCH and PUT
 # ----------------------------------------------------------------------------
