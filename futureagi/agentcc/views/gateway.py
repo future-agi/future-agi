@@ -41,6 +41,7 @@ from agentcc.guardrail_settings import (
     without_client_policy_refs,
 )
 from agentcc.mcp_features import client_oauth_enabled
+from agentcc.mcp_release_gates import route_unavailable
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -57,6 +58,7 @@ from agentcc.org_config_defaults import (
 )
 from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
+    IsOrganizationViewerOrAbove,
     IsOrgGatewayAdmin,
     is_gateway_admin,
 )
@@ -85,6 +87,8 @@ from agentcc.serializers.contracts import (
     GatewayMCPPromptGetResponseSerializer,
     GatewayMCPResourceReadRequestSerializer,
     GatewayMCPResourceReadResponseSerializer,
+    GatewayMCPServedToolsQuerySerializer,
+    GatewayMCPServedToolsResponseSerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
     GatewayMCPServerUpdateResponseSerializer,
@@ -164,6 +168,7 @@ from agentcc.services.delegated_availability import (
     console_batch_submission_available,
     unavailable_response,
 )
+from agentcc.services.gateway_admin import mcp as gateway_mcp_admin
 from agentcc.services.gateway_client import (
     AGENTCC_GATEWAY_URL,
     GatewayClientError,
@@ -339,6 +344,13 @@ GATEWAY_BAD_REQUEST_RESPONSES = {
 }
 GATEWAY_NOT_FOUND_RESPONSES = {
     404: AgentccErrorResponseSerializer,
+}
+# The gateway's not-found codes for a served-tools filter value the
+# organization does not have.
+MCP_SERVED_TOOLS_UNKNOWN_FILTER = {
+    "virtual_server_not_found": "The virtual server was not found.",
+    "key_not_found": "The API key was not found.",
+    "server_not_found": "The MCP server was not found.",
 }
 GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES = {
     **GATEWAY_BAD_REQUEST_RESPONSES,
@@ -3271,6 +3283,70 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
             if isinstance(tool, dict)
             and (tool.get("server_id") or tool.get("server")) in servers
         ]
+        return self._gm.success_response(tools)
+
+    @validated_request(
+        query_serializer=GatewayMCPServedToolsQuerySerializer,
+        responses={
+            200: GatewayMCPServedToolsResponseSerializer,
+            **GATEWAY_BAD_REQUEST_OR_NOT_FOUND_RESPONSES,
+            502: AgentccErrorResponseSerializer,
+            503: AgentccErrorResponseSerializer,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path="mcp-served-tools",
+        permission_classes=[IsAuthenticated, IsOrganizationViewerOrAbove],
+    )
+    def mcp_served_tools(self, request, pk=None):
+        """The tools the gateway's MCP runtime serves this organization now.
+
+        Read-only, so every active member, Viewer and up, may read it.
+        ``vs``, ``key_id`` and ``server_id`` narrow the list within the
+        caller's own organization; the organization always comes from the
+        session.
+        """
+        refusal = route_unavailable(request)
+        if refusal is not None:
+            return refusal
+        org = self._current_org(request)
+        if not org:
+            return self._gm.success_response([])
+        query = request.validated_query_data
+        try:
+            tools = gateway_mcp_admin.list_served_tools(
+                str(org.id),
+                vs=query.get("vs", ""),
+                key_id=query.get("key_id", ""),
+                server_id=query.get("server_id", ""),
+            )
+        except GatewayClientError as e:
+            code = e.error_code or e.plain_error_code
+            if e.status_code == 404 and code == "org_not_found":
+                # The runtime holds no MCP configuration for the organization,
+                # so it serves no tools.
+                return self._gm.success_response([])
+            if e.status_code == 404 and code in MCP_SERVED_TOOLS_UNKNOWN_FILTER:
+                # A stale or foreign selection in the filter, not a missing
+                # route: the console keeps 404 for "not served here".
+                return self._gm.custom_error_response(
+                    400, MCP_SERVED_TOOLS_UNKNOWN_FILTER[code], code=code
+                )
+            logger.warning(
+                "mcp_served_tools_gateway_unavailable",
+                org_id=str(org.id),
+                status_code=e.status_code,
+                error_code=code,
+            )
+            status_code = 503 if e.status_code and e.status_code >= 500 else 502
+            return self._gm.custom_error_response(
+                status_code,
+                "The gateway's live served tools are currently unavailable.",
+                code="gateway_unavailable",
+            )
         return self._gm.success_response(tools)
 
     @validated_request(

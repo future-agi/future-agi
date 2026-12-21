@@ -158,6 +158,9 @@
     "marketplaceResumeNotice": "Votre inscription Google Cloud Marketplace est toujours ouverte. Pour la terminer, continuez avec Google ou GitHub, ou inscrivez-vous avec votre nom et votre e-mail.",
     "marketplaceOtherAccountNotice": "Votre inscription Google Cloud Marketplace est toujours ouverte. Pour la terminer, continuez avec un autre compte Google ou GitHub, ou inscrivez-vous avec une autre adresse e-mail.",
     "marketplaceUnverifiedNotice": "Votre inscription Google Cloud Marketplace est toujours ouverte. Pour la terminer, vérifiez l'adresse auprès de votre fournisseur puis continuez avec Google ou GitHub, ou inscrivez-vous avec votre nom et votre e-mail.",
-    "marketplaceSignInNotice": "Se connecter à un compte existant ne terminera pas votre inscription Google Cloud Marketplace."
+    "marketplaceSignInNotice": "Se connecter à un compte existant ne terminera pas votre inscription Google Cloud Marketplace.",
+    "accountDeactivatedAdmin": "Votre compte a été désactivé. Veuillez contacter votre administrateur.",
+    "passwordResetSuccess": "Nouveau mot de passe défini avec succès",
+    "passwordInviteSetSuccess": "Mot de passe défini avec succès. Veuillez vous connecter."
   }
 }

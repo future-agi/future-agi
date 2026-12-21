@@ -111,7 +111,7 @@ export default function PromptNameRow({ control }) {
       },
     );
     setValue("messages", formConfig.messages, { shouldDirty: true });
-    setValue("templateFormat", formConfig.templateFormat, {
+    setValue("templateFormat", formConfig.templateFormat || "mustache", {
       shouldDirty: true,
     });
     setValue("outputFormat", formConfig.outputFormat || "string", {

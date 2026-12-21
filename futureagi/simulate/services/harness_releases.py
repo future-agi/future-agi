@@ -74,8 +74,11 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.hosted_runner import TARGET_API_KEY_ENV
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.private_storage import (
+    get_private_object,
+    remove_private_object,
+)
 from tfc.utils.storage_client import get_storage_client
 
 if TYPE_CHECKING:
@@ -264,7 +267,7 @@ def release_manifest_digest(manifest: dict[str, Any]) -> str:
 def _remove(object_key: str) -> None:
     """Remove a stored object nothing refers to; storage that can't be reached leaves it."""
     try:
-        get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+        remove_private_object(object_key, client=get_storage_client())
     except Exception:  # noqa: BLE001
         logger.warning(
             "harness_object_orphan_left", object_key=object_key, exc_info=True
@@ -274,7 +277,7 @@ def _remove(object_key: str) -> None:
 def _download(object_key: str) -> bytes:
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=get_storage_client())
         return response.read()
     except S3Error as exc:
         if exc.code != "NoSuchKey":
