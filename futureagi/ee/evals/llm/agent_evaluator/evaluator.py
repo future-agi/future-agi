@@ -383,6 +383,38 @@ def _coerce_connector_ids(tools_config) -> list[str]:
     return [str(key) for key, val in tools_config.items() if val and key != "internet"]
 
 
+def _format_static_few_shot_examples(
+    examples: list[object] | None,
+) -> tuple[str, int]:
+    """Format static few-shot examples for inclusion in the evaluation prompt."""
+    if not examples:
+        return "", 0
+    blocks: list[str] = []
+    for example in examples:
+        if not isinstance(example, dict):
+            continue
+        inp = example.get("input")
+        out = example.get("output")
+        score = example.get("score")
+        if inp in (None, "") and out in (None, ""):
+            continue
+        lines = [f"### Example {len(blocks) + 1}"]
+        if inp not in (None, ""):
+            lines.append(f"Input:\n{inp}")
+        if out not in (None, ""):
+            lines.append(f"Expected Output:\n{out}")
+        if score not in (None, ""):
+            lines.append(f"Score: {score}")
+        blocks.append("\n".join(lines))
+    if not blocks:
+        return "", 0
+    header = (
+        "\n\n## Few-Shot Examples\n\n"
+        "Use these examples as guidance for evaluating the input:\n\n"
+    )
+    return header + "\n\n".join(blocks), len(blocks)
+
+
 # Summary type prompts
 SUMMARY_PROMPTS = {
     "short": (
@@ -1080,6 +1112,7 @@ class AgentEvaluator:
         kb_binding: dict | None = None,
         data_injection: dict | None = None,
         summary: dict | None = None,
+        few_shot_examples: list[dict] | None = None,
         # Context (set by eval_runner)
         organization_id: str | None = None,
         workspace_id: str | None = None,
@@ -1113,6 +1146,7 @@ class AgentEvaluator:
         self.kb_binding = kb_binding
         self.data_injection = data_injection or {}
         self.summary_config = summary or {"type": "concise"}
+        self._few_shot_examples = list(few_shot_examples) if few_shot_examples else []
         self.organization_id = organization_id
         self.workspace_id = workspace_id
         self.user_id = user_id
@@ -1457,12 +1491,18 @@ class AgentEvaluator:
         _hosted = has_harness(kwargs.get("call_context"))
         _scaffold_roots: set[str] = set()
 
-        # Few-shot feedback examples follow the rendered prompt. They are kept
-        # apart until the first message is fitted (`_run_agent`), where they
-        # give way first if the message would otherwise be cut.
-        few_shot_text = ""
+        # Static and feedback few-shot examples follow the rendered prompt.
+        # They are kept apart until the first message is fitted (`_run_agent`),
+        # where they give way first if the message would otherwise be cut.
+        few_shot_sections: list[str] = []
         few_shot_count = 0
         row_data = ""
+        static_few_shot_text, static_few_shot_count = _format_static_few_shot_examples(
+            getattr(self, "_few_shot_examples", None)
+        )
+        if static_few_shot_text:
+            few_shot_sections.append(static_few_shot_text)
+            few_shot_count += static_few_shot_count
         if few_shots:
             few_shot_texts = []
             for block in few_shots if isinstance(few_shots, list) else [few_shots]:
@@ -1471,15 +1511,18 @@ class AgentEvaluator:
                 elif isinstance(block, str):
                     few_shot_texts.append(block)
             if few_shot_texts:
-                few_shot_text = "\n\n".join(few_shot_texts) + "\n\n"
+                few_shot_sections.append("\n\n".join(few_shot_texts))
                 # The producer's own count; reading the blocks is the
                 # fallback for a list that lost it on the way.
                 counted = getattr(few_shots, "example_count", None)
-                few_shot_count = (
+                few_shot_count += (
                     counted
                     if isinstance(counted, int)
                     else count_feedback_examples(few_shot_texts)
                 )
+        few_shot_text = (
+            "\n\n".join(few_shot_sections) + "\n\n" if few_shot_sections else ""
+        )
 
         logger.info(
             "agent_eval_prompt_rendered",

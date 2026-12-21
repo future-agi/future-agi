@@ -10,14 +10,24 @@ import { Alert, Button, Collapse } from "@mui/material";
 export default function SelectAllBanner({
   visible,
   visibleCount,
+  pageRowCount,
+  hasMore = false,
   totalMatching,
   totalMatchingIsLowerBound = false,
   noun = "trace",
   onSelectAll,
 }) {
   const pluralize = (n, base) => (n === 1 ? base : `${base}s`);
+  const effectivePageRowCount = pageRowCount ?? visibleCount;
+  const allMatchingAlreadyOnPage =
+    !hasMore &&
+    !totalMatchingIsLowerBound &&
+    effectivePageRowCount > 0 &&
+    totalMatching > 0 &&
+    effectivePageRowCount >= totalMatching;
+  const shouldShow = Boolean(visible && !allMatchingAlreadyOnPage);
   return (
-    <Collapse in={visible} unmountOnExit>
+    <Collapse in={shouldShow} unmountOnExit>
       <Alert
         severity="info"
         role="status"
@@ -44,6 +54,8 @@ export default function SelectAllBanner({
 SelectAllBanner.propTypes = {
   visible: PropTypes.bool.isRequired,
   visibleCount: PropTypes.number.isRequired,
+  pageRowCount: PropTypes.number,
+  hasMore: PropTypes.bool,
   totalMatching: PropTypes.number.isRequired,
   totalMatchingIsLowerBound: PropTypes.bool,
   noun: PropTypes.string,

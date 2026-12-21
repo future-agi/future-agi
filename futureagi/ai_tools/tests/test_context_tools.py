@@ -18,6 +18,7 @@ from ai_tools.tests.fixtures import (
     make_trace,
 )
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import clear_workspace_context
 
 SHARED_NAME = "QA baseline"
 OTHER_ENTITY_TYPES = (
@@ -279,6 +280,69 @@ class TestSearchOwnership:
         assert not result.is_error, result.content
         assert result.data["total"] == 0
         assert str(own_row.id) not in result.content
+
+    def test_caller_without_organization_never_receives_no_organization_row(
+        self, tool_context
+    ):
+        from model_hub.models.run_prompt import PromptTemplate
+
+        clear_workspace_context()
+        orphan = PromptTemplate.no_workspace_objects.create(
+            name=SHARED_NAME,
+            organization=None,
+            workspace=None,
+            created_by=tool_context.user,
+        )
+        assert orphan.organization_id is None
+        assert orphan.workspace_id is None
+
+        orgless = ToolContext(
+            user=tool_context.user,
+            organization=None,
+            workspace=None,
+        )
+
+        result = _search_entity(orgless, "prompt_templates")
+
+        assert not result.is_error, result.content
+        assert result.data["total"] == 0
+        assert str(orphan.id) not in result.content
+
+    def test_search_filters_by_caller_workspace_without_ambient_workspace_context(
+        self, tool_context
+    ):
+        from model_hub.models.run_prompt import PromptTemplate
+
+        first = _context_in_private_workspace(tool_context, "First Private Workspace")
+        second = _context_in_private_workspace(tool_context, "Second Private Workspace")
+        first_rows = _seed(first, "First")
+        second_rows = _seed(second, "Second")
+        first_pt = make_prompt_template(first, name=SHARED_NAME)
+        second_pt = make_prompt_template(second, name=SHARED_NAME)
+
+        # Clear ambient thread-local workspace so default managers return both
+        # workspaces' rows, proving search.py itself applies the workspace filter.
+        clear_workspace_context()
+        assert PromptTemplate.objects.filter(name=SHARED_NAME).count() == 2
+
+        _assert_sees_only(_search(first), first_rows, second_rows)
+        _assert_sees_only(_search(second), second_rows, first_rows)
+
+        first_pt_result = _search_entity(first, "prompt_templates")
+        assert not first_pt_result.is_error, first_pt_result.content
+        assert first_pt_result.data["total"] == 1
+        assert first_pt_result.data["results"]["prompt_templates"] == [
+            {"id": str(first_pt.id), "name": SHARED_NAME}
+        ]
+        assert str(second_pt.id) not in first_pt_result.content
+
+        second_pt_result = _search_entity(second, "prompt_templates")
+        assert not second_pt_result.is_error, second_pt_result.content
+        assert second_pt_result.data["total"] == 1
+        assert second_pt_result.data["results"]["prompt_templates"] == [
+            {"id": str(second_pt.id), "name": SHARED_NAME}
+        ]
+        assert str(first_pt.id) not in second_pt_result.content
 
 
 @pytest.mark.django_db

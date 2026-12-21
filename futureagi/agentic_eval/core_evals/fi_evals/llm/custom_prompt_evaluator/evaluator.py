@@ -2,6 +2,7 @@ import hashlib
 import json
 import math
 import time
+from typing import Any
 
 import jinja2
 import structlog
@@ -32,8 +33,9 @@ from agentic_eval.core.utils.llm_payloads import (
 )
 from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.score import clamp_unit_score
+from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from agentic_eval.core_evals.fi_evals.eval_type import LlmEvalTypeId
-from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
+from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult, EvalResult
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 
@@ -128,7 +130,7 @@ def judge_model_params(raw) -> dict:
     return params
 
 
-class CustomPromptEvaluator(LLM):
+class CustomPromptEvaluator(BaseEvaluator, LLM):
     """
     This evaluator can be configured with custom examples and instructions.
     """
@@ -212,6 +214,43 @@ class CustomPromptEvaluator(LLM):
     @property
     def default_model(self):
         return self._model
+
+    @property
+    def metric_ids(self) -> list[str]:
+        return [LlmEvalTypeId.CUSTOM_PROMPT_EVAL.value]
+
+    @property
+    def required_args(self) -> list[str]:
+        # Required keys are template-specific and validated at runtime in _evaluate.
+        return []
+
+    @property
+    def examples(self):
+        return None
+
+    def run(self, **kwargs) -> BatchRunResult:
+        return LLM.run(self, **kwargs)
+
+    def run_batch(
+        self,
+        data: list[Any],
+        max_parallel_evals: int = 5,
+        upload_to_fi: bool = False,
+    ) -> BatchRunResult:
+        return LLM.run_batch(
+            self,
+            data,
+            max_parallel_evals=max_parallel_evals,
+            upload_to_fi=upload_to_fi,
+        )
+
+    def _run_batch_generator_async(
+        self, data: list[Any], max_parallel_evals: int
+    ) -> list[Any | None]:
+        return LLM._run_batch_generator_async(self, data, max_parallel_evals)
+
+    def _run_batch_generator(self, data: list[Any]):
+        return LLM._run_batch_generator(self, data)
 
     def to_config(self) -> dict | None:
         return {
