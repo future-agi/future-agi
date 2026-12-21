@@ -146,9 +146,10 @@ const DataTabStatusBar = ({ datasetId, versioned = false }) => {
   const queryClient = useQueryClient();
   // Passive cache subscription to page-0 dataset detail so live running
   // prompt/eval column status updates immediately as polling writes updates.
-  const { data: livePageData } = useQuery(
-    getDatasetQueryOptions(datasetId, 0, [], [], "", { enabled: false }),
-  );
+  const { data: livePageData } = useQuery({
+    ...getDatasetQueryOptions(datasetId, 0, [], [], ""),
+    enabled: false,
+  });
   // `?version=5` (read-only as-of view) labels the bar with that version.
   const [searchParams] = useSearchParams();
   const asOfVersion = Number(searchParams.get("version")) || null;

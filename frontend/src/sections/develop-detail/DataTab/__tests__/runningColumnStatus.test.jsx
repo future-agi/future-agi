@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -37,11 +37,15 @@ vi.mock("../DataGrid/useDataGridView", () => ({
 vi.mock("src/sections/common/Datasets/datasetKind", () => ({
   useDatasetKind: () => ({ kind: "rows" }),
 }));
-vi.mock("src/api/develop/dataset-versions", () => ({
-  latestOf: () => ({ number: 2 }),
-  useDatasetVersions: () => ({ data: [{ number: 2, row_count: 12 }] }),
-  versionByNumber: (_v, n) => ({ number: n, row_count: 12 }),
-}));
+vi.mock("src/api/develop/dataset-versions", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    latestOf: () => ({ number: 2 }),
+    useDatasetVersions: () => ({ data: [{ number: 2, row_count: 12 }] }),
+    versionByNumber: (_v, n) => ({ number: n, row_count: 12 }),
+  };
+});
 vi.mock("src/sections/common/Collab/CollabFooterLinks", () => ({
   default: () => null,
 }));
@@ -121,7 +125,7 @@ describe("DataTabStatusBar live running status", () => {
       </QueryClientProvider>,
     );
 
-  it("shows live running badge and clears it reactively when columns complete", () => {
+  it("shows live running badge and clears it reactively when columns complete", async () => {
     const queryClient = new QueryClient();
     const key = getDatasetQueryKey("ds-1", 0, [], [], "");
     queryClient.setQueryData(key, {
@@ -157,9 +161,11 @@ describe("DataTabStatusBar live running status", () => {
       });
     });
 
-    expect(
-      screen.queryByTestId("dataset-running-columns-status"),
-    ).toBeNull();
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("dataset-running-columns-status"),
+      ).toBeNull();
+    });
   });
 
   it("hides live running status on read-only as-of version snapshots", () => {
@@ -179,8 +185,10 @@ describe("DataTabStatusBar live running status", () => {
 
     renderBar(queryClient, "/datasets/ds-1?version=1");
 
-    expect(
-      screen.queryByTestId("dataset-running-columns-status"),
-    ).toBeNull();
+    await waitFor(() => {
+      expect(
+        screen.queryByTestId("dataset-running-columns-status"),
+      ).toBeNull();
+    });
   });
 });
