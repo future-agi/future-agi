@@ -4230,6 +4230,26 @@ export const AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsResponse =
   });
 
 /**
+ * Runs the node's registered runner with caller-supplied (possibly
+unsaved) configuration and sample inputs, and returns its output.
+
+This never persists anything: it does not write to Node.config,
+create a GraphExecution/ExecutionData record, or otherwise affect
+the saved workflow. It works regardless of version status (draft or
+active) since nothing is mutated.
+ * @summary POST /graphs/{pk}/versions/{version_id}/nodes/{node_id}/test/
+ */
+export const AgentPlaygroundGraphsVersionsNodesTestRunParams = zod.object({
+  id: zod.string(),
+  version_id: zod.string(),
+  node_id: zod.string(),
+});
+
+export const AgentPlaygroundGraphsVersionsNodesTestRunBody = zod.looseObject(
+  {},
+);
+
+/**
  * PATCH /graphs/{pk}/versions/{version_id}/ports/{port_id}/
  */
 export const AgentPlaygroundGraphsVersionsPortsPartialUpdateParams = zod.object(
@@ -96802,6 +96822,8 @@ export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyNameMax = 255;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyModalityDefault = `text`;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax = 255;
 
+export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax = 255;
+
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioNameMax = 255;
 
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemRoleMax = 255;
@@ -96827,6 +96849,12 @@ export const SimulateApiAlkSimulateRunTestsProvisionRunTestBody = zod.object({
           .string()
           .max(
             simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax,
+          )
+          .optional(),
+        scenario_key: zod
+          .string()
+          .max(
+            simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax,
           )
           .optional(),
         scenario_name: zod

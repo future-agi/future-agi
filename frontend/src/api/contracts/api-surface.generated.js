@@ -143,6 +143,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
         ["get"],
+      "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/":
+        ["post"],
       "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
         "patch",
       ],
@@ -2870,6 +2872,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
     ["get"],
+  "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/": [
+    "post",
+  ],
   "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
     "patch",
   ],

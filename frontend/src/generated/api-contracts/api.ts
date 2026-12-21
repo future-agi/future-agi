@@ -13804,6 +13804,84 @@ export const agentPlaygroundGraphsVersionsNodesPossibleEdgeMappings = async (
   );
 };
 
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse201 = {
+  data: NodeReadApi;
+  status: 201;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse400 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 400;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse404 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 404;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse500 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 500;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 404 | 500>;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponseSuccess =
+  agentPlaygroundGraphsVersionsNodesTestRunResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentPlaygroundGraphsVersionsNodesTestRunResponseError = (
+  | agentPlaygroundGraphsVersionsNodesTestRunResponse400
+  | agentPlaygroundGraphsVersionsNodesTestRunResponse404
+  | agentPlaygroundGraphsVersionsNodesTestRunResponse500
+  | agentPlaygroundGraphsVersionsNodesTestRunResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunResponse =
+  | agentPlaygroundGraphsVersionsNodesTestRunResponseSuccess
+  | agentPlaygroundGraphsVersionsNodesTestRunResponseError;
+
+export const getAgentPlaygroundGraphsVersionsNodesTestRunUrl = (
+  id: string,
+  versionId: string,
+  nodeId: string,
+) => {
+  return `/agent-playground/graphs/${id}/versions/${versionId}/nodes/${nodeId}/test/`;
+};
+
+/**
+ * Runs the node's registered runner with caller-supplied (possibly
+unsaved) configuration and sample inputs, and returns its output.
+
+This never persists anything: it does not write to Node.config,
+create a GraphExecution/ExecutionData record, or otherwise affect
+the saved workflow. It works regardless of version status (draft or
+active) since nothing is mutated.
+ * @summary POST /graphs/{pk}/versions/{version_id}/nodes/{node_id}/test/
+ */
+export const agentPlaygroundGraphsVersionsNodesTestRun = async (
+  id: string,
+  versionId: string,
+  nodeId: string,
+  nodeReadApi: NonReadonly<NodeReadApi>,
+  options?: RequestInit,
+): Promise<agentPlaygroundGraphsVersionsNodesTestRunResponse> => {
+  return apiMutator<agentPlaygroundGraphsVersionsNodesTestRunResponse>(
+    getAgentPlaygroundGraphsVersionsNodesTestRunUrl(id, versionId, nodeId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(nodeReadApi),
+    },
+  );
+};
+
 export type agentPlaygroundGraphsVersionsPortsPartialUpdateResponse200 = {
   data: UpdatePortApi;
   status: 200;
