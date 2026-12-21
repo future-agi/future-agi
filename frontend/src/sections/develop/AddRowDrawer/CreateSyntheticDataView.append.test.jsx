@@ -100,19 +100,31 @@ afterEach(() => {
   resetEditSyntheticStates();
 });
 
+const ALLOWED_SYNTHETIC_CONFIG_FIELDS = new Set([
+  "dataset",
+  "num_rows",
+  "columns",
+  "kb_id",
+  "regenerate",
+]);
+
 describe("Edit Synthetic Data append choice", () => {
-  it.each([10, 20])("sends an explicit append operation when the saved count is %s", async (numRows) => {
+  it.each([10, 20])("sends an append update without unknown fields when the saved count is %s", async (numRows) => {
     mount(numRows);
     await openOptions();
     fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
     fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
     await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+    const sentPayload = h.put.mock.calls[0][1];
     expect(h.put).toHaveBeenCalledWith(UPDATE, expect.objectContaining({
-      generation_mode: "append_synthetic",
       num_rows: 10,
       columns: [{ name: "question", data_type: "text", description: "A question", property: {} }],
     }));
-    expect(h.put.mock.calls[0][1]).not.toHaveProperty("regenerate");
+    expect(sentPayload).not.toHaveProperty("generation_mode");
+    expect(sentPayload).not.toHaveProperty("regenerate");
+    expect(
+      Object.keys(sentPayload).filter((key) => !ALLOWED_SYNTHETIC_CONFIG_FIELDS.has(key)),
+    ).toEqual([]);
     expect(h.post).not.toHaveBeenCalled();
   });
 
