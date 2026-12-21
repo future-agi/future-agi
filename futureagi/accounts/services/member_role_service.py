@@ -197,7 +197,8 @@ def update_member_role(
             organization=organization,
             actor_id=actor.pk,
             target_user_id=target_user_id,
-            lock_invites=org_level is not None,
+            lock_invites=org_level is not None
+            or (ws_level is not None and workspace_id is not None),
             lock_seats=bool(workspace_access)
             or workspace_access_provided
             or (org_level is not None and org_level < Level.ADMIN)
@@ -269,6 +270,12 @@ def update_member_role(
                 target_membership=target_membership,
                 workspace_id=workspace_id,
                 ws_level=ws_level,
+                # A standalone workspace edit of someone who has not accepted
+                # yet changes their locked invite, never an active seat. With
+                # an organization level change the invite was rewritten above.
+                pending_invite_ids=(
+                    list(checked_invite_levels) if org_level is None else None
+                ),
             )
             changes["ws_level"] = {"old": old_level, "new": ws_level}
 
@@ -962,8 +969,13 @@ def _apply_ws_level_change(
     target_membership: OrganizationMembership,
     workspace_id: UUID,
     ws_level: int,
+    pending_invite_ids: list[UUID] | None = None,
 ) -> int | None:
-    """Set one seat's level in the role edit transaction and return its old level."""
+    """Set one seat's level in the role edit transaction and return its old level.
+
+    For a target who has not accepted yet, with ``pending_invite_ids`` given
+    (their invites, locked by the caller), see ``_apply_pending_invite_ws_level``.
+    """
     if actor_level < Level.ADMIN:
         if ws_level >= Level.WORKSPACE_ADMIN:
             raise MemberRoleUpdateError("WS_ROLE_ASSIGN_FORBIDDEN", status_code=403)
@@ -985,6 +997,16 @@ def _apply_ws_level_change(
         )
         if actor_seat is None or not seat_admits_workspace_admin(actor_seat):
             raise MemberRoleUpdateError("WS_ADMIN_REQUIRED", status_code=403)
+
+    if not target_membership.is_active and pending_invite_ids is not None:
+        return _apply_pending_invite_ws_level(
+            actor=actor,
+            actor_level=actor_level,
+            target_membership=target_membership,
+            workspace_id=workspace_id,
+            ws_level=ws_level,
+            pending_invite_ids=pending_invite_ids,
+        )
 
     defaults = _active_ws_membership_defaults(ws_level, target_membership, actor)
     # Include deleted seats and seats outside the request's current workspace.
@@ -1009,4 +1031,74 @@ def _apply_ws_level_change(
     for field, value in defaults.items():
         setattr(seat, field, value)
     seat.save(update_fields=[*defaults, "updated_at"])
+    return old_level
+
+
+def _apply_pending_invite_ws_level(
+    *,
+    actor: User,
+    actor_level: int,
+    target_membership: OrganizationMembership,
+    workspace_id: UUID,
+    ws_level: int,
+    pending_invite_ids: list[UUID],
+) -> int:
+    """Change one workspace's level for someone who has not accepted yet.
+
+    Only a workspace still granted on one of their locked pending invites can
+    be changed. A workspace taken off the invite is refused rather than given
+    back, and no seat is turned on before they accept: the invite's
+    ``workspace_access`` is updated, and a waiting (not deleted) seat in that
+    workspace keeps its inactive state and only takes the new level.
+    """
+    ws_id = str(workspace_id)
+    matched: list[tuple[OrganizationInvite, list[dict]]] = []
+    old_level: int | None = None
+    for invite in OrganizationInvite.objects.filter(id__in=pending_invite_ids).order_by(
+        "pk"
+    ):
+        entries = [
+            entry
+            for entry in (invite.workspace_access or [])
+            if isinstance(entry, dict)
+        ]
+        granted = next(
+            (entry for entry in entries if str(entry.get("workspace_id")) == ws_id),
+            None,
+        )
+        if granted is None:
+            continue
+        level = int(granted.get("level") or Level.WORKSPACE_VIEWER)
+        old_level = level if old_level is None else max(old_level, level)
+        matched.append((invite, list(invite.workspace_access or [])))
+    if not matched or old_level is None:
+        raise MemberRoleUpdateError("WS_MEMBER_NOT_FOUND")
+    if actor_level < Level.ADMIN and old_level >= Level.WORKSPACE_ADMIN:
+        raise MemberRoleUpdateError("WS_ROLE_MODIFY_FORBIDDEN", status_code=403)
+
+    for invite, access in matched:
+        invite.workspace_access = [
+            (
+                {**entry, "level": ws_level}
+                if isinstance(entry, dict) and str(entry.get("workspace_id")) == ws_id
+                else entry
+            )
+            for entry in access
+        ]
+        invite.save(update_fields=["workspace_access"])
+
+    waiting_seat = (
+        WorkspaceMembership._base_manager.select_for_update(of=("self",))
+        .filter(
+            workspace_id=workspace_id,
+            user_id=target_membership.user_id,
+            deleted=False,
+        )
+        .first()
+    )
+    if waiting_seat is not None:
+        waiting_seat.level = ws_level
+        waiting_seat.role = Level.to_ws_role(ws_level)
+        waiting_seat.granted_by = actor
+        waiting_seat.save(update_fields=["level", "role", "granted_by", "updated_at"])
     return old_level

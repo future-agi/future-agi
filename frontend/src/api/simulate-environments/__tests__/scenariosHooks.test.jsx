@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/api/simulate-environments/scenarios", async () => {
   const actual = await vi.importActual("src/api/simulate-environments/scenarios");
@@ -54,6 +55,37 @@ beforeEach(() => {
 });
 
 describe("useHarnessScenarios", () => {
+  it("polls after 15 seconds only while disconnected", async () => {
+    vi.useFakeTimers();
+    const socket = vi.spyOn(epoch, "useEpochSocket");
+    try {
+      socket.mockReturnValue({ connected: false, workspaceConnected: false });
+      const { result, rerender } = renderHook(
+        () => useHarnessScenarios({ jobId: "job-1" }),
+        { wrapper },
+      );
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(result.current.isSuccess).toBe(true);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(14_999);
+      });
+      expect(listScenarios).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(listScenarios).toHaveBeenCalledTimes(2);
+      socket.mockReturnValue({ connected: true, workspaceConnected: true });
+      rerender();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(listScenarios).toHaveBeenCalledTimes(2);
+    } finally {
+      socket.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("translates the 0-indexed UI page to a 1-indexed wire page", async () => {
     const { result } = renderHook(
       () => useHarnessScenarios({ jobId: "job-1", page: 1, pageSize: 5 }),

@@ -46,6 +46,9 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
+        # Dedicated single-slot worker for the opt-in Vapi recording backfill
+        # queue; like start_temporal_worker it only polls Temporal.
+        "start_vapi_backfill_worker",
         # Trajectory store checks (tracer/management/commands). Neither writes
         # Postgres, ClickHouse or Redis.
         # SELECT-only, readonly=2 (trajectory_preflight.open_readonly_executor);
@@ -71,6 +74,8 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "backfill_harness_agent_prompts",
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
+        # Starts/steers the resumable Vapi recording backfill workflow.
+        "backfill_vapi_minimal",
         # Re-stamps the project of trace_session queue items left NULL when
         # ClickHouse was unreachable during 0117; safe to re-run.
         "rebackfill_queueitem_session_project",

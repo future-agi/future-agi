@@ -17,6 +17,7 @@ from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 from accounts.models.auth_token import AuthToken, AuthTokenType
+from accounts.models.blocked_email_domain import BlockedEmailDomain
 from accounts.models.gcp_marketplace import (
     GCPMarketplaceEntitlement,
     GCPMarketplaceUsageCheckpoint,
@@ -1231,6 +1232,41 @@ class ServiceGrantAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(BlockedEmailDomain)
+class BlockedEmailDomainAdmin(admin.ModelAdmin):
+    """Add a domain here to stop new sign-ups from it, and its subdomains, at once.
+
+    Accounts that already exist on the domain are left alone; the "Existing
+    users" field on a domain's page links to them for review. Invites are not
+    affected, since a member chose whom to invite.
+    """
+
+    list_display = ("domain", "reason", "added_by", "created_at")
+    search_fields = ("domain", "reason")
+    readonly_fields = ("existing_users", "added_by", "created_at")
+    fields = ("domain", "reason", "existing_users", "added_by", "created_at")
+    ordering = ("domain",)
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            obj.added_by = getattr(request.user, "email", "") or ""
+        super().save_model(request, obj, form, change)
+
+    @admin.display(description="Existing users")
+    def existing_users(self, obj):
+        # Shown on a domain's own page only: the list page would run this
+        # unindexed suffix match once per row.
+        if obj is None or not obj.pk or not obj.domain:
+            return "-"
+        count = User.objects.filter(
+            Q(email__iendswith=f"@{obj.domain}") | Q(email__iendswith=f".{obj.domain}")
+        ).count()
+        if not count:
+            return 0
+        url = reverse("admin:accounts_user_changelist")
+        return format_html('<a href="{}?q={}">{}</a>', url, obj.domain, count)
 
 
 class _WaitlistAdminMixin(admin.ModelAdmin):
