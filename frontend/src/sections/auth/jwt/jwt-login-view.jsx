@@ -101,6 +101,8 @@ const LOGIN_ERROR_TRANSLATION_KEYS = {
   "reCAPTCHA verification failed. Please try again.": "auth.recaptchaFailed",
   "Your account has been deactivated. Please contact your organization admin.":
     "auth.accountDeactivated",
+  "Your account has been deactivated. Please contact your administrator.":
+    "auth.accountDeactivatedAdmin",
   "An unexpected error occurred": "auth.unexpectedError",
   "Login failed": "auth.loginFailed",
   "Access Denied": "auth.accessDenied",
@@ -109,6 +111,8 @@ const LOGIN_ERROR_TRANSLATION_KEYS = {
 const LOGIN_NOTICE_TRANSLATION_KEYS = {
   "Passkey sign-in was cancelled.": "auth.passkeyCancelled",
   "Failed to accept invitation": "auth.inviteAcceptFailed",
+  "New password set successfully": "auth.passwordResetSuccess",
+  "Password set successfully. Please log in.": "auth.passwordInviteSetSuccess",
 };
 
 const BLOCKED_MINUTES_PATTERN =

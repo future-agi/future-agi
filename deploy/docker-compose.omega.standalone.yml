@@ -16,6 +16,13 @@ services:
       OMEGA_CONSOLE_UPSTREAM: ${OMEGA_CONSOLE_UPSTREAM:-http://omega-gateway:8089}
       # Inherit OMEGA_REMOTE_BASE_URL for Django's internal Omega EE URL when set; explicit OMEGA_EE_INTERNAL_URL wins and unset stays empty.
       OMEGA_EE_INTERNAL_URL: ${OMEGA_EE_INTERNAL_URL:-${OMEGA_REMOTE_BASE_URL:-}}
+      # Bind Standalone's password-protected Redis on the Compose network so omega-gateway can subscribe to Django's revocation feed.
+      REDIS_BIND: ${REDIS_BIND:-0.0.0.0}
+      # Shared host-events keyring (staged to uid 10001 mode 0600 by bin/start) so Django emits the Redis revocation heartbeat and accepts gateway HMAC-signed API-key assertion batches by default.
+      OMEGA_HOST_EVENTS_SECRETS_FILE: /etc/futureagi/secrets/omega-host-events-secrets.json
+      OMEGA_HOST_EVENTS_KEY_ID: ${OMEGA_HOST_EVENTS_KEY_ID:-${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}}
+    volumes:
+      - ${OMEGA_HOST_EVENTS_SECRETS_FILE:?set OMEGA_HOST_EVENTS_SECRETS_FILE to the host-events secrets file Omega EE also reads}:/etc/futureagi/secrets/omega-host-events-secrets.json:ro
 
   omega-gateway:
     # No omega-gateway image is published yet. With OMEGA_GATEWAY_IMAGE unset,
@@ -45,7 +52,8 @@ services:
       OMEGA_ALLOWED_ORIGINS: ${OMEGA_ALLOWED_ORIGINS:-http://localhost:${FRONTEND_PORT:-3000}}
       OMEGA_ASSERTION_ISSUER: ${OMEGA_ASSERTION_ISSUER:-https://localhost/omega}
       OMEGA_GATEWAY_HOST_EVENTS_KEY_ID: ${OMEGA_GATEWAY_HOST_EVENTS_KEY_ID:-selfhost-1}
-      OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ${OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL:-}
+      # Default to Standalone app's password-protected Redis DB 0 (`-` without `:` so explicit `=""` disables pooling).
+      OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL: ${OMEGA_GATEWAY_AUTH_REVOCATION_REDIS_URL-redis://:${REDIS_PASSWORD:-local-dev-only-redis-password}@app:6379/0}
       OMEGA_CONSOLE_ORIGIN: ${OMEGA_CONSOLE_ORIGIN:-http://127.0.0.1:${OMEGA_CONSOLE_PORT:-8089}}
       OMEGA_CONSOLE_PORT: "8089"
       OMEGA_ASSERTION_JWKS_FILE: /etc/omega-gateway/jwks.json

@@ -34,6 +34,9 @@ from tracer.services.clickhouse.query_builders.base import (
 )
 from tracer.services.clickhouse.query_builders.filters import ClickHouseFilterBuilder
 from tracer.services.clickhouse.query_builders.trace_list import TraceListQueryBuilder
+from tracer.services.clickhouse.query_builders.voice_filter_expressions import (
+    voice_provider_expression,
+)
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_EXCLUDE,
     SIMULATION_FILTER_INCLUDE,
@@ -130,6 +133,7 @@ def simulator_call_sql(
         )
         return f"coalesce({extracted})"
 
+    voice_provider = voice_provider_expression(provider, span_attr_str)
     clauses = [
         marked_row_sql(
             map_column=span_attr_str,
@@ -140,18 +144,18 @@ def simulator_call_sql(
         clauses.append(
             f"""(
                 (
-                    lowerUTF8({provider}) = 'vapi'
+                    ({voice_provider}) = 'vapi'
                     AND ({phone("customer", "number")}) IN %(simulator_phone_numbers)s
                 )
                 OR (
-                    lowerUTF8({provider}) = 'retell'
+                    ({voice_provider}) = 'retell'
                     AND (
                         ({phone("from_number")}) IN %(simulator_phone_numbers)s
                         OR ({phone("to_number")}) IN %(simulator_phone_numbers)s
                     )
                 )
                 OR (
-                    lowerUTF8({provider}) IN ('bland', 'twilio')
+                    ({voice_provider}) IN ('bland', 'twilio')
                     AND (
                         ({phone("from")}) IN %(simulator_phone_numbers)s
                         OR ({phone("to")}) IN %(simulator_phone_numbers)s
@@ -1303,7 +1307,9 @@ class VoiceCallListQueryBuilder(BaseQueryBuilder):
         """Return True if the call carries a simulation mark or simulator phone number.
 
         Called after Phase 1b as a defensive parity check, on the call's
-        payload as ``span_raw_log`` reads it plus its hydrated span attributes.
+        payload as ``span_raw_log`` reads it plus its hydrated span attributes,
+        and its voice provider as ``ObservabilityService.resolve_voice_provider``
+        resolves it.
         """
         if is_marked_span_attributes(span_attributes, resource_attributes):
             return True

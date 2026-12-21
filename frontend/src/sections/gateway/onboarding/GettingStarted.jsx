@@ -268,6 +268,8 @@ GettingStarted.propTypes = {
   managedOffered: PropTypes.bool,
   keyCount: PropTypes.number,
   requestCount: PropTypes.number,
+  gatewaySuccessfulRequestCount: PropTypes.number,
+  loggingOff: PropTypes.bool,
   tryModelHref: PropTypes.string,
   // Whether the gateway serves Try it; Try a model is a link only then.
   tryItAvailable: PropTypes.bool,

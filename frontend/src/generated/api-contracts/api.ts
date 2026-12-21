@@ -201,7 +201,11 @@ import type {
   AgentVersionRestoreResponseApi,
   AgentVersionValuesResponseApi,
   AgentccAPIKeyApi,
+  AgentccAPIKeyDetailResponseApi,
+  AgentccAPIKeyEndGracePeriodResponseApi,
   AgentccAPIKeyListResponseApi,
+  AgentccAPIKeyRotateSecretApi,
+  AgentccAPIKeyRotateSecretResponseApi,
   AgentccAccountPoolsAnalyticsListParams,
   AgentccAccountPoolsOauthCallbackListParams,
   AgentccAnalyticsAttribution200,
@@ -234,12 +238,14 @@ import type {
   AgentccCustomPropertiesList200,
   AgentccCustomPropertiesListParams,
   AgentccCustomPropertySchemaApi,
+  AgentccDecisionModelListResponseApi,
   AgentccEmailAlertApi,
   AgentccEmailAlertsList200,
   AgentccEmailAlertsListParams,
   AgentccEmptyRequestApi,
   AgentccErrorResponseApi,
   AgentccGatewaysMcpAnalyticsListParams,
+  AgentccGatewaysMcpServedToolsParams,
   AgentccGuardrailConfigsPiiEntitiesParams,
   AgentccGuardrailConfigsTopicsParams,
   AgentccGuardrailFeedbackApi,
@@ -290,6 +296,8 @@ import type {
   AgentccRequestLogsSessionDetailParams,
   AgentccRequestLogsSessions200,
   AgentccRequestLogsSessionsParams,
+  AgentccRequestLogsVolumeParams,
+  AgentccRequestVolumeResponseApi,
   AgentccRoutingPoliciesList200,
   AgentccRoutingPoliciesListParams,
   AgentccRoutingPolicyApi,
@@ -589,6 +597,7 @@ import type {
   DashboardPreviewQueryApi,
   DashboardQueryApi,
   DashboardQueryApiResponseApi,
+  DashboardResolveWorkspaceResponseApi,
   DashboardSampleOptInApi,
   DashboardWidgetApi,
   DatasetAccessRequestApi,
@@ -823,6 +832,7 @@ import type {
   EvalTaskCreateResponseApi,
   EvalTaskDeleteRequestApi,
   EvalTaskDetailsResponseApi,
+  EvalTaskLogsResponseApi,
   EvalTaskMessageResponseApi,
   EvalTaskUpdateRequestApi,
   EvalTaskUpdateResponseApi,
@@ -992,6 +1002,7 @@ import type {
   GatewayMCPPromptGetResponseApi,
   GatewayMCPResourceReadRequestApi,
   GatewayMCPResourceReadResponseApi,
+  GatewayMCPServedToolsResponseApi,
   GatewayMCPServerRemoveRequestApi,
   GatewayMCPServerUpdateRequestApi,
   GatewayMCPServerUpdateResponseApi,
@@ -1494,6 +1505,7 @@ import type {
   ModelHubAnnotationQueuesAutomationRulesList200,
   ModelHubAnnotationQueuesAutomationRulesListParams,
   ModelHubAnnotationQueuesExportAnnotationsParams,
+  ModelHubAnnotationQueuesExportJobsExportDownloadParams,
   ModelHubAnnotationQueuesForSourceParams,
   ModelHubAnnotationQueuesInvitesListParams,
   ModelHubAnnotationQueuesItemsAnnotateDetailParams,
@@ -1963,6 +1975,8 @@ import type {
   QueueDiscussionResponseApi,
   QueueExportAnnotationsResponseApi,
   QueueExportFieldsResponseApi,
+  QueueExportJobResponseApi,
+  QueueExportScheduledResponseApi,
   QueueExportToDatasetRequestApi,
   QueueExportToDatasetResponseApi,
   QueueForSourceResponseApi,
@@ -2843,7 +2857,6 @@ import type {
   TracerDerivedMetricsUnitValuesParams,
   TracerEmbeddingProjectionListParams,
   TracerEvalTaskGetEvalDetailsParams,
-  TracerEvalTaskGetEvalTaskLogs200,
   TracerEvalTaskGetEvalTaskLogsParams,
   TracerEvalTaskGetUsageParams,
   TracerEvalTaskList200,
@@ -15812,6 +15825,11 @@ live key has no stored hash (the gateway cannot load it, so it is not in
 ``result``) the marker is left out; an error response never carries it.
 The payload and completeness marker use the same primary-database rows.
 
+``versions`` maps the gateway ID of each key in ``result`` to its
+``sync_version``, which the database raises with every change to what the
+gateway loads. A gateway that reads it keeps a key it holds at a higher
+version rather than load an older row; one that predates it ignores it.
+
 Authenticated by admin token (not user JWT).
  */
 export const agentccApiKeysBulkList = async (
@@ -15867,7 +15885,7 @@ export const agentccApiKeysSync = async (
 };
 
 export type agentccApiKeysReadResponse200 = {
-  data: AgentccAPIKeyApi;
+  data: AgentccAPIKeyDetailResponseApi;
   status: 200;
 };
 
@@ -16029,6 +16047,52 @@ export const agentccApiKeysDelete = async (
   );
 };
 
+export type agentccApiKeysEndGracePeriodResponse200 = {
+  data: AgentccAPIKeyEndGracePeriodResponseApi;
+  status: 200;
+};
+
+export type agentccApiKeysEndGracePeriodResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccApiKeysEndGracePeriodResponseSuccess =
+  agentccApiKeysEndGracePeriodResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccApiKeysEndGracePeriodResponseError =
+  agentccApiKeysEndGracePeriodResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccApiKeysEndGracePeriodResponse =
+  | agentccApiKeysEndGracePeriodResponseSuccess
+  | agentccApiKeysEndGracePeriodResponseError;
+
+export const getAgentccApiKeysEndGracePeriodUrl = (id: string) => {
+  return `/agentcc/api-keys/${id}/end-grace-period/`;
+};
+
+/**
+ * Stop the previous secret now, before its grace period runs out.
+ */
+export const agentccApiKeysEndGracePeriod = async (
+  id: string,
+  emptyRequestApi: EmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccApiKeysEndGracePeriodResponse> => {
+  return apiMutator<agentccApiKeysEndGracePeriodResponse>(
+    getAgentccApiKeysEndGracePeriodUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(emptyRequestApi),
+    },
+  );
+};
+
 export type agentccApiKeysRevokeResponse201 = {
   data: AgentccAPIKeyApi;
   status: 201;
@@ -16068,6 +16132,55 @@ export const agentccApiKeysRevoke = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentccAPIKeyApi),
+    },
+  );
+};
+
+export type agentccApiKeysRotateSecretResponse200 = {
+  data: AgentccAPIKeyRotateSecretResponseApi;
+  status: 200;
+};
+
+export type agentccApiKeysRotateSecretResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccApiKeysRotateSecretResponseSuccess =
+  agentccApiKeysRotateSecretResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccApiKeysRotateSecretResponseError =
+  agentccApiKeysRotateSecretResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccApiKeysRotateSecretResponse =
+  | agentccApiKeysRotateSecretResponseSuccess
+  | agentccApiKeysRotateSecretResponseError;
+
+export const getAgentccApiKeysRotateSecretUrl = (id: string) => {
+  return `/agentcc/api-keys/${id}/rotate-secret/`;
+};
+
+/**
+ * The key keeps its ID, name, budget, models, providers and limits. The
+new secret is in this response only. The old secret keeps working for
+the grace period chosen (24 hours by default).
+ * @summary Replace the key's secret in place (TH-14033).
+ */
+export const agentccApiKeysRotateSecret = async (
+  id: string,
+  agentccAPIKeyRotateSecretApi: AgentccAPIKeyRotateSecretApi,
+  options?: RequestInit,
+): Promise<agentccApiKeysRotateSecretResponse> => {
+  return apiMutator<agentccApiKeysRotateSecretResponse>(
+    getAgentccApiKeysRotateSecretUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccAPIKeyRotateSecretApi),
     },
   );
 };
@@ -18574,6 +18687,45 @@ export const agentccCustomPropertiesDelete = async (
   );
 };
 
+export type agentccDecisionsModelsListResponse200 = {
+  data: AgentccDecisionModelListResponseApi;
+  status: 200;
+};
+
+export type agentccDecisionsModelsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccDecisionsModelsListResponseSuccess =
+  agentccDecisionsModelsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccDecisionsModelsListResponseError =
+  agentccDecisionsModelsListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccDecisionsModelsListResponse =
+  | agentccDecisionsModelsListResponseSuccess
+  | agentccDecisionsModelsListResponseError;
+
+export const getAgentccDecisionsModelsListUrl = () => {
+  return `/agentcc/decisions/models/`;
+};
+
+export const agentccDecisionsModelsList = async (
+  options?: RequestInit,
+): Promise<agentccDecisionsModelsListResponse> => {
+  return apiMutator<agentccDecisionsModelsListResponse>(
+    getAgentccDecisionsModelsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccEmailAlertsListResponse200 = {
   data: AgentccEmailAlertsList200;
   status: 200;
@@ -19678,6 +19830,98 @@ export const agentccGatewaysMcpResourcesReadMcpResource = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(gatewayMCPResourceReadRequestApi),
+    },
+  );
+};
+
+export type agentccGatewaysMcpServedToolsResponse200 = {
+  data: GatewayMCPServedToolsResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpServedToolsResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpServedToolsResponse404 = {
+  data: AgentccErrorResponseApi;
+  status: 404;
+};
+
+export type agentccGatewaysMcpServedToolsResponse502 = {
+  data: AgentccErrorResponseApi;
+  status: 502;
+};
+
+export type agentccGatewaysMcpServedToolsResponse503 = {
+  data: AgentccErrorResponseApi;
+  status: 503;
+};
+
+export type agentccGatewaysMcpServedToolsResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 502 | 503>;
+};
+
+export type agentccGatewaysMcpServedToolsResponseSuccess =
+  agentccGatewaysMcpServedToolsResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpServedToolsResponseError = (
+  | agentccGatewaysMcpServedToolsResponse400
+  | agentccGatewaysMcpServedToolsResponse404
+  | agentccGatewaysMcpServedToolsResponse502
+  | agentccGatewaysMcpServedToolsResponse503
+  | agentccGatewaysMcpServedToolsResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpServedToolsResponse =
+  | agentccGatewaysMcpServedToolsResponseSuccess
+  | agentccGatewaysMcpServedToolsResponseError;
+
+export const getAgentccGatewaysMcpServedToolsUrl = (
+  id: string,
+  params?: AgentccGatewaysMcpServedToolsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/gateways/${id}/mcp-served-tools/?${stringifiedParams}`
+    : `/agentcc/gateways/${id}/mcp-served-tools/`;
+};
+
+/**
+ * Read-only, so every active member, Viewer and up, may read it.
+``vs``, ``key_id`` and ``server_id`` narrow the list within the
+caller's own organization; the organization always comes from the
+session.
+ * @summary The tools the gateway's MCP runtime serves this organization now.
+ */
+export const agentccGatewaysMcpServedTools = async (
+  id: string,
+  params?: AgentccGatewaysMcpServedToolsParams,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpServedToolsResponse> => {
+  return apiMutator<agentccGatewaysMcpServedToolsResponse>(
+    getAgentccGatewaysMcpServedToolsUrl(id, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -28553,6 +28797,74 @@ export const agentccRequestLogsSessionDetail = async (
   );
 };
 
+export type agentccRequestLogsVolumeResponse200 = {
+  data: AgentccRequestVolumeResponseApi;
+  status: 200;
+};
+
+export type agentccRequestLogsVolumeResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccRequestLogsVolumeResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccRequestLogsVolumeResponseSuccess =
+  agentccRequestLogsVolumeResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccRequestLogsVolumeResponseError = (
+  | agentccRequestLogsVolumeResponse400
+  | agentccRequestLogsVolumeResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccRequestLogsVolumeResponse =
+  | agentccRequestLogsVolumeResponseSuccess
+  | agentccRequestLogsVolumeResponseError;
+
+export const getAgentccRequestLogsVolumeUrl = (
+  params?: AgentccRequestLogsVolumeParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/request-logs/volume/?${stringifiedParams}`
+    : `/agentcc/request-logs/volume/`;
+};
+
+/**
+ * Requests, errors and refusals per time bucket, under the list's own filters.
+ */
+export const agentccRequestLogsVolume = async (
+  params?: AgentccRequestLogsVolumeParams,
+  options?: RequestInit,
+): Promise<agentccRequestLogsVolumeResponse> => {
+  return apiMutator<agentccRequestLogsVolumeResponse>(
+    getAgentccRequestLogsVolumeUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type agentccRequestLogsReadResponse200 = {
   data: AgentccRequestLogDetailApi;
   status: 200;
@@ -37163,6 +37475,180 @@ export const modelHubAnnotationQueuesExportFields = async (
   );
 };
 
+export type modelHubAnnotationQueuesExportJobResponse200 = {
+  data: QueueExportJobResponseApi;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesExportJobResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesExportJobResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesExportJobResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesExportJobResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesExportJobResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesExportJobResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesExportJobResponseSuccess =
+  modelHubAnnotationQueuesExportJobResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesExportJobResponseError = (
+  | modelHubAnnotationQueuesExportJobResponse400
+  | modelHubAnnotationQueuesExportJobResponse403
+  | modelHubAnnotationQueuesExportJobResponse404
+  | modelHubAnnotationQueuesExportJobResponse409
+  | modelHubAnnotationQueuesExportJobResponse500
+  | modelHubAnnotationQueuesExportJobResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesExportJobResponse =
+  | modelHubAnnotationQueuesExportJobResponseSuccess
+  | modelHubAnnotationQueuesExportJobResponseError;
+
+export const getModelHubAnnotationQueuesExportJobUrl = (
+  id: string,
+  jobId: string,
+) => {
+  return `/model-hub/annotation-queues/${id}/export-jobs/${jobId}/`;
+};
+
+/**
+ * Status of a background export, carrying the link once it is ready.
+ */
+export const modelHubAnnotationQueuesExportJob = async (
+  id: string,
+  jobId: string,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesExportJobResponse> => {
+  return apiMutator<modelHubAnnotationQueuesExportJobResponse>(
+    getModelHubAnnotationQueuesExportJobUrl(id, jobId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponse200 = {
+  data: Blob;
+  status: 200;
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponse500 = {
+  data: ApiTextErrorResponseApi;
+  status: 500;
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 409 | 500>;
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponseSuccess =
+  modelHubAnnotationQueuesExportJobsExportDownloadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponseError = (
+  | modelHubAnnotationQueuesExportJobsExportDownloadResponse400
+  | modelHubAnnotationQueuesExportJobsExportDownloadResponse403
+  | modelHubAnnotationQueuesExportJobsExportDownloadResponse404
+  | modelHubAnnotationQueuesExportJobsExportDownloadResponse409
+  | modelHubAnnotationQueuesExportJobsExportDownloadResponse500
+  | modelHubAnnotationQueuesExportJobsExportDownloadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type modelHubAnnotationQueuesExportJobsExportDownloadResponse =
+  | modelHubAnnotationQueuesExportJobsExportDownloadResponseSuccess
+  | modelHubAnnotationQueuesExportJobsExportDownloadResponseError;
+
+export const getModelHubAnnotationQueuesExportJobsExportDownloadUrl = (
+  id: string,
+  jobId: string,
+  params: ModelHubAnnotationQueuesExportJobsExportDownloadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/model-hub/annotation-queues/${id}/export-jobs/${jobId}/download/?${stringifiedParams}`
+    : `/model-hub/annotation-queues/${id}/export-jobs/${jobId}/download/`;
+};
+
+/**
+ * Stream a private export only while this user can still read its queue.
+ */
+export const modelHubAnnotationQueuesExportJobsExportDownload = async (
+  id: string,
+  jobId: string,
+  params: ModelHubAnnotationQueuesExportJobsExportDownloadParams,
+  options?: RequestInit,
+): Promise<modelHubAnnotationQueuesExportJobsExportDownloadResponse> => {
+  return apiMutator<modelHubAnnotationQueuesExportJobsExportDownloadResponse>(
+    getModelHubAnnotationQueuesExportJobsExportDownloadUrl(id, jobId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type modelHubAnnotationQueuesExportToDatasetResponse200 = {
   data: QueueExportToDatasetResponseApi;
   status: 200;
@@ -37245,6 +37731,11 @@ export type modelHubAnnotationQueuesExportAnnotationsResponse200 = {
   status: 200;
 };
 
+export type modelHubAnnotationQueuesExportAnnotationsResponse202 = {
+  data: QueueExportScheduledResponseApi;
+  status: 202;
+};
+
 export type modelHubAnnotationQueuesExportAnnotationsResponse400 = {
   data: ApiTextErrorResponseApi;
   status: 400;
@@ -37265,11 +37756,6 @@ export type modelHubAnnotationQueuesExportAnnotationsResponse409 = {
   status: 409;
 };
 
-export type modelHubAnnotationQueuesExportAnnotationsResponse413 = {
-  data: ApiTextErrorResponseApi;
-  status: 413;
-};
-
 export type modelHubAnnotationQueuesExportAnnotationsResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -37284,20 +37770,21 @@ export type modelHubAnnotationQueuesExportAnnotationsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
   status: Exclude<
     HTTPStatusCodes,
-    200 | 400 | 403 | 404 | 409 | 413 | 500 | 503
+    200 | 202 | 400 | 403 | 404 | 409 | 500 | 503
   >;
 };
 
-export type modelHubAnnotationQueuesExportAnnotationsResponseSuccess =
-  modelHubAnnotationQueuesExportAnnotationsResponse200 & {
-    headers: ApiResponseHeaders;
-  };
+export type modelHubAnnotationQueuesExportAnnotationsResponseSuccess = (
+  | modelHubAnnotationQueuesExportAnnotationsResponse200
+  | modelHubAnnotationQueuesExportAnnotationsResponse202
+) & {
+  headers: ApiResponseHeaders;
+};
 export type modelHubAnnotationQueuesExportAnnotationsResponseError = (
   | modelHubAnnotationQueuesExportAnnotationsResponse400
   | modelHubAnnotationQueuesExportAnnotationsResponse403
   | modelHubAnnotationQueuesExportAnnotationsResponse404
   | modelHubAnnotationQueuesExportAnnotationsResponse409
-  | modelHubAnnotationQueuesExportAnnotationsResponse413
   | modelHubAnnotationQueuesExportAnnotationsResponse500
   | modelHubAnnotationQueuesExportAnnotationsResponse503
   | modelHubAnnotationQueuesExportAnnotationsResponseDefault
@@ -122137,9 +122624,14 @@ export type simulateApiHarnessEnvironmentsEditEvaluationResponse403 = {
   status: 403;
 };
 
+export type simulateApiHarnessEnvironmentsEditEvaluationResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 403>;
+  status: Exclude<HTTPStatusCodes, 200 | 403 | 409>;
 };
 
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseSuccess =
@@ -122148,6 +122640,7 @@ export type simulateApiHarnessEnvironmentsEditEvaluationResponseSuccess =
   };
 export type simulateApiHarnessEnvironmentsEditEvaluationResponseError = (
   | simulateApiHarnessEnvironmentsEditEvaluationResponse403
+  | simulateApiHarnessEnvironmentsEditEvaluationResponse409
   | simulateApiHarnessEnvironmentsEditEvaluationResponseDefault
 ) & {
   headers: ApiResponseHeaders;
@@ -126819,10 +127312,9 @@ export const getSimulateApiHarnessJobsHealthUrl = () => {
 };
 
 /**
- * Validates the v1.6 request contract and delegates execution to the public backend selected by
-``settings.HARNESS_PROVIDER`` (``hosted`` or ``sandbox``). The hosted backend independently
-selects its managed sandbox runtime.
- * @summary Provider-neutral control plane for hosted ALK harness jobs.
+ * ``private_github_available`` is false exactly where job creation refuses a
+private GitHub source, so the source panel can say so before a submit.
+ * @summary The provider's health, and whether a private GitHub source is offered.
  */
 export const simulateApiHarnessJobsHealth = async (
   options?: RequestInit,
@@ -135138,6 +135630,11 @@ export type simulateRunTestsPartialUpdateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsPartialUpdateResponse409 = {
+  data: RunTestErrorResponseApi;
+  status: 409;
+};
+
 export type simulateRunTestsPartialUpdateResponse500 = {
   data: RunTestErrorResponseApi;
   status: 500;
@@ -135145,7 +135642,7 @@ export type simulateRunTestsPartialUpdateResponse500 = {
 
 export type simulateRunTestsPartialUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateRunTestsPartialUpdateResponseSuccess =
@@ -135155,6 +135652,7 @@ export type simulateRunTestsPartialUpdateResponseSuccess =
 export type simulateRunTestsPartialUpdateResponseError = (
   | simulateRunTestsPartialUpdateResponse400
   | simulateRunTestsPartialUpdateResponse404
+  | simulateRunTestsPartialUpdateResponse409
   | simulateRunTestsPartialUpdateResponse500
   | simulateRunTestsPartialUpdateResponseDefault
 ) & {
@@ -135853,6 +136351,11 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponse404 = {
   status: 404;
 };
 
+export type simulateRunTestsEvalConfigsUpdateCreateResponse409 = {
+  data: EvalErrorResponseApi;
+  status: 409;
+};
+
 export type simulateRunTestsEvalConfigsUpdateCreateResponse500 = {
   data: EvalErrorResponseApi;
   status: 500;
@@ -135860,7 +136363,7 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponse500 = {
 
 export type simulateRunTestsEvalConfigsUpdateCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 404 | 409 | 500>;
 };
 
 export type simulateRunTestsEvalConfigsUpdateCreateResponseSuccess =
@@ -135871,6 +136374,7 @@ export type simulateRunTestsEvalConfigsUpdateCreateResponseError = (
   | simulateRunTestsEvalConfigsUpdateCreateResponse400
   | simulateRunTestsEvalConfigsUpdateCreateResponse401
   | simulateRunTestsEvalConfigsUpdateCreateResponse404
+  | simulateRunTestsEvalConfigsUpdateCreateResponse409
   | simulateRunTestsEvalConfigsUpdateCreateResponse500
   | simulateRunTestsEvalConfigsUpdateCreateResponseDefault
 ) & {
@@ -143517,6 +144021,59 @@ export const tracerDashboardDelete = async (
   );
 };
 
+export type tracerDashboardResolveWorkspaceResponse200 = {
+  data: DashboardResolveWorkspaceResponseApi;
+  status: 200;
+};
+
+export type tracerDashboardResolveWorkspaceResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerDashboardResolveWorkspaceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404>;
+};
+
+export type tracerDashboardResolveWorkspaceResponseSuccess =
+  tracerDashboardResolveWorkspaceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerDashboardResolveWorkspaceResponseError = (
+  | tracerDashboardResolveWorkspaceResponse404
+  | tracerDashboardResolveWorkspaceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerDashboardResolveWorkspaceResponse =
+  | tracerDashboardResolveWorkspaceResponseSuccess
+  | tracerDashboardResolveWorkspaceResponseError;
+
+export const getTracerDashboardResolveWorkspaceUrl = (id: string) => {
+  return `/tracer/dashboard/${id}/resolve-workspace/`;
+};
+
+/**
+ * Used by the frontend when a dashboard 404s in the current workspace
+so it can auto-switch to the correct workspace instead of showing
+"Dashboard not found".
+ * @summary Return the workspace that owns this dashboard, if the user has access.
+ */
+export const tracerDashboardResolveWorkspace = async (
+  id: string,
+  options?: RequestInit,
+): Promise<tracerDashboardResolveWorkspaceResponse> => {
+  return apiMutator<tracerDashboardResolveWorkspaceResponse>(
+    getTracerDashboardResolveWorkspaceUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type tracerDatasetListResponse200 = {
   data: TracerDatasetList200;
   status: 200;
@@ -145793,7 +146350,7 @@ export const tracerEvalTaskGetEvalDetails = async (
 };
 
 export type tracerEvalTaskGetEvalTaskLogsResponse200 = {
-  data: TracerEvalTaskGetEvalTaskLogs200;
+  data: EvalTaskLogsResponseApi;
   status: 200;
 };
 
@@ -145841,7 +146398,7 @@ export type tracerEvalTaskGetEvalTaskLogsResponse =
   | tracerEvalTaskGetEvalTaskLogsResponseError;
 
 export const getTracerEvalTaskGetEvalTaskLogsUrl = (
-  params?: TracerEvalTaskGetEvalTaskLogsParams,
+  params: TracerEvalTaskGetEvalTaskLogsParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -145863,7 +146420,7 @@ export const getTracerEvalTaskGetEvalTaskLogsUrl = (
 };
 
 export const tracerEvalTaskGetEvalTaskLogs = async (
-  params?: TracerEvalTaskGetEvalTaskLogsParams,
+  params: TracerEvalTaskGetEvalTaskLogsParams,
   options?: RequestInit,
 ): Promise<tracerEvalTaskGetEvalTaskLogsResponse> => {
   return apiMutator<tracerEvalTaskGetEvalTaskLogsResponse>(

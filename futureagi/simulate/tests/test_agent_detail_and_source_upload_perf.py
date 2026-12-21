@@ -52,7 +52,7 @@ def test_store_source_archive_uses_fast_gzip_and_preserves_tar_contents():
             "simulate.services.hosted_harness_gateway.get_storage_client",
             return_value=fake_client,
         ),
-        patch("simulate.services.hosted_harness_gateway.ensure_bucket"),
+        patch("tfc.utils.storage_client.ensure_private_bucket"),
     ):
         result = store_source_archive(org, files, paths, "my-agent")
 

@@ -153,3 +153,82 @@ def test_acquire_did_slot_raises_exhausted_only_when_requested(monkeypatch) -> N
 
     with pytest.raises(hr._DidPoolExhaustedError):
         asyncio.run(hr._acquire_did_slot("job-5", 600, raise_on_exhausted=True))
+
+
+@pytest.mark.parametrize(
+    ("originator", "wait", "raises_on_exhausted"),
+    [(None, False, False), (None, True, True), ("retell", False, True)],
+)
+def test_wait_passes_non_default_carrier_to_every_acquire(
+    monkeypatch, originator, wait, raises_on_exhausted
+) -> None:
+    seen: list[dict[str, object]] = []
+    slot = {"slot_id": "slot-1", "did": "+15551234567", "run_id": "job-5"}
+
+    async def _acquire(
+        job_id: str,
+        run_seconds: int,
+        *,
+        raise_on_exhausted: bool = False,
+        provider: str = "twilio",
+    ):
+        seen.append({"provider": provider, "raise": raise_on_exhausted})
+        return slot
+
+    monkeypatch.setattr(hr, "_acquire_did_slot", _acquire)
+
+    got = asyncio.run(
+        hr._acquire_did_slot_with_wait(
+            "job-5", 600, originator=originator, provider="telnyx", wait=wait
+        )
+    )
+
+    assert got == slot
+    assert seen == [{"provider": "telnyx", "raise": raises_on_exhausted}]
+
+
+def test_carrier_wait_without_originator_times_out_retryable(monkeypatch) -> None:
+    async def _acquire(
+        job_id: str,
+        run_seconds: int,
+        *,
+        raise_on_exhausted: bool = False,
+        provider: str = "twilio",
+    ):
+        assert provider == "telnyx"
+        assert raise_on_exhausted is True
+        raise hr._DidPoolExhaustedError("pool exhausted")
+
+    async def _fake_sleep(seconds: float) -> None:
+        return None
+
+    monkeypatch.setattr(hr, "_acquire_did_slot", _acquire)
+    monkeypatch.setattr(hr.asyncio, "sleep", _fake_sleep)
+    monkeypatch.setattr(hr.activity, "heartbeat", lambda *a, **k: None)
+    monkeypatch.setenv("ALK_DID_POOL_WAIT_MAX_SECONDS", "0")
+
+    with pytest.raises(ApplicationError) as excinfo:
+        asyncio.run(
+            hr._acquire_did_slot_with_wait(
+                "job-7", 600, originator=None, provider="telnyx", wait=True
+            )
+        )
+    assert excinfo.value.type == "did_pool_exhausted"
+    assert excinfo.value.non_retryable is False
+    assert "telnyx carrier" in str(excinfo.value)
+
+
+def test_wait_does_not_drop_carrier_for_a_stub_without_it(monkeypatch) -> None:
+    # A lease callable that cannot take the carrier must fail loudly, never
+    # lease from the default carrier's pool.
+    async def _acquire(job_id: str, run_seconds: int):  # pragma: no cover
+        raise AssertionError("must not be called without the carrier")
+
+    monkeypatch.setattr(hr, "_acquire_did_slot", _acquire)
+
+    with pytest.raises(TypeError):
+        asyncio.run(
+            hr._acquire_did_slot_with_wait(
+                "job-6", 600, originator="retell", provider="telnyx"
+            )
+        )

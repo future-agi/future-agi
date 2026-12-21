@@ -23,7 +23,11 @@ from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from accounts.permissions import (
     MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
@@ -1876,6 +1880,7 @@ class MemberRemoveAPIView(APIView):
                 organization,
                 user_id,
                 managed_ws_ids,
+                actor=request.user,
                 allow_legacy_only=target_membership is None,
             )
 
@@ -2135,7 +2140,14 @@ class MemberRemoveAPIView(APIView):
         )
 
     def _remove_from_managed_workspaces(
-        self, gm, organization, user_id, managed_ws_ids, *, allow_legacy_only=False
+        self,
+        gm,
+        organization,
+        user_id,
+        managed_ws_ids,
+        *,
+        actor,
+        allow_legacy_only=False,
     ):
         """Removal by an actor below org Admin, who administers only some
         workspaces. Only the target's memberships in those workspaces are
@@ -2156,12 +2168,48 @@ class MemberRemoveAPIView(APIView):
 
         try:
             with transaction.atomic():
-                # The account row, then the membership rows, in the order every
-                # member-changing path takes them, and the org membership is read
-                # under that lock, so an org Admin's removal running alongside is
-                # seen.
-                target_membership = lock_account_and_membership(
-                    organization, target_user
+                # The account rows, then the membership rows, then the seats,
+                # in the order every member-changing path takes them. The
+                # actor's authority and the target's org membership are read
+                # under those locks, so an org Admin's removal or a demotion
+                # of the actor running alongside is seen.
+                locked = lock_member_role_rows(
+                    organization=organization,
+                    actor_id=actor.pk,
+                    target_user_id=target_user.pk,
+                    lock_seats=True,
+                    include_owner_rows=False,
+                )
+                actor_rows = [
+                    row for row in locked.org_memberships if row.user_id == actor.pk
+                ]
+                actor_still_here = (
+                    any(row.is_active and not row.deleted for row in actor_rows)
+                    if actor_rows
+                    # A legacy account with no membership row in its own
+                    # organization, as _revocable_workspace_ids admits it.
+                    else actor.organization_id == organization.id
+                )
+                if not locked.active_by_id.get(actor.pk) or not actor_still_here:
+                    return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+                # Only workspaces the actor still administers under the locks,
+                # and never more than were checked before the transaction.
+                still_managed = {
+                    seat.workspace_id
+                    for seat in locked.workspace_seats
+                    if seat.user_id == actor.pk
+                    and seat.is_active
+                    and not seat.deleted
+                    and seat_admits_workspace_admin(seat)
+                }
+                managed_ws_ids = set(managed_ws_ids) & still_managed
+                target_membership = next(
+                    (
+                        row
+                        for row in locked.org_memberships
+                        if row.user_id == target_user.pk and not row.deleted
+                    ),
+                    None,
                 )
                 if target_membership is None:
                     if not (

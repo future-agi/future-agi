@@ -41,6 +41,10 @@ from tracer.utils.constants import (
     SPAN_ATTR_ALLOWED_OPS,
     FilterType,
 )
+from tracer.utils.input_output_search import (
+    INPUT_OUTPUT_SEARCH_COLUMN,
+    validate_input_output_search,
+)
 
 
 class FilterTranslationError(ValueError):
@@ -3794,6 +3798,52 @@ class ClickHouseFilterBuilder:
             for ch in value
         )
 
+    @staticmethod
+    def _content_value_expr(col_id: str) -> str:
+        """``input``/``output`` with a JSON-encoded string scalar unwrapped."""
+        return (
+            f"if(startsWith({col_id}, '\"') AND endsWith({col_id}, '\"') "
+            f"AND JSONType({col_id}) = 'String', "
+            f"JSONExtractString({col_id}), {col_id})"
+        )
+
+    def _build_input_output_search_condition(
+        self,
+        filter_type: str | None,
+        filter_op: str | None,
+        filter_value: Any,
+    ) -> str:
+        """The Observe toolbar search: one leaf that matches a span whose
+        input OR output contains the text.
+
+        The text is a literal needle (``%`` and ``_`` are not wildcards) of at
+        most 1,024 UTF-8 bytes, compared case-insensitively against the same
+        JSON-string-unwrapped value the ``input``/``output`` filters read. Each
+        side keeps its own trajectory-store refusal and guard.
+        """
+        try:
+            needle = validate_input_output_search(
+                str(filter_type or "").lower(),
+                normalize_filter_op(str(filter_op or "")),
+                filter_value,
+            )
+        except ValueError as exc:
+            raise _unsupported_filter_shape(str(exc)) from exc
+        for column in ("input", "output"):
+            self._refuse_preview_content_filter(column, "contains")
+        param = self._next_param("io_search")
+        self._params[param] = needle
+        sides: list[str] = []
+        for column in ("input", "output"):
+            side = build_literal_text_predicate(
+                self._content_value_expr(column),
+                param,
+                "contains",
+                case_insensitive=True,
+            )
+            sides.append(self._system_metric_content_guard(column, side) or side)
+        return "(" + " OR ".join(sides) + ")"
+
     def _build_system_metric_condition(
         self,
         col_id: str,
@@ -3848,6 +3898,10 @@ class ClickHouseFilterBuilder:
                 filter_value,
                 case_insensitive=True,
             )
+        elif col_id == INPUT_OUTPUT_SEARCH_COLUMN:
+            inner = self._build_input_output_search_condition(
+                filter_type, filter_op, filter_value
+            )
         elif col_id in ("input", "output"):
             # Trajectory store: this compiler has no logical rewrite for the
             # stored columns, so it refuses as for a column filter.
@@ -3857,11 +3911,7 @@ class ClickHouseFilterBuilder:
             # ("lighthouse-birch"). Normalize JSON string scalars to match
             # the list projection, and count an empty JSON string ("") as
             # empty.
-            io_expr = (
-                f"if(startsWith({col_id}, '\"') AND endsWith({col_id}, '\"') "
-                f"AND JSONType({col_id}) = 'String', "
-                f"JSONExtractString({col_id}), {col_id})"
-            )
+            io_expr = self._content_value_expr(col_id)
             if filter_op == "is_null":
                 inner = f"({col_id} IS NULL OR {col_id} = '' OR {col_id} = '\"\"')"
             elif filter_op == "is_not_null":
