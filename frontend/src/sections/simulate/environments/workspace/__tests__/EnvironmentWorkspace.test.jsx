@@ -567,7 +567,7 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText("Environment not found")).toBeNull();
   });
 
-  it("offers a composition's repeats on the scenarios its run of everything covers", async () => {
+  it("moves repeats into the run plan for harness environments (no header Repeats menu)", async () => {
     getHarnessJob.mockResolvedValue(COMPLETED_JOB);
     const base = axios.get.getMockImplementation();
     axios.get.mockImplementation((url) =>
@@ -597,12 +597,8 @@ describe("EnvironmentWorkspace route shell", () => {
 
     renderWorkspace("/dashboard/simulate/environments/job-done");
 
-    await userEvent.click(
-      await screen.findByText(/^Repeats:/, {}, { timeout: 8000 }),
-    );
-    expect(
-      screen.getByText(/6 scenarios × 1 repeat = 6 runs/),
-    ).toBeInTheDocument();
+    await screen.findByRole("button", { name: /^Run/ }, { timeout: 8000 });
+    expect(screen.queryByText(/^Repeats:/)).toBeNull();
   });
 
   it("offers a retry instead of half-filled tabs when the environment detail fails", async () => {
