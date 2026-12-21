@@ -1719,20 +1719,23 @@ class UsersListManager:
         self._bind_current_facts(builder)
         # The seeded page's survivor map, resolved once (refills reuse it), so
         # the candidate statement below never evaluates the seed itself.
-        pairs_query, pairs_params = builder.build_dimension_seeded_remap_pairs_query(
-            window_start=window_start, window_end=window_end
-        )
-        if pairs_query:
-            builder.bind_dimension_seeded_remap_pairs(
-                self._seeded_remap_rows(
-                    V2AnalyticsQueryService(),
-                    pairs_query,
-                    pairs_params,
-                    **_candidate_statement_timeout(deadline),
-                ),
-                window_start=window_start,
-                window_end=window_end,
+        if hasattr(builder, "build_dimension_seeded_remap_pairs_query"):
+            pairs_query, pairs_params = (
+                builder.build_dimension_seeded_remap_pairs_query(
+                    window_start=window_start, window_end=window_end
+                )
             )
+            if pairs_query:
+                builder.bind_dimension_seeded_remap_pairs(
+                    self._seeded_remap_rows(
+                        V2AnalyticsQueryService(),
+                        pairs_query,
+                        pairs_params,
+                        **_candidate_statement_timeout(deadline),
+                    ),
+                    window_start=window_start,
+                    window_end=window_end,
+                )
         query, params = builder.build_dimension_candidate_query(
             limit=limit,
             before_first_seen=before_first_seen,
