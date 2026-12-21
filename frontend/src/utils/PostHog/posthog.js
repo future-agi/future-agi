@@ -539,7 +539,11 @@ const DYNAMIC_TITLE_PATTERNS = [
   },
   { pattern: /^Compare · .+ · Future AGI$/, title: "Dataset" },
   { pattern: /^.+ \| Chat$/, title: "Chat" },
-  { pattern: /^Shared (?:dataset|Trace) — .*$/, title: "Shared View" },
+  {
+    pattern:
+      /^Shared (?:dataset|Trace|Dashboard|Project|Issue|Session|Chat|Voice Call) — .*$/,
+    title: "Shared View",
+  },
   { pattern: /^.+ · Deployments$/, title: "Deployments" },
   { pattern: /^.+ · Sandboxes$/, title: "Sandboxes" },
   { pattern: /^Agent · .+$/, title: "Agent" },
@@ -548,21 +552,45 @@ const DYNAMIC_TITLE_PATTERNS = [
   { pattern: /^.+ · Agents$/, title: "Agents" },
 ];
 
+const MAX_SANITIZED_TITLE_CACHE = 100;
+// Remember raw record titles that were sanitized so multi-hop SPA redirects
+// (A -> B -> <Navigate replace> -> C) still strip A's stale document.title
+// even after $prev_pageview_pathname advances to B.
+const sanitizedTitleCache = new Map();
+
+const rememberSanitizedTitle = (rawTitle, fixedTitle) => {
+  if (!rawTitle || rawTitle === fixedTitle) return;
+  if (sanitizedTitleCache.has(rawTitle)) {
+    sanitizedTitleCache.delete(rawTitle);
+  } else if (sanitizedTitleCache.size >= MAX_SANITIZED_TITLE_CACHE) {
+    const oldestKey = sanitizedTitleCache.keys().next().value;
+    sanitizedTitleCache.delete(oldestKey);
+  }
+  sanitizedTitleCache.set(rawTitle, fixedTitle);
+};
+
 export const sanitizePageTitle = (title, pathname = "", prevPathname = "") => {
   if (typeof title !== "string" || !title) return title;
   const titleMatch = DYNAMIC_TITLE_PATTERNS.find(({ pattern }) =>
     pattern.test(title),
   );
-  if (titleMatch) return titleMatch.title;
+  if (titleMatch) {
+    rememberSanitizedTitle(title, titleMatch.title);
+    return titleMatch.title;
+  }
   for (const candidate of [pathname, prevPathname]) {
     if (typeof candidate === "string" && candidate) {
       const routeMatch = DYNAMIC_TITLE_ROUTES.find(({ pattern }) =>
         pattern.test(candidate),
       );
-      if (routeMatch) return routeMatch.title;
+      if (routeMatch) {
+        rememberSanitizedTitle(title, routeMatch.title);
+        return routeMatch.title;
+      }
     }
   }
-  return title;
+  const cached = sanitizedTitleCache.get(title);
+  return cached ?? title;
 };
 
 export const withoutRecordTitles = (event) => {

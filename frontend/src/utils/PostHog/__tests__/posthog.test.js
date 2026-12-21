@@ -668,6 +668,8 @@ describe("PostHog session replay network capture and page titles", () => {
       ["Quarterly Revenue Analysis | Chat", "Chat", "Quarterly Revenue Analysis"],
       ["Shared dataset — Customer Churn", "Shared View", "Customer Churn"],
       ["Shared Trace — tr-99999", "Shared View", "tr-99999"],
+      ["Shared Dashboard — Exec KPIs", "Shared View", "Exec KPIs"],
+      ["Shared Voice Call — call-42", "Shared View", "call-42"],
       ["Prod Billing API · Deployments", "Deployments", "Prod Billing API"],
       ["Staging Runner · Sandboxes", "Sandboxes", "Staging Runner"],
       ["Agent · Support Triage Bot", "Agent", "Support Triage Bot"],
@@ -685,5 +687,58 @@ describe("PostHog session replay network capture and page titles", () => {
       expect(sent.properties.title).toBe(expected);
       expect(sent.properties.title).not.toContain(secret);
     }
+  });
+
+  it("remembers sanitized record titles across two-hop SPA redirects", async () => {
+    const { initPostHog } = await import("../posthog");
+    initPostHog();
+    const send = mocks.posthog.init.mock.calls[0][1].before_send;
+
+    // Hop 1: compare/data -> /dashboard/workbench (redirecting route)
+    const hop1 = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/workbench",
+        $prev_pageview_pathname: "/dashboard/develop/ds-1/compare/data",
+        title: "#1 Secret run · Secret board",
+      },
+    });
+    expect(hop1.properties.title).toBe("Dataset");
+    expect(hop1.properties.title).not.toContain("Secret");
+
+    // Hop 2: /dashboard/workbench -> <Navigate to="all" replace /> -> /dashboard/workbench/all
+    const hop2 = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/workbench/all",
+        $prev_pageview_pathname: "/dashboard/workbench",
+        title: "#1 Secret run · Secret board",
+      },
+    });
+    expect(hop2.properties.title).toBe("Dataset");
+    expect(hop2.properties.title).not.toContain("Secret");
+
+    // Same for optimize detail -> /dashboard -> /dashboard/observe/proj-1
+    const optHop1 = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard",
+        $prev_pageview_pathname: "/dashboard/models/m-1/optimize/opt-1",
+        title: "Customer Pricing Optimization",
+      },
+    });
+    expect(optHop1.properties.title).toBe("Optimize Detail");
+    expect(optHop1.properties.title).not.toContain("Customer Pricing");
+
+    const optHop2 = send({
+      event: "$pageview",
+      properties: {
+        $pathname: "/dashboard/observe/proj-1",
+        $prev_pageview_pathname: "/dashboard",
+        title: "Customer Pricing Optimization",
+      },
+    });
+    expect(optHop2.properties.title).toBe("Optimize Detail");
+    expect(optHop2.properties.title).not.toContain("Customer Pricing");
   });
 });
