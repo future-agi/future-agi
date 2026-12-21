@@ -403,6 +403,26 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
     }
 
 
+def _classify_existing_event(
+    existing: Any,
+    record: Any,
+    item: dict[str, Any],
+    ok: dict[str, Any],
+) -> str:
+    if record is not None and record.payload_sha256:
+        if record.payload_sha256 == ok["sha"]:
+            return "duplicate"
+        raise _Refused("idempotency_conflict", "the same event id with another payload")
+    same = (
+        existing.organization_id == ok["org"].pk
+        and existing.event_type == item["event_type"]
+        and existing.amount_raw == ok["quantity"]
+    )
+    if same:
+        return "duplicate"
+    raise _Refused("idempotency_conflict", "the same event id with another payload")
+
+
 def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> str:
     """Insert the event; ``accepted``, ``duplicate`` or raises _Refused(idempotency_conflict)."""
     from ee.usage.models.billing_ledger import UsageEventRecord
@@ -412,6 +432,16 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
     attributes = dict(item["attributes"])
     period = ok["occurred"].strftime("%Y-%m")
     storage_event_id = ok.get("storage_event_id", ok["event_id"])
+    if storage_event_id != ok["event_id"]:
+        # Pre-deploy rows were keyed by the raw client event_id; check the
+        # caller's own org first so retries inside the 35-day lateness window
+        # are deduplicated without allowing cross-org event_id squatting.
+        legacy = UsageEventLog.objects.filter(
+            event_id=ok["event_id"], organization=ok["org"]
+        ).first()
+        if legacy is not None:
+            legacy_record = UsageEventRecord.objects.filter(event=legacy).first()
+            return _classify_existing_event(legacy, legacy_record, item, ok)
     try:
         with transaction.atomic():
             log = UsageEventLog.objects.create(
@@ -461,18 +491,7 @@ def _store(item: dict[str, Any], ok: dict[str, Any], received_at: datetime) -> s
     ).first()
     if existing is None:
         raise _Refused("idempotency_conflict", "the event id is held by another record")
-    if record is not None and record.payload_sha256:
-        if record.payload_sha256 == ok["sha"]:
-            return "duplicate"
-        raise _Refused("idempotency_conflict", "the same event id with another payload")
-    same = (
-        existing.organization_id == ok["org"].pk
-        and existing.event_type == item["event_type"]
-        and existing.amount_raw == ok["quantity"]
-    )
-    if same:
-        return "duplicate"
-    raise _Refused("idempotency_conflict", "the same event id with another payload")
+    return _classify_existing_event(existing, record, item, ok)
 
 
 def _refuse(

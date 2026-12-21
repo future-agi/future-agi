@@ -272,3 +272,56 @@ def test_event_id_is_org_bound_and_cross_org_cannot_squat(organization):
     assert id_a != id_b
     assert UsageEventLog.objects.get(event_id=id_a).organization_id == organization.pk
     assert UsageEventLog.objects.get(event_id=id_b).organization_id == other.pk
+
+
+def test_legacy_raw_event_id_retry_dedupes_conflicts_and_isolates_orgs(organization):
+    other = Organization.objects.create(name="Other Org")
+    event = _eval(organization, "legacy-1")
+    ok = usage_ingest._check(
+        event,
+        credential=None,
+        system_in_process="fa_platform",
+        received_at=NOW,
+    )
+    # Simulate a pre-deploy row stored under the raw client event_id.
+    legacy_ok = {k: v for k, v in ok.items() if k != "storage_event_id"}
+    assert usage_ingest._store(event, legacy_ok, NOW) == "accepted"
+    assert (
+        UsageEventLog.objects.filter(
+            organization=organization, dimension="ai_credits"
+        ).count()
+        == 1
+    )
+
+    # Replaying the exact same event for the same org must return duplicate
+    # without inserting a second usage row.
+    (retry,) = _ingest([dict(event)])
+    assert retry.status == "duplicate"
+    assert (
+        UsageEventLog.objects.filter(
+            organization=organization, dimension="ai_credits"
+        ).count()
+        == 1
+    )
+
+    # Replaying the same legacy event_id with a different payload for the same
+    # org must refuse with idempotency_conflict.
+    changed = {**event, "quantity": "6"}
+    (conflict,) = _ingest([changed])
+    assert (conflict.status, conflict.reason) == ("refused", "idempotency_conflict")
+    assert (
+        UsageEventLog.objects.filter(
+            organization=organization, dimension="ai_credits"
+        ).count()
+        == 1
+    )
+
+    # Another org using the same raw client event_id must still be accepted
+    # (no cross-org squatting).
+    other_event = {**_eval(other, "legacy-other"), "event_id": event["event_id"]}
+    (other_res,) = _ingest([other_event])
+    assert other_res.status == "accepted"
+    assert (
+        UsageEventLog.objects.filter(organization=other, dimension="ai_credits").count()
+        == 1
+    )
