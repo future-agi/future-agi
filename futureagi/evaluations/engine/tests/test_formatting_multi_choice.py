@@ -12,12 +12,12 @@ from types import SimpleNamespace
 from evaluations.engine.formatting import format_eval_value
 
 
-def _template(choice_scores, choices=None):
+def _template(choice_scores, choices=None, multi_choice=True):
     return SimpleNamespace(
         config={"output": "choices"},
         choice_scores=choice_scores,
         choices=choices or list(choice_scores.keys()),
-        multi_choice=True,
+        multi_choice=multi_choice,
     )
 
 
@@ -62,3 +62,20 @@ def test_multi_choice_score_case_insensitive():
 def test_single_choice_string_path_unchanged():
     value = format_eval_value(_result("Love"), _template(CHOICE_SCORES))
     assert value == {"score": 1.0, "choice": "Love"}
+
+
+def test_single_choice_list_clamps_to_first_choice():
+    value = format_eval_value(
+        _result(["Love", "Anger"]),
+        _template(CHOICE_SCORES, multi_choice=False),
+    )
+    assert value == {"score": 1.0, "choice": "Love"}
+
+
+def test_multi_choice_deduplicates_repeated_picks():
+    value = format_eval_value(
+        _result(["Love", "love", "Anger"]),
+        _template(CHOICE_SCORES, multi_choice=True),
+    )
+    assert value["choices"] == ["Love", "Anger"]
+    assert value["score"] == 0.5

@@ -13,7 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
@@ -44,11 +44,21 @@ const OutputTypeConfig = ({
   // Category radio is locked if either the whole component is disabled OR
   // categoryLocked is explicitly set.
   const radioDisabled = disabled || categoryLocked;
+  const [duplicateErrors, setDuplicateErrors] = useState({});
+
   // Add an empty row — user types the label inline
   const handleAddEmptyRow = useCallback(
     (defaultScore = 0.5) => {
-      const key = `Choice ${Object.keys(choiceScores || {}).length + 1}`;
-      onChoiceScoresChange({ ...(choiceScores || {}), [key]: defaultScore });
+      const existing = choiceScores || {};
+      const existingLower = new Set(
+        Object.keys(existing).map((k) => k.toLowerCase()),
+      );
+      let idx = Object.keys(existing).length + 1;
+      while (existingLower.has(`choice ${idx}`)) {
+        idx += 1;
+      }
+      const key = `Choice ${idx}`;
+      onChoiceScoresChange({ ...existing, [key]: defaultScore });
     },
     [choiceScores, onChoiceScoresChange],
   );
@@ -57,6 +67,12 @@ const OutputTypeConfig = ({
     (key) => {
       const next = { ...choiceScores };
       delete next[key];
+      setDuplicateErrors((prev) => {
+        if (!(key in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[key];
+        return copy;
+      });
       onChoiceScoresChange(next);
     },
     [choiceScores, onChoiceScoresChange],
@@ -64,11 +80,32 @@ const OutputTypeConfig = ({
 
   // Rename a choice label (inline editing)
   const handleRenameChoice = useCallback(
-    (oldKey, newKey) => {
+    (oldKey, newKey, inputEl) => {
       const trimmed = newKey.trim();
-      if (!trimmed || (trimmed !== oldKey && trimmed in (choiceScores || {})))
+      const existing = choiceScores || {};
+      const isDuplicate =
+        Boolean(trimmed) &&
+        Object.keys(existing).some(
+          (k) => k !== oldKey && k.toLowerCase() === trimmed.toLowerCase(),
+        );
+      if (!trimmed || isDuplicate) {
+        if (inputEl) {
+          inputEl.value = oldKey;
+        }
+        setDuplicateErrors((prev) => ({
+          ...prev,
+          [oldKey]: isDuplicate ? "Choice name already exists" : "",
+        }));
         return;
-      const entries = Object.entries(choiceScores || {});
+      }
+      setDuplicateErrors((prev) => {
+        if (!(oldKey in prev)) return prev;
+        const copy = { ...prev };
+        delete copy[oldKey];
+        return copy;
+      });
+      if (trimmed === oldKey) return;
+      const entries = Object.entries(existing);
       const updated = {};
       for (const [k, v] of entries) {
         updated[k === oldKey ? trimmed : k] = v;
@@ -359,9 +396,22 @@ const OutputTypeConfig = ({
                 <TextField
                   size="small"
                   defaultValue={label}
-                  onBlur={(e) => handleRenameChoice(label, e.target.value)}
+                  onChange={() => {
+                    if (duplicateErrors[label]) {
+                      setDuplicateErrors((prev) => {
+                        const copy = { ...prev };
+                        delete copy[label];
+                        return copy;
+                      });
+                    }
+                  }}
+                  onBlur={(e) =>
+                    handleRenameChoice(label, e.target.value, e.target)
+                  }
                   disabled={disabled}
                   placeholder="Choice name"
+                  error={Boolean(duplicateErrors[label])}
+                  helperText={duplicateErrors[label] || undefined}
                   sx={{
                     flex: 1,
                     "& .MuiInputBase-root": { fontSize: "12px", height: 30 },

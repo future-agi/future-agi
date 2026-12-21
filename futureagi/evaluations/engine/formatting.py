@@ -128,19 +128,38 @@ def format_eval_value(
             and isinstance(choice_result, list)
             and choice_result
         ):
-            # Multi-choice: mean of per-pick scores; unknown labels skipped.
-            picked_scores = [
-                s
-                for s in (
-                    apply_choice_scores(str(c), choice_scores) for c in choice_result
+            if not multi_choice:
+                first_choice = str(choice_result[0])
+                mapped = apply_choice_scores(first_choice, choice_scores)
+                value = {
+                    "score": mapped if mapped is not None else 0.0,
+                    "choice": first_choice,
+                }
+            else:
+                seen_choices: set[str] = set()
+                unique_choices = []
+                for choice in choice_result:
+                    norm = str(choice).strip().lower()
+                    if norm in seen_choices:
+                        continue
+                    seen_choices.add(norm)
+                    unique_choices.append(choice)
+                # Multi-choice: mean of per-pick scores; unknown labels skipped.
+                picked_scores = [
+                    s
+                    for s in (
+                        apply_choice_scores(str(c), choice_scores)
+                        for c in unique_choices
+                    )
+                    if s is not None
+                ]
+                mean = (
+                    sum(picked_scores) / len(picked_scores) if picked_scores else 0.0
                 )
-                if s is not None
-            ]
-            mean = sum(picked_scores) / len(picked_scores) if picked_scores else 0.0
-            value = {
-                "score": mean,
-                "choices": choice_result,
-            }
+                value = {
+                    "score": mean,
+                    "choices": unique_choices,
+                }
         else:
             value = choice_result
 
