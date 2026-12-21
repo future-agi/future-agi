@@ -7,6 +7,7 @@ import { interpolateColorBasedOnScore } from "src/utils/utils";
 import {
   EDT_A_ID,
   EXPERIMENT_ID,
+  SNAPSHOT_DATASET_ID,
   statsResponse,
 } from "./experiment-snake-case.fixtures";
 
@@ -28,6 +29,7 @@ vi.mock("src/utils/axios", () => ({
       individualExperimentDataset: (id) =>
         `/model-hub/develops/${id}/get-experiment-dataset-table/`,
       experiment: {
+        getExperimentDetails: (id) => `/model-hub/experiments/v2/${id}/`,
         getSummary: (id) => `/model-hub/experiments/v2/${id}/stats/`,
       },
     },
@@ -85,11 +87,28 @@ describe("Summary tab reads the stats endpoint's snake_case keys", () => {
     // completion_token / total_token. average_response_time is the mean of the
     // cells' metadata.response_time, which the run-prompt handler records in
     // milliseconds (agentic_eval/.../runprompt_handlers/utils/response_formatter.py:145).
-    axiosGetMock.mockImplementation((url) => Promise.resolve(
-      url.includes("/stats/")
-        ? { data: statsResponse() }
-        : { data: { status: true, result: { metadata: { experiment_id: EXPERIMENT_ID } } } },
-    ));
+    axiosGetMock.mockImplementation((url) => {
+      if (url.includes("/stats/")) {
+        return Promise.resolve({ data: statsResponse() });
+      }
+      if (url === `/model-hub/experiments/v2/${EXPERIMENT_ID}/`) {
+        return Promise.resolve({
+          data: {
+            status: true,
+            result: {
+              id: EXPERIMENT_ID,
+              snapshot_dataset_id: SNAPSHOT_DATASET_ID,
+            },
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          status: true,
+          result: { metadata: { experiment_id: EXPERIMENT_ID } },
+        },
+      });
+    });
 
     // The aggregate route now hosts run analysis. Keep every stats-table
     // assertion on the surviving individual-summary consumer of this payload.
@@ -137,18 +156,28 @@ describe("Summary tab reads the stats endpoint's snake_case keys", () => {
 
   it("D10: individual-experiment Summary shows the Ranking column when `is_winner_chosen`", async () => {
     // views/experiments.py:2684: metadata: {"is_winner_chosen": ...}
-    axiosGetMock.mockImplementation((url) =>
-      Promise.resolve(
-        url.includes("/stats/")
-          ? { data: statsResponse({ winnerChosen: true }) }
-          : {
-              data: {
-                status: true,
-                result: { metadata: { experiment_id: EXPERIMENT_ID } },
-              },
+    axiosGetMock.mockImplementation((url) => {
+      if (url.includes("/stats/")) {
+        return Promise.resolve({ data: statsResponse({ winnerChosen: true }) });
+      }
+      if (url === `/model-hub/experiments/v2/${EXPERIMENT_ID}/`) {
+        return Promise.resolve({
+          data: {
+            status: true,
+            result: {
+              id: EXPERIMENT_ID,
+              snapshot_dataset_id: SNAPSHOT_DATASET_ID,
             },
-      ),
-    );
+          },
+        });
+      }
+      return Promise.resolve({
+        data: {
+          status: true,
+          result: { metadata: { experiment_id: EXPERIMENT_ID } },
+        },
+      });
+    });
 
     renderWithClient(<IndividualExperimentSummaryView />);
     await waitFor(() => expect(captured.rows).toHaveLength(2));

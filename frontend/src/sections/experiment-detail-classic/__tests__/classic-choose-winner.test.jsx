@@ -110,6 +110,7 @@ beforeEach(() => {
           result: {
             id: experimentId,
             status: "Completed",
+            snapshot_dataset_id: "snapshot-1",
             runs: [{ target_type: "prompt" }, { target_type: "prompt" }],
             runs_total: 2,
             runs_has_more: false,

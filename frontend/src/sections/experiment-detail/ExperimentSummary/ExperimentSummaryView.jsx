@@ -144,6 +144,7 @@ const ExperimentSummaryView = () => {
         // Every run of the experiment, as the header counts them (the
         // detail read refuses an incomplete catalog).
         experimentRunCount={experiment.runs?.length ?? runIds.length}
+        snapshotDatasetId={experiment.snapshot_dataset_id ?? null}
       >
         <ExpectedColumnPicker
           datasetId={experiment.dataset_id}

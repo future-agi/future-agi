@@ -118,6 +118,28 @@ const renderAt = (path) =>
     </HelmetProvider>,
   );
 
+const mockClassicSummary = (statsResult) => {
+  summaryGet.mockImplementation(async (url) => {
+    if (url.endsWith("/stats/")) {
+      return { data: { result: statsResult } };
+    }
+    return {
+      data: {
+        status: true,
+        result: {
+          ...experimentDetail.value,
+          status: "Completed",
+          snapshot_dataset_id: "snapshot-1",
+          runs: [],
+          runs_total: 0,
+          runs_has_more: false,
+          runs_next: null,
+        },
+      },
+    };
+  });
+};
+
 describe("L3 classic experiment wrapper", () => {
   beforeEach(() => {
     setLaunchOverrideForTest({
@@ -126,22 +148,18 @@ describe("L3 classic experiment wrapper", () => {
       madeReal: madeRealSurfaceIds(),
     });
     summaryGet.mockReset();
-    summaryGet.mockResolvedValue({
-      data: {
-        result: {
-          metadata: { is_winner_chosen: true },
-          table_data: [
-            { experiment_dataset_name: "Prompt A", quality: 0.9, rank: 1 },
-          ],
-          column_config: [{ id: "quality", name: "quality" }],
-        },
-      },
-    });
     experimentDetail.value = {
       id: "e1",
       name: "Exp One",
       dataset_id: "ds1",
     };
+    mockClassicSummary({
+      metadata: { is_winner_chosen: true },
+      table_data: [
+        { experiment_dataset_name: "Prompt A", quality: 0.9, rank: 1 },
+      ],
+      column_config: [{ id: "quality", name: "quality" }],
+    });
     experimentDetail.error = null;
     experimentDetail.calls = [];
     dsxChildMounts.count = 0;
@@ -203,29 +221,25 @@ describe("L3 classic experiment wrapper", () => {
   });
 
   it("plots both classic runs as grouped bars with percentage and numeric values", async () => {
-    summaryGet.mockResolvedValue({
-      data: {
-        result: {
-          table_data: [
-            {
-              dataset_id: "a",
-              experiment_dataset_name: "Prompt A",
-              quality: 25,
-              numeric: 0,
-            },
-            {
-              dataset_id: "b",
-              experiment_dataset_name: "Prompt B",
-              quality: 75,
-              numeric: 88.8,
-            },
-          ],
-          column_config: [
-            { name: "quality", output_type: "score" },
-            { name: "numeric", output_type: "numeric" },
-          ],
+    mockClassicSummary({
+      table_data: [
+        {
+          dataset_id: "a",
+          experiment_dataset_name: "Prompt A",
+          quality: 25,
+          numeric: 0,
         },
-      },
+        {
+          dataset_id: "b",
+          experiment_dataset_name: "Prompt B",
+          quality: 75,
+          numeric: 88.8,
+        },
+      ],
+      column_config: [
+        { name: "quality", output_type: "score" },
+        { name: "numeric", output_type: "numeric" },
+      ],
     });
     renderAt("/dashboard/develop/experiment/e1/summary?datasetId=ds1");
     const chart = await screen.findByRole("img", {
@@ -280,13 +294,9 @@ describe("L3 classic experiment wrapper", () => {
         { id: "n-id", name: "numeric", output_type: "numeric" },
         { id: "l-id", name: "low", output_type: "score" },
       ];
-      summaryGet.mockResolvedValue({
-        data: {
-          result: {
-            [shape === "snake" ? "table_data" : "tableData"]: rows,
-            [shape === "snake" ? "column_config" : "columnConfig"]: evals,
-          },
-        },
+      mockClassicSummary({
+        [shape === "snake" ? "table_data" : "tableData"]: rows,
+        [shape === "snake" ? "column_config" : "columnConfig"]: evals,
       });
       renderAt("/dashboard/develop/experiment/e1/summary?datasetId=ds1");
       const chart = await screen.findByRole("img", {
