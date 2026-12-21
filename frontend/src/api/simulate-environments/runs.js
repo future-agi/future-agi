@@ -1,4 +1,3 @@
-import { useRef } from "react";
 import {
   keepPreviousData,
   useQuery,
@@ -16,6 +15,12 @@ import {
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
 import { automaticRunOutcome } from "./automaticRun";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 export { automaticRunOutcome } from "./automaticRun";
 
@@ -324,26 +329,57 @@ export async function listRunFilterIndex(runTestId, previous = null) {
   };
 }
 
+const runsStatusSignature = (runs = []) =>
+  runs
+    .map(
+      (run) =>
+        `${run.executionId ?? run.id ?? ""}:${run.executionStatus ?? ""}:${run.runState ?? ""}:${run.passed ?? ""}:${run.failed ?? ""}:${run.errored ?? ""}:${run.skipped ?? ""}:${run.trialsEvaluated ?? ""}:${run.passMeasured ?? ""}:${run.scored ?? ""}`,
+    )
+    .join("|");
+
 export function useRunFilterIndex(env, envState, { poll = true } = {}) {
   const [params] = useSearchParams();
-  const client = useQueryClient();
+  const queryClient = useQueryClient();
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
+  const enabled = !!runTestId && !mockRuns;
+
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: enabled && poll,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.run_test_id === String(runTestId)) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        Boolean(env?.id) &&
+        (event.job_id === String(env.id) ||
+          event.environment_id === String(env.id))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["run-test-executions", runTestId, "filter-index"],
+      });
+    },
+  });
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, "filter-index"],
     queryFn: ({ queryKey }) =>
-      listRunFilterIndex(runTestId, client.getQueryData(queryKey)),
-    enabled: !!runTestId && !mockRuns,
+      listRunFilterIndex(runTestId, queryClient.getQueryData(queryKey)),
+    enabled,
     placeholderData: keepPreviousData,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (q) =>
-      poll &&
-      (q.state.data?.runs || []).some((r) =>
-        ACTIVE_EXECUTION_STATUSES.has(r.executionStatus),
-      )
-        ? ACTIVE_INDEX_POLL_MS
-        : false,
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active:
+          poll &&
+          (queryState.state.data?.runs || []).some((run) =>
+            ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+          ),
+        // The index keeps its slower base cadence; page rows poll faster.
+        baseMs: ACTIVE_INDEX_POLL_MS,
+        signature: runsStatusSignature(queryState.state.data?.runs),
+      }),
   });
 
   if (mockRuns) {
@@ -388,8 +424,6 @@ export function useEnvironmentRuns(
 ) {
   const [params] = useSearchParams();
   const client = useQueryClient();
-  const unchangedPollsRef = useRef(0);
-  const lastActiveSigRef = useRef("");
   // Dev-only QA switch — never let it populate fixture runs in a prod build.
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
@@ -397,6 +431,25 @@ export function useEnvironmentRuns(
     ? ids.slice(page * pageSize, (page + 1) * pageSize)
     : null;
   const pageIdsKey = pageIds?.join(",") ?? null;
+
+  const enabled =
+    !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0);
+
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.run_test_id === String(runTestId)) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        Boolean(env?.id) &&
+        (event.job_id === String(env.id) ||
+          event.environment_id === String(env.id))),
+    onInvalidate: () => {
+      client.invalidateQueries({
+        queryKey: ["run-test-executions", runTestId],
+      });
+    },
+  });
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, page, pageSize, pageIdsKey],
@@ -431,34 +484,25 @@ export function useEnvironmentRuns(
           queryKey: ["run-test-executions", runTestId, "filter-index"],
         });
       }
-      const activeSig = runs
-        .filter((run) => ACTIVE_EXECUTION_STATUSES.has(run.executionStatus))
-        .map(
-          (run) =>
-            `${run.executionId}:${run.executionStatus}:${run.runState ?? ""}:${run.passed ?? 0}:${run.failed ?? 0}:${run.errored ?? 0}:${run.skipped ?? 0}:${run.trialsEvaluated ?? ""}:${run.passMeasured ?? ""}:${run.scored ?? ""}`,
-        )
-        .join("|");
-      if (activeSig && activeSig === lastActiveSigRef.current && !settled) {
-        unchangedPollsRef.current += 1;
-      } else {
-        unchangedPollsRef.current = 0;
-        lastActiveSigRef.current = activeSig;
-      }
       return {
         runs,
         count: ids ? ids.length : payload?.count ?? 0,
         coveredScenarioCount: payload?.covered_scenario_count ?? null,
       };
     },
-    enabled: !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0),
+    enabled,
     placeholderData: keepPreviousData,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
     refetchIntervalInBackground: false,
-    refetchInterval: (q) =>
-      (q.state.data?.runs || []).some((run) =>
-        ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
-      )
-        ? nextActivePollInterval(unchangedPollsRef.current)
-        : false,
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active: (queryState.state.data?.runs || []).some((run) =>
+          ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+        ),
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: runsStatusSignature(queryState.state.data?.runs),
+      }),
   });
 
   const pageOf = (list) => list.slice(page * pageSize, (page + 1) * pageSize);

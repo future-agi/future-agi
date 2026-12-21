@@ -266,18 +266,45 @@ class CodeColumnThrottle(PlatformFeatureThrottle):
 
     @staticmethod
     def _runs_code(request, view):
-        from model_hub.views.utils.disabled_code import custom_code_columns_enabled
+        from model_hub.views.utils.disabled_code import (
+            conditional_config_uses_code,
+            custom_code_columns_enabled,
+        )
 
         if not custom_code_columns_enabled():
             # Refusals while the switch is off run nothing and cost nothing.
             return False
         if getattr(view, "always_runs_code", False):
             return True
+        data = getattr(request, "data", None)
+        data_dict = data if isinstance(data, dict) else {}
         operation = getattr(view, "kwargs", {}).get("operation_type")
         if operation is None:
-            data = getattr(request, "data", None)
-            operation = data.get("operation_type") if isinstance(data, dict) else None
-        return operation == "execute_code"
+            operation = data_dict.get("operation_type")
+        if operation == "execute_code":
+            return True
+        if operation == "conditional":
+            cfg = data_dict.get("config")
+            if isinstance(cfg, dict):
+                cfg = cfg.get("config")
+            if conditional_config_uses_code(cfg):
+                return True
+            column_id = getattr(view, "kwargs", {}).get("column_id")
+            if column_id is not None and not cfg:
+                from model_hub.models.develop_dataset import Column
+
+                stored = (
+                    Column.objects.filter(id=column_id, deleted=False)
+                    .values_list("metadata", flat=True)
+                    .first()
+                )
+                if isinstance(stored, dict) and conditional_config_uses_code(
+                    stored.get("config")
+                ):
+                    return True
+        if getattr(view, "conditional_code_check", False):
+            return conditional_config_uses_code(data_dict.get("config"))
+        return False
 
     def windows(self, request, view):
         if not self._runs_code(request, view):

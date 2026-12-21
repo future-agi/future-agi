@@ -81,6 +81,7 @@ import {
   usePropertyCatalog,
   useSimulationAgents,
 } from "src/hooks/useDashboards";
+import { useCrossWorkspaceRecovery } from "src/hooks/use_cross_workspace_recovery";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import Iconify from "src/components/iconify";
@@ -2620,8 +2621,33 @@ function WidgetEditorBody() {
     data: dashboard,
     isLoading: isDashboardLoading,
     isError: isDashboardError,
+    error: dashboardError,
     refetch: refetchDashboard,
   } = useDashboardDetail(dashboardId);
+
+  // Auto-resolve and switch workspace when a dashboard 404s because it
+  // belongs to a different workspace than the one the user is currently in.
+  const {
+    isResolving: isResolvingWorkspace,
+    isSwitching: isSwitchingWorkspace,
+    resolveAttempted: resolveAttemptedWorkspace,
+    resolveError: resolveWorkspaceError,
+    switchError: switchWorkspaceError,
+    retryResolve: retryResolveWorkspace,
+  } = useCrossWorkspaceRecovery({
+    dashboardId,
+    isError: isDashboardError,
+    error: dashboardError,
+    isLoading: isDashboardLoading,
+  });
+  // A transient resolve failure (network / 5xx) must not render as
+  // "not found" — it falls through to the editorLoadState error branch
+  // with the retry UI. A failed workspace switch is the same: the dashboard
+  // exists, the user just could not be moved to it.
+  const resolveWorkspaceFailedTransiently =
+    (Boolean(resolveWorkspaceError) &&
+      resolveWorkspaceError?.statusCode !== 404) ||
+    Boolean(switchWorkspaceError);
   const createMutation = useCreateWidget();
   const updateMutation = useUpdateWidget();
   const deleteMutation = useDeleteWidget();
@@ -5003,6 +5029,58 @@ function WidgetEditorBody() {
     };
   }, []);
 
+  // Show a loading indicator only while the dashboard is resolving or
+  // switching across workspaces; normal dashboard loading keeps the editor's
+  // inline loading state.
+  if (isResolvingWorkspace || isSwitchingWorkspace) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "center",
+          alignItems: "center",
+          height: "60vh",
+          gap: 2,
+        }}
+      >
+        <CircularProgress />
+        {isResolvingWorkspace && (
+          <Typography color="text.secondary">
+            Looking for this dashboard…
+          </Typography>
+        )}
+      </Box>
+    );
+  }
+
+  // A definite 404 (after the cross-workspace resolve has run) is the only
+  // case rendered as "not found" here. Transient failures (network / 5xx) —
+  // of the dashboard fetch or of the resolve call itself — must fall
+  // through to the editorLoadState error branch below, which shows the
+  // retry UI instead of claiming the dashboard is missing.
+  const dashboardIsNotFound = isDashboardError
+    ? dashboardError?.statusCode === 404
+    : resolveAttemptedWorkspace;
+  if (!dashboard && dashboardIsNotFound && !resolveWorkspaceFailedTransiently) {
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          height: "60vh",
+        }}
+      >
+        <Typography color="text.secondary">
+          {resolveAttemptedWorkspace
+            ? "Dashboard not found or you may not have access to this workspace."
+            : "Dashboard not found"}
+        </Typography>
+      </Box>
+    );
+  }
+
   const editorLoadState = getWidgetEditorLoadState({
     isEditing: isRouteEditing,
     isLoading: isDashboardLoading,
@@ -5014,7 +5092,10 @@ function WidgetEditorBody() {
     return (
       <WidgetEditorLoadFailure
         kind="error"
-        onRetry={() => refetchDashboard()}
+        onRetry={() => {
+          refetchDashboard();
+          retryResolveWorkspace();
+        }}
         onBack={() => navigate(dashboardDetailUrl)}
       />
     );

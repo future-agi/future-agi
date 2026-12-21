@@ -307,6 +307,8 @@ class EvalVersionItem(BaseModel):
     choices: list | dict | None = None
     eval_tags: list = Field(default_factory=list)
     choices_map: dict = Field(default_factory=dict)
+    # Test panel inputs saved with the version (display state only).
+    test_mapping: dict | None = None
 
 
 class EvalVersionListResponse(BaseModel):
@@ -325,6 +327,9 @@ class CreateVersionRequest(BaseModel):
     criteria: str | None = None
     model: str | None = None
     config_snapshot: dict | None = None
+    # Test panel inputs to save with the version; see
+    # model_hub/services/eval_test_mapping.py for the shape.
+    test_mapping: dict | None = None
 
 
 class CreateVersionResponse(BaseModel):
@@ -333,6 +338,7 @@ class CreateVersionResponse(BaseModel):
     id: str
     version_number: int
     is_default: bool
+    test_mapping: dict | None = None
 
 
 # =============================================================================
@@ -642,30 +648,6 @@ class EvalFeedbackResponse(BaseModel):
     template_id: str
     items: list[FeedbackItem]
     total: int
-
-
-# =============================================================================
-# Trace/Session Eval Types (Phase 11)
-# =============================================================================
-
-
-class TraceEvalRequest(BaseModel):
-    """Request for POST /model-hub/eval-templates/{id}/run-on-trace/"""
-
-    trace_id: str
-    model: str = "turing_large"
-    pass_context: bool = False
-
-
-class TraceEvalResponse(BaseModel):
-    """Response for POST /model-hub/eval-templates/{id}/run-on-trace/"""
-
-    template_id: str
-    trace_id: str
-    score: float | None = None
-    passed: bool | None = None
-    reason: str | None = None
-    status: str = "completed"
 
 
 # =============================================================================

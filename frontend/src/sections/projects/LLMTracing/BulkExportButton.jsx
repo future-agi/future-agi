@@ -15,6 +15,7 @@ export default function BulkExportButton({
   rowType,
   filters,
   attributeKeys = [],
+  bookmarkedOnly = false,
   compact = false,
   onOpenDialog,
 }) {
@@ -89,6 +90,9 @@ export default function BulkExportButton({
         filters: {
           filters: filters || [],
           ...(rowType === "traces" ? { attribute_keys: attributeKeys } : {}),
+          ...(rowType === "traces" && bookmarkedOnly
+            ? { bookmarked: true }
+            : {}),
         },
         format,
         ...(fields.length || compression !== "none"
@@ -218,6 +222,9 @@ export default function BulkExportButton({
           filters={{
             filters: filters || [],
             ...(rowType === "traces" ? { attribute_keys: attributeKeys } : {}),
+            ...(rowType === "traces" && bookmarkedOnly
+              ? { bookmarked: true }
+              : {}),
           }}
           format={format}
           initialFields={fields}
@@ -270,6 +277,7 @@ BulkExportButton.propTypes = {
   rowType: PropTypes.oneOf(["traces", "spans", "sessions"]).isRequired,
   filters: PropTypes.array,
   attributeKeys: PropTypes.arrayOf(PropTypes.string),
+  bookmarkedOnly: PropTypes.bool,
   compact: PropTypes.bool,
   onOpenDialog: PropTypes.func,
 };
