@@ -5,6 +5,7 @@ import re
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,6 +20,7 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
+from redis.exceptions import RedisError
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
 from rest_framework.generics import CreateAPIView
@@ -105,6 +107,11 @@ from model_hub.services.column_service import (
     update_column_for_rerun,
 )
 from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
+from model_hub.services.run_prompt_ownership import (
+    OwnershipLostError,
+    PromptSupersededError,
+    queue_prompt_rows,
+)
 from model_hub.utils.bounded_template_render import (
     DEFAULT_RENDER_TIMEOUT_SECONDS,
     NonSerializableContextError,
@@ -134,6 +141,8 @@ from model_hub.utils.prompt_sandbox import (
     JsonStr,
     PromptRenderLimitError,
     PromptSandbox,
+    UnresolvedTemplateNamesError,
+    clean_unresolved_names,
     render_in_sandbox,
 )
 from model_hub.utils.utils import (
@@ -875,14 +884,46 @@ class TemplateRenderError(ValueError):
         super().__init__(f"Template rendering failed: {category}.")
 
 
-def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
-    """Mustache key lookup over data only: dict keys and list indexes.
+class UnresolvedPromptPlaceholdersError(TemplateRenderError):
+    """A prompt uses placeholders that have no value, so it is not sent.
 
-    Installed as chevron's key lookup (chevron is used only in this module).
-    Attributes of a value are never read. "." is the current scope. Each
-    scope is tried in turn, as in chevron, and a key found nowhere renders
-    as "". A callable renders as "". 0, 0.0 and False are returned as
-    themselves, and any other falsy value as "".
+    ``placeholders`` names them (column names where known), so the row's
+    error says which values are missing.
+    """
+
+    def __init__(self, placeholders):
+        self.category = "UnresolvedPlaceholder"
+        self.placeholders = clean_unresolved_names(placeholders)
+        if self.placeholders:
+            message = (
+                "The prompt was not sent because these placeholders have no "
+                "value in this row: " + ", ".join(self.placeholders) + "."
+            )
+        else:
+            message = (
+                "The prompt was not sent because it uses a value this row "
+                "does not have."
+            )
+        ValueError.__init__(self, message)
+
+
+class PromptPreparationError(ValueError):
+    """The prompt could not be prepared, so it is not sent unrendered."""
+
+    def __init__(self):
+        super().__init__(
+            "The prompt could not be prepared for this row, so it was not sent."
+        )
+
+
+_MUSTACHE_NOT_FOUND = object()
+
+
+def _mustache_lookup(key: str, scopes: list[Any]) -> Any:
+    """The value of a Mustache key over data only, or ``_MUSTACHE_NOT_FOUND``.
+
+    Dict keys and list indexes only; attributes of a value are never read.
+    "." is the current scope. Each scope is tried in turn, as in chevron.
     """
     if key == ".":
         return scopes[0]
@@ -898,12 +939,59 @@ def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
             else:
                 break
         else:
-            if callable(value):
-                return ""
-            if isinstance(value, (int, float)) and not value:
-                return value
-            return value or ""
-    return ""
+            return value
+    return _MUSTACHE_NOT_FOUND
+
+
+def _mustache_get_key(key: str, scopes: list[Any], warn: bool = False) -> Any:
+    """Mustache key lookup over data only: dict keys and list indexes.
+
+    Installed as chevron's key lookup (chevron is used only in this module).
+    Attributes of a value are never read. "." is the current scope. Each
+    scope is tried in turn, as in chevron, and a key found nowhere renders
+    as "". A callable renders as "". 0, 0.0 and False are returned as
+    themselves, and any other falsy value as "".
+    """
+    value = _mustache_lookup(key, scopes)
+    if value is _MUSTACHE_NOT_FOUND:
+        return ""
+    if key == ".":
+        return value
+    if callable(value):
+        return ""
+    if isinstance(value, (int, float)) and not value:
+        return value
+    return value or ""
+
+
+def _missing_mustache_names(template_str: str, context: dict) -> list[str]:
+    """Names a Mustache template prints at its top level that ``context`` lacks.
+
+    Uses chevron's own tokenizer, so delimiters, comments, partials and
+    triple braces are read as chevron reads them. Section names are not
+    checked (a missing section renders nothing, which is how optional parts
+    are written), and nor are names inside a section body: there they are
+    looked up in each item first, which is not known before rendering.
+    A template chevron cannot tokenize is left to the render.
+    """
+    try:
+        tokens = list(chevron.tokenizer.tokenize(template_str))
+    except Exception:  # noqa: BLE001 - the render reports templates it cannot read
+        return []
+    missing = []
+    depth = 0
+    for tag_type, key in tokens:
+        if tag_type in ("section", "inverted section"):
+            depth += 1
+        elif tag_type == "end":
+            depth = max(0, depth - 1)
+        elif (
+            tag_type in ("variable", "no escape")
+            and depth == 0
+            and _mustache_lookup(key, [context]) is _MUSTACHE_NOT_FOUND
+        ):
+            missing.append(key)
+    return missing
 
 
 chevron.renderer._get_key = _mustache_get_key
@@ -914,6 +1002,7 @@ def render_template(
     context: dict,
     template_format: str | None = None,
     *,
+    strict: bool = False,
     escape_mustache: bool = True,
 ) -> str:
     """
@@ -924,6 +1013,10 @@ def render_template(
         template_str: The template string
         context: Dictionary of variables to substitute
         template_format: One of 'f-string', 'mustache', 'jinja2' (default: jinja2)
+        strict: Raise ``UnresolvedPromptPlaceholdersError`` when the template
+            prints a name ``context`` does not have, instead of rendering it
+            as an empty string. f-string always does this. Only the template
+            is checked: text inside a value is never read as a placeholder.
         escape_mustache: HTML-escape Mustache variables. Experiments pass False
             so cell values (JSON, quotes, <, &) reach the model as written.
 
@@ -953,6 +1046,10 @@ def render_template(
     elif template_format == TEMPLATE_FORMAT_MUSTACHE:
         # Keys are looked up as data only (_mustache_get_key). Partials are
         # not supported, so nothing is read from disk.
+        if strict:
+            missing = _missing_mustache_names(template_str, context)
+            if missing:
+                raise UnresolvedPromptPlaceholdersError(missing)
         template: str | list = template_str
         if not escape_mustache:
             # {{name}} renders like {{{name}}}: the value is inserted raw.
@@ -996,19 +1093,24 @@ def render_template(
             else None
         )
         try:
-            return render_jinja_bounded(
-                processed,
-                vars_dict,
-                max_render_chars=_MAX_JINJA_RENDER_CHARS,
-                timeout_seconds=timeout_override,
-            )
-        except NonSerializableContextError:
-            return render_in_sandbox(
-                processed,
-                vars_dict,
-                max_render_chars=_MAX_JINJA_RENDER_CHARS,
-                timeout_seconds=timeout_override,
-            )
+            try:
+                return render_jinja_bounded(
+                    processed,
+                    vars_dict,
+                    max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                    timeout_seconds=timeout_override,
+                    strict=strict,
+                )
+            except NonSerializableContextError:
+                return render_in_sandbox(
+                    processed,
+                    vars_dict,
+                    max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                    timeout_seconds=timeout_override,
+                    strict=strict,
+                )
+        except UnresolvedTemplateNamesError as error:
+            raise UnresolvedPromptPlaceholdersError(error.names) from None
 
     else:
         raise ValueError(
@@ -1034,6 +1136,16 @@ def _is_list_literal(value: str) -> bool:
         return False
 
 
+def _placeholder_display_names(names, dataset_id) -> list[str]:
+    """Show a column's name for a placeholder written as its (sanitized) id."""
+    try:
+        columns = Column.objects.filter(dataset_id=dataset_id).values_list("id", "name")
+        by_id = {sanitize_uuid_for_jinja(str(col_id)): name for col_id, name in columns}
+    except Exception:  # noqa: BLE001 - the names are only for the message
+        return list(names)
+    return [by_id.get(name, name) for name in names]
+
+
 def populate_placeholders(
     messages: list[dict],
     dataset_id,
@@ -1042,8 +1154,20 @@ def populate_placeholders(
     model_name,
     template_format=None,
     *,
-    escape_mustache=True,
+    strict: bool = True,
+    escape_mustache: bool = True,
 ):
+    """Fill a prompt's placeholders with this row's values.
+
+    With ``strict`` (the default), a placeholder the template prints that has
+    no value in this row (a missing or deleted column, a column whose value
+    could not be read, a missing key) raises
+    ``UnresolvedPromptPlaceholdersError`` and the prompt is not sent. Only
+    the template is checked, so text inside a value that looks like a
+    placeholder stays literal. A column the template does not use never
+    blocks the row. ``strict=False`` keeps the best-effort rendering for
+    callers that only display the prompt.
+    """
     try:
         dataset = Dataset.objects.get(id=dataset_id)
         column_ids = dataset.column_order
@@ -1143,6 +1267,7 @@ def populate_placeholders(
                     model_name,
                     template_format=template_format,
                     prepared_texts=prepared_texts,
+                    strict=strict,
                     escape_mustache=escape_mustache,
                 )
             elif isinstance(content, str):
@@ -1154,6 +1279,7 @@ def populate_placeholders(
                     model_name,
                     template_format=template_format,
                     prepared_texts=prepared_texts,
+                    strict=strict,
                     escape_mustache=escape_mustache,
                 )
 
@@ -1168,6 +1294,17 @@ def populate_placeholders(
 
         return processed_messages
 
+    except UnresolvedPromptPlaceholdersError as error:
+        logger.error(
+            "template_placeholders_unresolved",
+            count=len(error.placeholders),
+            dataset_id=str(dataset_id),
+            row_id=str(row_id),
+            column_id=str(col_id),
+        )
+        raise UnresolvedPromptPlaceholdersError(
+            _placeholder_display_names(error.placeholders, dataset_id)
+        ) from None
     except TemplateRenderError as error:
         logger.error(
             "template_render_failed",
@@ -1183,6 +1320,9 @@ def populate_placeholders(
         if template_format == TEMPLATE_FORMAT_FSTRING:
             raise
         logger.error("message_processing_failed", category=type(error).__name__)
+        if strict:
+            # The original messages still hold their placeholders; never send them.
+            raise PromptPreparationError() from None
         return messages
 
 
@@ -1195,6 +1335,7 @@ def process_list_content(
     template_format=None,
     *,
     prepared_texts=None,
+    strict=False,
     escape_mustache=True,
 ):
     """Process list-type content with proper media handling"""
@@ -1211,6 +1352,7 @@ def process_list_content(
                 model_name,
                 template_format=template_format,
                 prepared_texts=prepared_texts,
+                strict=strict,
                 escape_mustache=escape_mustache,
             )
             processed_content.extend(text_segments)
@@ -1238,6 +1380,7 @@ def process_string_content(
     template_format=None,
     *,
     prepared_texts=None,
+    strict=False,
     escape_mustache=True,
 ):
     """Process string-type content with proper media handling."""
@@ -1249,6 +1392,7 @@ def process_string_content(
         model_name,
         template_format=template_format,
         prepared_texts=prepared_texts,
+        strict=strict,
         escape_mustache=escape_mustache,
     )
 
@@ -1386,6 +1530,7 @@ def process_text_with_media(
     template_format=None,
     *,
     prepared_texts=None,
+    strict=False,
     escape_mustache=True,
 ):
     """Process text content, handling both templates and media placeholders."""
@@ -1403,6 +1548,7 @@ def process_text_with_media(
                 part.text,
                 context,
                 template_format=effective_format,
+                strict=strict,
                 escape_mustache=escape_mustache,
             )
         except PromptRenderLimitError:
@@ -1413,7 +1559,10 @@ def process_text_with_media(
                 raise
             raise TemplateRenderError(type(error).__name__) from None
         uuid_pattern = r"\{\{[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}\}\}"
-        if re.search(uuid_pattern, processed_text, re.IGNORECASE):
+        # The template's own {{<column id>}} placeholders were sanitized before
+        # rendering, and a strict render already refused any without a value,
+        # so in strict mode such text came from a value and is kept as written.
+        if not strict and re.search(uuid_pattern, processed_text, re.IGNORECASE):
             logger.warning("unreplaced_uuid_placeholders")
             processed_text = re.sub(
                 uuid_pattern, "", processed_text, flags=re.IGNORECASE
@@ -1710,12 +1859,18 @@ class LitellmAPIView(CreateAPIView):
 
         try:
             # Set status to RUNNING before triggering workflow
-            RunPrompter.objects.filter(id=run_prompter_id).update(
-                status=StatusType.RUNNING.value
-            )
+            RunPrompter.objects.filter(
+                id=run_prompter_id, updated_at=run_prompter.updated_at
+            ).update(status=StatusType.RUNNING.value)
 
             result = process_prompts_single.apply_async(
-                args=({"type": "not_started", "prompt_id": run_prompter_id},)
+                args=(
+                    {
+                        "type": "not_started",
+                        "prompt_id": run_prompter_id,
+                        "revision": run_prompter.updated_at.isoformat(),
+                    },
+                )
             )
             logger.info(
                 "run_prompt_workflow_started",
@@ -1728,15 +1883,32 @@ class LitellmAPIView(CreateAPIView):
                 run_prompt_id=run_prompter_id,
                 error=str(e),
             )
-            # Set status to FAILED if workflow couldn't start
-            RunPrompter.objects.filter(id=run_prompter_id).update(
-                status=StatusType.FAILED.value
-            )
+            # Dispatch may have succeeded before the response failed. Leave
+            # this revision visible to its worker or the recovery sweep.
             return self._gm.internal_server_error_response(
                 "Failed to start run prompt workflow"
             )
 
         return self._gm.success_response("success")
+
+
+PENDING_CELL_MESSAGE = (
+    "Run prompt was interrupted before this cell completed. Please rerun this cell."
+)
+
+
+def fail_pending_run_prompt_cells(run_prompt_ids, message=PENDING_CELL_MESSAGE) -> int:
+    """Flip still-running cells of these prompts to ERROR; legacy "Running" matched because older reruns wrote the wrong enum."""
+    return Cell.objects.filter(
+        column__source=SourceChoices.RUN_PROMPT.value,
+        column__source_id__in=[str(p) for p in run_prompt_ids],
+        status__in=[CellStatus.RUNNING.value, StatusType.RUNNING.value],
+        deleted=False,
+    ).update(
+        status=CellStatus.ERROR.value,
+        value=message,
+        value_infos=json.dumps({"reason": message}),
+    )
 
 
 def _persist_run_prompt_api_call_status(api_call_log_row, status):
@@ -1774,8 +1946,13 @@ def _persist_run_prompt_api_call_status(api_call_log_row, status):
 
 
 class RunPrompts:
-    def __init__(self, run_prompt_id):
+    def __init__(self, run_prompt_id, run_token=None, fence=None, ownership_guard=None):
         self.run_prompt_id = run_prompt_id
+        self.run_token = run_token  # identifies this run to owner-scoped cancel flags
+        self._ownership_guard = ownership_guard
+        self._fence = (
+            fence  # threading.Event set by OwnershipLease when the lock is lost
+        )
         self.run_prompt_model = None
         self.tools_config = []
         logger.info(
@@ -1814,44 +1991,54 @@ class RunPrompts:
             )
             raise ValueError("Invalid run prompt ID or  does not exist.")  # noqa: B904
 
-    def run_prompt(self, edit_mode=False):
+    def run_prompt(self, edit_mode=False, row_ids=None):
         try:
             self.load_run_prompt_id()
 
             # Capture updated_at at start to detect if prompt was edited during processing
             start_updated_at = self.run_prompt_model.updated_at
 
-            dataset = Dataset.objects.filter(id=self.run_prompt_model.dataset.id).get()
-            self.is_editing = True if edit_mode else False
-
-            if not self.is_editing:
-                column_order = dataset.column_order
-                column, created = create_run_prompt_column(
-                    dataset=dataset,
-                    source_id=self.run_prompt_id,
-                    name=self.run_prompt_model.name,
-                    output_format=self.run_prompt_model.output_format,
-                    response_format=self.run_prompt_model.response_format,
-                )
-                if created:
-                    column_order.append(str(column.id))
-                    dataset.column_order = column_order
-                    dataset.save()
-            elif self.is_editing:
-                column = Column.objects.filter(
-                    source_id=self.run_prompt_id, dataset=self.run_prompt_model.dataset
+            with self._write_guard():
+                if self._fenced():
+                    raise OwnershipLostError(str(self.run_prompt_id))
+                dataset = Dataset.objects.filter(
+                    id=self.run_prompt_model.dataset.id
                 ).get()
-                # Update column data_type in case response_format changed
-                update_column_for_rerun(
-                    column=column,
-                    output_format=self.run_prompt_model.output_format,
-                    response_format=self.run_prompt_model.response_format,
-                    status=None,  # Don't change status here
-                )
+                self.is_editing = True if edit_mode else False
+
+                if not self.is_editing:
+                    column_order = dataset.column_order
+                    column, created = create_run_prompt_column(
+                        dataset=dataset,
+                        source_id=self.run_prompt_id,
+                        name=self.run_prompt_model.name,
+                        output_format=self.run_prompt_model.output_format,
+                        response_format=self.run_prompt_model.response_format,
+                    )
+                    if created:
+                        column_order.append(str(column.id))
+                        dataset.column_order = column_order
+                        dataset.save()
+                elif self.is_editing:
+                    column = Column.objects.filter(
+                        source_id=self.run_prompt_id,
+                        dataset=self.run_prompt_model.dataset,
+                    ).get()
+                    # Update column data_type in case response_format changed
+                    update_column_for_rerun(
+                        column=column,
+                        output_format=self.run_prompt_model.output_format,
+                        response_format=self.run_prompt_model.response_format,
+                        status=None,  # Don't change status here
+                    )
 
             rows = Row.objects.filter(
                 dataset_id=self.run_prompt_model.dataset.id, deleted=False
-            ).order_by("order")
+            )
+            if row_ids is not None:
+                queued_row_ids = getattr(self.run_prompt_model, "queued_row_ids", None)
+                rows = rows.filter(id__in=queued_row_ids or row_ids)
+            rows = rows.order_by("order")
 
             # Execute with a maximum of 5 threads
             # Wrap process_row with OTel context propagation for thread safety
@@ -1876,57 +2063,13 @@ class RunPrompts:
             # A run whose every row the usage limiter declined did not succeed.
             all_rows_declined = bool(futures) and declined_rows == len(futures)
 
-            # Check if prompt was edited during processing by comparing updated_at
-            # This prevents this workflow from overwriting status when a new workflow was started
-            current_prompt = (
-                RunPrompter.objects.filter(id=self.run_prompt_id)
-                .values("status", "updated_at")
-                .first()
-            )
+            if self._fenced():
+                # Ownership lapsed: whoever reclaimed owns the status; fail this attempt so Temporal retries if nobody did.
+                raise OwnershipLostError(str(self.run_prompt_id))
 
-            if not current_prompt:
-                logger.warning(
-                    f"run_prompt {self.run_prompt_id} was deleted during processing"
-                )
-                return
-
-            current_status = current_prompt["status"]
-            current_updated_at = current_prompt["updated_at"]
-
-            # Only set COMPLETED (FAILED when every row was declined) if:
-            # 1. Status is still RUNNING
-            # 2. updated_at hasn't changed (no edit happened during processing)
-            if (
-                current_status == StatusType.RUNNING.value
-                and current_updated_at == start_updated_at
-            ):
-                if all_rows_declined:
-                    logger.warning(
-                        "RunPrompts_run_prompt_usage_declined",
-                        run_prompt_id=str(self.run_prompt_id),
-                        declined_rows=declined_rows,
-                    )
-                RunPrompter.objects.filter(id=self.run_prompt_id).update(
-                    status=(
-                        StatusType.FAILED.value
-                        if all_rows_declined
-                        else StatusType.COMPLETED.value
-                    )
-                )
-            else:
-                # Either status changed or prompt was edited during processing
-                # Don't overwrite - let the new workflow handle final status
-                logger.info(
-                    f"run_prompt {self.run_prompt_id} was modified during processing "
-                    f"(status={current_status}, updated_at changed={current_updated_at != start_updated_at}). "
-                    "Not setting to COMPLETED."
-                )
-
-        except Exception as e:
-            # Set status to FAILED so it doesn't get stuck in RUNNING
-            logger.exception(f"run_prompt failed for {self.run_prompt_id}: {e}")
-            try:
-                # Check current state before setting FAILED
+            with self._write_guard():
+                # Check if prompt was edited during processing by comparing updated_at
+                # This prevents this workflow from overwriting status when a new workflow was started
                 current_prompt = (
                     RunPrompter.objects.filter(id=self.run_prompt_id)
                     .values("status", "updated_at")
@@ -1934,32 +2077,196 @@ class RunPrompts:
                 )
 
                 if not current_prompt:
-                    logger.warning(f"run_prompt {self.run_prompt_id} was deleted")
-                    raise
+                    logger.warning(
+                        f"run_prompt {self.run_prompt_id} was deleted during processing"
+                    )
+                    return
 
                 current_status = current_prompt["status"]
                 current_updated_at = current_prompt["updated_at"]
 
-                # Only set FAILED if:
+                # Only set COMPLETED (FAILED when every row was declined) if:
                 # 1. Status is still RUNNING
-                # 2. updated_at hasn't changed (if we captured it)
-                should_set_failed = current_status == StatusType.RUNNING.value
-                if should_set_failed and "start_updated_at" in dir():
-                    should_set_failed = current_updated_at == start_updated_at
+                # 2. updated_at hasn't changed (no edit happened during processing)
+                if (
+                    current_status == StatusType.RUNNING.value
+                    and current_updated_at == start_updated_at
+                ):
+                    if self._fenced():
+                        raise OwnershipLostError(str(self.run_prompt_id))
+                    from model_hub.tasks.run_prompt import run_prompt_tracker
 
-                if should_set_failed:
-                    RunPrompter.objects.filter(id=self.run_prompt_id).update(
-                        status=StatusType.FAILED.value
+                    cancellation = run_prompt_tracker.get_cancel_request(
+                        self.run_prompt_id, self.run_token, strict=True
                     )
+                    if cancellation is not None:
+                        # An unchanged config timestamp does not mean no replacement
+                        # exists: both jobs may have been queued before either began.
+                        if cancellation.get("replacement") is True:
+                            return
+                        if self._fenced():
+                            raise OwnershipLostError(str(self.run_prompt_id))
+                        RunPrompter.objects.filter(id=self.run_prompt_id).update(
+                            status=StatusType.FAILED.value
+                        )
+                        fail_pending_run_prompt_cells([self.run_prompt_id])
+                    else:
+                        if all_rows_declined:
+                            logger.warning(
+                                "RunPrompts_run_prompt_usage_declined",
+                                run_prompt_id=str(self.run_prompt_id),
+                                declined_rows=declined_rows,
+                            )
+                        RunPrompter.objects.filter(id=self.run_prompt_id).update(
+                            status=(
+                                StatusType.FAILED.value
+                                if all_rows_declined
+                                else StatusType.COMPLETED.value
+                            )
+                        )
                 else:
-                    # Prompt was modified during processing - don't overwrite with FAILED
+                    # Either status changed or prompt was edited during processing
+                    # Don't overwrite - let the new workflow handle final status
                     logger.info(
-                        f"run_prompt {self.run_prompt_id} was modified during failed execution "
-                        f"(status={current_status}). Not setting to FAILED."
+                        f"run_prompt {self.run_prompt_id} was modified during processing "
+                        f"(status={current_status}, updated_at changed={current_updated_at != start_updated_at}). "
+                        "Not setting to COMPLETED."
                     )
-            except Exception:
-                pass
+
+        except (OwnershipLostError, PromptSupersededError, RedisError):
             raise
+        except Exception as e:
+            if self._fenced():
+                # A row failed while ownership lapsed; the status is the reclaiming run's to write, not ours.
+                raise OwnershipLostError(str(self.run_prompt_id)) from e
+            # Set status to FAILED so it doesn't get stuck in RUNNING
+            logger.exception(f"run_prompt failed for {self.run_prompt_id}: {e}")
+            try:
+                with self._write_guard():
+                    # Check current state before setting FAILED
+                    current_prompt = (
+                        RunPrompter.objects.filter(id=self.run_prompt_id)
+                        .values("status", "updated_at")
+                        .first()
+                    )
+
+                    if not current_prompt:
+                        logger.warning(f"run_prompt {self.run_prompt_id} was deleted")
+                        raise
+
+                    current_status = current_prompt["status"]
+                    current_updated_at = current_prompt["updated_at"]
+
+                    # Only set FAILED if:
+                    # 1. Status is still RUNNING
+                    # 2. updated_at hasn't changed (if we captured it)
+                    should_set_failed = current_status == StatusType.RUNNING.value
+                    if should_set_failed and "start_updated_at" in dir():
+                        should_set_failed = current_updated_at == start_updated_at
+
+                    if should_set_failed:
+                        RunPrompter.objects.filter(id=self.run_prompt_id).update(
+                            status=StatusType.FAILED.value
+                        )
+                        fail_pending_run_prompt_cells([self.run_prompt_id])
+                    else:
+                        # Prompt was modified during processing - don't overwrite with FAILED
+                        logger.info(
+                            f"run_prompt {self.run_prompt_id} was modified during failed execution "
+                            f"(status={current_status}). Not setting to FAILED."
+                        )
+            except (OwnershipLostError, PromptSupersededError, RedisError):
+                raise
+            except Exception:
+                logger.exception(
+                    "run_prompt_failure_status_not_written",
+                    run_prompt_id=str(self.run_prompt_id),
+                )
+            raise
+
+    def _write_guard(self):
+        if self._ownership_guard is None:
+            return nullcontext()
+        return self._ownership_guard(self._loaded_model().updated_at)
+
+    def _loaded_model(self):
+        """The prompt this run loaded; guarded writes never run before it loads."""
+        if self.run_prompt_model is None:
+            raise ValueError("Run prompt is not loaded")
+        return self.run_prompt_model
+
+    def _cell_was_processed(self, row, column):
+        cell = Cell.objects.filter(
+            dataset=self.run_prompt_model.dataset,
+            column=column,
+            row=row,
+            deleted=False,
+            status__in=[CellStatus.PASS.value, CellStatus.ERROR.value],
+            value__isnull=False,
+            updated_at__gte=self._loaded_model().updated_at,
+        ).first()
+        return cell is not None
+
+    def _save_result(self, row, column, response, value_info, status):
+        with self._write_guard():
+            if self._fenced():
+                raise OwnershipLostError(str(self.run_prompt_id))
+            cell = (
+                Cell.objects.filter(
+                    dataset=self.run_prompt_model.dataset,
+                    column=column,
+                    row=row,
+                    deleted=False,
+                )
+                .order_by("created_at", "id")
+                .first()
+            )
+            info = value_info or {}
+            usage = info.get("metadata", {}).get("usage", {})
+            fields = {
+                "value": str(response),
+                "value_infos": json.dumps(info),
+                "status": status,
+                "prompt_tokens": usage.get("prompt_tokens"),
+                "completion_tokens": usage.get("completion_tokens"),
+                "response_time": info.get("metadata", {}).get("response_time"),
+            }
+            if cell is None:
+                cell = Cell.objects.create(
+                    dataset=self.run_prompt_model.dataset,
+                    column=column,
+                    row=row,
+                    **fields,
+                )
+            else:
+                for name, value in fields.items():
+                    setattr(cell, name, value)
+                cell.save()
+            logger.info(
+                "cell_saved",
+                cell_id=str(cell.id),
+                row_id=str(row.id),
+                run_prompt_id=str(self.run_prompt_id),
+                status=status,
+            )
+
+    def _fenced(self) -> bool:
+        """True once OwnershipLease reports the lock is gone."""
+        return self._fence is not None and self._fence.is_set()
+
+    def _should_stop(self) -> bool:
+        """True if ownership was lost (local fence) or a cancel aimed at this run exists; Redis errors count as no."""
+        if self._fenced():
+            return True
+        # Local import: tasks.run_prompt imports this module.
+        from model_hub.tasks.run_prompt import run_prompt_tracker
+
+        try:
+            return run_prompt_tracker.should_cancel(
+                self.run_prompt_id, run_token=self.run_token
+            )
+        except Exception:
+            return False
 
     def process_row(self, row, column, edit_mode=False):
         api_call_log_row = None
@@ -1967,6 +2274,14 @@ class RunPrompts:
         api_call_succeeded = False
         usage_declined = False
         row_id = str(row.id)
+        if self._should_stop():
+            # Skip the LLM call; the run that requested the cancel will redo this cell.
+            logger.info(
+                "RunPrompts_process_row_skipped_cancelled",
+                run_prompt_id=str(self.run_prompt_id),
+                row_id=row_id,
+            )
+            return
         logger.info(
             "RunPrompts_process_row_started",
             run_prompt_id=str(self.run_prompt_id),
@@ -1975,6 +2290,10 @@ class RunPrompts:
             edit_mode=edit_mode,
         )
         try:
+            if self._ownership_guard is not None:
+                with self._write_guard():
+                    if self._cell_was_processed(row, column):
+                        return
             # Call litellm with the validated data
             if edit_mode:
                 self.is_editing = True
@@ -2151,148 +2470,16 @@ class RunPrompts:
                 value_info = {"reason": error_message}
                 status = CellStatus.ERROR.value
 
-            if self.is_editing:
-                logger.info(
-                    "RunPrompts_process_row_editing_mode_saving_cell",
+            if self._should_stop():
+                # Ownership lost or cancelled during the LLM call: another run owns this cell now, don't write it.
+                logger.warning(
+                    "RunPrompts_process_row_cell_write_fenced",
                     run_prompt_id=str(self.run_prompt_id),
                     row_id=row_id,
                 )
-                try:
-                    # First try to get the existing cell
-                    cell = Cell.objects.get(
-                        dataset=self.run_prompt_model.dataset,
-                        column=column,
-                        row=row,
-                        deleted=False,  # Add this to ensure we only get active cells
-                    )
-                    logger.info(
-                        "RunPrompts_process_row_existing_cell_found",
-                        run_prompt_id=str(self.run_prompt_id),
-                        row_id=row_id,
-                        cell_id=str(cell.id),
-                    )
-                    # Update the existing cell
-                    # Note: Media (image/audio) is already uploaded to S3 in litellm_response()
-                    cell.value = str(response)
-                    cell.value_infos = (
-                        json.dumps(value_info) if value_info else json.dumps({})
-                    )
-                    cell.status = status
+                return
 
-                    if value_info:
-                        cell.prompt_tokens = (
-                            value_info.get("metadata", {})
-                            .get("usage", {})
-                            .get("prompt_tokens", None)
-                        )
-                        cell.completion_tokens = (
-                            value_info.get("metadata", {})
-                            .get("usage", {})
-                            .get("completion_tokens", None)
-                        )
-                        cell.response_time = value_info.get("metadata", {}).get(
-                            "response_time", None
-                        )
-
-                    cell.save()
-                    logger.info(
-                        "cell_updated",
-                        cell_id=str(cell.id),
-                        row_id=row_id,
-                        run_prompt_id=str(self.run_prompt_id),
-                        status=status,
-                    )
-                except Cell.DoesNotExist:
-                    logger.info(
-                        "RunPrompts_process_row_cell_not_found_creating_new",
-                        run_prompt_id=str(self.run_prompt_id),
-                        row_id=row_id,
-                    )
-                    # Create a new cell if none exists
-                    prompt_tokens = None
-                    completion_tokens = None
-                    response_time = None
-                    if value_info:
-                        prompt_tokens = (
-                            value_info.get("metadata", {})
-                            .get("usage", {})
-                            .get("prompt_tokens", None)
-                        )
-                        completion_tokens = (
-                            value_info.get("metadata", {})
-                            .get("usage", {})
-                            .get("completion_tokens", None)
-                        )
-                        response_time = value_info.get("metadata", {}).get(
-                            "response_time", None
-                        )
-
-                    cell = Cell.objects.create(
-                        dataset=self.run_prompt_model.dataset,
-                        column=column,
-                        row=row,
-                        value=str(response),
-                        value_infos=(
-                            json.dumps(value_info) if value_info else json.dumps({})
-                        ),
-                        status=status,
-                        prompt_tokens=prompt_tokens,
-                        completion_tokens=completion_tokens,
-                        response_time=response_time,
-                    )
-                    logger.info(
-                        "cell_created_in_edit_mode",
-                        cell_id=str(cell.id),
-                        row_id=row_id,
-                        run_prompt_id=str(self.run_prompt_id),
-                        status=status,
-                    )
-            else:
-                logger.info(
-                    "RunPrompts_process_row_creating_new_cell",
-                    run_prompt_id=str(self.run_prompt_id),
-                    row_id=row_id,
-                )
-                prompt_tokens = None
-                completion_tokens = None
-                response_time = None
-                if value_info:
-                    prompt_tokens = (
-                        value_info.get("metadata", {})
-                        .get("usage", {})
-                        .get("prompt_tokens", None)
-                    )
-                    completion_tokens = (
-                        value_info.get("metadata", {})
-                        .get("usage", {})
-                        .get("completion_tokens", None)
-                    )
-                    response_time = value_info.get("metadata", {}).get(
-                        "response_time", None
-                    )
-
-                # Create a Cell object for each processed row
-                # Note: Media (image/audio) is already uploaded to S3 in litellm_response()
-                cell = Cell.objects.create(
-                    dataset=self.run_prompt_model.dataset,
-                    column=column,
-                    row=row,
-                    value=str(response),
-                    value_infos=(
-                        json.dumps(value_info) if value_info else json.dumps({})
-                    ),
-                    status=status,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    response_time=response_time,
-                )
-                logger.info(
-                    "cell_created",
-                    cell_id=str(cell.id),
-                    row_id=row_id,
-                    run_prompt_id=str(self.run_prompt_id),
-                    status=status,
-                )
+            self._save_result(row, column, response, value_info, status)
             if (
                 api_call_started
                 and api_call_log_row is not None
@@ -2511,12 +2698,18 @@ class AddRunPromptColumnView(APIView):
 
             try:
                 # Set status to RUNNING before triggering workflow
-                RunPrompter.objects.filter(id=run_prompter_id).update(
-                    status=StatusType.RUNNING.value
-                )
+                RunPrompter.objects.filter(
+                    id=run_prompter_id, updated_at=run_prompter.updated_at
+                ).update(status=StatusType.RUNNING.value)
 
                 result = process_prompts_single.apply_async(
-                    args=({"type": "not_started", "prompt_id": run_prompter_id},)
+                    args=(
+                        {
+                            "type": "not_started",
+                            "prompt_id": run_prompter_id,
+                            "revision": run_prompter.updated_at.isoformat(),
+                        },
+                    )
                 )
                 logger.info(
                     "run_prompt_workflow_started",
@@ -2529,10 +2722,8 @@ class AddRunPromptColumnView(APIView):
                     run_prompt_id=run_prompter_id,
                     error=str(e),
                 )
-                # Set status to FAILED if workflow couldn't start
-                RunPrompter.objects.filter(id=run_prompter_id).update(
-                    status=StatusType.FAILED.value
-                )
+                # Dispatch may have succeeded before the response failed. Leave
+                # this revision visible to its worker or the recovery sweep.
                 return self._gm.internal_server_error_response(
                     "Failed to start run prompt workflow"
                 )
@@ -2844,6 +3035,8 @@ class EditRunPromptColumnView(APIView):
                 run_prompter.concurrency = bounded_concurrency(
                     config.get("concurrency", run_prompter.concurrency)
                 )
+                run_prompter.queued_row_ids = None
+                run_prompter.queued_request_id = None
                 run_prompter.status = (
                     StatusType.RUNNING.value
                 )  # Set to RUNNING immediately
@@ -2880,7 +3073,13 @@ class EditRunPromptColumnView(APIView):
 
             try:
                 result = process_prompts_single.apply_async(
-                    args=({"type": "editing", "prompt_id": run_prompter_id},)
+                    args=(
+                        {
+                            "type": "editing",
+                            "prompt_id": run_prompter_id,
+                            "revision": run_prompter.updated_at.isoformat(),
+                        },
+                    )
                 )
                 logger.info(
                     "run_prompt_edit_workflow_started",
@@ -2893,10 +3092,8 @@ class EditRunPromptColumnView(APIView):
                     run_prompt_id=run_prompter_id,
                     error=str(e),
                 )
-                # Set status to FAILED if workflow couldn't start
-                RunPrompter.objects.filter(id=run_prompter_id).update(
-                    status=StatusType.FAILED.value
-                )
+                # Dispatch may have succeeded before the response failed. Leave
+                # this revision visible to its worker or the recovery sweep.
                 return self._gm.internal_server_error_response(
                     "Failed to start run prompt workflow"
                 )
@@ -3622,7 +3819,10 @@ class RunPromptForRowsView(APIView):
                             dataset=run_prompt.dataset, deleted=False
                         ).values_list("id", flat=True)
                     )
-            run_all_prompts_task.apply_async(args=(run_prompt_ids, row_ids))
+            revisions = queue_prompt_rows(run_prompt_ids, row_ids)
+            run_all_prompts_task.apply_async(
+                args=(run_prompt_ids, row_ids), kwargs={"revisions": revisions}
+            )
             return self._gm.success_response(
                 {"success": "Run prompts queued for processing."}
             )
@@ -3632,62 +3832,38 @@ class RunPromptForRowsView(APIView):
             return self._gm.internal_server_error_response(error_message)
 
 
-@temporal_activity(time_limit=3600, queue="tasks_l")
-def run_all_prompts_task(run_prompt_ids, row_ids):
-    try:
-        for run_prompt_id in run_prompt_ids:
-            run_prompt = RunPrompter.objects.get(id=run_prompt_id)
-            run_prompt.status = StatusType.RUNNING.value
-            run_prompt.save(update_fields=["status"])
+@temporal_activity(time_limit=4 * 3600, queue="tasks_l", max_retries=5, retry_delay=60)
+def run_all_prompts_task(run_prompt_ids, row_ids, revisions=None):
+    """Run selected rows through the same lease/ownership path as full runs."""
+    from django.utils.dateparse import parse_datetime
 
-            # Initialize the RunPrompts with the provided run_prompt_id
-            run_prompts = RunPrompts(run_prompt_id=run_prompt_id)
-            run_prompts.load_run_prompt_id()
+    from model_hub.tasks.run_prompt import process_editing_prompt
 
-            # Update the status of the cells to RUNNING
-            Cell.objects.filter(
-                row_id__in=row_ids, column__source_id=run_prompt_id, deleted=False
-            ).update(
-                status=StatusType.RUNNING.value, value=None, value_infos=json.dumps({})
-            )
+    # Compatibility for activities queued before revisions were included.
+    if revisions is None:
+        from tfc.logging.temporal.context import try_activity_info
 
-            # Run the prompt for each row ID
-            declined_rows = 0
-            for row_id in row_ids:
-                try:
-                    row = Row.objects.get(id=row_id)
-                    column = Column.objects.get(source_id=run_prompt_id)
-                    # True means the usage limiter declined the row.
-                    if run_prompts.process_row(row, column, edit_mode=True) is True:
-                        declined_rows += 1
-                except Exception as e:
-                    run_prompt.status = StatusType.FAILED.value
-                    run_prompt.save(update_fields=["status"])
-                    raise e
-
-            # A run whose every row the usage limiter declined did not succeed.
-            all_rows_declined = bool(row_ids) and declined_rows == len(row_ids)
-            if all_rows_declined:
-                logger.warning(
-                    "run_all_prompts_task_usage_declined",
-                    run_prompt_id=str(run_prompt_id),
-                    declined_rows=declined_rows,
-                )
-            run_prompt.status = (
-                StatusType.FAILED.value
-                if all_rows_declined
-                else StatusType.COMPLETED.value
-            )
-            run_prompt.save(update_fields=["status"])
-
-    except Exception as e:
-        # Handle exceptions and log errors
-        error_message = get_specific_error_message(e)
-        logger.exception(f"Error in run all prompts task: {error_message}")
-        # Optionally update the run prompt status to FAILED
-        try:
-            run_prompt = RunPrompter.objects.get(id=run_prompt_id)
-            run_prompt.status = StatusType.FAILED.value
-            run_prompt.save(update_fields=["status"])
-        except Exception:
-            pass
+        info = try_activity_info()
+        legacy_request = {}
+        if info is not None:
+            legacy_request = {
+                "request_id": uuid.uuid5(
+                    uuid.NAMESPACE_URL,
+                    f"{info.workflow_run_id}:{info.activity_id}",
+                ).hex,
+                "scheduled_at": info.scheduled_time,
+            }
+        revisions = queue_prompt_rows(run_prompt_ids, row_ids, **legacy_request)
+    for run_prompt_id in run_prompt_ids:
+        revision = revisions.get(str(run_prompt_id))
+        revision_at = parse_datetime(revision) if revision else None
+        if (
+            revision_at is None
+            or not RunPrompter.objects.filter(
+                id=run_prompt_id,
+                status=StatusType.RUNNING.value,
+                updated_at=revision_at,
+            ).exists()
+        ):
+            continue
+        process_editing_prompt(run_prompt_id, row_ids=row_ids, revision=revision)

@@ -7,6 +7,7 @@ from typing import Any
 from django.conf import settings
 
 from .base import SandboxProviderConfigurationError, SandboxRuntimeProvider
+from .boxd import BoxdSandboxRuntimeProvider
 from .daytona import DaytonaSandboxRuntimeProvider
 from .e2b import E2BSandboxRuntimeProvider
 
@@ -27,7 +28,7 @@ def sandbox_provider_name() -> str:
     name = str(
         getattr(settings, "HOSTED_SANDBOX_PROVIDER", "daytona") or "daytona"
     ).lower()
-    if name not in {"daytona", "e2b"}:
+    if name not in {"daytona", "e2b", "boxd"}:
         raise SandboxProviderConfigurationError(
             f"unsupported HOSTED_SANDBOX_PROVIDER {name!r}"
         )
@@ -35,9 +36,12 @@ def sandbox_provider_name() -> str:
 
 
 # One provider instance per worker process and configuration. Building a
-# provider re-reads settings and, for Daytona, creates a new SDK client, so a
-# fresh instance on every poll or command wastes work. Instances hold only
-# configuration set in __init__, so sharing them across threads is safe.
+# provider re-reads settings and, for Daytona and boxd, creates a new SDK
+# client, so a fresh instance on every poll or command wastes work. E2B and
+# Daytona instances hold configuration/client state set in __init__; boxd
+# keeps its SDK client thread-local (boxd's transport, credentials, and router
+# mutate caches without locks), so sharing cached providers across threads is
+# safe.
 _PROVIDER_CACHE_LOCK = threading.Lock()
 _PROVIDER_CACHE: dict[tuple[Any, ...], SandboxRuntimeProvider] = {}
 
@@ -66,6 +70,17 @@ def _provider_cache_key(name: str) -> tuple[Any, ...]:
             int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
             int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
         )
+    if name == "boxd":
+        return (
+            name,
+            BoxdSandboxRuntimeProvider,
+            str(getattr(settings, "BOXD_API_KEY", "") or ""),
+            str(getattr(settings, "ALK_BOXD_SNAPSHOT", "") or ""),
+            str(getattr(settings, "ALK_BOXD_SNAPSHOT_DIGEST", "") or ""),
+            str(getattr(settings, "BOXD_MACHINE_NAME_PREFIX", "futureagi-") or ""),
+            str(getattr(settings, "BOXD_ORG", "") or ""),
+            str(getattr(settings, "BOXD_REGION", "") or ""),
+        )
     return (
         name,
         DaytonaSandboxRuntimeProvider,
@@ -88,13 +103,25 @@ def get_sandbox_provider() -> SandboxRuntimeProvider:
         return cached
     # Built outside the lock: construction can import the SDK. A failed build
     # (missing SDK or settings) raises and is never cached.
-    provider: SandboxRuntimeProvider = (
-        E2BSandboxRuntimeProvider()
-        if name == "e2b"
-        else DaytonaSandboxRuntimeProvider()
-    )
+    provider: SandboxRuntimeProvider
+    if name == "e2b":
+        provider = E2BSandboxRuntimeProvider()
+    elif name == "boxd":
+        provider = BoxdSandboxRuntimeProvider()
+    else:
+        provider = DaytonaSandboxRuntimeProvider()
     with _PROVIDER_CACHE_LOCK:
         return _PROVIDER_CACHE.setdefault(key, provider)
+
+
+def sandbox_supports_public_ingress() -> bool:
+    """Whether the selected provider can take hosted callbacks into its sandboxes. Read from
+    the provider class, so it is known without its SDK or credentials."""
+    return {
+        "daytona": DaytonaSandboxRuntimeProvider,
+        "e2b": E2BSandboxRuntimeProvider,
+        "boxd": BoxdSandboxRuntimeProvider,
+    }[sandbox_provider_name()].supports_public_ingress
 
 
 def sandbox_runtime_reference() -> tuple[str, str]:
@@ -102,6 +129,11 @@ def sandbox_runtime_reference() -> tuple[str, str]:
         return (
             str(getattr(settings, "ALK_E2B_TEMPLATE_REFERENCE", "") or ""),
             str(getattr(settings, "ALK_E2B_TEMPLATE_BUILD_ID", "") or ""),
+        )
+    if sandbox_provider_name() == "boxd":
+        return (
+            str(getattr(settings, "ALK_BOXD_SNAPSHOT", "") or ""),
+            str(getattr(settings, "ALK_BOXD_SNAPSHOT_DIGEST", "") or ""),
         )
     dockerfile = str(getattr(settings, "ALK_DAYTONA_DOCKERFILE", "") or "")
     return (
@@ -126,6 +158,12 @@ def sandbox_runtime_policy() -> SandboxRuntimePolicy:
                 getattr(settings, "ALK_E2B_CODING_AGENT_TEMPLATE_REFERENCE", "")
             ),
         )
+    if sandbox_provider_name() == "boxd":
+        return SandboxRuntimePolicy(
+            name,
+            digest,
+            fixed_resources=BoxdSandboxRuntimeProvider.configured_resources(),
+        )
     return SandboxRuntimePolicy(
         name,
         digest,
@@ -145,5 +183,9 @@ def validate_sandbox_requirements(
 ) -> None:
     if sandbox_provider_name() == "e2b":
         E2BSandboxRuntimeProvider.validate_requested_resources(
+            cpu_units, memory_mb, disk_gb, ttl_seconds
+        )
+    elif sandbox_provider_name() == "boxd":
+        BoxdSandboxRuntimeProvider.validate_requested_resources(
             cpu_units, memory_mb, disk_gb, ttl_seconds
         )

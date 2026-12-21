@@ -173,7 +173,7 @@ test('SIM-E2E-121: a candidate only its must-pass check refused ships on the dev
     id: 'SIM-E2E-121', area: 'simulate',
     userGoal: 'A developer ships an epoch\'s candidate that broke only must-pass checks, giving a reason, and sees which candidate is now the default and who shipped it, when and why',
     steps: ['open a finished epoch with a winner and a candidate only must-pass refused', 'read that candidate\'s row',
-            'press Ship', 'pick that candidate in the Candidate dropdown', 'read the checks it broke', 'type the reason',
+            'press Ship Candidate 3', 'pick that candidate in the Candidate dropdown', 'read the checks it broke', 'type the reason',
             'press Make default', 'read the header and the candidate\'s row'],
     browserChecks: [
       'Candidate 2\'s row reads "Broke must-pass: on-time-cancel: escalated"',
@@ -194,7 +194,7 @@ test('SIM-E2E-121: a candidate only its must-pass check refused ships on the dev
     contentType: 'application/json',
   });
   const seen = await stubFixApi(page, fixId);
-  const row = page.getByTestId('trial-2');
+  const row = page.getByTestId('candidate-2');
 
   await test.step('ui: check 1, the candidate lists the must-pass check it broke', async () => {
     await page.goto(`/dashboard/simulate/environments/${ENV_ID}/improvements/${fixId}`);
@@ -203,7 +203,8 @@ test('SIM-E2E-121: a candidate only its must-pass check refused ships on the dev
 
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Make default' }) });
   await test.step('ui: Ship opens on the winner', async () => {
-    await page.getByRole('button', { name: 'Ship', exact: true }).click();
+    // With a winner the trigger names it (shipLabel): "Ship Candidate 3".
+    await page.getByRole('button', { name: 'Ship Candidate 3', exact: true }).click();
     await expect(dialog.getByRole('combobox', { name: 'Candidate to ship' })).toHaveText('Candidate 3 · Winner', { timeout: UI_READY });
   }, { timeout: UI_READY });
 
