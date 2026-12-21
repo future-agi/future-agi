@@ -294,6 +294,32 @@ describe("TrialAnswersView", () => {
     );
   });
 
+  it("shows an unavailable-call notice when clicking an answered row missing from a complete call index", async () => {
+    const user = userEvent.setup();
+    const { onOpenCall } = renderView({
+      calls: {
+        byId: new Map(),
+        complete: true,
+        isLoading: false,
+        error: null,
+      },
+    });
+
+    const answeredRow = screen
+      .getAllByText("Because Resolved")[0]
+      .closest("tr");
+    expect(answeredRow).toBeTruthy();
+    await user.click(answeredRow);
+
+    expect(onOpenCall).not.toHaveBeenCalled();
+    const notice = screen.getByTestId("not-read-trial-notice");
+    expect(notice).toHaveTextContent(
+      /This call is no longer available to open\./,
+    );
+    expect(notice).not.toHaveTextContent(/Because Resolved/);
+    expect(notice).not.toHaveTextContent(/This trial could not be read\./);
+  });
+
   it("explains every unread state and cause and blocks opening only when the call cannot be opened", async () => {
     const user = userEvent.setup();
     const makeRow = (id, name, state, cause) => ({

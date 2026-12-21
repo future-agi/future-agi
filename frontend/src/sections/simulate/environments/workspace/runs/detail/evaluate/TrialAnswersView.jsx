@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -166,6 +166,9 @@ export default function TrialAnswersView({
   const [confirmStop, setConfirmStop] = useState(false);
   const [rowsShown, setRowsShown] = useState(ROWS_STEP);
   const [unreadNotice, setUnreadNotice] = useState(null);
+  useEffect(() => {
+    setUnreadNotice(null);
+  }, [qi, focus]);
   const questions = ask.questions || [];
   const q = questions[Math.min(qi, questions.length - 1)];
   const toggle = (mark) => setFocus((f) => (f === mark ? null : mark));
@@ -605,13 +608,17 @@ export default function TrialAnswersView({
             data-testid="not-read-trial-notice"
             sx={{ mb: 1.5 }}
           >
-            {`${
-              unreadNotice.row?.reason ||
-              whyOfUnreadRow(unreadNotice.row) ||
-              "No transcript for this trial."
-            } (${[unreadNotice.scenario, unreadNotice.trial]
-              .filter(Boolean)
-              .join(" · ")})`}
+            {(() => {
+              const reason = unreadNotice.notRead
+                ? unreadNotice.row?.reason ||
+                  whyOfUnreadRow(unreadNotice.row) ||
+                  "No transcript for this trial."
+                : "This call is no longer available to open.";
+              const trialLabel = [unreadNotice.scenario, unreadNotice.trial]
+                .filter(Boolean)
+                .join(" · ");
+              return trialLabel ? `${reason} (${trialLabel})` : reason;
+            })()}
           </Alert>
         )}
         {!rows.length ? (

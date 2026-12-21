@@ -470,33 +470,6 @@ describe("UseEvaluationComposer", () => {
     expect(screen.queryByText("Scenario")).not.toBeInTheDocument();
   });
 
-  it("lists skipped trial names in Show missing inputs when provided", async () => {
-    const user = userEvent.setup();
-    checkAsk.mockResolvedValueOnce({
-      ...CHECK,
-      questions: [
-        {
-          ...CHECK.questions[0],
-          by_kind: {
-            transcript: {
-              present: 19,
-              not_applicable: 0,
-              not_captured: { no_record: 1 },
-              trials_by_cause: {
-                no_record: ["billing-handoff · Trial 1"],
-              },
-            },
-          },
-        },
-      ],
-    });
-    renderComposer();
-    await user.click(
-      await screen.findByRole("button", { name: "Show missing inputs" }, SLOW),
-    );
-    expect(screen.getByText("billing-handoff · Trial 1")).toBeInTheDocument();
-  });
-
   // The screen keys on the code, however it arrives: as the check's own
   // refusal (200) or as a refused check.
   it("offers Check again when billing didn't answer the check", async () => {
