@@ -72,8 +72,7 @@ ENABLE_UNAVAILABLE = "topics_enable_unavailable"
 UNIT_LOCKED = "topics_unit_locked"
 # A grouping switched back on whose sort could not start: it is off again.
 SORT_NOT_RESUMED = (
-    "Settings saved, but the grouping couldn't be switched back on. "
-    "Try again shortly."
+    "Settings saved, but the grouping couldn't be switched back on. Try again shortly."
 )
 # Settings a PUT saves as they come. The last three are columns of the
 # Topics buildout migration; a model without them yet leaves them out.
