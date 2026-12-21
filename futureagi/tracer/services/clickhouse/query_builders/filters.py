@@ -46,6 +46,26 @@ from tracer.utils.input_output_search import (
     validate_input_output_search,
 )
 
+
+class FilterTranslationError(ValueError):
+    """Raised in strict mode when a filter clause cannot be translated to ClickHouse."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        column_id: str | None = None,
+        col_type: str | None = None,
+        filter_type: str | None = None,
+        filter_op: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.column_id = column_id
+        self.col_type = col_type
+        self.filter_type = filter_type
+        self.filter_op = filter_op
+
+
 # Skill scope lives in span attributes (an array, so it lands in the
 # attributes_extra JSON text); there is no dedicated spans column. The
 # position() guard skips JSON parsing for the spans that carry no scope.
@@ -2008,7 +2028,17 @@ class ClickHouseFilterBuilder:
 
     def _uuid_in_clause(self, values: Any, prefix: str) -> str | None:
         """Return a ClickHouse UUID IN-list with individually bound params."""
-        clean_values = [str(v) for v in values if v]
+        if getattr(self, "_strict_mode", False):
+            clean_values: list[str] = []
+            for raw in values:
+                if not raw:
+                    return None
+                try:
+                    clean_values.append(str(uuid.UUID(str(raw).strip())))
+                except (AttributeError, TypeError, ValueError):
+                    return None
+        else:
+            clean_values = [str(v) for v in values if v]
         if not clean_values:
             return None
         placeholders = []
@@ -3133,7 +3163,9 @@ class ClickHouseFilterBuilder:
         )
         return span_conditions
 
-    def translate(self, filters: list[dict]) -> tuple[str, dict[str, Any]]:
+    def translate(
+        self, filters: list[dict], *, strict: bool = False
+    ) -> tuple[str, dict[str, Any]]:
         """Translate a filter list to ClickHouse WHERE clause fragments.
 
         Returns only the filter conditions **without** the ``WHERE`` keyword.
@@ -3149,114 +3181,173 @@ class ClickHouseFilterBuilder:
             A ``(conditions_string, params_dict)`` tuple.  The conditions
             string is empty if no filters apply.
         """
-        conditions: list[str] = []
-        self._params = {}
-        self._param_counter = 0
-        for f in filters:
-            if is_skill_filter(f) and any(
-                str(f.get(key) or "").startswith("metric_field:")
-                for key in ("column_id", "columnId", "property_id")
-            ):
-                # Metric identities are validated only on the metric path.
-                raise _unsupported_filter_shape(
-                    "SKILL filters cannot carry a metric field identity"
+        self._strict_mode = bool(strict)
+        try:
+            conditions: list[str] = []
+            self._params = {}
+            self._param_counter = 0
+            for f in filters:
+                if is_skill_filter(f) and any(
+                    str(f.get(key) or "").startswith("metric_field:")
+                    for key in ("column_id", "columnId", "property_id")
+                ):
+                    # Metric identities are validated only on the metric path.
+                    raise _unsupported_filter_shape(
+                        "SKILL filters cannot carry a metric field identity"
+                    )
+            conditions.extend(self._build_skill_conditions(filters))
+
+            for f in filters:
+                if is_skill_filter(f):
+                    continue
+                f = canonicalize_native_trace_tag_filter(f)
+                col_id = f.get("column_id") or f.get("columnId")
+                config = f.get("filter_config") or f.get("filterConfig") or {}
+                col_type = (
+                    config.get("col_type") or config.get("colType") or self.NORMAL
                 )
-        conditions.extend(self._build_skill_conditions(filters))
 
-        for f in filters:
-            if is_skill_filter(f):
-                continue
-            f = canonicalize_native_trace_tag_filter(f)
-            col_id = f.get("column_id") or f.get("columnId")
-            config = f.get("filter_config") or f.get("filterConfig") or {}
-            col_type = config.get("col_type") or config.get("colType") or self.NORMAL
+                if (
+                    col_type in {"METRIC_FIELD", "metric"}
+                    or str(col_id or "").startswith("metric_field:")
+                    or str(f.get("property_id") or "").startswith("metric_field:")
+                ):
+                    conditions.append(self._build_metric_field_condition(f))
+                    continue
 
-            if (
-                col_type in {"METRIC_FIELD", "metric"}
-                or str(col_id or "").startswith("metric_field:")
-                or str(f.get("property_id") or "").startswith("metric_field:")
-            ):
-                conditions.append(self._build_metric_field_condition(f))
-                continue
+                if not col_id or not config:
+                    if strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause: missing column_id or filter_config "
+                            f"(column_id={col_id!r})",
+                            column_id=str(col_id) if col_id else None,
+                        )
+                    continue
 
-            if not col_id or not config:
-                continue
-
-            filter_type = config.get("filter_type") or config.get("filterType")
-            filter_op = config.get("filter_op") or config.get("filterOp")
-            filter_value = config.get("filter_value", config.get("filterValue"))
-            attribute_value_types = config.get(
-                "attribute_value_types", config.get("attributeValueTypes")
-            )
-
-            # Skip date filters (handled by BaseQueryBuilder.parse_time_range)
-            if (
-                col_type not in {self.SPAN_ATTRIBUTE, self.EVAL_METRIC, self.ANNOTATION}
-                and col_id in ("created_at", "start_time")
-                and filter_type
-                in (
-                    "datetime",
-                    "date",
+                filter_type = config.get("filter_type") or config.get("filterType")
+                filter_op = config.get("filter_op") or config.get("filterOp")
+                filter_value = config.get("filter_value", config.get("filterValue"))
+                attribute_value_types = config.get(
+                    "attribute_value_types", config.get("attributeValueTypes")
                 )
-            ):
-                continue
 
-            # Annotation controls retain legacy/native routing, but never
-            # override an explicit raw attribute or eval-value source.
-            if col_id == "my_annotations" and col_type not in {
-                self.SPAN_ATTRIBUTE,
-                self.EVAL_METRIC,
-            }:
-                cond = self._build_my_annotations_condition(
-                    filter_value, config, filter_op
+                # Skip date filters (handled by BaseQueryBuilder.parse_time_range)
+                if (
+                    col_type
+                    not in {self.SPAN_ATTRIBUTE, self.EVAL_METRIC, self.ANNOTATION}
+                    and col_id in ("created_at", "start_time")
+                    and filter_type
+                    in (
+                        "datetime",
+                        "date",
+                    )
+                ):
+                    continue
+
+                # Annotation controls retain legacy/native routing, but never
+                # override an explicit raw attribute or eval-value source.
+                if col_id == "my_annotations" and col_type not in {
+                    self.SPAN_ATTRIBUTE,
+                    self.EVAL_METRIC,
+                }:
+                    cond = self._build_my_annotations_condition(
+                        filter_value, config, filter_op
+                    )
+                    if cond:
+                        conditions.append(cond)
+                    elif strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause for column {col_id!r} "
+                            f"(filter_op={filter_op!r})",
+                            column_id=str(col_id),
+                            col_type=str(col_type),
+                            filter_type=str(filter_type) if filter_type else None,
+                            filter_op=str(filter_op) if filter_op else None,
+                        )
+                    continue
+
+                if col_id == "annotator" and col_type not in {
+                    self.SPAN_ATTRIBUTE,
+                    self.EVAL_METRIC,
+                }:
+                    cond = self._build_annotator_condition(filter_value, filter_op)
+                    if cond:
+                        conditions.append(cond)
+                    elif strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause for column {col_id!r} "
+                            f"(filter_op={filter_op!r})",
+                            column_id=str(col_id),
+                            col_type=str(col_type),
+                            filter_type=str(filter_type) if filter_type else None,
+                            filter_op=str(filter_op) if filter_op else None,
+                        )
+                    continue
+
+                # Handle has_eval filter — subquery against tracer_eval_logger
+                if col_id == "has_eval" and col_type not in {
+                    self.SPAN_ATTRIBUTE,
+                    self.EVAL_METRIC,
+                    self.ANNOTATION,
+                }:
+                    cond = self._build_has_eval_condition(filter_value, filter_op)
+                    if cond:
+                        conditions.append(cond)
+                    elif strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause for column {col_id!r} "
+                            f"(filter_op={filter_op!r})",
+                            column_id=str(col_id),
+                            col_type=str(col_type),
+                            filter_type=str(filter_type) if filter_type else None,
+                            filter_op=str(filter_op) if filter_op else None,
+                        )
+                    continue
+
+                # Handle has_annotation filter — subquery against model_hub_score
+                if col_id == "has_annotation" and col_type not in {
+                    self.SPAN_ATTRIBUTE,
+                    self.EVAL_METRIC,
+                }:
+                    cond = self._build_has_annotation_condition(filter_value, filter_op)
+                    if cond:
+                        conditions.append(cond)
+                    elif strict:
+                        raise FilterTranslationError(
+                            f"Unsupported filter clause for column {col_id!r} "
+                            f"(filter_op={filter_op!r})",
+                            column_id=str(col_id),
+                            col_type=str(col_type),
+                            filter_type=str(filter_type) if filter_type else None,
+                            filter_op=str(filter_op) if filter_op else None,
+                        )
+                    continue
+
+                condition = self._build_condition(
+                    col_id,
+                    col_type,
+                    filter_type,
+                    filter_op,
+                    filter_value,
+                    attribute_value_types=attribute_value_types,
                 )
-                if cond:
-                    conditions.append(cond)
-                continue
+                if condition:
+                    conditions.append(condition)
+                elif strict:
+                    raise FilterTranslationError(
+                        f"Unsupported filter clause for column {col_id!r} "
+                        f"(col_type={col_type!r}, filter_type={filter_type!r}, "
+                        f"filter_op={filter_op!r})",
+                        column_id=str(col_id),
+                        col_type=str(col_type),
+                        filter_type=str(filter_type) if filter_type else None,
+                        filter_op=str(filter_op) if filter_op else None,
+                    )
 
-            if col_id == "annotator" and col_type not in {
-                self.SPAN_ATTRIBUTE,
-                self.EVAL_METRIC,
-            }:
-                cond = self._build_annotator_condition(filter_value, filter_op)
-                if cond:
-                    conditions.append(cond)
-                continue
-
-            # Handle has_eval filter — subquery against tracer_eval_logger
-            if col_id == "has_eval" and col_type not in {
-                self.SPAN_ATTRIBUTE,
-                self.EVAL_METRIC,
-                self.ANNOTATION,
-            }:
-                cond = self._build_has_eval_condition(filter_value, filter_op)
-                if cond:
-                    conditions.append(cond)
-                continue
-
-            # Handle has_annotation filter — subquery against model_hub_score
-            if col_id == "has_annotation" and col_type not in {
-                self.SPAN_ATTRIBUTE,
-                self.EVAL_METRIC,
-            }:
-                cond = self._build_has_annotation_condition(filter_value, filter_op)
-                if cond:
-                    conditions.append(cond)
-                continue
-
-            condition = self._build_condition(
-                col_id,
-                col_type,
-                filter_type,
-                filter_op,
-                filter_value,
-                attribute_value_types=attribute_value_types,
-            )
-            if condition:
-                conditions.append(condition)
-
-        where = " AND ".join(conditions) if conditions else ""
-        return where, self._params
+            where = " AND ".join(conditions) if conditions else ""
+            return where, self._params
+        finally:
+            self._strict_mode = False
 
     # A bare column or alias.column, never an expression.
     _METRIC_OUTER_COLUMN = re.compile(

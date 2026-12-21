@@ -1,8 +1,14 @@
 import uuid
+from typing import ClassVar
 
 from django.db import models
 
-from tfc.utils.base_model import BaseModel
+from tfc.utils.base_model import (
+    AllObjectsManager,
+    BaseModel,
+    BaseModelManager,
+    NoWorkspaceFilterManager,
+)
 
 
 class AuthTokenType(models.TextChoices):
@@ -14,7 +20,47 @@ class AuthTokenOrigin(models.TextChoices):
     SAML = "saml"
 
 
+class AuthTokenQuerySet(models.QuerySet):
+    def delete(self):
+        """Keep bulk deletes fast-delete while still closing sockets for active access tokens."""
+        affected_user_ids = list(
+            self.filter(
+                is_active=True,
+                deleted=False,
+                auth_type=AuthTokenType.ACCESS.value,
+            )
+            .order_by()
+            .values_list("user_id", flat=True)
+            .distinct()
+        )
+        result = super().delete()
+        if affected_user_ids:
+            from sockets.membership import revalidate_user_sockets
+
+            for user_id in affected_user_ids:
+                revalidate_user_sockets(user_id)
+        return result
+
+
+class AuthTokenManager(BaseModelManager):
+    _queryset_class = AuthTokenQuerySet
+
+
+class AuthTokenAllObjectsManager(AllObjectsManager):
+    _queryset_class = AuthTokenQuerySet
+
+
+class AuthTokenNoWorkspaceManager(NoWorkspaceFilterManager):
+    _queryset_class = AuthTokenQuerySet
+
+
 class AuthToken(BaseModel):
+    objects: ClassVar[AuthTokenManager] = AuthTokenManager()
+    all_objects: ClassVar[AuthTokenAllObjectsManager] = AuthTokenAllObjectsManager()
+    no_workspace_objects: ClassVar[AuthTokenNoWorkspaceManager] = (
+        AuthTokenNoWorkspaceManager()
+    )
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         "accounts.User", on_delete=models.CASCADE, related_name="auth_tokens"

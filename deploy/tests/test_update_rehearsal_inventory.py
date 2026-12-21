@@ -3,8 +3,8 @@
 scripts/update_rehearsal_inventory.py holds the shape check every family's
 programs embed; deploy/tests/reference_inventory_sources.py reads the models at
 the release tags, main and this checkout. Each refusal is pinned here, and the
-shape check runs against every shape of the error-feed, call-snapshot,
-test-execution and call-execution inventories.
+shape check, rendered for each family, runs against every shape of the
+error-feed, call-snapshot, test-execution and call-execution inventories.
 """
 
 import subprocess
@@ -64,10 +64,23 @@ class ShapeListTests(unittest.TestCase):
             inventory.common_fields({"v1": ("id", "a"), "dev": ("id", "b")}), {"id"}
         )
 
+    def test_shape_check_writes_the_family_into_each_assert_literal(self):
+        for bad in ("", "Trace", "1trace", "trace-ref", "trace'", "trace\n", None, 7):
+            with (
+                self.subTest(family=bad),
+                self.assertRaisesRegex(ValueError, "^malformed family name$"),
+            ):
+                inventory.shape_check(bad)
+        text = inventory.shape_check("trace")
+        self.assertIn("'trace_reference: field inventory drift '", text)
+        self.assertIn("'trace_reference: unwritten field without default '", text)
+        self.assertNotIn("FAMILY", text)
+        self.assertNotIn("family", text)
 
-def shape_check():
+
+def shape_check(family):
     env = {}
-    exec(inventory.SHAPE_CHECK, env)  # noqa: S102 - the program text the families embed
+    exec(inventory.shape_check(family), env)  # noqa: S102 - the program text the families embed
     return env["inventory_shape"]
 
 
@@ -101,20 +114,19 @@ class InventoryShapeTests(unittest.TestCase):
     """The program-side check, on every shape of the four families named in review."""
 
     def test_each_reviewed_shape_is_accepted_and_anything_else_refused(self):
-        check = shape_check()
         with mock.patch.dict("sys.modules", DJANGO_FIELDS):
             for family, models in FAMILIES:
                 for name, shapes in models.items():
                     common = inventory.common_fields(shapes)
+                    check = shape_check(family)
                     for label, names in shapes.items():
                         with self.subTest(family=family, model=name, shape=label):
                             # Fields outside the common set are nullable, as reviewed.
                             fields = [field(n, null=n not in common) for n in names]
-                            self.assertEqual(
-                                check(model(name, fields), shapes, family), label
-                            )
+                            self.assertEqual(check(model(name, fields), shapes), label)
                             drift = (
-                                family
+                                "^"
+                                + family
                                 + "_reference: field inventory drift "
                                 + name
                                 + "$"
@@ -125,7 +137,6 @@ class InventoryShapeTests(unittest.TestCase):
                                         name, fields + [field("unreviewed", null=True)]
                                     ),
                                     shapes,
-                                    family,
                                 )
                             kept = min(
                                 common
@@ -134,7 +145,6 @@ class InventoryShapeTests(unittest.TestCase):
                                 check(
                                     model(name, [f for f in fields if f.name != kept]),
                                     shapes,
-                                    family,
                                 )
                             uncommon = [n for n in names if n not in common]
                             if uncommon:
@@ -144,18 +154,20 @@ class InventoryShapeTests(unittest.TestCase):
                                 ]
                                 with self.assertRaisesRegex(
                                     AssertionError,
-                                    "unwritten field without default "
+                                    "^"
+                                    + family
+                                    + "_reference: unwritten field without default "
                                     + name
                                     + "."
                                     + uncommon[0]
                                     + "$",
                                 ):
-                                    check(model(name, required), shapes, family)
+                                    check(model(name, required), shapes)
 
     def test_an_unwritten_field_needs_a_python_side_default(self):
         # The seed's comparators read the model's own values back, so a field
         # filled only by the database (db_default) would never compare equal.
-        check = shape_check()
+        check = shape_check("f")
         shapes = {"v1": ("id",), "dev": ("id", "extra")}
         with mock.patch.dict("sys.modules", DJANGO_FIELDS):
             for ok in (
@@ -166,14 +178,12 @@ class InventoryShapeTests(unittest.TestCase):
             ):
                 with self.subTest(ok=ok):
                     self.assertEqual(
-                        check(model("M", [field("id"), ok]), shapes, "f"), "dev"
+                        check(model("M", [field("id"), ok]), shapes), "dev"
                     )
             with self.assertRaisesRegex(
                 AssertionError, "unwritten field without default M.extra$"
             ):
-                check(
-                    model("M", [field("id"), field("extra", db_default=0)]), shapes, "f"
-                )
+                check(model("M", [field("id"), field("extra", db_default=0)]), shapes)
 
 
 class StandaloneScriptTests(unittest.TestCase):
