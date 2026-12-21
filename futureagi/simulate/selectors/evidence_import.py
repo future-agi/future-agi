@@ -373,13 +373,17 @@ def simulated_source_ids(
     from simulate.models import CallExecution
 
     org_id = evidence_import.project.organization_id
-    matched_rows = CallExecution.no_workspace_objects.filter(
-        test_execution__run_test__organization_id=org_id,
-        deleted=False,
-    ).filter(
-        Q(service_provider_call_id__in=all_candidate_ids)
-        | Q(customer_call_id__in=all_candidate_ids)
-    ).values_list("service_provider_call_id", "customer_call_id")
+    matched_rows = (
+        CallExecution.no_workspace_objects.filter(
+            test_execution__run_test__organization_id=org_id,
+            deleted=False,
+        )
+        .filter(
+            Q(service_provider_call_id__in=all_candidate_ids)
+            | Q(customer_call_id__in=all_candidate_ids)
+        )
+        .values_list("service_provider_call_id", "customer_call_id")
+    )
     matched_ids: set[str] = set()
     for svc_id, cust_id in matched_rows:
         if svc_id:
@@ -2323,7 +2327,9 @@ def evidence_document(
         redacted = {slot: redact(text, hits) for slot, (text, hits) in by_slot.items()}
     lines = _document_head(evidence_import, reason)
     sim_ids = simulated_source_ids(evidence_import, evidence)
-    present_ids = [case.source_id for case in cases if evidence.get(case.source_id) is not None]
+    present_ids = [
+        case.source_id for case in cases if evidence.get(case.source_id) is not None
+    ]
     mixed_provenance = (
         not is_declared(evidence_import)
         and not is_failing_case(evidence_import)

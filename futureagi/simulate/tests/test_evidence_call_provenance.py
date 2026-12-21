@@ -7,8 +7,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-import pytest
-
 from simulate.models import CallExecution, EvidenceImport, EvidenceImportCase
 from simulate.selectors.evidence_import import (
     evidence_document,
