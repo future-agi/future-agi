@@ -115,6 +115,7 @@ def test_run_eval_func_test_mode_formats_configured_output_type(
     fake_runner.eval_instance.cost = {}
     fake_runner.eval_instance.token_usage = {}
     fake_runner.get_eval_instance.return_value = fake_runner.eval_instance
+    fake_runner.map_fields.return_value = {"input": "hello"}
     fake_runner.format_output.side_effect = (
         lambda result_data, eval_template=None, **_kw: format_eval_value(
             result_data, eval_template
@@ -132,12 +133,25 @@ def test_run_eval_func_test_mode_formats_configured_output_type(
             return_value=fake_runner,
         ),
         patch(
-            "model_hub.views.utils.evals.execute_eval_instance",
-            return_value=raw_result,
+            "model_hub.views.utils.evals._get_api_call_type",
+            return_value="eval_llm",
         ),
         patch(
-            "model_hub.views.utils.evals._should_record_eval_playground_call",
-            return_value=False,
+            "ee.usage.services.metering.check_usage",
+            return_value=SimpleNamespace(allowed=True),
+        ),
+        patch(
+            "model_hub.views.utils.evals.log_and_deduct_cost_for_api_request",
+            None,
+        ),
+        patch("model_hub.views.utils.evals.validate_eval_configuration"),
+        patch(
+            "model_hub.utils.eval_input_validation.validate_eval_inputs",
+            side_effect=lambda _tpl, kw: (None, kw),
+        ),
+        patch(
+            "model_hub.views.utils.evals.extract_raw_result",
+            return_value=raw_result,
         ),
     ):
         result = run_eval_func(
