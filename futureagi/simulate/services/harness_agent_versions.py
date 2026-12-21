@@ -3101,6 +3101,66 @@ def refuse_rejected_values(runtime: HarnessAgentVersionRuntime | None) -> None:
     )
 
 
+def _can_settle_definition(
+    definition: AgentDefinition | None, settled: str
+) -> bool:
+    Types = AgentDefinition.AgentTypeChoices
+    provider = connector_provider(settled)
+    return (
+        definition is not None
+        and not definition.deleted
+        and (not definition.provider or definition.provider == provider)
+        and (
+            definition.agent_type == Types.VOICE
+            or (
+                definition.agent_type == Types.TEXT
+                and not agent_type_fixed(definition.id, Types.VOICE)
+            )
+        )
+    )
+
+
+def settleable_provider_connector(
+    runtime: HarnessAgentVersionRuntime | None,
+    *,
+    definition: AgentDefinition | None = None,
+) -> str | None:
+    """The provider connector a passed ``auto`` runtime can settle to now, or ``None``.
+
+    Uses stored ``source_scan.detected_connectors`` and plain ``credential_names``
+    (no decryption). When ``definition`` is supplied, also verifies the definition
+    can accept the settled voice provider.
+    """
+    if runtime is None or runtime.preflight_status != Status.PASSED:
+        return None
+    payload = runtime.agent_payload or {}
+    agent = runtime_connection(runtime, payload)
+    connector = _normalized_runtime_connector(
+        runtime, str(agent.get("connector") or "auto")
+    )
+    if str(connector or "auto").strip().lower() != "auto":
+        return None
+    scan = (runtime.preflight_report or {}).get("source_scan")
+    detected = (
+        scan.get("detected_connectors") or () if isinstance(scan, Mapping) else ()
+    )
+    if not detected:
+        return None
+    agent_shape = {
+        "connector": "auto",
+        "config": agent.get("config") or {},
+        "secret_refs": {
+            str(name): "" for name in (runtime.credential_names or ()) if name
+        },
+    }
+    settled = settled_provider_connector(agent_shape, detected)
+    if settled is None:
+        return None
+    if definition is not None and not _can_settle_definition(definition, settled):
+        return None
+    return settled
+
+
 def _finish_settled_preflight(
     runtime: HarnessAgentVersionRuntime,
     settled: str,
@@ -3148,19 +3208,8 @@ def _finish_settled_preflight(
             "updated_at": now,
         }
         rehashed: str | None = None
-        if (
-            current_connector == "auto"
-            and definition is not None
-            and not definition.deleted
-            and (not definition.provider or definition.provider == provider)
-            and (
-                definition.agent_type == Types.VOICE
-                or (
-                    definition.agent_type == Types.TEXT
-                    and not agent_type_fixed(definition.id, Types.VOICE)
-                )
-            )
-        ):
+        if current_connector == "auto" and _can_settle_definition(definition, settled):
+            assert definition is not None
             locked_payload["connector"] = settled
             locked.agent_payload = locked_payload
             rehashed = _runtime_hash(locked)
@@ -3473,15 +3522,65 @@ def require_environments_version(
     )
 
 
-def retry_preflight(version: AgentVersion) -> None:
-    """Check a failed (or stuck pending) version again."""
+def retry_preflight(version: AgentVersion) -> bool:
+    """Check a failed (or stuck pending) version again, or settle a passed ``auto``
+    version's connector immediately.
+
+    Returns ``True`` when a passed ``auto`` version's connector was settled
+    immediately without queuing a new check, and ``False`` when a check was queued.
+    """
     with transaction.atomic():
         # The definition first, as a new version takes it: a change made meanwhile
         # then sees this row live and is it, instead of repeating its identity.
-        AgentDefinition.no_workspace_objects.select_for_update().filter(
-            id=version.agent_definition_id
-        ).first()
+        definition = (
+            AgentDefinition._base_manager.select_for_update()
+            .filter(id=version.agent_definition_id)
+            .only("id", "agent_type", "provider", "deleted")
+            .first()
+        )
         runtime = _side_row(version.id, lock=True)
+        if runtime is not None and runtime.preflight_status == Status.PASSED:
+            settled = settleable_provider_connector(runtime, definition=definition)
+            if settled is not None:
+                assert definition is not None
+                now = timezone.now()
+                locked_payload = dict(runtime.agent_payload or {})
+                locked_payload["connector"] = settled
+                runtime.agent_payload = locked_payload
+                rehashed = _runtime_hash(runtime)
+                provider = connector_provider(settled)
+                set_agent_type(definition.id, AgentDefinition.AgentTypeChoices.VOICE)
+                if not definition.provider:
+                    _set_agent_provider(definition.id, provider)
+                fields: dict[str, Any] = {
+                    "agent_payload": locked_payload,
+                    "updated_at": now,
+                }
+                if rehashed != runtime.hash:
+                    try:
+                        with transaction.atomic():
+                            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                                id=runtime.id, preflight_status=Status.PASSED
+                            ).update(**fields, hash=rehashed)
+                    except IntegrityError:
+                        logger.warning(
+                            "harness_agent_version_hash_conflict version=%s connector=%s",
+                            runtime.agent_version_id,
+                            settled,
+                        )
+                        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                            id=runtime.id, preflight_status=Status.PASSED
+                        ).update(**fields)
+                else:
+                    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                        id=runtime.id, preflight_status=Status.PASSED
+                    ).update(**fields)
+                logger.info(
+                    "harness_agent_version_connector_settled version=%s connector=%s",
+                    version.id,
+                    settled,
+                )
+                return True
         if runtime is None or runtime.preflight_status not in _RETRYABLE:
             raise HostedHarnessError(
                 "version_not_retryable",
@@ -3506,6 +3605,7 @@ def retry_preflight(version: AgentVersion) -> None:
             raise _duplicate(_live_duplicate(runtime)) from None
         transaction.on_commit(lambda: _schedule_preflight(version.id))
     logger.info("harness_agent_version_retried version=%s", version.id)
+    return False
 
 
 def queue_check(version: AgentVersion) -> None:

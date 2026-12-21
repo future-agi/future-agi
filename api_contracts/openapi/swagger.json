@@ -287990,6 +287990,11 @@
                     "readOnly": true,
                     "x-nullable": true
                 },
+                "can_settle_connector": {
+                    "title": "Can settle connector",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "source": {
                     "$ref": "#/definitions/AgentVersionSource"
                 },
@@ -288395,6 +288400,11 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "can_settle_connector": {
+                    "title": "Can settle connector",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "created_at": {
                     "title": "Created at",
@@ -289303,6 +289313,11 @@
                     "type": "integer",
                     "readOnly": true,
                     "x-nullable": true
+                },
+                "can_settle_connector": {
+                    "title": "Can settle connector",
+                    "type": "boolean",
+                    "readOnly": true
                 },
                 "created_at": {
                     "title": "Created at",

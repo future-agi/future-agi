@@ -1427,3 +1427,85 @@ def test_only_the_changed_names_are_held_against_a_save():
             )
             == []
         )
+
+
+def test_passed_auto_version_exposes_can_settle_connector_and_settles_on_retry(
+    auth_client, agent, production
+):
+    runtime = _side_row(production)
+    runtime.preflight_status = Status.PASSED
+    runtime.agent_payload = {**(runtime.agent_payload or {}), "connector": "auto"}
+    runtime.credential_names = ["VAPI_API_KEY"]
+    runtime.preflight_report = {"source_scan": {"detected_connectors": ["vapi"]}}
+    runtime.save(
+        update_fields=[
+            "preflight_status",
+            "agent_payload",
+            "credential_names",
+            "preflight_report",
+        ]
+    )
+
+    listed = auth_client.get(f"{AGENTS}{agent.id}/versions/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    row = next(
+        item for item in listed.json()["results"] if item["id"] == str(production.id)
+    )
+    assert row["can_settle_connector"] is True
+
+    retried = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{production.id}/retry/", {}, format="json"
+    )
+    assert retried.status_code == status.HTTP_202_ACCEPTED, retried.content
+    assert retried.json()["message"] == "Connector settled"
+
+    runtime.refresh_from_db()
+    agent.refresh_from_db()
+    assert runtime.agent_payload["connector"] == "vapi"
+    assert agent.agent_type == AgentDefinition.AgentTypeChoices.VOICE
+    assert agent.provider == "vapi"
+
+    listed_after = auth_client.get(f"{AGENTS}{agent.id}/versions/")
+    row_after = next(
+        item
+        for item in listed_after.json()["results"]
+        if item["id"] == str(production.id)
+    )
+    assert row_after["can_settle_connector"] is False
+
+    second_retry = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{production.id}/retry/", {}, format="json"
+    )
+    assert second_retry.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert second_retry.json()["code"] == "version_not_retryable"
+
+
+def test_passed_auto_version_without_complete_detected_provider_cannot_settle(
+    auth_client, agent, production
+):
+    runtime = _side_row(production)
+    runtime.preflight_status = Status.PASSED
+    runtime.agent_payload = {**(runtime.agent_payload or {}), "connector": "auto"}
+    runtime.credential_names = []
+    runtime.preflight_report = {"source_scan": {"detected_connectors": ["vapi"]}}
+    runtime.save(
+        update_fields=[
+            "preflight_status",
+            "agent_payload",
+            "credential_names",
+            "preflight_report",
+        ]
+    )
+
+    listed = auth_client.get(f"{AGENTS}{agent.id}/versions/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    row = next(
+        item for item in listed.json()["results"] if item["id"] == str(production.id)
+    )
+    assert row["can_settle_connector"] is False
+
+    retried = auth_client.post(
+        f"{AGENTS}{agent.id}/versions/{production.id}/retry/", {}, format="json"
+    )
+    assert retried.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+    assert retried.json()["code"] == "version_not_retryable"

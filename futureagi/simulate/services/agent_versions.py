@@ -1604,14 +1604,14 @@ def set_production(version: AgentVersion) -> list[Any]:
     return promote_to_production(version)
 
 
-def retry_version(version: AgentVersion) -> None:
+def retry_version(version: AgentVersion) -> bool:
     if _runtime(version) is None:
         raise HostedHarnessError(
             "version_not_checked",
             "This version has no check to retry",
             status_code=409,
         )
-    retry_preflight(version)
+    return retry_preflight(version)
 
 
 def discard_version(version: AgentVersion) -> None:
