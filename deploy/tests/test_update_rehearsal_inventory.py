@@ -318,15 +318,22 @@ class InsertedFieldTests(unittest.TestCase):
             "kinds=[models[kind](**row) for row in rows]\n"
             "stub=models[kind](pk=1,created_at=None)\n"
             "Group.all_objects.bulk_update([Group(id=1,title='')],['title'])\n"
+            "Group.objects.create(id=4)\n"
+            "Group.all_objects.get_or_create(id=5)\n"
+            "models[kind].objects.update_or_create(id=6)\n"
+            "Project.objects.create(id=7)\n"
+            "Group.objects.bulk_create([build(Group,id=8)])\n"
         )
-        self.assertEqual(direct_builds(program), [6, 7, 8])
+        self.assertEqual(direct_builds(program), [6, 7, 8, 11, 12, 13])
 
 
 def direct_builds(text):
     """The lines that build a row of a model with a written list other than
     through build(): a call of a name bound to such a model by apps.get_model,
-    of `model`, or of `models[...]`. A call with pk=, or inside a bulk_update
-    call, builds an update stub rather than a row to insert."""
+    of `model`, or of `models[...]`, or a create, get_or_create or
+    update_or_create on one of their managers. A constructor call with pk=, or
+    inside a bulk_update call, builds an update stub rather than a row to
+    insert; test_execution collects such stubs before its bulk_update call."""
     tree = ast.parse(text)
     parents = {
         child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
@@ -368,13 +375,27 @@ def direct_builds(text):
             and getattr(func.value, "id", None) == "models"
         )
 
+    def creates_a_row(func):
+        # Model.<manager>.create(...) and its get_or_create, update_or_create.
+        return (
+            isinstance(func, ast.Attribute)
+            and func.attr in ("create", "get_or_create", "update_or_create")
+            and isinstance(func.value, ast.Attribute)
+            and builds_a_row(func.value.value)
+        )
+
     return sorted(
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and builds_a_row(node.func)
-        and not any(keyword.arg == "pk" for keyword in node.keywords)
         and not exempt(node)
+        and (
+            creates_a_row(node.func)
+            or (
+                builds_a_row(node.func)
+                and not any(keyword.arg == "pk" for keyword in node.keywords)
+            )
+        )
     )
 
 

@@ -643,5 +643,21 @@ class EvalTaskInventoryTests(unittest.TestCase):
                         f'{sorted(set(actual.items())^set(nearest.items()))}')
         self.assertFalse(problems,'\n'.join(problems))
 
+    def test_a_written_field_an_older_shape_lacks_names_that_shape(self):
+        # The written list is checked as the module loads, so this loads its
+        # own source with an older EvalTask shape that lacks row_type: the
+        # failure must name the shape to delete if it is retired.
+        path=Path(t.__file__)
+        source=path.read_text()
+        anchor='\nEVAL_TASK_REFERENCE_WRITTEN = '
+        self.assertEqual(source.count(anchor),1)
+        older=("\nEVAL_TASK_REFERENCE_INVENTORY['EvalTask']['v1.0.0'] = {name: spec for name, spec in "
+               "EVAL_TASK_REFERENCE_INVENTORY['EvalTask']['v1.66.0'].items() if name != 'row_type'}")
+        with self.assertRaisesRegex(ValueError,
+                r'^EvalTask writes row_type, which shape v1\.0\.0 lacks; '
+                r'delete that shape if it is retired, else leave the field unwritten$'):
+            exec(compile(source.replace(anchor,older+anchor),str(path),'exec'),  # noqa: S102 - the module's own source, one shape added
+                 {'__file__':str(path),'__name__':'eval_task_reference_with_an_older_shape'})
+
 
 if __name__=='__main__': unittest.main()
