@@ -161,7 +161,7 @@ describe("MyEnvironmentsTab bulk selection and delete", () => {
     await user.click(within(rowFor("Support Voice Env")).getByRole("checkbox"));
     expect(screen.getByText(/1 selected/i)).toBeInTheDocument();
 
-    const searchInput = screen.getByPlaceholderText(/Search environments/i);
+    const searchInput = screen.getByPlaceholderText(/Search by environment/i);
     await user.type(searchInput, "Billing");
 
     await waitFor(() => {
