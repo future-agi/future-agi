@@ -146,7 +146,7 @@ export default function TopicRowMenu({
             onClick={close}
           >
             <ListItemIcon>
-              <Iconify icon="solar:list-check-linear" width={16} />
+              <Iconify icon="solar:list-check-linear" width={14} />
             </ListItemIcon>
             <ListItemText>
               Open its {unitsWord} in {listName}
@@ -168,7 +168,7 @@ export default function TopicRowMenu({
         {live && onReport && (
           <MenuItem disabled={busy || empty} onClick={choose(onReport)}>
             <ListItemIcon>
-              <Iconify icon="solar:stars-minimalistic-linear" width={16} />
+              <Iconify icon="solar:stars-minimalistic-linear" width={14} />
             </ListItemIcon>
             <ListItemText secondary={`New report on these ${unitsWord}`}>
               Explain in Reports
@@ -187,7 +187,7 @@ export default function TopicRowMenu({
         {noTool && (
           <MenuItem disabled={empty} onClick={copyRequest}>
             <ListItemIcon>
-              <Iconify icon="solar:copy-linear" width={16} />
+              <Iconify icon="solar:copy-linear" width={14} />
             </ListItemIcon>
             <ListItemText>Copy feature request</ListItemText>
           </MenuItem>
@@ -198,7 +198,7 @@ export default function TopicRowMenu({
         {onEdit && (
           <MenuItem onClick={choose(onEdit)}>
             <ListItemIcon>
-              <Iconify icon="solar:pen-2-linear" width={16} />
+              <Iconify icon="solar:pen-2-linear" width={14} />
             </ListItemIcon>
             <ListItemText>Rename, merge or split…</ListItemText>
           </MenuItem>
@@ -214,7 +214,7 @@ export default function TopicRowMenu({
                     ? "solar:trash-bin-minimalistic-linear"
                     : "solar:eye-closed-linear"
                 }
-                width={16}
+                width={14}
               />
             </ListItemIcon>
             <ListItemText>

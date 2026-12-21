@@ -26,7 +26,7 @@ export default function OpenTopicsButton({ projectId }) {
         color="inherit"
         component={RouterLink}
         to={hubPath(projectId, HUB_TABS.TOPICS)}
-        startIcon={<Iconify icon="solar:widget-4-linear" width={16} />}
+        startIcon={<Iconify icon="solar:widget-4-linear" width={14} />}
         sx={{ flexShrink: 0 }}
       >
         Open Topics

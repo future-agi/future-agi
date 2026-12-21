@@ -156,7 +156,7 @@ export default function CompareGroups({ run, unitPlural = "sessions" }) {
           <Tooltip title={about} arrow>
             <Iconify
               icon="solar:info-circle-linear"
-              width={14}
+              width={13}
               aria-label="How the groups are compared"
               sx={{ color: "text.tertiary" }}
             />

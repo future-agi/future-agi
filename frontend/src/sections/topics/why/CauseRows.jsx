@@ -83,7 +83,7 @@ function JointMembers({ members, noun }) {
           <Stack direction="row" alignItems="center" gap={1}>
             <Iconify
               icon={LANE_ICON[member.lane] ?? "solar:info-circle-linear"}
-              width={14}
+              width={13}
               aria-hidden
               sx={{ color: "text.secondary", flexShrink: 0 }}
             />

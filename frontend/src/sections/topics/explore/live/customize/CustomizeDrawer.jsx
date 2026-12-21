@@ -46,7 +46,7 @@ export default function CustomizeDrawer({
             )}
           </Box>
           <IconButton size="small" aria-label="Close" onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
         <Box ref={bodyRef} sx={{ flex: 1, overflowY: "auto", px: 2.5, py: 2 }}>

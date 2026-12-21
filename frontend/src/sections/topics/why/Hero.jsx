@@ -64,7 +64,7 @@ function CheckMark({ state }) {
         color: state === "not_run" ? "text.disabled" : "text.secondary",
       }}
     >
-      <Iconify icon={mark.icon} width={14} aria-hidden />
+      <Iconify icon={mark.icon} width={13} aria-hidden />
     </Box>
   );
 }

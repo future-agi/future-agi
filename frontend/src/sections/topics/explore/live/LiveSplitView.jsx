@@ -30,7 +30,7 @@ import {
 } from "./splitView";
 
 const row = { direction: "row", alignItems: "center", gap: 1 };
-const small = { typography: "s1", fontSize: 11, color: "text.secondary" };
+const small = { typography: "s1", fontSize: 10, color: "text.secondary" };
 const quiet = { typography: "s1", color: "text.tertiary" };
 const ellipsis = {
   overflow: "hidden",
@@ -472,7 +472,7 @@ function DotRow({ entry, scale, unit, units, marks, to, splitName, compact }) {
               bgcolor: "status.danger.bg",
               color: "status.danger.fg",
               typography: "s3",
-              lineHeight: "15px",
+              lineHeight: "14px",
             }}
           >
             <Box component="span" sx={{ maxWidth: "100%", ...ellipsis }}>
@@ -525,7 +525,7 @@ function Heading({ title, tip, children }) {
               aria-label="How split view is read"
               sx={{ display: "inline-flex", color: "text.tertiary" }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </Tooltip>
         )}
@@ -766,7 +766,7 @@ function QuietToggle({ count, open, onToggle }) {
         icon={
           open ? "solar:alt-arrow-up-linear" : "solar:alt-arrow-down-linear"
         }
-        width={14}
+        width={13}
       />
       <Box component="span" sx={{ fontWeight: 500 }}>
         {words}
@@ -855,7 +855,7 @@ export default function LiveSplitView({
             data-testid="split-scope"
             sx={{ typography: "s1", color: "text.secondary" }}
           >
-            <Iconify icon="solar:filter-linear" width={14} />
+            <Iconify icon="solar:filter-linear" width={13} />
             <span>
               <Box
                 component="b"

@@ -20,7 +20,7 @@ export function InfoTip({ title, label = "More about this" }) {
         aria-label={`${label}: ${title}`}
         sx={{ display: "inline-flex", color: "text.tertiary" }}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
+        <Iconify icon="solar:info-circle-linear" width={13} />
       </Box>
     </Tooltip>
   );
@@ -142,7 +142,7 @@ export function StepHeading({ n, title, help, done = false, children }) {
             color: "text.secondary",
           }}
         >
-          {done ? <Iconify icon="solar:check-read-linear" width={12} /> : n}
+          {done ? <Iconify icon="solar:check-read-linear" width={11} /> : n}
         </Box>
       )}
       <Typography variant="m3" component="h3" sx={{ fontWeight: 600 }}>

@@ -85,11 +85,11 @@ export const LoopStep = forwardRef(function LoopStep(
           }}
         >
           {done ? (
-            <Iconify icon="solar:check-read-linear" width={12} />
+            <Iconify icon="solar:check-read-linear" width={11} />
           ) : Number.isFinite(n) ? (
             String(n)
           ) : (
-            <Iconify icon={icon} width={12} />
+            <Iconify icon={icon} width={11} />
           )}
         </Box>
         <Stack sx={{ flex: 1, minWidth: 0 }}>
@@ -113,7 +113,7 @@ export const LoopStep = forwardRef(function LoopStep(
         {!unavailable && (
           <Iconify
             icon="solar:alt-arrow-right-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
         )}
@@ -208,7 +208,7 @@ export function CreatedDrawer({
             disabled={busy}
             onClick={onClose}
           >
-            <Iconify icon="solar:close-linear" width={18} />
+            <Iconify icon="solar:close-linear" width={16} />
           </IconButton>
         </Stack>
         <Box sx={{ flex: 1, overflowY: "auto", px: 2.5, py: 2 }}>

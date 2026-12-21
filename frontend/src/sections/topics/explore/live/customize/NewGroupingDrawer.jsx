@@ -428,7 +428,7 @@ export default function NewGroupingDrawer({
                 <Typography variant="s1" noWrap sx={{ flex: 1, minWidth: 0 }}>
                   “{row.excerpt}”
                 </Typography>
-                <Iconify icon="solar:arrow-right-linear" width={14} />
+                <Iconify icon="solar:arrow-right-linear" width={13} />
                 <Chip size="small" label={row.label || "Other"} />
               </Stack>
             ))}
@@ -521,7 +521,7 @@ export default function NewGroupingDrawer({
                 >
                   <Iconify
                     icon={item.icon ?? "solar:widget-4-linear"}
-                    width={14}
+                    width={13}
                   />
                   <span>{item.name}</span>
                   {item.meta && (
@@ -581,7 +581,7 @@ export default function NewGroupingDrawer({
             <Button
               size="small"
               color="inherit"
-              startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+              startIcon={<Iconify icon="solar:pen-linear" width={13} />}
               onClick={() => {
                 setTouched(true);
                 setOwn(true);
@@ -654,7 +654,7 @@ export default function NewGroupingDrawer({
                 size="small"
                 color="inherit"
                 disabled={sample.isPending}
-                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
                 onClick={showExamples}
               >
                 {examples ? "More examples" : "Show examples"}

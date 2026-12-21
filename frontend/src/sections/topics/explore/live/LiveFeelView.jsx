@@ -345,7 +345,7 @@ export default function LiveFeelView({
             </Typography>
             <Iconify
               icon="solar:info-circle-linear"
-              width={14}
+              width={13}
               aria-hidden
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />

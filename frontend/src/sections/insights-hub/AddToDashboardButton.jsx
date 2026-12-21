@@ -62,7 +62,7 @@ export default function AddToDashboardButton({
           size="small"
           disabled={pending}
           onClick={add}
-          startIcon={<Iconify icon="solar:add-square-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-square-linear" width={13} />}
         >
           Add to dashboard
         </Button>

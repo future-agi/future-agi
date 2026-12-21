@@ -88,7 +88,7 @@ function SinceLastWeekLink({ projectId, answer, row }) {
         data-testid="ask-why-since"
         sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
       >
-        <Iconify icon="solar:question-circle-linear" width={14} />
+        <Iconify icon="solar:question-circle-linear" width={13} />
         {words.label}
       </Link>
     </Tooltip>
@@ -201,7 +201,7 @@ export default function AskWhyLink({
         data-testid="ask-why-link"
         sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
       >
-        <Iconify icon="solar:question-circle-linear" width={14} />
+        <Iconify icon="solar:question-circle-linear" width={13} />
         {words.label}
       </Link>
     </Tooltip>

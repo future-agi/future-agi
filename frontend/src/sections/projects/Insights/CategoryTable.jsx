@@ -913,7 +913,7 @@ export default function CategoryTable({
             <Tooltip title={hint} arrow>
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 role="img"
                 tabIndex={0}
                 aria-label={hint}

@@ -88,7 +88,7 @@ function KindOption({ icon, title }) {
     <Stack direction="row" alignItems="center" gap={1}>
       <Iconify
         icon={icon}
-        width={16}
+        width={14}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
       {title}
@@ -444,7 +444,7 @@ export default function ReleaseMarkerDrawer({
                       ? "solar:alt-arrow-up-linear"
                       : "solar:alt-arrow-down-linear"
                   }
-                  width={14}
+                  width={13}
                 />
               }
             >
@@ -549,7 +549,7 @@ function RecordedChanges({ projectId, canEdit, voice = false }) {
                   aria-label={`Remove ${marker.name}`}
                   onClick={() => setRemoving(marker)}
                 >
-                  <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+                  <Iconify icon="solar:trash-bin-trash-linear" width={14} />
                 </IconButton>
               )}
             </Stack>

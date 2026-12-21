@@ -36,7 +36,7 @@ export default function ChangesPill({ projectId }) {
             }}
           />
         }
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={12} />}
+        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={11} />}
         sx={{
           color: "text.secondary",
           whiteSpace: "nowrap",

@@ -367,7 +367,7 @@ function KeptSplitPicker({ options, auto, value, onPick }) {
           aria-controls={anchorEl ? menuId : undefined}
           aria-expanded={Boolean(anchorEl)}
           data-testid="why-where-kept-picker"
-          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           onClick={(event) => setAnchorEl(event.currentTarget)}
         >
           {`Split by: ${value ? segmentWord(value) : "Auto"}`}
@@ -432,7 +432,7 @@ function MoreEven({ count, names = [] }) {
         startIcon={
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{
               transform: open ? "rotate(180deg)" : "none",
               transition: "transform 0.15s",

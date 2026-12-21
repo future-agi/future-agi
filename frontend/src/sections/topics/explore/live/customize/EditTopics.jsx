@@ -67,7 +67,7 @@ function RowItem({ icon, label, detail, danger, disabled, onClick }) {
   return (
     <MenuItem disabled={disabled} onClick={onClick}>
       <ListItemIcon sx={danger ? { color: "error.main" } : undefined}>
-        <Iconify icon={icon} width={16} />
+        <Iconify icon={icon} width={14} />
       </ListItemIcon>
       <ListItemText secondary={detail}>{label}</ListItemText>
     </MenuItem>
@@ -415,7 +415,7 @@ export default function EditTopics({
           bgcolor: "background.neutral",
         }}
       >
-        <Iconify icon="solar:pen-2-linear" width={18} />
+        <Iconify icon="solar:pen-2-linear" width={16} />
         <Box sx={{ flex: 1, minWidth: 200 }}>
           <Stack direction="row" alignItems="center" gap={0.75}>
             <Typography variant="m3" sx={{ fontWeight: 600 }}>
@@ -437,7 +437,7 @@ export default function EditTopics({
             size="small"
             variant="outlined"
             color="inherit"
-            startIcon={<Iconify icon="solar:layers-linear" width={16} />}
+            startIcon={<Iconify icon="solar:layers-linear" width={14} />}
             onClick={() => setDrawer({ kind: "merge" })}
           >
             Merge {picked.length}
@@ -455,7 +455,7 @@ export default function EditTopics({
               variant="outlined"
               color="inherit"
               disabled={listLens}
-              startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
               onClick={() => setDrawer({ kind: "add" })}
             >
               Add topic
@@ -568,7 +568,7 @@ export default function EditTopics({
                       >
                         <Iconify
                           icon="solar:hamburger-menu-linear"
-                          width={16}
+                          width={14}
                         />
                       </Box>
                     </Tooltip>
@@ -637,7 +637,7 @@ export default function EditTopics({
                         aria-label={`Rename ${topic.name}`}
                         onClick={() => setRenaming(topic.id)}
                       >
-                        <Iconify icon="solar:pen-linear" width={14} />
+                        <Iconify icon="solar:pen-linear" width={13} />
                       </IconButton>
                     </Tooltip>
                   )}
@@ -652,7 +652,7 @@ export default function EditTopics({
                         setMenu({ id: topic.id, anchor: event.currentTarget })
                       }
                     >
-                      <Iconify icon="solar:menu-dots-bold" width={16} />
+                      <Iconify icon="solar:menu-dots-bold" width={14} />
                     </IconButton>
                   )}
                 </Box>

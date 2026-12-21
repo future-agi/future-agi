@@ -65,7 +65,7 @@ export default function OrgScope({
     [fields.data],
   );
   const applied = rows.length;
-  const icon = <Iconify icon="solar:filter-linear" width={16} />;
+  const icon = <Iconify icon="solar:filter-linear" width={14} />;
   return (
     <TopicsActionSlot name="scopeActions">
       <InertDatePill label="Past 7D" tip="All projects shows the past 7 days" />

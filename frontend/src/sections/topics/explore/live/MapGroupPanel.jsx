@@ -610,7 +610,7 @@ export default function MapGroupPanel({
           </Tooltip>
           {chip && <GroupChip label={chip} />}
           <IconButton size="small" aria-label="Close cluster" onClick={onClose}>
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
         <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75}>

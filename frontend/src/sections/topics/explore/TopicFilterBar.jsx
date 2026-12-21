@@ -114,7 +114,7 @@ function Bar({ list, filtered }) {
             size="small"
             color="primary"
             variant="outlined"
-            icon={<Iconify icon="solar:hashtag-square-linear" width={14} />}
+            icon={<Iconify icon="solar:hashtag-square-linear" width={13} />}
             label={`Topic is ${name}`}
             onDelete={clear}
             sx={{ maxWidth: 360 }}
@@ -184,7 +184,7 @@ function Bar({ list, filtered }) {
             size="small"
             variant="outlined"
             color="inherit"
-            startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
+            startIcon={<Iconify icon="solar:arrow-left-linear" width={13} />}
           >
             Back to topic
           </Button>

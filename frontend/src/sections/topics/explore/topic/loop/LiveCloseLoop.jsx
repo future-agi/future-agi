@@ -319,7 +319,7 @@ export default function LiveCloseLoop({
             aria-label="About the fix plan"
             sx={{ display: "inline-flex", color: "text.secondary" }}
           >
-            <Iconify icon="solar:info-circle-linear" width={14} />
+            <Iconify icon="solar:info-circle-linear" width={13} />
           </Box>
         </Tooltip>
         {line && (
@@ -435,7 +435,7 @@ export default function LiveCloseLoop({
         >
           <Iconify
             icon="solar:bug-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.secondary" }}
           />
           <Typography
@@ -474,7 +474,7 @@ export default function LiveCloseLoop({
             <Button
               size="small"
               color="inherit"
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
               onClick={openErrorFeed}
             >
               Error Feed
@@ -491,7 +491,7 @@ export default function LiveCloseLoop({
         >
           <Iconify
             icon="solar:shield-warning-linear"
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", mt: 0.25 }}
           />
           <Typography variant="s1" color="text.secondary">

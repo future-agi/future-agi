@@ -81,7 +81,7 @@ export default function EvalChangedLink({ scope, evalId, changed }) {
         data-testid="why-eval-changed"
         sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
       >
-        <Iconify icon="solar:question-circle-linear" width={14} />
+        <Iconify icon="solar:question-circle-linear" width={13} />
         Why did the eval change?
       </Link>
     </Tooltip>

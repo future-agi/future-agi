@@ -224,7 +224,7 @@ export default function MapSelectionBar({
               aria-haspopup="menu"
               onClick={(event) => setMore(event.currentTarget)}
             >
-              <Iconify icon="solar:menu-dots-bold" width={16} />
+              <Iconify icon="solar:menu-dots-bold" width={14} />
             </IconButton>
           </Tooltip>
         )}
@@ -234,7 +234,7 @@ export default function MapSelectionBar({
             aria-label="Clear selection"
             onClick={onClear}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Tooltip>
       </Stack>
@@ -255,7 +255,7 @@ export default function MapSelectionBar({
             }}
           >
             <ListItemIcon>
-              <Iconify icon={icon} width={16} />
+              <Iconify icon={icon} width={14} />
             </ListItemIcon>
             {label}
           </MenuItem>

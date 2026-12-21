@@ -306,7 +306,7 @@ const CustomHeader = (props) => {
             disabled={Boolean(item.disabled)}
           >
             <ListItemIcon>
-              <Iconify icon={item.icon} width={16} />
+              <Iconify icon={item.icon} width={14} />
             </ListItemIcon>
             <ListItemText primary={item.label} />
           </MenuItem>

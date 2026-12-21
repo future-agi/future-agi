@@ -106,7 +106,7 @@ function FirstScreen({ preview, units }) {
           gap={1}
           sx={{ mb: 1.5, color: "status.danger.solid" }}
         >
-          <Iconify icon="solar:danger-circle-linear" width={16} />
+          <Iconify icon="solar:danger-circle-linear" width={14} />
           <Typography variant="s1" sx={{ fontWeight: 500 }}>
             {finding.text}
           </Typography>

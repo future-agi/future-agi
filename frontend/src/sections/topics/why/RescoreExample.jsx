@@ -124,7 +124,7 @@ export default function RescoreExample({ model, projectId, rubric = false }) {
                       gap: 0.5,
                     }}
                   >
-                    <Iconify icon="solar:notes-linear" width={14} aria-hidden />
+                    <Iconify icon="solar:notes-linear" width={13} aria-hidden />
                     Rubric line
                   </Link>
                 )}

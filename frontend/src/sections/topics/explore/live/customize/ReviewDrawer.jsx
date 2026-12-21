@@ -186,7 +186,7 @@ function MiniMap({ projectId, item, units }) {
             x={label.x}
             y={target.cy + 4}
             textAnchor={label.anchor}
-            fontSize={11}
+            fontSize={10}
             fontWeight={500}
             fill={theme.palette.text.secondary}
           >
@@ -431,7 +431,7 @@ function Suggestion({
             variant="outlined"
             color="inherit"
             disabled={decision.isPending}
-            startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+            startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
             onClick={add}
           >
             Add topic
@@ -442,7 +442,7 @@ function Suggestion({
             color="inherit"
             aria-haspopup="menu"
             disabled={decision.isPending}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
             onClick={(event) => setAnchor(event.currentTarget)}
           >
             Merge into
@@ -606,7 +606,7 @@ export default function ReviewDrawer({
       <Stack>
         {note}
         <Stack alignItems="center" gap={1} sx={{ py: 6 }}>
-          <Iconify icon="solar:check-circle-linear" width={24} />
+          <Iconify icon="solar:check-circle-linear" width={22} />
           <Stack direction="row" alignItems="center" gap={0.75}>
             <Typography variant="m3" sx={{ fontWeight: 600 }}>
               All caught up

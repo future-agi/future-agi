@@ -101,7 +101,7 @@ function AllChangesRow({
         <Box {...action} data-testid="why-all-changes-row" sx={rowSx}>
           <Iconify
             icon={LANE_ICON[change.lane] ?? FALLBACK_ICON}
-            width={14}
+            width={13}
             sx={{ mt: 0.25, color: "text.secondary" }}
           />
           <Typography
@@ -199,7 +199,7 @@ export default function AllChangesPopover({
           )}
         </Box>
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Stack>
       <Box

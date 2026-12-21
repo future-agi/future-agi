@@ -198,7 +198,7 @@ export default function MapTranscript({
           </Typography>
         </Box>
         <IconButton size="small" aria-label="Close" onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={18} />
+          <Iconify icon="solar:close-linear" width={16} />
         </IconButton>
       </Stack>
       <Stack gap={2}>

@@ -29,7 +29,7 @@ export default function ReplayButton({
           <Button
             {...buttonProps}
             disabled
-            startIcon={<Iconify icon="solar:play-linear" width={16} />}
+            startIcon={<Iconify icon="solar:play-linear" width={14} />}
           >
             {action.label}
           </Button>
@@ -66,7 +66,7 @@ export default function ReplayButton({
       {...buttonProps}
       disabled={busy || !explanationId}
       onClick={replay}
-      startIcon={<Iconify icon="solar:play-linear" width={16} />}
+      startIcon={<Iconify icon="solar:play-linear" width={14} />}
     >
       {action.label}
     </Button>

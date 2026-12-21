@@ -273,7 +273,7 @@ export default function RollbackReleaseButton({
           <Button
             {...buttonProps}
             disabled
-            startIcon={<Iconify icon="solar:check-circle-linear" width={16} />}
+            startIcon={<Iconify icon="solar:check-circle-linear" width={14} />}
           >
             Rollback recorded
           </Button>

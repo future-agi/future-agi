@@ -50,7 +50,7 @@ export default function EvalsMissed({ explanation }) {
     >
       <Iconify
         icon="solar:checklist-linear"
-        width={16}
+        width={14}
         aria-hidden
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />

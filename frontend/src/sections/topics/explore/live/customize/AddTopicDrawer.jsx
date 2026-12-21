@@ -88,7 +88,7 @@ function Preview({ state, units }) {
               <Typography variant="s1" noWrap sx={{ flex: 1, minWidth: 0 }}>
                 “{example.excerpt}”
               </Typography>
-              <Iconify icon="solar:arrow-right-linear" width={14} />
+              <Iconify icon="solar:arrow-right-linear" width={13} />
               <Chip
                 size="small"
                 variant="outlined"

@@ -188,7 +188,7 @@ export default function TopicPairGrid({ scope, topicId, axes, units }) {
           aria-label="Swap rows and columns"
           onClick={() => setPicked([y, x])}
         >
-          <Iconify icon="solar:transfer-horizontal-linear" width={16} />
+          <Iconify icon="solar:transfer-horizontal-linear" width={14} />
         </IconButton>
         {picker(y, 1, "Columns")}
       </Stack>

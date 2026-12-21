@@ -60,7 +60,7 @@ function PlayButton({ playing, onPlay }) {
       >
         <Iconify
           icon={playing ? "solar:pause-linear" : "solar:play-linear"}
-          width={16}
+          width={14}
         />
       </IconButton>
     </Tooltip>
@@ -98,7 +98,7 @@ function RangePill({ days, start, length, onWindow }) {
         color="inherit"
         variant="outlined"
         aria-haspopup="menu"
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
         {windowLabel(days, start, length)}

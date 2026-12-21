@@ -114,7 +114,7 @@ export default function TopicColumnHeader({ displayName, projectId, lenses }) {
         >
           <Iconify
             icon="solar:widget-4-linear"
-            width={16}
+            width={14}
             sx={{ color: "text.primary", flexShrink: 0 }}
           />
           <Typography
@@ -158,7 +158,7 @@ export default function TopicColumnHeader({ displayName, projectId, lenses }) {
           {active && (
             <MenuItem onClick={clear}>
               <ListItemIcon>
-                <Iconify icon="solar:close-circle-linear" width={16} />
+                <Iconify icon="solar:close-circle-linear" width={14} />
               </ListItemIcon>
               <ListItemText>Clear topic filter</ListItemText>
             </MenuItem>
@@ -170,7 +170,7 @@ export default function TopicColumnHeader({ displayName, projectId, lenses }) {
             }}
           >
             <ListItemIcon>
-              <Iconify icon="solar:widget-4-linear" width={16} />
+              <Iconify icon="solar:widget-4-linear" width={14} />
             </ListItemIcon>
             <ListItemText>Open Topics</ListItemText>
           </MenuItem>
@@ -191,7 +191,7 @@ export default function TopicColumnHeader({ displayName, projectId, lenses }) {
                 <InputAdornment position="start">
                   <Iconify
                     icon="solar:magnifier-linear"
-                    width={16}
+                    width={14}
                     sx={{ color: "text.disabled" }}
                   />
                 </InputAdornment>

@@ -344,7 +344,7 @@ const TracesDrawer = ({
                     clickable={Boolean(topic.href)}
                     variant="outlined"
                     size="small"
-                    icon={<Iconify icon="solar:widget-4-linear" width={14} />}
+                    icon={<Iconify icon="solar:widget-4-linear" width={13} />}
                     label={`Topic: ${topic.name}`}
                   />
                 )}

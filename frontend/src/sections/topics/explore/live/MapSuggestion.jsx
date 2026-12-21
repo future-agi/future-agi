@@ -339,7 +339,7 @@ export default function SuggestionPanel({
           aria-label="Close suggestion"
           onClick={onClose}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Stack>
       {emerging?.daily?.length > 0 && (
@@ -393,7 +393,7 @@ export default function SuggestionPanel({
                 color="inherit"
                 disabled={decision.isPending}
                 endIcon={
-                  <Iconify icon="solar:alt-arrow-down-linear" width={14} />
+                  <Iconify icon="solar:alt-arrow-down-linear" width={13} />
                 }
                 onClick={(event) => setMerge(event.currentTarget)}
               >
@@ -419,7 +419,7 @@ export default function SuggestionPanel({
                   aria-haspopup="menu"
                   onClick={(event) => setMore(event.currentTarget)}
                 >
-                  <Iconify icon="solar:menu-dots-bold" width={16} />
+                  <Iconify icon="solar:menu-dots-bold" width={14} />
                 </IconButton>
               </Tooltip>
               <Menu

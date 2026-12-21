@@ -161,7 +161,7 @@ export function AgreementChip({ agreement, answered }) {
           alignSelf: "center",
         }}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
+        <Iconify icon="solar:info-circle-linear" width={13} />
         <Typography variant="s1" component="span">
           Differs from Topics
         </Typography>
@@ -215,7 +215,7 @@ export function HubRunMenu({
         onClick={(event) => setAnchor(event.currentTarget)}
         sx={{ border: "1px solid", borderColor: "divider" }}
       >
-        <Iconify icon="solar:menu-dots-bold" width={18} />
+        <Iconify icon="solar:menu-dots-bold" width={16} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -242,7 +242,7 @@ export function HubRunMenu({
                     ? "solar:minus-circle-linear"
                     : "solar:play-circle-linear"
                 }
-                width={16}
+                width={14}
               />
             </ListItemIcon>
             <ListItemText>
@@ -260,7 +260,7 @@ export function HubRunMenu({
             onClick={pick(explain.onClick)}
           >
             <ListItemIcon>
-              <Iconify icon="solar:stars-minimalistic-linear" width={16} />
+              <Iconify icon="solar:stars-minimalistic-linear" width={14} />
             </ListItemIcon>
             <ListItemText>{explain.label}</ListItemText>
           </MenuItem>
@@ -268,7 +268,7 @@ export function HubRunMenu({
         {larger && (
           <MenuItem onClick={pick(larger.onClick)}>
             <ListItemIcon>
-              <Iconify icon="solar:magic-stick-3-linear" width={16} />
+              <Iconify icon="solar:magic-stick-3-linear" width={14} />
             </ListItemIcon>
             <ListItemText secondary="The same question on a random 1,000">
               {larger.label}
@@ -278,7 +278,7 @@ export function HubRunMenu({
         {larger && <Divider />}
         <MenuItem disabled={!canEdit} onClick={pick(onEditAsNew)}>
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={16} />
+            <Iconify icon="solar:pen-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Edit as a new question</ListItemText>
         </MenuItem>
@@ -287,19 +287,19 @@ export function HubRunMenu({
           onClick={pick(() => onOpenEvaluator(evaluator))}
         >
           <ListItemIcon>
-            <Iconify icon="solar:checklist-linear" width={16} />
+            <Iconify icon="solar:checklist-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Open the evaluator in Evals</ListItemText>
         </MenuItem>
         <MenuItem disabled={!onExport} onClick={pick(onExport)}>
           <ListItemIcon>
-            <Iconify icon="solar:download-linear" width={16} />
+            <Iconify icon="solar:download-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Export answers (CSV)</ListItemText>
         </MenuItem>
         <MenuItem onClick={pick(onCopyLink)}>
           <ListItemIcon>
-            <Iconify icon="solar:link-linear" width={16} />
+            <Iconify icon="solar:link-linear" width={14} />
           </ListItemIcon>
           <ListItemText>Copy link to this run</ListItemText>
         </MenuItem>
@@ -313,7 +313,7 @@ export function HubRunMenu({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:trash-bin-trash-linear" width={16} />
+            <Iconify icon="solar:trash-bin-trash-linear" width={14} />
           </ListItemIcon>
           <ListItemText secondary={deleteDisabledReason || undefined}>
             Delete

@@ -82,7 +82,7 @@ export default function SampleSizePicker({
                 },
               }}
             >
-              <Iconify icon="solar:info-circle-linear" width={14} />
+              <Iconify icon="solar:info-circle-linear" width={13} />
             </Box>
           </CustomTooltip>
         )}
@@ -123,7 +123,7 @@ export default function SampleSizePicker({
           </Typography>
           <Iconify
             icon="solar:alt-arrow-down-linear"
-            width={14}
+            width={13}
             sx={{ alignSelf: "center", color: "text.secondary" }}
           />
         </ButtonBase>
@@ -138,7 +138,7 @@ export default function SampleSizePicker({
       >
         <ListSubheader
           disableSticky
-          sx={{ typography: "s3", lineHeight: "28px", color: "text.tertiary" }}
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.tertiary" }}
         >
           {`How many ${plural} to read (10 to 1,000)`}
         </ListSubheader>

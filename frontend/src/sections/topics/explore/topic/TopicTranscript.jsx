@@ -172,8 +172,8 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
               size="small"
               variant="outlined"
               color="inherit"
-              startIcon={<Iconify icon="solar:routing-2-linear" width={14} />}
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+              startIcon={<Iconify icon="solar:routing-2-linear" width={13} />}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
               onClick={onFixPlan}
             >
               Fix plan
@@ -188,7 +188,7 @@ export function EndedBadly({ days, release, fix, onFixPlan, openAll, units }) {
               color="inherit"
               component={RouterLink}
               to={openAll.to}
-              endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+              endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
             >
               Open all
             </Button>
@@ -295,7 +295,7 @@ export default function TopicTranscript({
               to={observe}
               aria-label={`Open this ${unitOne} in Observe`}
             >
-              <Iconify icon="solar:square-top-down-linear" width={16} />
+              <Iconify icon="solar:square-top-down-linear" width={14} />
             </IconButton>
           </Tooltip>
         )}
@@ -373,7 +373,7 @@ export default function TopicTranscript({
                           icon={
                             <Iconify
                               icon="solar:danger-circle-linear"
-                              width={14}
+                              width={13}
                             />
                           }
                           label="Broke here"

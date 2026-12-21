@@ -68,7 +68,7 @@ function ChoiceButton({ label, value, open, onClick }) {
       </Typography>
       <Iconify
         icon="solar:alt-arrow-down-linear"
-        width={12}
+        width={11}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
     </ButtonBase>
@@ -525,7 +525,7 @@ export function HowButton({ popover }) {
         aria-haspopup="dialog"
         onClick={popover.onOpen}
       >
-        <Iconify icon="solar:info-circle-linear" width={16} />
+        <Iconify icon="solar:info-circle-linear" width={14} />
       </IconButton>
     </Tooltip>
   );
@@ -547,7 +547,7 @@ export function MapMore({
   const tick = (on) => (
     <Iconify
       icon="solar:check-read-linear"
-      width={16}
+      width={14}
       sx={{ visibility: on ? "visible" : "hidden", mr: 1 }}
     />
   );
@@ -560,7 +560,7 @@ export function MapMore({
           aria-haspopup="menu"
           onClick={(event) => setAnchor(event.currentTarget)}
         >
-          <Iconify icon="solar:menu-dots-bold" width={16} />
+          <Iconify icon="solar:menu-dots-bold" width={14} />
         </IconButton>
       </Tooltip>
       <Menu
@@ -788,7 +788,7 @@ export function MapLegend({ scale, marks, isolated, onIsolate, unit, onHow }) {
             aria-label="Position = how similar conversations are. Axes have no units. How this map is made"
             onClick={onHow}
           >
-            <Iconify icon="solar:info-circle-linear" width={14} />
+            <Iconify icon="solar:info-circle-linear" width={13} />
           </IconButton>
         </Tooltip>
       </Stack>

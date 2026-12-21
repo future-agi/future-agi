@@ -205,7 +205,7 @@ export default function MapCard({
         <Button
           size="small"
           color="inherit"
-          endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+          endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
           onClick={onOpenFull}
         >
           Open full view

@@ -192,7 +192,7 @@ function MoreItem({ icon, label, onClick, disabled }) {
   return (
     <MenuItem onClick={onClick} disabled={disabled}>
       <ListItemIcon>
-        <Iconify icon={icon} width={16} />
+        <Iconify icon={icon} width={14} />
       </ListItemIcon>
       {label}
     </MenuItem>
@@ -304,7 +304,7 @@ export function PanelFooter({
             size="small"
             color="inherit"
             startIcon={
-              <Iconify icon="solar:question-circle-linear" width={14} />
+              <Iconify icon="solar:question-circle-linear" width={13} />
             }
             onClick={() => onWhy(topic)}
           >
@@ -330,7 +330,7 @@ export function PanelFooter({
             aria-haspopup="menu"
             onClick={(event) => setMore(event.currentTarget)}
           >
-            <Iconify icon="solar:menu-dots-bold" width={16} />
+            <Iconify icon="solar:menu-dots-bold" width={14} />
           </IconButton>
         </Tooltip>
       )}

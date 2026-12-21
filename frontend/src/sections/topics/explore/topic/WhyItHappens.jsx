@@ -54,7 +54,7 @@ export default function WhyItHappens({
             state={whyState}
             size="small"
             variant="text"
-            endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
+            endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
           >
             See why
           </Button>
@@ -106,7 +106,7 @@ export default function WhyItHappens({
         <Stack direction="row" alignItems="flex-start" gap={0.75}>
           <Iconify
             icon="solar:routing-2-linear"
-            width={14}
+            width={13}
             aria-hidden="true"
             sx={{ mt: 0.25, color: "text.secondary", flexShrink: 0 }}
           />
