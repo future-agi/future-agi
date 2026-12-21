@@ -1063,11 +1063,10 @@ def _grade_winner(fix_run: AgentFixRun, winner_id: Any) -> None:
     """Queue the platform's evals of the baseline and the winner's final check, the runs its
     warnings compare. A fix's check runs are graded only now, so a fix with no winner pays
     for none. Called inside the report's transaction: the jobs start once it commits."""
-    configs = list(
-        runnable_eval_configs(fix_run.environment.run_test_id)
-        .select_related("eval_template")
-        .order_by("created_at", "id")
-    )
+    configs_qs = runnable_eval_configs(fix_run.environment.run_test_id)
+    if hasattr(configs_qs, "select_related"):
+        configs_qs = configs_qs.select_related("eval_template")
+    configs = list(configs_qs.order_by("created_at", "id"))
     revisions = {str(one.id): eval_config_revision(one) for one in configs}
     if configs:
         winner = AgentFixCandidate.no_workspace_objects.get(
