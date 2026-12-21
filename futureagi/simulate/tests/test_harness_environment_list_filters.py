@@ -623,6 +623,13 @@ def test_agent_type_filter_matches_settings_over_contract_precedence(
         metadata={"desktop_environment": True},
     )
     _contract(desktop_settings_voice_contract, {"modality": "voice"})
+    # Disabled desktop_environment dict must not match as computer.
+    desktop_disabled_voice_contract = _payload(
+        _environment(agent, 4),
+        agent={"connector": "auto"},
+        metadata={"desktop_environment": {"enabled": False}},
+    )
+    _contract(desktop_disabled_voice_contract, {"modality": "voice"})
 
     all_rows = {
         row["id"]: row["agent_type"] for row in _get(auth_client, workspace)["results"]
@@ -630,6 +637,7 @@ def test_agent_type_filter_matches_settings_over_contract_precedence(
     assert all_rows[str(browser_settings_desktop_contract.id)] == "browser"
     assert all_rows[str(browser_settings_voice_contract.id)] == "browser"
     assert all_rows[str(desktop_settings_voice_contract.id)] == "computer"
+    assert all_rows[str(desktop_disabled_voice_contract.id)] == "voice"
 
     assert _ids(_get(auth_client, workspace, agent_type="browser")) == {
         str(browser_settings_desktop_contract.id),
@@ -638,7 +646,9 @@ def test_agent_type_filter_matches_settings_over_contract_precedence(
     assert _ids(_get(auth_client, workspace, agent_type="computer")) == {
         str(desktop_settings_voice_contract.id),
     }
-    assert _ids(_get(auth_client, workspace, agent_type="voice")) == set()
+    assert _ids(_get(auth_client, workspace, agent_type="voice")) == {
+        str(desktop_disabled_voice_contract.id),
+    }
 
 
 @pytest.mark.django_db

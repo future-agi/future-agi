@@ -1037,7 +1037,7 @@ def _payload_desktop_q() -> Q:
         Q(payload__metadata__desktop_environment__isnull=False)
         & ~Q(payload__metadata__desktop_environment=False)
         & ~Q(payload__metadata__desktop_environment={})
-        & ~Q(payload__metadata__desktop_environment__enabled=False)
+        & ~Q(payload__metadata__desktop_environment__contains={"enabled": False})
     )
 
 
