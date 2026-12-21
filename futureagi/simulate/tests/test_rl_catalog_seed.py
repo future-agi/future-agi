@@ -10,6 +10,7 @@ import tarfile
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -579,6 +580,7 @@ class _FakeStorageClient:
         self.objects: dict[tuple[str, str], tuple[bytes, str]] = {}
         self.put_calls: list[tuple[str, str]] = []
         self.stat_calls: list[tuple[str, str]] = []
+        self.get_calls: list[tuple[str, str]] = []
 
     def bucket_exists(self, bucket: str) -> bool:
         return True
@@ -589,6 +591,24 @@ class _FakeStorageClient:
             raise FileNotFoundError(key)
         body, content_type = self.objects[(bucket, key)]
         return SimpleNamespace(size=len(body), content_type=content_type)
+
+    def get_object(self, bucket: str, key: str) -> Any:
+        self.get_calls.append((bucket, key))
+        if (bucket, key) not in self.objects:
+            raise FileNotFoundError(key)
+        body, _content_type = self.objects[(bucket, key)]
+
+        class _Resp:
+            def read(self) -> bytes:
+                return body
+
+            def close(self) -> None:
+                return None
+
+            def release_conn(self) -> None:
+                return None
+
+        return _Resp()
 
     def put_object(
         self,
@@ -737,6 +757,7 @@ def test_unpack_catalog_bundle_accepts_valid_and_rejects_unsafe_members(
             "shards/train_0.sqlite.gz": b"shard-bytes",
             "manifest.sha256": b"deadbeef  shards/train_0.sqlite.gz\n",
             "ATTRIBUTION.md": b"Attribution\n",
+            "UPSTREAM_LICENSE": b"MIT License\n",
         }
     )
     dest = tmp_path / "good"
@@ -744,6 +765,7 @@ def test_unpack_catalog_bundle_accepts_valid_and_rejects_unsafe_members(
     rl_catalog_seed.unpack_catalog_bundle(good, dest)
     assert (dest / "shards" / "train_0.sqlite.gz").read_bytes() == b"shard-bytes"
     assert (dest / "ATTRIBUTION.md").read_text(encoding="utf-8") == "Attribution\n"
+    assert (dest / "UPSTREAM_LICENSE").read_text(encoding="utf-8") == "MIT License\n"
 
     # Symlink rejected
     sym_buf = io.BytesIO()
@@ -894,6 +916,20 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
             "environment/release.json": json.dumps({"digest": fleurs_env_digest}).encode(),
             "suite/suite.json": json.dumps(
                 {"source": "corpus", "digest": fleurs_suite_digest}
+            ).encode(),
+            "suite/corpus.json": json.dumps(
+                {
+                    "schema_version": rl_corpora.CORPUS_DOCUMENT_SCHEMA,
+                    "sources": [
+                        {
+                            "path": "af_za/train/0.parquet",
+                            "size": 1024,
+                            "etag": '"e1"',
+                            "remote_url": "https://huggingface.co/api/datasets/google/fleurs/parquet/af_za/train/0.parquet",
+                        }
+                    ],
+                    "shards": [],
+                }
             ).encode(),
             "shards/train_0.sqlite.gz": b"fleurs-train-shard",
             "shards/test_0.sqlite.gz": b"fleurs-test-shard",
@@ -1082,6 +1118,9 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
             "environment_digest": fleurs_env_digest,
             "archive_sha256": hashlib.sha256(fleurs_archive).hexdigest(),
             "file_count": 2,
+            "suite_source": "corpus",
+            "corpus_registered": True,
+            "missing_sources": [],
         }
         assert (
             "test-bucket",
@@ -1110,7 +1149,8 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
         assert fetch_calls == []
         assert len(fake_storage.put_calls) == put_count_before
 
-        # Unreachable host short-circuits remaining downloads after first failure
+        # Unreachable host short-circuits remaining downloads after first failure,
+        # while still upserting validated catalog metadata rows for offline deploys (P2-1).
         unreachable_calls: list[str] = []
 
         def offline_fetch(url: str, *, sha256: str, size: int) -> bytes:
@@ -1119,6 +1159,7 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
 
         fresh_storage = _FakeStorageClient()
         stored_rows.clear()
+        registered_suites.clear()
         offline = rl_catalog_seed.seed_rl_catalog(
             manifest_path=manifest_file,
             only=["fleurs_asr", "wordle", "nayana_ocr"],
@@ -1130,16 +1171,19 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
         assert len(unreachable_calls) == 1
         assert "unreachable" in offline.failed["fleurs_asr"]
         assert offline.failed["wordle"].startswith("not tried:")
-        # BYO metadata entry does not require download and still registers cleanly
-        assert offline.registered == ["nayana_ocr"]
+        assert offline.registered == ["fleurs_asr", "wordle", "nayana_ocr"]
+        assert offline.locked == []
+        assert set(stored_rows.keys()) == {"fleurs_asr", "wordle", "nayana_ocr"}
 
-        # Unconfigured bucket fails cleanly with catalog_bucket_unconfigured and zero downloads
+        # Unconfigured bucket fails cleanly with catalog_bucket_unconfigured, zero downloads,
+        # and still upserts the validated catalog metadata row (P2-1).
         bucket_fetch_calls: list[str] = []
 
         def tracked_fetch(url: str, *, sha256: str, size: int) -> bytes:
             bucket_fetch_calls.append(url)
             return fake_fetch(url, sha256=sha256, size=size)
 
+        stored_rows.clear()
         with (
             override_settings(RL_CORPUS_BUCKET=""),
             patch.dict("os.environ", {"RL_CORPUS_BUCKET": "", "S3_BUCKET": ""}),
@@ -1153,6 +1197,8 @@ def test_seed_rl_catalog_download_bundles_idempotency_isolation_and_unreachable(
                 bucket=None,
             )
         assert no_bucket.failed == {"fleurs_asr": "catalog_bucket_unconfigured"}
+        assert no_bucket.registered == ["fleurs_asr"]
+        assert "fleurs_asr" in stored_rows
         assert bucket_fetch_calls == []
 
 
@@ -1269,3 +1315,506 @@ def test_read_grant_falls_back_to_s3_bucket_and_rl_catalog_prefix(
         rl_corpora.read_grant(playable, ttl_seconds=600)
     assert exc_info.value.status_code == 503
     assert exc_info.value.code == "corpus_bucket_unconfigured"
+
+
+def test_unpack_catalog_bundle_accepts_upstream_license_like_sarvam_and_smoldataenvs(
+    tmp_path: Path,
+) -> None:
+    """P1-1: sarvam_indic_ocr & smoldataenvs archives ship UPSTREAM_LICENSE at archive root."""
+    sarvam_like = _build_tar_gz(
+        {
+            "ATTRIBUTION.md": b"Sarvam Indic OCR Bench (CC-BY-4.0)\n",
+            "UPSTREAM_LICENSE": b"Creative Commons Attribution 4.0 International\n",
+            "manifest.sha256": b"deadbeef  suite/corpus.json\n",
+            "environment/release.json": b'{"name":"sarvam_indic_ocr"}',
+            "suite/suite.json": b'{"source":"corpus"}',
+            "suite/corpus.json": b'{"sources":[{"path":"sarvam_test.parquet","remote_url":null}]}',
+            "shards/test_0.sqlite.gz": b"shard-bytes",
+        }
+    )
+    smol_like = _build_tar_gz(
+        {
+            "ATTRIBUTION.md": b"SmolDataEnvs (Apache-2.0)\n",
+            "UPSTREAM_LICENSE": b"Apache License 2.0\n",
+            "manifest.sha256": b"deadbeef  suite/suite.json\n",
+            "environment/release.json": b'{"name":"smoldataenvs"}',
+            "suite/suite.json": b'{"source":"benchmark_bundle"}',
+        }
+    )
+    for label, blob in (("sarvam", sarvam_like), ("smol", smol_like)):
+        dest = tmp_path / label
+        dest.mkdir()
+        rl_catalog_seed.unpack_catalog_bundle(blob, dest)
+        assert (dest / "UPSTREAM_LICENSE").is_file()
+        assert (dest / "ATTRIBUTION.md").is_file()
+        assert (dest / "manifest.sha256").is_file()
+
+
+def test_read_grant_skips_presign_for_remote_url_sources_and_allows_egress_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P1-2: Hosted corpus read_grant omits https:// remote_url sources from bucket presigning
+    so ALK falls back to source.remote_url, while permitting their hostname in egress_hosts."""
+    corpus_doc = {
+        "schema_version": rl_corpora.CORPUS_DOCUMENT_SCHEMA,
+        "snapshot": "6c5e1f3ffdaf" + "0" * 52,
+        "adapter": "fleurs_asr",
+        "adapter_version": 1,
+        "split_rule": "doc-v1",
+        "groups": [{"key": "af_za.asr", "split": "train", "labels": {}, "count": 10}],
+        "shards": [
+            {
+                "group": 0,
+                "first": 0,
+                "count": 10,
+                "path": "shards/s0.sqlite.gz",
+                "size": 100,
+                "sha256": "1" * 64,
+            }
+        ],
+        "sources": [
+            {
+                "path": "af_za/train/0.parquet",
+                "size": 2048,
+                "etag": '"hf-etag-1"',
+                "remote_url": "https://huggingface.co/api/datasets/google/fleurs/parquet/af_za/train/0.parquet",
+            },
+            {
+                "path": "local/part0.parquet",
+                "size": 512,
+                "etag": '"local-etag"',
+                "remote_url": None,
+            },
+            {
+                "path": "non_https/part1.parquet",
+                "size": 256,
+                "etag": '"insecure-etag"',
+                "remote_url": "http://insecure.example.com/part1.parquet",
+            },
+        ],
+    }
+    archive = _build_tar_gz({"corpus.json": json.dumps(corpus_doc).encode("utf-8")})
+    suite = SimpleNamespace(
+        id="suite-fleurs",
+        name="fleurs_asr",
+        organization_id=None,
+        deleted=False,
+        object_key="releases/fleurs.tar.gz",
+        environment=SimpleNamespace(name="fleurs_asr", deleted=False),
+        manifest={
+            "source": "corpus",
+            "corpus": {
+                "snapshot": corpus_doc["snapshot"],
+                "license": {
+                    "spdx": "CC-BY-4.0",
+                    "commercial_use": True,
+                    "text_sha256": "a" * 64,
+                },
+            },
+        },
+    )
+    playable = SimpleNamespace(suite_release=suite)
+    presigned_keys: list[str] = []
+
+    def _fake_presign(bucket: str, key: str, *, expires: timedelta) -> str:
+        presigned_keys.append(key)
+        return f"https://storage.example.com/{bucket}/{key}?sig=ok"
+
+    monkeypatch.delenv("RL_CORPUS_PREFIX", raising=False)
+    with (
+        override_settings(RL_CORPUS_BUCKET="hosted-bucket", RL_CORPUS_PREFIX=""),
+        patch("simulate.services.harness_releases._download", return_value=archive),
+        patch(
+            "tfc.utils.storage_client.get_presigned_object_url",
+            side_effect=_fake_presign,
+        ),
+    ):
+        bundle = rl_corpora.read_grant(playable, ttl_seconds=600)
+
+    assert bundle is not None
+    # Shards + non-remote / non-https sources are presigned; https:// remote_url is NOT presigned
+    assert set(bundle["grant"]["urls"].keys()) == {
+        "shards/s0.sqlite.gz",
+        "local/part0.parquet",
+        "non_https/part1.parquet",
+    }
+    assert "af_za/train/0.parquet" not in bundle["grant"]["urls"]
+    assert presigned_keys == [
+        "rl-catalog/fleurs_asr/shards/s0.sqlite.gz",
+        "rl-catalog/fleurs_asr/local/part0.parquet",
+        "rl-catalog/fleurs_asr/non_https/part1.parquet",
+    ]
+    assert bundle["egress_hosts"] == ["huggingface.co", "storage.example.com"]
+    assert len(bundle["redact_values"]) == 3
+
+
+def test_stage_bundle_corpus_source_gate_mirror_recovery_and_db_reset_reregister(
+    tmp_path: Path,
+) -> None:
+    """P1-2 & P2-3: Corpus suites register/lock only when all non-remote sources exist in bucket
+    (remote_url sources pass automatically), recover once mirrored, and re-register after DB reset."""
+    canonical_hashes = json.loads(LICENSE_FIXTURE_PATH.read_text(encoding="utf-8"))
+
+    fleurs_env_digest = "sha256:" + "1" * 64
+    fleurs_suite_digest = "sha256:" + "2" * 64
+    fleurs_archive = _build_tar_gz(
+        {
+            "environment/release.json": json.dumps({"digest": fleurs_env_digest}).encode(),
+            "suite/suite.json": json.dumps(
+                {"source": "corpus", "digest": fleurs_suite_digest}
+            ).encode(),
+            "suite/corpus.json": json.dumps(
+                {
+                    "schema_version": rl_corpora.CORPUS_DOCUMENT_SCHEMA,
+                    "sources": [
+                        {
+                            "path": "af_za/train/0.parquet",
+                            "size": 4096,
+                            "etag": '"e1"',
+                            "remote_url": "https://huggingface.co/api/datasets/google/fleurs/parquet/af_za/train/0.parquet",
+                        }
+                    ],
+                    "shards": [],
+                }
+            ).encode(),
+            "shards/train_0.sqlite.gz": b"fleurs-shard",
+        }
+    )
+
+    sarvam_env_digest = "sha256:" + "3" * 64
+    sarvam_suite_digest = "sha256:" + "4" * 64
+    sarvam_archive = _build_tar_gz(
+        {
+            "environment/release.json": json.dumps({"digest": sarvam_env_digest}).encode(),
+            "suite/suite.json": json.dumps(
+                {"source": "corpus", "digest": sarvam_suite_digest}
+            ).encode(),
+            "suite/corpus.json": json.dumps(
+                {
+                    "schema_version": rl_corpora.CORPUS_DOCUMENT_SCHEMA,
+                    "sources": [
+                        {
+                            "path": "sarvam_test.parquet",
+                            "size": 8192,
+                            "etag": '"e2"',
+                            "remote_url": None,
+                        }
+                    ],
+                    "shards": [],
+                }
+            ).encode(),
+            "shards/test_0.sqlite.gz": b"sarvam-shard",
+            "UPSTREAM_LICENSE": b"CC-BY-4.0\n",
+        }
+    )
+
+    wordle_env_digest = "sha256:" + "5" * 64
+    wordle_suite_digest = "sha256:" + "6" * 64
+    wordle_archive = _build_tar_gz(
+        {
+            "environment/release.json": json.dumps({"digest": wordle_env_digest}).encode(),
+            "suite/suite.json": json.dumps(
+                {"source": "benchmark_bundle", "digest": wordle_suite_digest}
+            ).encode(),
+            "shards/tasks.json": b"{}",
+        }
+    )
+
+    manifest = {
+        "schema_version": "futureagi.catalog-manifest.v1",
+        "download_url": "https://github.com/future-agi/agent-learning-kit/releases/download/rl-catalog-v1/",
+        "bundles": [
+            {
+                "name": "fleurs_asr",
+                "spdx": "CC-BY-4.0",
+                "commercial_use": True,
+                "license_text_sha256": canonical_hashes["CC-BY-4.0"],
+                "backed_task_count": 100,
+                "upstream_total_tasks": 100,
+                "split_counts": {"train": 80, "test": 20},
+                "environment_digest": fleurs_env_digest,
+                "suite_digest": fleurs_suite_digest,
+                "sealed_at": "2026-12-17T14:21:17Z",
+                "archive": "rl-catalog-fleurs_asr.tar.gz",
+                "archive_sha256": hashlib.sha256(fleurs_archive).hexdigest(),
+                "archive_size": len(fleurs_archive),
+            },
+            {
+                "name": "sarvam_indic_ocr",
+                "spdx": "CC-BY-4.0",
+                "commercial_use": True,
+                "license_text_sha256": canonical_hashes["CC-BY-4.0"],
+                "backed_task_count": 50,
+                "upstream_total_tasks": 50,
+                "split_counts": {"test": 50},
+                "environment_digest": sarvam_env_digest,
+                "suite_digest": sarvam_suite_digest,
+                "sealed_at": "2026-12-17T14:21:17Z",
+                "archive": "rl-catalog-sarvam_indic_ocr.tar.gz",
+                "archive_sha256": hashlib.sha256(sarvam_archive).hexdigest(),
+                "archive_size": len(sarvam_archive),
+            },
+            {
+                "name": "wordle",
+                "spdx": "Apache-2.0",
+                "commercial_use": True,
+                "license_text_sha256": canonical_hashes["Apache-2.0"],
+                "backed_task_count": 50,
+                "upstream_total_tasks": 50,
+                "split_counts": {"train": 40, "test": 10},
+                "environment_digest": wordle_env_digest,
+                "suite_digest": wordle_suite_digest,
+                "sealed_at": "2026-12-17T14:21:17Z",
+                "archive": "rl-catalog-wordle.tar.gz",
+                "archive_sha256": hashlib.sha256(wordle_archive).hexdigest(),
+                "archive_size": len(wordle_archive),
+            },
+        ],
+    }
+    manifest_file = tmp_path / "catalog.json"
+    manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+
+    archives = {
+        "rl-catalog-fleurs_asr.tar.gz": fleurs_archive,
+        "rl-catalog-sarvam_indic_ocr.tar.gz": sarvam_archive,
+        "rl-catalog-wordle.tar.gz": wordle_archive,
+    }
+    fetch_calls: list[str] = []
+
+    def fake_fetch(url: str, *, sha256: str, size: int) -> bytes:
+        fname = url.rsplit("/", 1)[-1]
+        fetch_calls.append(fname)
+        return archives[fname]
+
+    storage = _FakeStorageClient()
+    stored_rows: dict[str, dict[str, object]] = {}
+    registered_suites: dict[str, SimpleNamespace] = {}
+    locked_suites: list[str] = []
+
+    def fake_resolve_suite(digest: str):
+        return registered_suites.get(digest)
+
+    def fake_register_release(env_dir: Path, suite_dir: Path, *, organization=None):
+        env_doc = json.loads((env_dir / "release.json").read_text(encoding="utf-8"))
+        suite_doc = json.loads((suite_dir / "suite.json").read_text(encoding="utf-8"))
+        env_obj = SimpleNamespace(digest=env_doc["digest"])
+        suite_obj = SimpleNamespace(pk=f"pk-{suite_doc['digest'][-4:]}", digest=suite_doc["digest"])
+        registered_suites[suite_doc["digest"]] = suite_obj
+        return env_obj, suite_obj
+
+    def fake_lock_release(suite):
+        locked_suites.append(suite.digest)
+
+    def fake_registered(entry: dict[str, object]) -> bool:
+        existing = stored_rows.get(str(entry["name"]))
+        if existing is None:
+            return False
+        expected_suite = fake_resolve_suite(str(entry.get("suite_digest") or ""))
+        return existing.get("suite_id") == getattr(expected_suite, "pk", None)
+
+    def fake_upsert(validated: dict[str, object]) -> bool:
+        suite_obj = fake_resolve_suite(str(validated.get("suite_digest") or ""))
+        stored_rows[str(validated["name"])] = {
+            **validated,
+            "suite_id": getattr(suite_obj, "pk", None),
+        }
+        return suite_obj is not None
+
+    with (
+        patch.object(rl_catalog_seed, "ensure_bucket"),
+        patch.object(rl_catalog_seed, "_resolve_system_suite", side_effect=fake_resolve_suite),
+        patch.object(rl_catalog_seed, "registered", side_effect=fake_registered),
+        patch.object(rl_catalog_seed, "_upsert_entry", side_effect=fake_upsert),
+        patch.object(rl_catalog_seed.transaction, "atomic"),
+        patch.object(rl_catalog_seed.logger, "warning") as warn_mock,
+        patch(
+            "simulate.services.harness_releases.register_release",
+            side_effect=fake_register_release,
+        ),
+        patch(
+            "simulate.services.harness_release_locks.lock_release",
+            side_effect=fake_lock_release,
+        ),
+    ):
+        # Run 1: fleurs_asr registers & locks (all remote_url); sarvam_indic_ocr skips lock (missing parquet)
+        first = rl_catalog_seed.seed_rl_catalog(
+            manifest_path=manifest_file,
+            download_bundles=True,
+            fetch=fake_fetch,
+            storage_client=storage,
+            bucket="test-bucket",
+        )
+        assert first.failed == {}
+        assert first.registered == ["fleurs_asr", "sarvam_indic_ocr", "wordle"]
+        assert first.locked == ["fleurs_asr"]
+        assert locked_suites == [fleurs_suite_digest]
+        assert ("test-bucket", "rl-catalog/sarvam_indic_ocr/shards/test_0.sqlite.gz") in storage.objects
+        assert stored_rows["sarvam_indic_ocr"]["suite_id"] is None
+        assert any(
+            call.args and call.args[0] == "rl_catalog_corpus_sources_missing"
+            for call in warn_mock.call_args_list
+        )
+
+        # Run 2 (still missing sarvam_test.parquet): ZERO downloads, ZERO puts
+        fetch_calls.clear()
+        puts_before = len(storage.put_calls)
+        second = rl_catalog_seed.seed_rl_catalog(
+            manifest_path=manifest_file,
+            download_bundles=True,
+            fetch=fake_fetch,
+            storage_client=storage,
+            bucket="test-bucket",
+        )
+        assert second.present == ["fleurs_asr", "sarvam_indic_ocr", "wordle"]
+        assert fetch_calls == []
+        assert len(storage.put_calls) == puts_before
+
+        # Run 3 (DB reset with persisted bucket — P2-3): fleurs_asr re-registers & locks
+        # with ZERO shard re-uploads, while non-corpus wordle is NOT re-downloaded
+        stored_rows.clear()
+        registered_suites.clear()
+        locked_suites.clear()
+        fetch_calls.clear()
+        puts_before_reset = len(storage.put_calls)
+        after_reset = rl_catalog_seed.seed_rl_catalog(
+            manifest_path=manifest_file,
+            download_bundles=True,
+            fetch=fake_fetch,
+            storage_client=storage,
+            bucket="test-bucket",
+        )
+        assert after_reset.failed == {}
+        assert after_reset.registered == ["fleurs_asr", "sarvam_indic_ocr", "wordle"]
+        assert after_reset.locked == ["fleurs_asr"]
+        assert locked_suites == [fleurs_suite_digest]
+        assert fetch_calls == ["rl-catalog-fleurs_asr.tar.gz"]
+        assert len(storage.put_calls) == puts_before_reset
+
+        # Run 4 (mirror sarvam_test.parquet into bucket): sarvam_indic_ocr now registers & locks!
+        storage.objects[("test-bucket", "rl-catalog/sarvam_indic_ocr/sarvam_test.parquet")] = (
+            b"PAR1-body-PAR1",
+            "application/octet-stream",
+        )
+        fetch_calls.clear()
+        puts_before_mirror = list(storage.put_calls)
+        after_mirror = rl_catalog_seed.seed_rl_catalog(
+            manifest_path=manifest_file,
+            download_bundles=True,
+            fetch=fake_fetch,
+            storage_client=storage,
+            bucket="test-bucket",
+        )
+        assert after_mirror.failed == {}
+        assert after_mirror.registered == ["sarvam_indic_ocr"]
+        assert after_mirror.locked == ["sarvam_indic_ocr"]
+        assert fetch_calls == ["rl-catalog-sarvam_indic_ocr.tar.gz"]
+        new_puts = storage.put_calls[len(puts_before_mirror) :]
+        # Only marker updated; shard was NOT re-uploaded
+        assert new_puts == [
+            ("test-bucket", f"rl-catalog/sarvam_indic_ocr/.staged.{sarvam_suite_digest}.json")
+        ]
+
+
+def test_storage_oserror_does_not_short_circuit_subsequent_downloads(
+    tmp_path: Path,
+) -> None:
+    """P2-2: OSError from storage_client must NOT set unreachable and abort later downloads."""
+    canonical_hashes = json.loads(LICENSE_FIXTURE_PATH.read_text(encoding="utf-8"))
+    env1, suite1 = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+    env2, suite2 = "sha256:" + "3" * 64, "sha256:" + "4" * 64
+    arch1 = _build_tar_gz(
+        {
+            "environment/release.json": json.dumps({"digest": env1}).encode(),
+            "suite/suite.json": json.dumps({"source": "benchmark_bundle", "digest": suite1}).encode(),
+            "shards/a.json": b"{}",
+        }
+    )
+    arch2 = _build_tar_gz(
+        {
+            "environment/release.json": json.dumps({"digest": env2}).encode(),
+            "suite/suite.json": json.dumps({"source": "benchmark_bundle", "digest": suite2}).encode(),
+            "shards/b.json": b"{}",
+        }
+    )
+    manifest = {
+        "schema_version": "futureagi.catalog-manifest.v1",
+        "download_url": "https://github.com/future-agi/agent-learning-kit/releases/download/rl-catalog-v1/",
+        "bundles": [
+            {
+                "name": "wordle",
+                "spdx": "Apache-2.0",
+                "commercial_use": True,
+                "license_text_sha256": canonical_hashes["Apache-2.0"],
+                "backed_task_count": 10,
+                "upstream_total_tasks": 10,
+                "split_counts": {"train": 10},
+                "environment_digest": env1,
+                "suite_digest": suite1,
+                "sealed_at": "2026-12-17T14:21:17Z",
+                "archive": "rl-catalog-wordle.tar.gz",
+                "archive_sha256": hashlib.sha256(arch1).hexdigest(),
+                "archive_size": len(arch1),
+            },
+            {
+                "name": "watercolour",
+                "spdx": "Apache-2.0",
+                "commercial_use": True,
+                "license_text_sha256": canonical_hashes["Apache-2.0"],
+                "backed_task_count": 10,
+                "upstream_total_tasks": 10,
+                "split_counts": {"train": 10},
+                "environment_digest": env2,
+                "suite_digest": suite2,
+                "sealed_at": "2026-12-17T14:21:17Z",
+                "archive": "rl-catalog-watercolour.tar.gz",
+                "archive_sha256": hashlib.sha256(arch2).hexdigest(),
+                "archive_size": len(arch2),
+            },
+        ],
+    }
+    manifest_file = tmp_path / "catalog.json"
+    manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+
+    class _FlakyStorage(_FakeStorageClient):
+        def put_object(self, bucket, key, stream, length, *, content_type="application/octet-stream"):
+            if key.startswith("rl-catalog/wordle/"):
+                raise OSError("MinIO connection reset")
+            super().put_object(bucket, key, stream, length, content_type=content_type)
+
+    fetch_calls: list[str] = []
+    archives = {
+        "rl-catalog-wordle.tar.gz": arch1,
+        "rl-catalog-watercolour.tar.gz": arch2,
+    }
+
+    def fake_fetch(url: str, *, sha256: str, size: int) -> bytes:
+        fname = url.rsplit("/", 1)[-1]
+        fetch_calls.append(fname)
+        return archives[fname]
+
+    stored_rows: dict[str, dict[str, object]] = {}
+
+    with (
+        patch.object(rl_catalog_seed, "ensure_bucket"),
+        patch.object(rl_catalog_seed, "_resolve_system_suite", return_value=None),
+        patch.object(rl_catalog_seed, "registered", return_value=False),
+        patch.object(
+            rl_catalog_seed,
+            "_upsert_entry",
+            side_effect=lambda v: (stored_rows.__setitem__(v["name"], dict(v)), False)[1],
+        ),
+    ):
+        result = rl_catalog_seed.seed_rl_catalog(
+            manifest_path=manifest_file,
+            download_bundles=True,
+            fetch=fake_fetch,
+            storage_client=_FlakyStorage(),
+            bucket="test-bucket",
+        )
+
+    # Both bundles were fetched — storage OSError on wordle did NOT short-circuit watercolour!
+    assert fetch_calls == ["rl-catalog-wordle.tar.gz", "rl-catalog-watercolour.tar.gz"]
+    assert result.failed == {"wordle": "MinIO connection reset"}
+    assert "unreachable" not in result.failed["wordle"]
+    assert result.registered == ["watercolour"]
+    assert "watercolour" in stored_rows

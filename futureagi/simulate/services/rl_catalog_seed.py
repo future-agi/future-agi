@@ -69,7 +69,9 @@ MAX_BUNDLE_FILES = 5_000
 DOWNLOAD_TIMEOUT = httpx.Timeout(120, connect=10)
 UNREACHABLE: tuple[type[BaseException], ...] = (httpx.HTTPError, OSError)
 ALLOWED_BUNDLE_DIRS = frozenset({"environment", "suite", "shards"})
-ALLOWED_BUNDLE_ROOT_FILES = frozenset({"manifest.sha256", "ATTRIBUTION.md"})
+ALLOWED_BUNDLE_ROOT_FILES = frozenset(
+    {"manifest.sha256", "ATTRIBUTION.md", "UPSTREAM_LICENSE"}
+)
 
 
 class CatalogSeedError(Exception):
@@ -489,6 +491,118 @@ def unpack_catalog_bundle(archive: bytes, destination: Path) -> None:
         raise CatalogSeedError(f"invalid catalog bundle archive: {exc}") from exc
 
 
+def _is_not_found_error(exc: BaseException) -> bool:
+    if isinstance(exc, (FileNotFoundError, KeyError)):
+        return True
+    if isinstance(exc, S3Error):
+        status = getattr(getattr(exc, "response", None), "status", None)
+        return (
+            exc.code in {"NoSuchKey", "NoSuchObject", "NoSuchBucket", "NotFound"}
+            or status == 404
+        )
+    return False
+
+
+def _object_exists(client: Any, bucket: str, key: str) -> bool:
+    try:
+        client.stat_object(bucket, key)
+        return True
+    except Exception as exc:
+        if _is_not_found_error(exc):
+            return False
+        raise
+
+
+def _https_remote_url(source: Mapping[str, Any]) -> str | None:
+    raw = source.get("remote_url")
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    return cleaned
+
+
+def _missing_corpus_sources(
+    name: str,
+    corpus_doc: Mapping[str, Any],
+    *,
+    client: Any,
+    bucket: str,
+) -> list[str]:
+    """Return object keys of non-remote corpus sources absent from ``bucket``."""
+    sources = corpus_doc.get("sources")
+    if sources is None:
+        return []
+    if not isinstance(sources, list):
+        raise CatalogSeedError(f"{name}: suite/corpus.json sources must be a list")
+    raw_prefix = str(corpus_doc.get("prefix") or "").strip().strip("/")
+    prefix = raw_prefix or f"rl-catalog/{name}"
+    missing: list[str] = []
+    for src in sources:
+        if not isinstance(src, Mapping):
+            raise CatalogSeedError(
+                f"{name}: suite/corpus.json source entry must be an object"
+            )
+        if _https_remote_url(src) is not None:
+            continue
+        rel_path = str(src.get("path") or "").strip().lstrip("/")
+        if not rel_path:
+            raise CatalogSeedError(
+                f"{name}: suite/corpus.json source entry is missing path"
+            )
+        object_key = f"{prefix}/{rel_path}"
+        if not _object_exists(client, bucket, object_key):
+            missing.append(object_key)
+    return missing
+
+
+def _read_staging_marker(
+    entry: Mapping[str, Any],
+    *,
+    storage_client: Any = None,
+    bucket: str | None = None,
+) -> dict[str, Any] | None:
+    """Read the bundle's idempotency marker from object storage, or ``None`` if absent."""
+    name = str(entry.get("name") or "").strip()
+    suite_digest = str(entry.get("suite_digest") or "").strip()
+    if not name or not suite_digest:
+        return None
+    target_bucket = catalog_storage_bucket(bucket)
+    if not target_bucket:
+        raise CatalogSeedError("catalog_bucket_unconfigured")
+    client = storage_client if storage_client is not None else get_storage_client()
+    marker_key = _staging_marker_key(name, suite_digest)
+    if hasattr(client, "get_object"):
+        try:
+            resp = client.get_object(target_bucket, marker_key)
+        except Exception as exc:
+            if _is_not_found_error(exc):
+                return None
+            raise
+        try:
+            raw = resp.read()
+        finally:
+            close = getattr(resp, "close", None)
+            if callable(close):
+                close()
+            release = getattr(resp, "release_conn", None)
+            if callable(release):
+                release()
+        try:
+            parsed = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {} if _object_exists(client, target_bucket, marker_key) else None
+
+
 def _bundle_staged(
     entry: Mapping[str, Any],
     *,
@@ -504,20 +618,117 @@ def _bundle_staged(
     if not target_bucket:
         raise CatalogSeedError("catalog_bucket_unconfigured")
     client = storage_client if storage_client is not None else get_storage_client()
-    marker_key = _staging_marker_key(name, suite_digest)
-    try:
-        client.stat_object(target_bucket, marker_key)
-        return True
-    except S3Error as exc:
-        status = getattr(getattr(exc, "response", None), "status", None)
-        if (
-            exc.code in {"NoSuchKey", "NoSuchObject", "NoSuchBucket", "NotFound"}
-            or status == 404
-        ):
-            return False
-        raise
-    except (FileNotFoundError, KeyError):
+    return _object_exists(client, target_bucket, _staging_marker_key(name, suite_digest))
+
+
+def _needs_corpus_registration(
+    entry: Mapping[str, Any],
+    marker: Mapping[str, Any],
+    *,
+    client: Any,
+    bucket: str,
+) -> bool:
+    """Return True when an already-staged corpus bundle still needs DB registration.
+
+    Handles DB resets against a persisted bucket (P2-3) and newly mirrored non-remote
+    corpus sources without triggering unnecessary re-downloads for non-corpus bundles
+    or corpora whose non-remote sources are still absent.
+    """
+    suite_digest = str(entry.get("suite_digest") or "").strip()
+    if not suite_digest or _resolve_system_suite(suite_digest) is not None:
         return False
+    if marker.get("suite_source") != "corpus":
+        return False
+    prev_missing = marker.get("missing_sources")
+    if isinstance(prev_missing, list) and prev_missing:
+        still_missing = [
+            key
+            for key in prev_missing
+            if isinstance(key, str) and key and not _object_exists(client, bucket, key)
+        ]
+        if still_missing:
+            logger.warning(
+                "rl_catalog_corpus_sources_missing",
+                name=str(entry.get("name") or ""),
+                suite_digest=suite_digest,
+                missing_count=len(still_missing),
+                missing_sources=still_missing[:5],
+            )
+            return False
+    return True
+
+
+def _register_corpus_suite_if_ready(
+    name: str,
+    entry: Mapping[str, Any],
+    root: Path,
+    *,
+    client: Any,
+    bucket: str,
+) -> tuple[str | None, list[str], bool]:
+    """Inspect unpacked ``suite/suite.json`` & ``suite/corpus.json`` and register if ready.
+
+    Returns ``(suite_source, missing_sources, corpus_registered)``.
+    """
+    suite_digest = str(entry.get("suite_digest") or "").strip()
+    suite_manifest_path = root / "suite" / "suite.json"
+    if not suite_manifest_path.is_file():
+        return (None, [], False)
+    try:
+        suite_doc = json.loads(suite_manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CatalogSeedError(
+            f"{name}: invalid suite/suite.json in bundle: {exc}"
+        ) from exc
+    if not isinstance(suite_doc, dict):
+        return (None, [], False)
+    suite_source = str(suite_doc.get("source") or "").strip() or None
+    if suite_source != "corpus":
+        return (suite_source, [], False)
+
+    corpus_path = root / "suite" / "corpus.json"
+    if not corpus_path.is_file():
+        raise CatalogSeedError(f"{name}: corpus bundle is missing suite/corpus.json")
+    try:
+        corpus_doc = json.loads(corpus_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise CatalogSeedError(
+            f"{name}: invalid suite/corpus.json in bundle: {exc}"
+        ) from exc
+    if not isinstance(corpus_doc, dict):
+        raise CatalogSeedError(f"{name}: suite/corpus.json must be a JSON object")
+
+    missing = _missing_corpus_sources(name, corpus_doc, client=client, bucket=bucket)
+    if missing:
+        logger.warning(
+            "rl_catalog_corpus_sources_missing",
+            name=name,
+            suite_digest=suite_digest,
+            missing_count=len(missing),
+            missing_sources=missing[:5],
+        )
+        return (suite_source, missing, False)
+
+    if _resolve_system_suite(suite_digest) is None:
+        from simulate.services.harness_release_locks import lock_release
+        from simulate.services.harness_releases import register_release
+
+        with transaction.atomic():
+            environment, suite = register_release(
+                root / "environment",
+                root / "suite",
+                organization=None,
+            )
+            env_digest = str(entry.get("environment_digest") or "").strip()
+            if (env_digest and environment.digest != env_digest) or (
+                suite.digest != suite_digest
+            ):
+                raise CatalogSeedError(
+                    f"{name}: bundle releases ({environment.digest}, {suite.digest}) "
+                    f"do not match manifest"
+                )
+        lock_release(suite)
+    return (suite_source, [], True)
 
 
 def _stage_bundle(
@@ -526,6 +737,8 @@ def _stage_bundle(
     *,
     storage_client: Any = None,
     bucket: str | None = None,
+    register_only: bool = False,
+    existing_marker: Mapping[str, Any] | None = None,
 ) -> bool:
     """Unpack one verified bundle, upload ``shards/`` objects, register corpus release, and write marker."""
     name = str(entry["name"])
@@ -536,83 +749,76 @@ def _stage_bundle(
     if not target_bucket:
         raise CatalogSeedError("catalog_bucket_unconfigured")
     client = storage_client if storage_client is not None else get_storage_client()
-    if _bundle_staged(entry, storage_client=client, bucket=target_bucket):
+    if not register_only and _bundle_staged(
+        entry, storage_client=client, bucket=target_bucket
+    ):
         return False
 
     with tempfile.TemporaryDirectory(prefix=f"rl-catalog-{name}-") as scratch:
         root = Path(scratch)
         unpack_catalog_bundle(body, root)
 
-        ensure_bucket(client, target_bucket)
-        shards_dir = root / "shards"
-        file_count = 0
-        if shards_dir.is_dir():
-            for shard_path in sorted(p for p in shards_dir.rglob("*") if p.is_file()):
-                rel_path = shard_path.relative_to(root).as_posix()
-                object_key = f"rl-catalog/{name}/{rel_path}"
-                data = shard_path.read_bytes()
-                content_type = (
-                    "application/gzip"
-                    if shard_path.suffix == ".gz"
-                    else "application/json"
-                    if shard_path.suffix == ".json"
-                    else "application/octet-stream"
-                )
-                client.put_object(
-                    target_bucket,
-                    object_key,
-                    io.BytesIO(data),
-                    len(data),
-                    content_type=content_type,
-                )
-                file_count += 1
+        file_count = int((existing_marker or {}).get("file_count") or 0)
+        if not register_only:
+            ensure_bucket(client, target_bucket)
+            shards_dir = root / "shards"
+            file_count = 0
+            if shards_dir.is_dir():
+                for shard_path in sorted(
+                    p for p in shards_dir.rglob("*") if p.is_file()
+                ):
+                    rel_path = shard_path.relative_to(root).as_posix()
+                    object_key = f"rl-catalog/{name}/{rel_path}"
+                    data = shard_path.read_bytes()
+                    content_type = (
+                        "application/gzip"
+                        if shard_path.suffix == ".gz"
+                        else "application/json"
+                        if shard_path.suffix == ".json"
+                        else "application/octet-stream"
+                    )
+                    client.put_object(
+                        target_bucket,
+                        object_key,
+                        io.BytesIO(data),
+                        len(data),
+                        content_type=content_type,
+                    )
+                    file_count += 1
 
-        suite_manifest_path = root / "suite" / "suite.json"
-        if suite_manifest_path.is_file():
-            try:
-                suite_doc = json.loads(suite_manifest_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise CatalogSeedError(
-                    f"{name}: invalid suite/suite.json in bundle: {exc}"
-                ) from exc
-            if isinstance(suite_doc, dict) and suite_doc.get("source") == "corpus":
-                if _resolve_system_suite(suite_digest) is None:
-                    from simulate.services.harness_release_locks import lock_release
-                    from simulate.services.harness_releases import register_release
-
-                    with transaction.atomic():
-                        environment, suite = register_release(
-                            root / "environment",
-                            root / "suite",
-                            organization=None,
-                        )
-                        env_digest = str(entry.get("environment_digest") or "").strip()
-                        if (env_digest and environment.digest != env_digest) or (
-                            suite.digest != suite_digest
-                        ):
-                            raise CatalogSeedError(
-                                f"{name}: bundle releases ({environment.digest}, {suite.digest}) "
-                                f"do not match manifest"
-                            )
-                    lock_release(suite)
-
-        marker_payload = json.dumps(
-            {
-                "name": name,
-                "suite_digest": suite_digest,
-                "environment_digest": str(entry.get("environment_digest") or ""),
-                "archive_sha256": str(entry.get("archive_sha256") or ""),
-                "file_count": file_count,
-            },
-            sort_keys=True,
-        ).encode("utf-8")
-        client.put_object(
-            target_bucket,
-            _staging_marker_key(name, suite_digest),
-            io.BytesIO(marker_payload),
-            len(marker_payload),
-            content_type="application/json",
+        suite_source, missing_sources, corpus_registered = (
+            _register_corpus_suite_if_ready(
+                name, entry, root, client=client, bucket=target_bucket
+            )
         )
+
+        marker_needs_write = (
+            not register_only
+            or existing_marker is None
+            or bool(existing_marker.get("corpus_registered")) != corpus_registered
+            or list(existing_marker.get("missing_sources") or []) != missing_sources
+        )
+        if marker_needs_write:
+            marker_payload = json.dumps(
+                {
+                    "name": name,
+                    "suite_digest": suite_digest,
+                    "environment_digest": str(entry.get("environment_digest") or ""),
+                    "archive_sha256": str(entry.get("archive_sha256") or ""),
+                    "file_count": file_count,
+                    "suite_source": suite_source,
+                    "corpus_registered": corpus_registered,
+                    "missing_sources": missing_sources,
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+            client.put_object(
+                target_bucket,
+                _staging_marker_key(name, suite_digest),
+                io.BytesIO(marker_payload),
+                len(marker_payload),
+                content_type="application/json",
+            )
     return True
 
 
@@ -736,6 +942,7 @@ def seed_rl_catalog(
             )
             name = validated["name"]
 
+            bundle_error: str | None = None
             if (
                 download_bundles
                 and not dry_run
@@ -745,37 +952,59 @@ def seed_rl_catalog(
             ):
                 target_bucket = catalog_storage_bucket(bucket)
                 if not target_bucket:
-                    raise CatalogSeedError("catalog_bucket_unconfigured")
-                client = (
-                    storage_client
-                    if storage_client is not None
-                    else get_storage_client()
+                    bundle_error = "catalog_bucket_unconfigured"
+                else:
+                    client = (
+                        storage_client
+                        if storage_client is not None
+                        else get_storage_client()
+                    )
+                    marker = _read_staging_marker(
+                        validated, storage_client=client, bucket=target_bucket
+                    )
+                    needs_stage = marker is None
+                    needs_register = marker is not None and _needs_corpus_registration(
+                        validated, marker, client=client, bucket=target_bucket
+                    )
+                    if needs_stage or needs_register:
+                        if unreachable is not None:
+                            bundle_error = f"not tried: {unreachable}"
+                        else:
+                            try:
+                                body = fetcher(
+                                    download_url + validated["archive"],
+                                    sha256=validated["archive_sha256"],
+                                    size=validated["archive_size"],
+                                )
+                            except UNREACHABLE as exc:
+                                fetch_reason = str(exc) or type(exc).__name__
+                                unreachable = (
+                                    f"the download host was unreachable ({fetch_reason})"
+                                )
+                                bundle_error = unreachable
+                            else:
+                                if (
+                                    len(body) != validated["archive_size"]
+                                    or hashlib.sha256(body).hexdigest()
+                                    != validated["archive_sha256"]
+                                ):
+                                    raise CatalogSeedError(
+                                        f"{name}: downloaded archive does not match manifest size or SHA-256"
+                                    )
+                                _stage_bundle(
+                                    validated,
+                                    body,
+                                    storage_client=client,
+                                    bucket=target_bucket,
+                                    register_only=not needs_stage,
+                                    existing_marker=marker,
+                                )
+
+            if bundle_error is not None:
+                logger.warning(
+                    "rl_catalog_bundle_not_staged", name=name, error=bundle_error
                 )
-                if not _bundle_staged(
-                    validated, storage_client=client, bucket=target_bucket
-                ):
-                    if unreachable is not None:
-                        seeded.failed[name] = f"not tried: {unreachable}"
-                        continue
-                    body = fetcher(
-                        download_url + validated["archive"],
-                        sha256=validated["archive_sha256"],
-                        size=validated["archive_size"],
-                    )
-                    if (
-                        len(body) != validated["archive_size"]
-                        or hashlib.sha256(body).hexdigest()
-                        != validated["archive_sha256"]
-                    ):
-                        raise CatalogSeedError(
-                            f"{name}: downloaded archive does not match manifest size or SHA-256"
-                        )
-                    _stage_bundle(
-                        validated,
-                        body,
-                        storage_client=client,
-                        bucket=target_bucket,
-                    )
+                seeded.failed[name] = bundle_error
 
             if registered(validated):
                 seeded.present.append(name)
@@ -793,9 +1022,6 @@ def seed_rl_catalog(
                 if isinstance(exc, HostedHarnessError)
                 else str(exc) or type(exc).__name__
             )
-            if isinstance(exc, UNREACHABLE):
-                unreachable = f"the download host was unreachable ({reason})"
-                reason = unreachable
             logger.warning("rl_catalog_entry_not_seeded", name=entry_label, error=reason)
             seeded.failed[entry_label] = reason
 

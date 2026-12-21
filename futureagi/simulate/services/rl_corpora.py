@@ -935,6 +935,23 @@ def _join_prefix(prefix: str, relative_path: str) -> str:
     return f"{clean_prefix}/{clean_rel}" if clean_prefix else clean_rel
 
 
+def _https_remote_url(entry: Mapping[str, Any]) -> str | None:
+    """Return a cleaned ``https://`` ``remote_url`` from a corpus source entry, or ``None``."""
+    raw = entry.get("remote_url")
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    return cleaned
+
+
 def _collect_grant_paths(corpus_doc: Mapping[str, Any]) -> list[str]:
     sources = corpus_doc.get("sources") or []
     shards = corpus_doc.get("shards") or []
@@ -1099,8 +1116,11 @@ def read_grant(
     redact_values: list[str] = []
 
     if suite.organization_id is None:
-        # System hosted corpus: presign every shard and source object from RL_CORPUS_BUCKET
-        # (falling back to S3_BUCKET when RL_CORPUS_BUCKET is unset).
+        # System hosted corpus: presign every shard and non-remote source object from
+        # RL_CORPUS_BUCKET (falling back to S3_BUCKET when RL_CORPUS_BUCKET is unset).
+        # Sources declaring a pinned https:// remote_url are omitted from grant["urls"]
+        # so ALK falls back to source.remote_url, while their hostnames are added to
+        # egress_hosts so the sandbox allowlist permits fetching them.
         require_corpus_source(suite, None)
         bucket = str(
             getattr(settings, "RL_CORPUS_BUCKET", "")
@@ -1121,8 +1141,31 @@ def read_grant(
         ).strip()
         if not prefix and getattr(suite, "name", ""):
             prefix = f"rl-catalog/{str(suite.name).strip()}"
+
+        shard_paths: set[str] = set()
+        for shard in corpus_doc.get("shards") or []:
+            if isinstance(shard, Mapping):
+                shard_paths.add(
+                    _safe_relative_path(shard.get("path"), field_name="object path")
+                )
+        remote_source_paths: set[str] = set()
+        for src in corpus_doc.get("sources") or []:
+            if not isinstance(src, Mapping):
+                continue
+            remote_url = _https_remote_url(src)
+            if remote_url is None:
+                continue
+            rel = _safe_relative_path(src.get("path"), field_name="object path")
+            if rel not in shard_paths:
+                remote_source_paths.add(rel)
+            remote_host = urlsplit(remote_url).hostname
+            if remote_host:
+                egress_hosts.add(remote_host)
+
         urls: dict[str, str] = {}
         for rel_path in paths:
+            if rel_path in remote_source_paths:
+                continue
             object_key = _join_prefix(prefix, rel_path)
             signed = get_presigned_object_url(bucket, object_key, expires=expires)
             urls[rel_path] = signed
