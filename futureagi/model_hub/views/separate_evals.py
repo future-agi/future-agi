@@ -3696,8 +3696,8 @@ class EvalTemplateCreateV2View(APIView):
                     "data_injection": _merged_data_injection,
                     "summary": req.summary or {"type": "concise"},
                     "instructions": req.instructions,
-                    # Keep cross-type restore from leaking stale FE state.
-                    "few_shot_examples": [],
+                    # Always set the key — missing key leaks prior version's FE state.
+                    "few_shot_examples": req.few_shot_examples or [],
                 }
                 # FE form-load reads labels from config_snapshot.
                 if choices_list:

@@ -3625,6 +3625,21 @@ class EvaluationRunner:
             )
             config["organization_id"] = str(caller_org_id) if caller_org_id else None
             config["workspace_id"] = str(caller_ws_id) if caller_ws_id else None
+            if effective_config.get("few_shot_examples"):
+                from model_hub.utils.few_shot_examples import (
+                    expand_static_few_shot_examples,
+                )
+
+                config["few_shot_examples"] = expand_static_few_shot_examples(
+                    effective_config.get("few_shot_examples"),
+                    organization=caller_org_id
+                    or getattr(self.eval_template, "organization", None),
+                    workspace_id=(
+                        caller_ws_id
+                        if caller_org_id is not None or caller_ws_id is not None
+                        else getattr(self.eval_template, "workspace_id", None)
+                    ),
+                )
 
         elif eval_type_id == "CustomPromptEvaluator":
             config["provider"] = effective_config.get("provider")
