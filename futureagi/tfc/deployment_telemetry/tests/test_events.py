@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 
+from tfc.deployment_telemetry import events as events_module
 from tfc.deployment_telemetry.config import get_telemetry_buffer_dir
 from tfc.deployment_telemetry.event_buffer import (
     load_event,
@@ -17,7 +18,6 @@ from tfc.deployment_telemetry.event_buffer import (
     prune_events,
     store_event,
 )
-from tfc.deployment_telemetry import events as events_module
 from tfc.deployment_telemetry.events import (
     build_event,
     flush_events,

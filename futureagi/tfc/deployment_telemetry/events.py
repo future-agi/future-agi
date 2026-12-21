@@ -255,7 +255,6 @@ def _cooldown_until(instance_id, fresh: bool = False) -> datetime | None:
     ``written_at``, or one in the future) is treated as expired, so a stale or
     tampered file can never pause delivery longer than one window.
     """
-    global _cooldown_cache
     key = str(_cooldown_path(instance_id))
     cached = _cooldown_cache
     in_date = cached and time.monotonic() - cached[1] < _COOLDOWN_CACHE_TTL
@@ -274,7 +273,7 @@ def _cooldown_until(instance_id, fresh: bool = False) -> datetime | None:
             or until > written_at + window
         ):
             until = None
-    _cooldown_cache = (key, time.monotonic(), until)
+    globals()["_cooldown_cache"] = (key, time.monotonic(), until)
     return until
 
 
@@ -284,8 +283,7 @@ def _events_paused(instance_id, fresh: bool = False) -> bool:
 
 
 def _clear_cooldown(instance_id) -> None:
-    global _cooldown_cache
-    _cooldown_cache = None
+    globals()["_cooldown_cache"] = None
     try:
         directory = _cooldown_dir()
         if directory is not None:
@@ -316,10 +314,9 @@ def _write_cooldown(
     instance_id, *, seconds: float, failures: int, drops: int, status
 ) -> None:
     """Persist the per-install delivery state. Caller holds the flush lock."""
-    global _cooldown_cache
     directory = _cooldown_dir()
     if directory is None:
-        _cooldown_cache = None
+        globals()["_cooldown_cache"] = None
         return
     # One clock read: until must be exactly written_at + seconds, or a pause as
     # long as its window would read as over-window and expire at once.
@@ -341,7 +338,7 @@ def _write_cooldown(
     except OSError:
         tmp.unlink(missing_ok=True)
         logger.warning("deployment_telemetry_cooldown_write_failed", exc_info=True)
-    _cooldown_cache = None
+    globals()["_cooldown_cache"] = None
 
 
 def _start_cooldown(instance_id, response) -> None:
@@ -500,7 +497,6 @@ def _background_flush() -> None:
 
 
 def _schedule_flush(instance_id) -> None:
-    global _flush_thread, _last_paused_flush
     paused = _events_paused(instance_id)
     with _flush_thread_lock:
         if _flush_thread and _flush_thread.is_alive():
@@ -511,13 +507,14 @@ def _schedule_flush(instance_id) -> None:
             last = _last_paused_flush
             if last is not None and now - last < PRUNE_WHILE_PAUSED_SECONDS:
                 return
-            _last_paused_flush = now
-        _flush_thread = threading.Thread(
+            globals()["_last_paused_flush"] = now
+        thread = threading.Thread(
             target=_background_flush,
             name="deployment-telemetry-events",
             daemon=True,
         )
-        _flush_thread.start()
+        globals()["_flush_thread"] = thread
+        thread.start()
 
 
 def _get_cached_instance_id() -> UUID:
