@@ -135,7 +135,7 @@ def can_modify_protected_label(user, workspace, *, organization=None) -> bool:
     return False
 
 
-def _validate_expected_revision(value) -> int:
+def _validate_expected_revision(value: object) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError("expected_revision must be a non-negative integer")
     return value
@@ -154,9 +154,7 @@ def _normalize_expected_revisions(
     }
 
 
-def _check_expected_revisions(
-    heads: dict, expected_revisions: dict[str, int]
-) -> None:
+def _check_expected_revisions(heads: dict, expected_revisions: dict[str, int]) -> None:
     for lid, expected_rev in expected_revisions.items():
         head = heads.get(lid)
         current_rev = head.revision if head is not None else 0

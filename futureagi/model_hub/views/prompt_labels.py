@@ -60,7 +60,9 @@ def _parse_expected_revisions(raw):
     if raw is None:
         return None
     if not isinstance(raw, dict):
-        raise ValueError("expected_revisions must be an object mapping label_id to revision")
+        raise ValueError(
+            "expected_revisions must be an object mapping label_id to revision"
+        )
     parsed: dict[str, int] = {}
     for key, val in raw.items():
         try:
