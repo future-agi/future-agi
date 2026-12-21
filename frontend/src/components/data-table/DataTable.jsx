@@ -34,6 +34,8 @@ const NO_LAYOUT = { columns: [], catalog: [] };
 // gets the app's overlay bars (0 px on macOS), and would lay the columns out
 // 8 px too wide for a scroller that draws these bars.
 const SCROLLBAR_SIZE = 8;
+// The frozen-left edge colour, set on the root as the table scrolls sideways.
+const PIN_LEFT_EDGE_VAR = "--fa-pin-left-edge";
 
 /** `ids` reordered: the known ids take the slots known ids held, in
  * `order`; unknown ids keep their place. Pure. */
@@ -552,7 +554,7 @@ export default function DataTable({
       // The frozen columns' edge shows only once rows slide under them; at
       // rest it read as a stray divider before the next column.
       root.style.setProperty(
-        "--fa-pin-left-edge",
+        PIN_LEFT_EDGE_VAR,
         left > 0 ? theme.palette.divider : "transparent",
       );
       root.style.setProperty(
@@ -645,7 +647,7 @@ export default function DataTable({
       const sel = `[data-field="${f}"]`;
       const edge =
         f === last
-          ? { boxShadow: "1px 0 0 var(--fa-pin-left-edge, transparent)" }
+          ? { boxShadow: `1px 0 0 var(${PIN_LEFT_EDGE_VAR}, transparent)` }
           : {};
       out[`& .MuiDataGrid-cell${sel}`] = {
         position: "sticky",
