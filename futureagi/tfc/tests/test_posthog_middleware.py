@@ -666,7 +666,7 @@ def test_rejected_limiter_global_cap_preserves_tokens_and_suppressed_counts():
 
     # Route B can still spend the third global token.
     assert limiter.acquire(b) == (True, 0)
-    # Global cap is now exhausted, so route C is suppressed without losing its key token.
+    # Global cap is exhausted; route C is suppressed without losing its key token.
     assert limiter.acquire(c) == (False, 0)
 
     # One-third of the period refills one global token (3 per 60 s).
