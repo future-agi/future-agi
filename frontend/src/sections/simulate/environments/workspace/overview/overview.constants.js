@@ -381,6 +381,7 @@ export const LOCK_COPY = {
     label: "Reference passes",
     proves: "The reference solution passes every scenario.",
     passed: "Passed",
+    failed: "Failed",
     unproved: "Not proved",
   },
   // Mapped judges stay editable, so the line names the scorer environment rather
@@ -403,7 +404,7 @@ export const LOCK_COPY = {
   unlock: "Unlock",
   lockTitle: (pair) => `Lock ${pair}?`,
   lockBody:
-    "The scenarios, their train and test splits and the scorer environment freeze. Each scenario keeps its split in every later lock. Edits make a new, unlocked version.",
+    "The scenarios, their train and test splits and the scorer environment freeze. Each scenario keeps its split in every later lock. Edits make a new, unlocked version. A locked environment cannot be deleted until an admin unlocks it.",
   lockAction: "Lock versions",
   unlockTitle: (pair) => `Unlock ${pair}?`,
   // Earlier locks lists only the newest unlocked ones, so the body promises no place there.
