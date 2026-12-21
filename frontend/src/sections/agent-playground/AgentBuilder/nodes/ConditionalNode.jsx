@@ -133,7 +133,6 @@ const ConditionalNode = ({ id, data, isConnectable, selected }) => {
           label="Fallback"
           size="small"
           sx={{
-            height: 18,
             bgcolor: "transparent",
             color: "text.secondary",
             "& .MuiChip-label": { px: 0.5 },
