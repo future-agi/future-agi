@@ -16,7 +16,7 @@ import { OriginTypes } from "src/sections/common/DevelopCellRenderer/CellRendere
 
 const h = vi.hoisted(() => ({
   get: vi.fn(),
-  runEvalFn: vi.fn(),
+  post: vi.fn(),
   lastRowData: [],
 }));
 
@@ -25,29 +25,19 @@ vi.mock("react-router", () => ({
 }));
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: (...args) => h.get(...args) },
+  default: {
+    get: (...args) => h.get(...args),
+    post: (...args) => h.post(...args),
+  },
   endpoints: {
     develop: {
       runPrompt: {
         getEvaluationData: (id) => `/model-hub/develops/prompt/${id}/evals/`,
+        runEvalsOnMultipleVersions: (id) =>
+          `/model-hub/develops/prompt/${id}/run-evals/`,
       },
     },
   },
-}));
-
-vi.mock("src/sections/common/EvaluationDrawer/getEvalsList", () => ({
-  useRunEvalMutation: (_id, onSuccess) => ({
-    mutate: (payload, opts) => {
-      Promise.resolve(h.runEvalFn(payload))
-        .then(() => {
-          onSuccess?.();
-          opts?.onSuccess?.();
-        })
-        .catch((err) => {
-          opts?.onError?.(err);
-        });
-    },
-  }),
 }));
 
 vi.mock("../../context/WorkbenchEvaluationContext", () => ({
@@ -253,7 +243,7 @@ describe("EvaluationData optimistic Running cell reset on identical refetch", ()
     h.get.mockImplementation(() => Promise.resolve(makeErrorPayload()));
 
     let resolvePost;
-    h.runEvalFn.mockImplementation(
+    h.post.mockImplementation(
       () =>
         new Promise((resolve) => {
           resolvePost = resolve;
@@ -335,7 +325,7 @@ describe("EvaluationData optimistic Running cell reset on identical refetch", ()
     h.get.mockImplementation(() => Promise.resolve(makeIdleNotStartedPayload()));
 
     let resolvePost;
-    h.runEvalFn.mockImplementation(
+    h.post.mockImplementation(
       () =>
         new Promise((resolve) => {
           resolvePost = resolve;
@@ -378,5 +368,195 @@ describe("EvaluationData optimistic Running cell reset on identical refetch", ()
 
     await screen.findByRole("button", { name: "Run evaluation" });
     expect(screen.queryByTestId("running-skeleton")).not.toBeInTheDocument();
+  });
+
+  it("settles both cells cleanly when two overlapping reruns succeed with deep-equal refetches (real useRunEvalMutation)", async () => {
+    const makeTwoRowErrorPayload = () => ({
+      data: {
+        result: {
+          variables: { topic: ["cats", "dogs"] },
+          v1: {
+            model_detail: {},
+            messages: [],
+            output: ["Meow", "Woof"],
+            eval_names: [
+              { id: "eval1", name: "Accuracy", reverse_output: false },
+            ],
+            eval_status: { eval1: "Completed" },
+            eval_output: {
+              eval1: [
+                {
+                  output: "missing key",
+                  value: null,
+                  status: "Error",
+                  meta: {
+                    response_time_ms: 0,
+                    reason: "missing key",
+                    failure: true,
+                    token_count: 0,
+                  },
+                },
+                {
+                  output: "missing key",
+                  value: null,
+                  status: "Error",
+                  meta: {
+                    response_time_ms: 0,
+                    reason: "missing key",
+                    failure: true,
+                    token_count: 0,
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    h.get.mockImplementation(() => Promise.resolve(makeTwoRowErrorPayload()));
+
+    const resolvers = [];
+    h.post.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+
+    renderEvaluationData();
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId("eval-error")).toHaveLength(2);
+    });
+    const buttons = screen.getAllByRole("button", {
+      name: "Run evaluation",
+    });
+    expect(buttons).toHaveLength(2);
+
+    // Click row 0 then row 1 before row 0's POST resolves.
+    fireEvent.click(buttons[0]);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("running-skeleton")).toHaveLength(1);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run evaluation" }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId("running-skeleton")).toHaveLength(2);
+    });
+    expect(resolvers).toHaveLength(2);
+
+    // Resolve row 0 first, then row 1, each triggering a deep-equal refetch.
+    await tickMs();
+    resolvers[0]({ data: { ok: true } });
+    await waitFor(() => {
+      expect(screen.getAllByTestId("running-skeleton")).toHaveLength(1);
+    });
+    expect(screen.getAllByTestId("eval-error")).toHaveLength(1);
+
+    await tickMs();
+    resolvers[1]({ data: { ok: true } });
+    await waitFor(() => {
+      expect(screen.queryByTestId("running-skeleton")).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByTestId("eval-error")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("button", { name: "Run evaluation" }),
+    ).toHaveLength(2);
+  });
+
+  it("rolls back the first cell on rejection while settling the second overlapping rerun (real useRunEvalMutation)", async () => {
+    const makeTwoRowErrorPayload = () => ({
+      data: {
+        result: {
+          variables: { topic: ["cats", "dogs"] },
+          v1: {
+            model_detail: {},
+            messages: [],
+            output: ["Meow", "Woof"],
+            eval_names: [
+              { id: "eval1", name: "Accuracy", reverse_output: false },
+            ],
+            eval_status: { eval1: "Completed" },
+            eval_output: {
+              eval1: [
+                {
+                  output: "missing key",
+                  value: null,
+                  status: "Error",
+                  meta: {
+                    response_time_ms: 0,
+                    reason: "missing key",
+                    failure: true,
+                    token_count: 0,
+                  },
+                },
+                {
+                  output: "missing key",
+                  value: null,
+                  status: "Error",
+                  meta: {
+                    response_time_ms: 0,
+                    reason: "missing key",
+                    failure: true,
+                    token_count: 0,
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    });
+
+    h.get.mockImplementation(() => Promise.resolve(makeTwoRowErrorPayload()));
+
+    const deferreds = [];
+    h.post.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          deferreds.push({ resolve, reject });
+        }),
+    );
+
+    renderEvaluationData();
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId("eval-error")).toHaveLength(2);
+    });
+    const buttons = screen.getAllByRole("button", {
+      name: "Run evaluation",
+    });
+    expect(buttons).toHaveLength(2);
+
+    // Click row 0 then row 1 while row 0 is still in flight.
+    fireEvent.click(buttons[0]);
+    await waitFor(() => {
+      expect(screen.getAllByTestId("running-skeleton")).toHaveLength(1);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run evaluation" }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId("running-skeleton")).toHaveLength(2);
+    });
+
+    // Reject row 0's POST -> row 0 rolls back immediately while row 1 stays Running.
+    deferreds[0].reject(new Error("network failure"));
+    await waitFor(() => {
+      expect(screen.getAllByTestId("running-skeleton")).toHaveLength(1);
+    });
+    expect(screen.getAllByTestId("eval-error")).toHaveLength(1);
+    expect(
+      screen.getAllByRole("button", { name: "Run evaluation" }),
+    ).toHaveLength(1);
+
+    // Resolve row 1's POST -> row 1 settles cleanly after deep-equal refetch.
+    await tickMs();
+    deferreds[1].resolve({ data: { ok: true } });
+    await waitFor(() => {
+      expect(screen.queryByTestId("running-skeleton")).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByTestId("eval-error")).toHaveLength(2);
+    expect(
+      screen.getAllByRole("button", { name: "Run evaluation" }),
+    ).toHaveLength(2);
   });
 });

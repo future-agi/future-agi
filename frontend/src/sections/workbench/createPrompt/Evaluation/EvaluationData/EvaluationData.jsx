@@ -140,19 +140,9 @@ const EvaluationData = () => {
     enabled: Boolean(id) && id !== "new",
   });
 
-  const { mutate: runEval } = useRunEvalMutation(
+  const { mutateAsync: runEvalAsync } = useRunEvalMutation(
     id,
-    () => {
-      queryClient.invalidateQueries({
-        queryKey: [
-          "evaluations-workbench",
-          showPrompts,
-          showVariables,
-          id,
-          versions,
-        ],
-      });
-    },
+    undefined,
     "workbench",
   );
 
@@ -377,35 +367,41 @@ const EvaluationData = () => {
           setRows((prev) =>
             markEvaluationCellRunning(prev, index, evalTemplateId, version),
           );
-          runEval(
-            {
-              version_to_run: [version],
-              run_index: index,
-              prompt_eval_config_ids: [evalTemplateId],
-            },
-            {
-              onSuccess: () => {
-                optimisticEntry.settled = true;
-              },
-              onError: () => {
-                if (
-                  optimisticEvalCellsRef.current.get(cellKey) ===
-                  optimisticEntry
-                ) {
-                  optimisticEvalCellsRef.current.delete(cellKey);
-                }
-                setRows((prev) =>
-                  restoreEvaluationCell(
-                    prev,
-                    index,
-                    evalTemplateId,
-                    version,
-                    previousCellValue,
-                  ),
-                );
-              },
-            },
-          );
+          // Use mutateAsync so every overlapping cell rerun settles independently;
+          // React Query v5 mutate() per-call callbacks only fire for the latest call.
+          runEvalAsync({
+            version_to_run: [version],
+            run_index: index,
+            prompt_eval_config_ids: [evalTemplateId],
+          })
+            .then(() => {
+              optimisticEntry.settled = true;
+              queryClient.invalidateQueries({
+                queryKey: [
+                  "evaluations-workbench",
+                  showPrompts,
+                  showVariables,
+                  id,
+                  versions,
+                ],
+              });
+            })
+            .catch(() => {
+              if (
+                optimisticEvalCellsRef.current.get(cellKey) === optimisticEntry
+              ) {
+                optimisticEvalCellsRef.current.delete(cellKey);
+              }
+              setRows((prev) =>
+                restoreEvaluationCell(
+                  prev,
+                  index,
+                  evalTemplateId,
+                  version,
+                  previousCellValue,
+                ),
+              );
+            });
           break;
         }
         default:
@@ -421,7 +417,16 @@ const EvaluationData = () => {
           break;
       }
     },
-    [evaluationData, id, runEval, runPromptTemplate, showVariables],
+    [
+      evaluationData,
+      id,
+      queryClient,
+      runEvalAsync,
+      runPromptTemplate,
+      showPrompts,
+      showVariables,
+      versions,
+    ],
   );
 
   // Memoize the data processing functions
