@@ -1,13 +1,24 @@
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
+import structlog
 from rest_framework import serializers
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
+from structlog.testing import capture_logs
 
-from tfc.utils.api_contracts import validated_api_request, validated_request
+from tfc.utils import api_contracts
+from tfc.utils.api_contracts import (
+    MAX_LOGGED_FIELD_NAME_LENGTH,
+    MAX_LOGGED_VALIDATION_FIELDS,
+    VALIDATION_FAILURE_LOG_EVENT,
+    ValidationSource,
+    validated_api_request,
+    validated_request,
+)
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import EmptyRequestSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -167,6 +178,46 @@ def _demo_function_view(request):
     )
 
 
+class _ChoiceRequestSerializer(serializers.Serializer):
+    name = serializers.CharField()
+    mode = serializers.ChoiceField(choices=("fast", "accurate"))
+
+
+class _ChoiceRequestView(APIView):
+    @validated_request(request_serializer=_ChoiceRequestSerializer)
+    def post(self, request):
+        return Response({"status": True, "result": request.validated_data})
+
+
+class _CustomErrorResponseView(APIView):
+    @validated_request(
+        request_serializer=_DemoRequestSerializer,
+        validation_error_response=lambda errors: Response(
+            {"custom_fields": sorted(errors)}, status=400
+        ),
+    )
+    def post(self, request):
+        return Response({"status": True})
+
+
+class _NonStrictRequestView(APIView):
+    @validated_request(
+        request_serializer=_DemoRequestSerializer,
+        strict_request_validation=False,
+    )
+    def post(self, request):
+        return Response({"status": True, "validated": request.validated_data})
+
+
+@api_view(["GET"])
+@validated_api_request(
+    query_serializer=_DemoQuerySerializer,
+    document=False,
+)
+def _demo_query_function_view(request):
+    return Response({"page": request.validated_query_data["page"]})
+
+
 @api_view(["GET", "POST"])
 @validated_api_request(
     request_serializer=_DemoRequestSerializer,
@@ -178,6 +229,23 @@ def _demo_method_scoped_function_view(request):
     return Response(
         {"method": request.method, "validated_data": request.validated_data}
     )
+
+
+@contextmanager
+def _capture_contract_logs(monkeypatch):
+    monkeypatch.setattr(
+        api_contracts,
+        "logger",
+        structlog.get_logger(api_contracts.__name__),
+    )
+    with capture_logs() as logs:
+        yield logs
+
+
+def _validation_failure_logs(logs):
+    return [
+        entry for entry in logs if entry.get("event") == VALIDATION_FAILURE_LOG_EVENT
+    ]
 
 
 def _swagger():
@@ -638,3 +706,194 @@ def test_management_api_has_no_missing_error_response_contract_debt():
     report = _debt_report()
 
     assert report["summary"]["operations_without_error_response_schema"] == 0
+
+
+def test_validated_request_logs_body_failure_fields_without_values_or_error_text(
+    monkeypatch,
+):
+    factory = APIRequestFactory()
+    request = factory.post(
+        "/tracer/sql-query/estimate/",
+        {"name": "secret-name-value", "mode": "secret-bad-choice"},
+        format="json",
+    )
+    request.resolver_match = SimpleNamespace(route="tracer/sql-query/estimate/")
+
+    with _capture_contract_logs(monkeypatch) as logs:
+        response = _ChoiceRequestView.as_view()(request)
+
+    assert response.status_code == 400
+    assert response.data["status"] is False
+    error_text = response.data["details"]["mode"][0]
+    assert "secret-bad-choice" in error_text
+
+    records = _validation_failure_logs(logs)
+    assert len(records) == 1
+    record = records[0]
+    assert record["log_level"] == "warning"
+    assert record["route"] == "tracer/sql-query/estimate/"
+    assert record["source"] == ValidationSource.BODY.value
+    assert record["fields"] == ["mode"]
+    assert record["field_count"] == 1
+    rendered = str(record)
+    assert "secret-bad-choice" not in rendered
+    assert "secret-name-value" not in rendered
+    assert error_text not in rendered
+
+
+def test_validated_request_logs_query_failure_fields_without_values_or_error_text(
+    monkeypatch,
+):
+    factory = APIRequestFactory()
+    request = factory.get("/model-hub/scores/", {"page": "secret-invalid-page"})
+    request.resolver_match = SimpleNamespace(route="model-hub/scores/")
+
+    with _capture_contract_logs(monkeypatch) as logs:
+        response = _QueryView.as_view()(request)
+
+    assert response.status_code == 400
+    assert response.data["details"] == {"page": ["A valid integer is required."]}
+
+    records = _validation_failure_logs(logs)
+    assert len(records) == 1
+    record = records[0]
+    assert record["log_level"] == "warning"
+    assert record["route"] == "model-hub/scores/"
+    assert record["source"] == ValidationSource.QUERY.value
+    assert record["fields"] == ["page"]
+    assert record["field_count"] == 1
+    rendered = str(record)
+    assert "secret-invalid-page" not in rendered
+    assert "A valid integer is required." not in rendered
+
+
+def test_validated_api_request_logs_query_and_body_failure_fields(monkeypatch):
+    factory = APIRequestFactory()
+
+    query_request = factory.get("/tracer/shared/items/", {"page": "secret-query-val"})
+    query_request.resolver_match = SimpleNamespace(route="tracer/shared/items/")
+    with _capture_contract_logs(monkeypatch) as query_logs:
+        query_response = _demo_query_function_view(query_request)
+
+    assert query_response.status_code == 400
+    assert query_response.data["details"] == {"page": ["A valid integer is required."]}
+    query_records = _validation_failure_logs(query_logs)
+    assert len(query_records) == 1
+    assert query_records[0]["route"] == "tracer/shared/items/"
+    assert query_records[0]["source"] == ValidationSource.QUERY.value
+    assert query_records[0]["fields"] == ["page"]
+    assert query_records[0]["field_count"] == 1
+    assert "secret-query-val" not in str(query_records[0])
+    assert "A valid integer is required." not in str(query_records[0])
+
+    body_request = factory.post(
+        "/accounts/signup/",
+        {"name": "secret-user-name", "unexpected_param": "secret-extra-value"},
+        format="json",
+    )
+    body_request.resolver_match = SimpleNamespace(route="accounts/signup/")
+    with _capture_contract_logs(monkeypatch) as body_logs:
+        body_response = _demo_method_scoped_function_view(body_request)
+
+    assert body_response.status_code == 400
+    assert body_response.data["details"] == {"unexpected_param": ["Unknown field."]}
+    body_records = _validation_failure_logs(body_logs)
+    assert len(body_records) == 1
+    assert body_records[0]["route"] == "accounts/signup/"
+    assert body_records[0]["source"] == ValidationSource.BODY.value
+    assert body_records[0]["fields"] == ["unexpected_param"]
+    assert body_records[0]["field_count"] == 1
+    rendered = str(body_records[0])
+    assert "secret-user-name" not in rendered
+    assert "secret-extra-value" not in rendered
+    assert "Unknown field." not in rendered
+
+
+def test_validation_failure_log_caps_field_count_and_truncates_long_names(monkeypatch):
+    factory = APIRequestFactory()
+    unknown_fields = {
+        f"unknown_{index:02d}_" + "x" * 70: f"secret-value-{index:02d}"
+        for index in range(25)
+    }
+    request = factory.post(
+        "/model-hub/scores/",
+        {"name": "secret-valid-name", **unknown_fields},
+        format="json",
+    )
+    request.resolver_match = SimpleNamespace(route="model-hub/scores/")
+
+    with _capture_contract_logs(monkeypatch) as logs:
+        response = _StrictRequestView.as_view()(request)
+
+    assert response.status_code == 400
+    assert response.data["details"] == {
+        field_name: ["Unknown field."] for field_name in unknown_fields
+    }
+
+    records = _validation_failure_logs(logs)
+    assert len(records) == 1
+    record = records[0]
+    assert len(record["fields"]) == MAX_LOGGED_VALIDATION_FIELDS
+    assert record["field_count"] == 25
+    assert all(
+        len(field_name) == MAX_LOGGED_FIELD_NAME_LENGTH
+        for field_name in record["fields"]
+    )
+    assert record["fields"] == [
+        field_name[:MAX_LOGGED_FIELD_NAME_LENGTH]
+        for field_name in sorted(unknown_fields)[:MAX_LOGGED_VALIDATION_FIELDS]
+    ]
+    rendered = str(record)
+    assert "secret-value-" not in rendered
+    assert "secret-valid-name" not in rendered
+    assert "Unknown field." not in rendered
+
+
+def test_validation_failure_log_omits_raw_path_when_route_unresolved(monkeypatch):
+    factory = APIRequestFactory()
+    request = factory.post(
+        "/accounts/password-reset-confirm/uid-1/secret-reset-token/",
+        {"unexpected_field": "secret-payload"},
+        format="json",
+    )
+
+    with _capture_contract_logs(monkeypatch) as logs:
+        response = _StrictRequestView.as_view()(request)
+
+    assert response.status_code == 400
+    records = _validation_failure_logs(logs)
+    assert len(records) == 1
+    record = records[0]
+    assert record["route"] == "_StrictRequestView.post"
+    assert record["fields"] == ["name", "unexpected_field"]
+    rendered = str(record)
+    assert "secret-reset-token" not in rendered
+    assert "secret-payload" not in rendered
+
+
+def test_validation_failure_log_custom_error_and_accepted_requests(monkeypatch):
+    factory = APIRequestFactory()
+
+    with _capture_contract_logs(monkeypatch) as custom_logs:
+        custom_response = _CustomErrorResponseView.as_view()(
+            factory.post("/", {}, format="json")
+        )
+    assert custom_response.status_code == 400
+    assert custom_response.data == {"custom_fields": ["name"]}
+    custom_records = _validation_failure_logs(custom_logs)
+    assert len(custom_records) == 1
+    assert custom_records[0]["fields"] == ["name"]
+
+    with _capture_contract_logs(monkeypatch) as valid_logs:
+        valid_response = _DemoView.as_view()(
+            factory.post("/", {"name": "Future AGI"}, format="json")
+        )
+    assert valid_response.status_code == 200
+    assert _validation_failure_logs(valid_logs) == []
+
+    with _capture_contract_logs(monkeypatch) as non_strict_logs:
+        non_strict_response = _NonStrictRequestView.as_view()(
+            factory.post("/", {}, format="json")
+        )
+    assert non_strict_response.status_code == 200
+    assert _validation_failure_logs(non_strict_logs) == []
