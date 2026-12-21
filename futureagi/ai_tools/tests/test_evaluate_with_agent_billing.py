@@ -61,7 +61,7 @@ def _reply(content, prompt_tokens=0, completion_tokens=0):
     return response
 
 
-def _price(model, token_usage):
+def _price(model, token_usage, *, at=None):
     prompt_price, completion_price = _PRICES[model]
     total = (
         token_usage["prompt_tokens"] * prompt_price
