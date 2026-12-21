@@ -1,9 +1,11 @@
+import json
 import time
 from datetime import UTC, datetime, timedelta
 
 import structlog
 from django.db import DatabaseError
 from django.db.models import F, Q
+from django.db.models.expressions import RawSQL
 
 from integrations.models.integration_connection import EXPORT_PLATFORMS
 from integrations.services.export_failures import (
@@ -1656,27 +1658,32 @@ PENDING_ERROR_ALERT_RECIPIENTS_KEY = "pending_error_alert_recipients"
 
 
 def _set_pending_error_alert_recipients(conn, failed_recipients: list[str]) -> None:
-    """Persist or clear unreached admin emails on the connection sync_cursor."""
+    """Atomically set or clear only the pending-alert key in sync_cursor.
+
+    Uses a single-key PostgreSQL JSONB expression so concurrent sync/export
+    watermark updates on other keys in ``sync_cursor`` are never overwritten.
+    """
     from integrations.models import IntegrationConnection
 
     try:
-        fresh = (
-            IntegrationConnection.no_workspace_objects.filter(id=conn.id)
-            .values_list("sync_cursor", flat=True)
-            .first()
-        )
-        cursor = dict(fresh) if isinstance(fresh, dict) else {}
         if failed_recipients:
-            cursor[PENDING_ERROR_ALERT_RECIPIENTS_KEY] = list(
-                dict.fromkeys(failed_recipients)
+            unique_failed = list(dict.fromkeys(failed_recipients))
+            IntegrationConnection.no_workspace_objects.filter(id=conn.id).update(
+                sync_cursor=RawSQL(
+                    "COALESCE(sync_cursor, '{}'::jsonb) || jsonb_build_object(%s, %s::jsonb)",
+                    (PENDING_ERROR_ALERT_RECIPIENTS_KEY, json.dumps(unique_failed)),
+                )
             )
-        elif PENDING_ERROR_ALERT_RECIPIENTS_KEY in cursor:
-            cursor.pop(PENDING_ERROR_ALERT_RECIPIENTS_KEY, None)
         else:
-            return
-        IntegrationConnection.no_workspace_objects.filter(id=conn.id).update(
-            sync_cursor=cursor
-        )
+            IntegrationConnection.no_workspace_objects.filter(
+                id=conn.id,
+                sync_cursor__has_key=PENDING_ERROR_ALERT_RECIPIENTS_KEY,
+            ).update(
+                sync_cursor=RawSQL(
+                    "sync_cursor - %s",
+                    (PENDING_ERROR_ALERT_RECIPIENTS_KEY,),
+                )
+            )
     except DatabaseError:
         logger.warning(
             "Failed to update pending error alert recipients",
@@ -1766,16 +1773,16 @@ def check_integration_error_alerts():
             pending = cursor.get(PENDING_ERROR_ALERT_RECIPIENTS_KEY)
             pending_set = set(pending) if isinstance(pending, list) else set()
             retry_recipients = [e for e in recipients if e in pending_set]
-            cleared_cursor = {
-                key: value
-                for key, value in cursor.items()
-                if key != PENDING_ERROR_ALERT_RECIPIENTS_KEY
-            }
             claimed = bool(
                 IntegrationConnection.no_workspace_objects.filter(
                     id=conn.id,
                     sync_cursor__has_key=PENDING_ERROR_ALERT_RECIPIENTS_KEY,
-                ).update(sync_cursor=cleared_cursor)
+                ).update(
+                    sync_cursor=RawSQL(
+                        "sync_cursor - %s",
+                        (PENDING_ERROR_ALERT_RECIPIENTS_KEY,),
+                    )
+                )
             )
             if not claimed or not retry_recipients:
                 continue
