@@ -6054,7 +6054,7 @@ def test_sandbox_create_surfaces_github_resolution_error_without_submitting(user
         )
 
     assert response.status_code == 422, response.content
-    assert response.json()["code"] == "github_source_not_found"
+    assert response.json()["error"] == "github_source_not_found"
     submit.assert_not_called()
 
 
