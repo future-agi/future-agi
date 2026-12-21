@@ -48,7 +48,11 @@ class FiNativeAdapter(BaseTraceAdapter):
                     try:
                         json.loads(val)
                         attributes[f"{prefix}.mime_type"] = "application/json"
-                    except (json.JSONDecodeError, TypeError):
+                    except (
+                        ValueError,
+                        TypeError,
+                        RecursionError,
+                    ):  # JSONDecodeError is a ValueError
                         attributes[f"{prefix}.mime_type"] = "text/plain"
                 else:
                     attributes[f"{prefix}.mime_type"] = "text/plain"

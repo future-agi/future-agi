@@ -87,3 +87,18 @@ class TestFiNativeNormalize:
         assert result["input.mime_type"] == "text/plain"
         assert result["output.value"] == '{"ok": true}'
         assert result["output.mime_type"] == "application/json"
+
+    def test_huge_numeric_input_falls_back_to_text_plain_without_raising(self, adapter):
+        attrs = {"fi.span.kind": "CHAIN", "input.value": "1" * 5000}
+        result = adapter.normalize(attrs)
+        assert result["input.mime_type"] == "text/plain"
+
+    def test_deeply_nested_json_input_falls_back_to_text_plain_without_raising(
+        self, adapter
+    ):
+        attrs = {
+            "fi.span.kind": "CHAIN",
+            "input.value": "[" * 100000 + "]" * 100000,
+        }
+        result = adapter.normalize(attrs)
+        assert result["input.mime_type"] == "text/plain"
