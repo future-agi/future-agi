@@ -66,6 +66,13 @@ class UnansweringRunner(BaseNodeRunner):
         return {out: inputs[inp] for inp, out in config["output_map"].items()}
 
 
+class BrokenCheckRunner(UnansweringRunner):
+    """A runner whose repeat check raises."""
+
+    def is_repeat_safe(self, config: dict[str, Any]) -> bool:
+        raise RuntimeError("repeat check broke")
+
+
 def _running_node(graph_builder, template_name, config=None):
     """A run whose node A is RUNNING since a minute ago, as after a lost worker."""
     version, execution, topology_data = _started_run(
@@ -229,6 +236,26 @@ def test_of_two_retries_that_saw_the_same_running_row_only_one_takes_it(
     assert first.started_at > started
     assert second is None
     assert _node_execution(execution, version, "A").started_at == first.started_at
+
+
+def test_a_repeat_check_that_raises_fails_the_node_with_its_own_error(graph_builder):
+    runner = BrokenCheckRunner()
+    register_runner("broken_check_template", runner)
+    version, execution, topology_data, _ = _running_node(
+        graph_builder, "broken_check_template"
+    )
+
+    result = _attempt(version, execution, topology_data, attempt=2)
+
+    # The error is the check's own, not the "was interrupted" text a swallowed
+    # error would give: nobody can tell from that text that the check broke.
+    assert runner.calls == 0
+    assert result["status"] == "FAILED"
+    assert "repeat check broke" in result["error"]
+    assert "interrupted" not in result["error"]
+    row = _node_execution(execution, version, "A")
+    assert row.status == NodeExecutionStatus.FAILED
+    assert row.error_message == result["error"]
 
 
 def test_a_runner_that_does_not_answer_is_not_repeated(graph_builder):

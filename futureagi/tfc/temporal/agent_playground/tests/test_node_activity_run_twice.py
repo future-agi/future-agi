@@ -9,8 +9,10 @@ reached it must leave the node FAILED, not PENDING.
 
 import uuid
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+from django.db import DatabaseError
 
 from agent_playground.models import GraphExecution, NodeExecution
 from agent_playground.models.choices import GraphExecutionStatus, NodeExecutionStatus
@@ -149,3 +151,48 @@ def test_a_failure_before_the_runner_writes_a_failed_row_for_a_node_without_one(
     node_b = _node_execution(execution, version, "B")
     assert node_b.status == NodeExecutionStatus.FAILED
     assert node_b.error_message == result["error"]
+
+
+def _recorder_write_raises(error):
+    """Make the failed-row write of the early-failure path raise `error`."""
+    return patch.object(
+        type(NodeExecution.no_workspace_objects),
+        "update_or_create",
+        side_effect=error,
+    )
+
+
+@pytest.mark.parametrize("error", [DatabaseError("db down"), ValueError("bad id")])
+def test_a_database_or_id_error_while_recording_the_failure_still_returns_failed(
+    graph_builder, error
+):
+    version, execution, topology_data = _started_run(graph_builder)
+
+    with _recorder_write_raises(error):
+        result = _execute_node_sync(
+            str(execution.id),
+            str(uuid.uuid4()),
+            str(version.nodes.get(name="B").id),
+            topology_data=topology_data,
+        )
+
+    assert result["status"] == "FAILED"
+
+
+@pytest.mark.parametrize(
+    "error", [RuntimeError("write broke"), TypeError("write broke")]
+)
+def test_any_other_error_while_recording_the_failure_fails_the_activity(
+    graph_builder, error
+):
+    version, execution, topology_data = _started_run(graph_builder)
+
+    # The node had no row and was never run, so Temporal's retry starts clean;
+    # returning FAILED would hide a bug in the recorder as an ordinary node failure.
+    with _recorder_write_raises(error), pytest.raises(type(error), match="write broke"):
+        _execute_node_sync(
+            str(execution.id),
+            str(uuid.uuid4()),
+            str(version.nodes.get(name="B").id),
+            topology_data=topology_data,
+        )
