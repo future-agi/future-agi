@@ -5,7 +5,7 @@ const auth = vi.hoisted(() => ({ refresh: vi.fn(), clear: vi.fn(), session: vi.f
 vi.mock('../Mixpanel', () => ({ resetUser: vi.fn() }));
 vi.mock('src/auth/context/jwt/utils', () => ({
   addToQueue: auth.queue, clearTokens: auth.clear, getIsRefreshing: () => false,
-  getRefreshToken: () => 'synthetic-human-refresh', getRememberMe: () => false,
+  hasRefreshCredential: () => true, getRememberMe: () => false,
   processQueue: vi.fn(), refreshTokenRequest: auth.refresh, setIsRefreshing: vi.fn(), setSession: auth.session,
 }));
 

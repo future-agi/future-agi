@@ -30,6 +30,12 @@ describe("stepOfStage", () => {
   it("starts a build that reads the agent at step 1 and an approved one at step 2", () => {
     expect(stepOfStage("queued").no).toBe(1);
     expect(stepOfStage("queued", { readsAgent: false }).no).toBe(2);
+    expect(
+      stepOfStage("awaiting_source_review", { readsAgent: false }).no,
+    ).toBe(2);
+    expect(
+      stepOfStage("source_review_dispatch_pending", { readsAgent: false }).no,
+    ).toBe(2);
   });
 
   it("gives the release checks and finalizing a step", () => {
@@ -75,6 +81,49 @@ describe("stoppedStep", () => {
       { outputs: [{ kind: "contract" }, { kind: "environment" }] },
     );
     expect(step.label).toBe("Generating scenarios");
+  });
+
+  const hold = {
+    agent_check_hold: { agent_version_id: "v2", version_label: "v2" },
+  };
+
+  it("says a build stopped while held never started, and runs no phase", () => {
+    const step = stoppedStep({ stage: "canceled" }, { metadata: hold });
+    expect(step.held).toBe("canceled");
+    const rows = phaseRows(step, { stopped: true, readsAgent: true });
+    expect(rows[0]).toMatchObject({
+      state: "stopped",
+      note: "Stopped before it started, while the agent version was being checked",
+    });
+    expect(rows.slice(1).map((row) => row.note)).toEqual(
+      rows.slice(1).map(() => "Not run"),
+    );
+    const waits = Object.values(tabWaits(step, { stopped: true }));
+    expect(waits.length).toBeGreaterThan(0);
+    waits.forEach((wait) => expect(wait.held).toBe(true));
+  });
+
+  it("says a build whose held check failed never started", () => {
+    const step = stoppedStep({
+      stage: "failed",
+      failure: {
+        stage: "waiting_for_agent_check",
+        code: "credentials_rejected",
+      },
+    });
+    expect(step.held).toBe("failed");
+    expect(phaseRows(step, { stopped: true, readsAgent: true })[0].note).toBe(
+      "Never started: the agent version failed its check",
+    );
+  });
+
+  it("places a cancel after the hold was released as before", () => {
+    const step = stoppedStep(
+      { stage: "canceled" },
+      { outputs: [{ kind: "contract" }], metadata: {} },
+    );
+    expect(step.held).toBeUndefined();
+    expect(step.label).toBe("Generating environment");
   });
 });
 
@@ -260,6 +309,36 @@ describe("a design build", () => {
 });
 
 describe("the stopped build's words", () => {
+  it.each(["validating_environment", "building_environment"])(
+    "names the blocked website and setting during %s",
+    (stage) => {
+      const step = stepOfStage(stage);
+      const failure = {
+        domain: "agent",
+        stage,
+        code: "egress_blocked",
+        details: { blocked_hosts: ["API.Example.com.", "not a host"] },
+      };
+      expect(stopSentence({ stage: "failed", failure }, step)).toBe(
+        "The environment blocked the request to api.example.com. Only approved websites are allowed. To allow access, add this website to Additional egress domains (security.allowed_egress_domains).",
+      );
+      const message = "Access to api.example.com was blocked.";
+      const status = { failure: { ...failure, person_message: message } };
+      expect(stopSentence(status, step)).toBe(message);
+    },
+  );
+
+  it("recognizes a blocked website from the validation cause alone", () => {
+    const failure = {
+      code: "authoring_runtime_validation_failed",
+      cause: "egress_blocked",
+    };
+    const step = stepOfStage("validating_environment");
+    expect(stopSentence({ failure }, step)).toContain(
+      "Additional egress domains",
+    );
+  });
+
   it("names the tool that failed certification", () => {
     const status = {
       stage: "failed",
@@ -289,12 +368,64 @@ describe("the stopped build's words", () => {
     );
     const raw = failed({ message: "Retell has no agent with this ID" });
     expect(stopSentence(raw, stoppedStep(raw))).toBe(
-      "Retell has no agent with this ID",
+      "Couldn't read the agent.",
     );
     const bare = failed({});
     expect(stopSentence(bare, stoppedStep(bare))).toBe(
       "Couldn't read the agent.",
     );
+  });
+
+  it("prefers status.public_failure over status.failure", () => {
+    const status = {
+      stage: "failed",
+      public_failure: {
+        attribution: "outside_scope",
+        code: "language_unsupported",
+        title: "This agent isn't supported yet",
+        message:
+          "We can build Python and Node.js agents; this repo is Go. Changing the repo won't fix this today.",
+        actions: ["contact_support"],
+        incident_ref: null,
+        charge_waived: false,
+        retryable: false,
+      },
+      failure: {
+        stage: "understanding_agent",
+        domain: "agent",
+        message: "Traceback: fi.alk.harness sk-ant-api03-1234567890abcdefghij",
+      },
+    };
+    const step = stoppedStep(status);
+    expect(stopCase(status, step)).toBe("outside_scope");
+    expect(stopSentence(status, step)).toBe(status.public_failure.message);
+  });
+
+  it("never renders raw failure.message even when it contains tracebacks or secrets", () => {
+    const leakyMessage =
+      "Traceback (most recent call last): File /work/source/app.py sk-ant-api03-1234567890abcdefghij";
+    for (const stage of [
+      "understanding_agent",
+      "generating_environment",
+      "validating_environment",
+      "generating_scenarios",
+      "connecting_agent",
+      "grading",
+    ]) {
+      const status = {
+        stage: "failed",
+        failure: {
+          stage,
+          domain: "agent",
+          message: leakyMessage,
+        },
+      };
+      const sentence = stopSentence(status, stoppedStep(status));
+      expect(sentence).not.toContain("Traceback");
+      expect(sentence).not.toContain("sk-ant-api03");
+      expect(sentence).not.toContain("/work/source");
+      expect(sentence).toBeTruthy();
+    }
   });
 
   it("still blames us for an infrastructure stop while reading the agent", () => {
@@ -434,5 +565,35 @@ describe("tabWaits", () => {
     expect(stopSentence(status, step)).toBe(
       "Stopped: your agent started but returned no reply to the test message.",
     );
+  });
+
+  it("renders tool_not_bound wording instead of worldCheck during validating_environment", () => {
+    const step = stepOfStage("validating_environment");
+    const withPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+        person_message:
+          "We couldn't connect your agent's tools to the test world. verify_requester: factory-created",
+      },
+    };
+    expect(stopSentence(withPersonMessage, step)).toBe(
+      withPersonMessage.failure.person_message,
+    );
+    expect(stopSentence(withPersonMessage, step)).not.toContain(
+      "didn't answer truthfully",
+    );
+
+    const withoutPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+      },
+    };
+    const fallback = stopSentence(withoutPersonMessage, step);
+    expect(fallback).toContain("connect your agent's tools to the test world");
+    expect(fallback).not.toContain("didn't answer truthfully");
   });
 });

@@ -41,20 +41,60 @@ export interface IssueEpochUpdateData {
   fix_run_id: string | null;
 }
 
+export const ENVIRONMENT_UPDATE_RESOURCE = {
+  HARNESS_JOB: "harness_job",
+  CONVERSATION: "conversation",
+  SIMULATION_RUN: "simulation_run",
+  SOURCE_REVIEW: "source_review",
+  SOURCE_GENERATION: "source_generation",
+  VERSIONING: "versioning",
+  EVIDENCE_IMPORT: "evidence_import",
+  BENCHMARK_IMPORT: "benchmark_import",
+  RELEASE_FIT: "release_fit",
+  RUN_ASK: "run_ask",
+  DEBUG_ANALYSIS: "debug_analysis",
+} as const;
+
+export type EnvironmentUpdateResource =
+  (typeof ENVIRONMENT_UPDATE_RESOURCE)[keyof typeof ENVIRONMENT_UPDATE_RESOURCE];
+
+export interface EnvironmentUpdateData {
+  resource: EnvironmentUpdateResource | string;
+  organization_id: string;
+  workspace_id: string | null;
+  environment_id?: string;
+  job_id?: string;
+  run_test_id?: string;
+  test_execution_id?: string;
+  call_execution_id?: string;
+  review_id?: string;
+  import_id?: string;
+  ask_id?: string;
+  progress_id?: string;
+  agent_definition_id?: string;
+  agent_version_id?: string;
+  state?: string;
+  stage?: string;
+}
+
 export type EpochSocketEvent =
   | { type: "epoch_update"; data: EpochUpdateData }
   | { type: "epoch_queue_changed"; data: EpochQueueChangedData }
   | { type: "issue_epoch_update"; data: IssueEpochUpdateData }
+  | { type: "environment_update"; data: EnvironmentUpdateData }
   | { type: "reconnected" };
 
 export interface UseEpochSocketOptions {
   enabled?: boolean;
   workspaceId?: string | null;
+  environmentId?: string | null;
+  fixRunId?: string | null;
   onEvent?: (event: EpochSocketEvent) => void;
 }
 
 export interface UseEpochSocketResult {
   connected: boolean;
+  workspaceConnected: boolean;
 }
 
 type AuthUserLike =
@@ -75,6 +115,8 @@ interface ConnectionEntry {
   fallbackToken: string;
   orgId: string;
   workspaceId: string;
+  environmentId: string;
+  fixRunId: string;
   socket: WebSocket | null;
   socketId: number;
   refreshingSocketId: number | null;
@@ -93,6 +135,7 @@ const EPOCH_EVENT_TYPES = new Set([
   "epoch_update",
   "epoch_queue_changed",
   "issue_epoch_update",
+  "environment_update",
 ]);
 const NO_RECONNECT_CODES = new Set<number>([
   WS_CLOSE_CODES.UNAUTHENTICATED,
@@ -204,6 +247,8 @@ function openEntrySocket(entry: ConnectionEntry): void {
   const query: Record<string, string> = { scope: "epochs" };
   if (entry.workspaceId) query.workspace_id = entry.workspaceId;
   if (entry.orgId) query.organization_id = entry.orgId;
+  if (entry.environmentId) query.environment_id = entry.environmentId;
+  if (entry.fixRunId) query.fix_run_id = entry.fixRunId;
 
   const ws = openAuthenticatedSocket(
     "/ws/simulation-updates/",
@@ -354,6 +399,8 @@ export function usePageVisible(): boolean {
 export function useEpochSocket({
   enabled = true,
   workspaceId,
+  environmentId,
+  fixRunId,
   onEvent,
 }: UseEpochSocketOptions = {}): UseEpochSocketResult {
   const { user } = useSafeAuthContext();
@@ -368,6 +415,8 @@ export function useEpochSocket({
     workspaceId !== undefined
       ? workspaceId || ""
       : safeSessionGet(SS_KEY_WORKSPACE_ID);
+  const resolvedEnvironmentId = environmentId ? String(environmentId) : "";
+  const resolvedFixRunId = fixRunId ? String(fixRunId) : "";
 
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
@@ -380,7 +429,7 @@ export function useEpochSocket({
       return undefined;
     }
 
-    const key = `${fallbackToken}|${orgId}|${resolvedWorkspaceId}`;
+    const key = `${fallbackToken}|${orgId}|${resolvedWorkspaceId}|${resolvedEnvironmentId}|${resolvedFixRunId}`;
     let entry = connections.get(key);
     if (!entry) {
       entry = {
@@ -388,6 +437,8 @@ export function useEpochSocket({
         fallbackToken,
         orgId,
         workspaceId: resolvedWorkspaceId,
+        environmentId: resolvedEnvironmentId,
+        fixRunId: resolvedFixRunId,
         socket: null,
         socketId: 0,
         refreshingSocketId: null,
@@ -422,7 +473,17 @@ export function useEpochSocket({
       }
       setConnected(false);
     };
-  }, [enabled, fallbackToken, orgId, resolvedWorkspaceId]);
+  }, [
+    enabled,
+    fallbackToken,
+    orgId,
+    resolvedWorkspaceId,
+    resolvedEnvironmentId,
+    resolvedFixRunId,
+  ]);
 
-  return { connected };
+  return {
+    connected,
+    workspaceConnected: connected && Boolean(resolvedWorkspaceId),
+  };
 }

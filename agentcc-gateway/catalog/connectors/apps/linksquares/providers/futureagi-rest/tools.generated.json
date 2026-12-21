@@ -1,0 +1,701 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.linksquares.com/",
+    "sha256": "6c6911e71462c40c639fa95d1c0ee90cc4d17ce21bc9a0a6bfa2f2e26ff7f092"
+  },
+  "tools": [
+    {
+      "name": "list_lsq_agreements",
+      "title": "List LinkSquares lsq agreements",
+      "description": "Retrieve a paginated list of lsq agreements from LinkSquares.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/in_review/signed/active"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lsq agreements per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lsq_agreement",
+      "title": "Get LinkSquares lsq agreement",
+      "description": "Fetch full details for one LinkSquares lsq agreement by lsq_agreement_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/agreements/{lsq_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/in_review/signed/active"
+          },
+          "lsq_agreement_id": {
+            "type": "string",
+            "description": "LinkSquares lsq agreement identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "lsq_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lsq_agreements",
+      "title": "Search LinkSquares lsq agreements",
+      "description": "Search and filter LinkSquares lsq agreements by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/agreements/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/in_review/signed/active"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lsq agreements"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lsq_agreement",
+      "title": "Create LinkSquares lsq agreement",
+      "description": "Create a new lsq agreement record in LinkSquares.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/agreements"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/in_review/signed/active"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agreement name"
+          },
+          "agreement_type": {
+            "type": "string",
+            "description": "MSA/OrderForm/NDA/Vendor"
+          },
+          "counterparty": {
+            "type": "string",
+            "description": "Counterparty name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "name",
+          "agreement_type",
+          "counterparty"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lsq_agreement",
+      "title": "Update LinkSquares lsq agreement",
+      "description": "Update fields on an existing LinkSquares lsq agreement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/agreements/{lsq_agreement_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "draft/in_review/signed/active"
+          },
+          "lsq_agreement_id": {
+            "type": "string",
+            "description": "LinkSquares lsq agreement identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Agreement name"
+          },
+          "agreement_type": {
+            "type": "string",
+            "description": "MSA/OrderForm/NDA/Vendor"
+          },
+          "counterparty": {
+            "type": "string",
+            "description": "Counterparty name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "lsq_agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lsq_terms",
+      "title": "List LinkSquares lsq terms",
+      "description": "Retrieve a paginated list of lsq terms from LinkSquares.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/smart-values"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lsq terms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lsq_term",
+      "title": "Get LinkSquares lsq term",
+      "description": "Fetch full details for one LinkSquares lsq term by lsq_term_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/smart-values/{lsq_term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lsq_term_id": {
+            "type": "string",
+            "description": "LinkSquares lsq term identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "lsq_term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lsq_term",
+      "title": "Create LinkSquares lsq term",
+      "description": "Create a new lsq term record in LinkSquares.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/smart-values"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement UUID"
+          },
+          "term_name": {
+            "type": "string",
+            "description": "AutoRenewal/GoverningLaw/Cap"
+          },
+          "value": {
+            "type": "string",
+            "description": "Extracted term value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "agreement_id",
+          "term_name",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lsq_term",
+      "title": "Update LinkSquares lsq term",
+      "description": "Update fields on an existing LinkSquares lsq term.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/smart-values/{lsq_term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lsq_term_id": {
+            "type": "string",
+            "description": "LinkSquares lsq term identifier"
+          },
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement UUID"
+          },
+          "term_name": {
+            "type": "string",
+            "description": "AutoRenewal/GoverningLaw/Cap"
+          },
+          "value": {
+            "type": "string",
+            "description": "Extracted term value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "lsq_term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lsq_tasks",
+      "title": "List LinkSquares lsq tasks",
+      "description": "Retrieve a paginated list of lsq tasks from LinkSquares.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lsq tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lsq_task",
+      "title": "Get LinkSquares lsq task",
+      "description": "Fetch full details for one LinkSquares lsq task by lsq_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tasks/{lsq_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/completed"
+          },
+          "lsq_task_id": {
+            "type": "string",
+            "description": "LinkSquares lsq task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "lsq_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lsq_task",
+      "title": "Create LinkSquares lsq task",
+      "description": "Create a new lsq task record in LinkSquares.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/completed"
+          },
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Legal review task"
+          },
+          "assignee_email": {
+            "type": "string",
+            "description": "Counsel email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "agreement_id",
+          "title",
+          "assignee_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lsq_task",
+      "title": "Delete LinkSquares lsq task",
+      "description": "Permanently delete a lsq task from LinkSquares.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tasks/{lsq_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "open/completed"
+          },
+          "lsq_task_id": {
+            "type": "string",
+            "description": "LinkSquares lsq task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "lsq_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lsq_templates",
+      "title": "List LinkSquares lsq templates",
+      "description": "Retrieve a paginated list of lsq templates from LinkSquares.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lsq templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lsq_template",
+      "title": "Get LinkSquares lsq template",
+      "description": "Fetch full details for one LinkSquares lsq template by lsq_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates/{lsq_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "lsq_template_id": {
+            "type": "string",
+            "description": "LinkSquares lsq template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "lsq_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_lsq_templates",
+      "title": "Search LinkSquares lsq templates",
+      "description": "Search and filter LinkSquares lsq templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean",
+            "description": "Filter active templates"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for lsq templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_lsq_ai_extraction",
+      "title": "Run LinkSquares AI Extraction",
+      "description": "Extract 100+ legal smart values and renewal dates from an uploaded PDF.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/agreements/{agreement_id}/extract"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "description": "Agreement UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "agreement_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_lsq_renewal_cal",
+      "title": "Fetch LinkSquares Renewal Calendar",
+      "description": "List upcoming contract auto-renewal notice deadlines within a window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/reports/renewals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "days_ahead": {
+            "type": "integer",
+            "description": "Lookahead window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.linksquares.com",
+        "required": [
+          "days_ahead"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

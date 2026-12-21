@@ -32,7 +32,6 @@ import {
   useSkillVersions,
 } from "src/api/skills";
 import { useSkillV11Scope } from "src/api/skills/testing";
-import { HOST_API } from "src/config-global";
 import { paths } from "src/routes/paths";
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
@@ -49,7 +48,7 @@ import OperationFeedback from "../components/OperationFeedback";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { usePreviewState } from "../components/SkillsStatePreview";
-import { buildInstallCommand } from "../utils/install";
+import { copyInstallPlan, installShortcut } from "../utils/installShortcut";
 import TestsTab from "../tests/TestsTab";
 import ContextDependentsPanel from "../contexts/ContextDependentsPanel";
 import GitHubSourcePanel, {
@@ -63,9 +62,10 @@ import UsageTab from "./UsageTab";
 import UseSkillPanel from "./UseSkillPanel";
 import { resolveViewedVersion } from "./detail-state";
 import RuntimeTab from "../runtime/RuntimeTab";
+import useRuntimeTabData from "../runtime/useRuntimeTabData";
 import HeaderMoveChip from "../runtime/MoveStateChip";
 import CheckTracing from "../runtime/CheckTracing";
-import { useSkillTracesEnabled } from "../runtime/skillTracesFlag";
+import { useSkillTracesFlag } from "../runtime/skillTracesFlag";
 
 // URL values stay stable ("dependents", "usage"); only the labels change (UX-18).
 // With `skillTraces` on, Runtime (URL value "runtime") sits between Linked contexts and
@@ -103,36 +103,79 @@ const TAB_LABELS = {
 const RUNTIME_VERSIONS_PAGE = { page: 1, pageSize: 100 };
 
 // Mounted only with `skillTraces` on, so the flag-off page makes no runtime reads.
+// `runtime` is the page's useRuntimeTabData state, shared with the landing choice.
 function SkillRuntimeSection({
+  runtime,
   skill,
   productionVersion,
   viewingVersion,
+  viewedVersionId,
   onRollback,
   onCheckTracing,
 }) {
   const versions = useSkillVersions(skill.id, RUNTIME_VERSIONS_PAGE);
   return (
     <RuntimeTab
+      runtimeData={runtime}
       skill={{ id: skill.id, name: skill.name }}
       versions={versions.data?.results || []}
       productionVersion={productionVersion}
       viewingVersion={viewingVersion}
+      viewingVersionId={viewedVersionId}
       onRollback={onRollback}
       onCheckTracing={onCheckTracing}
     />
   );
 }
 SkillRuntimeSection.propTypes = {
+  runtime: PropTypes.shape({ query: PropTypes.object.isRequired }).isRequired,
   skill: PropTypes.object.isRequired,
   productionVersion: PropTypes.number,
   viewingVersion: PropTypes.number,
+  viewedVersionId: PropTypes.string,
   onRollback: PropTypes.func,
   onCheckTracing: PropTypes.func,
 };
 
+// The panel to show. A tab named in the URL always wins, and an unknown one
+// falls back to Files. Without one, a version or file link opens Files, and so
+// does a page whose skill traces are settled off or were switched off after it
+// landed. Otherwise the landing choice decides: null while it is being made.
+function visibleTab({ params, tabValues, traces, tracesReady, landing }) {
+  const named = params.get("tab");
+  if (named !== null) return tabValues.includes(named) ? named : "files";
+  if (params.has("version") || params.has("path")) return "files";
+  if (!traces && (tracesReady || landing !== null)) return "files";
+  return landing;
+}
+
+// What an undecided landing (no tab in the URL) becomes on this render, or
+// null to keep waiting. With skill traces settled off, Files is what shows,
+// so traces turning on later keeps it. With traces on, the usage read decides
+// once it is done: Runtime when the skill has loads in the default window;
+// Files for no loads, no count, a failed read, or a read paused offline
+// before its first answer.
+function decideLanding({
+  undecided,
+  traces,
+  tracesReady,
+  choosingLanding,
+  read,
+}) {
+  if (!undecided) return null;
+  if (!traces) return tracesReady ? "files" : null;
+  if (!choosingLanding) return null;
+  const loads = read.data?.summary?.loads;
+  if (read.isSuccess) return loads > 0 ? "runtime" : "files";
+  if (read.isError) return "files";
+  if (read.fetchStatus === "paused" && read.data === undefined) return "files";
+  return null;
+}
+
 function DetailContent({ skill, preview }) {
   const navigate = useNavigate();
-  const { isViewer, canWrite, canAdmin } = useSkillsAccess();
+  const access = useSkillsAccess();
+  const { isViewer, canWrite, canAdmin } = access;
   const [sourceOpen, setSourceOpen] = useState(false);
   const [params, setParams] = useSearchParams();
   const archive = useArchiveSkill();
@@ -144,11 +187,33 @@ function DetailContent({ skill, preview }) {
   const [archiveRevision, setArchiveRevision] = useState(null);
   const [downloading, setDownloading] = useState(false);
   const [operationError, setOperationError] = useState(null);
-  const traces = useSkillTracesEnabled();
+  const { enabled: traces, ready: tracesReady } = useSkillTracesFlag();
   const tabValues = traces ? TRACES_TABS : BASE_TABS;
-  const tab = tabValues.includes(params.get("tab"))
-    ? params.get("tab")
-    : "files";
+  // The tab this visit lands on when its URL names none. It is chosen once:
+  // later reads, filter changes and flag changes update the panels, never the
+  // tab in view or the URL. A new scope remounts this component and chooses
+  // again.
+  const [landing, setLanding] = useState(null);
+  const tab = visibleTab({ params, tabValues, traces, tracesReady, landing });
+  // Right after sign-in the organization's flags may still be loading, and
+  // "off" is not an answer yet, so the landing waits without a usage read.
+  const choosingLanding = tab === null;
+  const runtime = useRuntimeTabData(skill.id, {
+    enabled: traces && (choosingLanding || tab === "runtime"),
+    selectingDefault: choosingLanding,
+  });
+  const decided = decideLanding({
+    undecided: landing === null && !params.has("tab"),
+    traces,
+    tracesReady,
+    choosingLanding,
+    read: runtime.query,
+  });
+  if (decided !== null) setLanding(decided);
+  // Until a tab is chosen no tab labels the panel, so it names itself.
+  const panelNaming = tab
+    ? { id: `skill-panel-${tab}`, "aria-labelledby": `skill-tab-${tab}` }
+    : { "aria-label": "Skill details" };
   const production = skill.labels.find((label) => label.name === "production");
   const otherDrafts = (skill.drafts || []).filter((draft) => !draft.isMine);
   const { number: downloadNumber } = resolveViewedVersion(
@@ -162,8 +227,9 @@ function DetailContent({ skill, preview }) {
       next.set("tab", value);
       return next;
     });
-  // "Roll back to vN" on the move card opens the existing flow: the Versions tab with
-  // that version in view, where the production label is moved under the usual rules.
+  // The move card rolls back in place when the server serves the rollback route.
+  // On an older server its "Roll back to vN" falls back to this: the Versions tab
+  // with that version in view, where the label is moved under the usual rules.
   // Nothing moves from here.
   const openRollback = (version) =>
     setParams((previous) => {
@@ -177,25 +243,7 @@ function DetailContent({ skill, preview }) {
       next.delete("window");
       return next;
     });
-  const copyCommand = async () => {
-    setMenuAnchor(null);
-    if (!production) return;
-    try {
-      await navigator.clipboard.writeText(
-        buildInstallCommand({
-          hostApi: HOST_API,
-          names: [skill.name],
-          label: "production",
-          dir: ".claude/skills",
-        }),
-      );
-      enqueueSnackbar("Install command copied", { variant: "success" });
-    } catch {
-      enqueueSnackbar("Could not copy. Open Install to view the command.", {
-        variant: "error",
-      });
-    }
-  };
+  const install = menuAnchor ? installShortcut(skill, access) : {};
   const download = async () => {
     setMenuAnchor(null);
     setDownloading(true);
@@ -252,6 +300,10 @@ function DetailContent({ skill, preview }) {
                   onChange={(value) =>
                     setParams((previous) => {
                       const next = new URLSearchParams(previous);
+                      // A version in the URL opens Files unless a tab is
+                      // named, so a Runtime panel reached by landing names
+                      // itself and stays in view.
+                      if (tab === "runtime") next.set("tab", "runtime");
                       next.set("version", String(value));
                       next.set("path", "SKILL.md");
                       return next;
@@ -347,7 +399,7 @@ function DetailContent({ skill, preview }) {
         </Alert>
       )}
       <CustomTabs
-        value={tab}
+        value={tab || false}
         onChange={(_event, value) => changeTab(value)}
         variant="scrollable"
         scrollButtons="auto"
@@ -363,12 +415,10 @@ function DetailContent({ skill, preview }) {
           />
         ))}
       </CustomTabs>
-      <Box
-        role="tabpanel"
-        id={`skill-panel-${tab}`}
-        aria-labelledby={`skill-tab-${tab}`}
-        sx={{ pt: 3, minWidth: 0 }}
-      >
+      <Box role="tabpanel" {...panelNaming} sx={{ pt: 3, minWidth: 0 }}>
+        {choosingLanding ? (
+          <ContentSkeleton label="Loading skill details" variant="panel" />
+        ) : null}
         {tab === "files" &&
           (preview === "empty" ? (
             <EmptyState
@@ -389,9 +439,11 @@ function DetailContent({ skill, preview }) {
         )}
         {tab === "runtime" && traces && (
           <SkillRuntimeSection
+            runtime={runtime}
             skill={skill}
             productionVersion={production?.version}
             viewingVersion={downloadNumber}
+            viewedVersionId={viewedVersion.data?.id}
             onRollback={openRollback}
             onCheckTracing={() => changeTab("use")}
           />
@@ -439,10 +491,13 @@ function DetailContent({ skill, preview }) {
           Download ZIP
         </MenuItem>
         <MenuItem
-          disabled={!production}
-          onClick={copyCommand}
+          disabled={!install.command}
+          onClick={() => {
+            setMenuAnchor(null);
+            copyInstallPlan(install.command);
+          }}
           aria-describedby={
-            !production ? "install-command-guidance" : undefined
+            install.reason ? "install-command-guidance" : undefined
           }
         >
           <ListItemIcon>
@@ -450,7 +505,7 @@ function DetailContent({ skill, preview }) {
           </ListItemIcon>
           Copy install command
         </MenuItem>
-        {!production && (
+        {install.reason && (
           <Typography
             id="install-command-guidance"
             component="li"
@@ -459,8 +514,7 @@ function DetailContent({ skill, preview }) {
             color="text.secondary"
             sx={{ px: 2, py: 1, maxWidth: 280, listStyle: "none" }}
           >
-            Assign production, or open Install to choose an existing label or
-            pinned version.
+            {install.reason}
           </Typography>
         )}
         <MenuItem

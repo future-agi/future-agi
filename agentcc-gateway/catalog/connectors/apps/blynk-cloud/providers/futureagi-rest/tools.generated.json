@@ -1,0 +1,655 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.blynk.io/en/blynk.cloud/https-api-overview",
+    "sha256": "421289a0768c9b02c2d5328efaee8cfa8e2c3f218cdc234c933eecbc5fbf3ae5"
+  },
+  "tools": [
+    {
+      "name": "list_datastreams",
+      "title": "List Blynk datastreams",
+      "description": "Retrieve a paginated list of datastreams from Blynk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/datastreams"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Blynk device auth token"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum datastreams per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_datastream",
+      "title": "Get Blynk datastream",
+      "description": "Fetch full details for one Blynk datastream by pin.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/datastreams/{pin}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Blynk device auth token"
+          },
+          "pin": {
+            "type": "string",
+            "description": "Blynk datastream identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "token",
+          "pin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_datastream",
+      "title": "Update Blynk datastream",
+      "description": "Update fields on an existing Blynk datastream.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/external/api/datastreams/{pin}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Blynk device auth token"
+          },
+          "pin": {
+            "type": "string",
+            "description": "Blynk datastream identifier"
+          },
+          "value": {
+            "type": "string",
+            "description": "New virtual pin value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "token",
+          "pin"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_blynk_templates",
+      "title": "List Blynk blynk templates",
+      "description": "Retrieve a paginated list of blynk templates from Blynk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum blynk templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_blynk_template",
+      "title": "Get Blynk blynk template",
+      "description": "Fetch full details for one Blynk blynk template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Blynk blynk template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_blynk_template",
+      "title": "Create Blynk blynk template",
+      "description": "Create a new blynk template record in Blynk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/external/api/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Hardware product template name"
+          },
+          "hardware": {
+            "type": "string",
+            "description": "ESP32, Arduino, or STM32"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "name",
+          "hardware"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_blynk_template",
+      "title": "Update Blynk blynk template",
+      "description": "Update fields on an existing Blynk blynk template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/external/api/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Blynk blynk template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hardware product template name"
+          },
+          "hardware": {
+            "type": "string",
+            "description": "ESP32, Arduino, or STM32"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_blynk_template",
+      "title": "Delete Blynk blynk template",
+      "description": "Permanently delete a blynk template from Blynk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/external/api/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string",
+            "description": "Blynk blynk template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_blynk_devices",
+      "title": "List Blynk blynk devices",
+      "description": "Retrieve a paginated list of blynk devices from Blynk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum blynk devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_blynk_device",
+      "title": "Get Blynk blynk device",
+      "description": "Fetch full details for one Blynk blynk device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Blynk blynk device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_blynk_device",
+      "title": "Create Blynk blynk device",
+      "description": "Create a new blynk device record in Blynk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/external/api/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Provisioned hardware name"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Parent template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "name",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_blynk_device",
+      "title": "Update Blynk blynk device",
+      "description": "Update fields on an existing Blynk blynk device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/external/api/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Blynk blynk device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Provisioned hardware name"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Parent template ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_blynk_device",
+      "title": "Delete Blynk blynk device",
+      "description": "Permanently delete a blynk device from Blynk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/external/api/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Blynk blynk device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_blynk_events",
+      "title": "List Blynk blynk events",
+      "description": "Retrieve a paginated list of blynk events from Blynk.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum blynk events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_blynk_event",
+      "title": "Get Blynk blynk event",
+      "description": "Fetch full details for one Blynk blynk event by event_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/events/{event_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_code": {
+            "type": "string",
+            "description": "Blynk blynk event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "event_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_blynk_event",
+      "title": "Create Blynk blynk event",
+      "description": "Create a new blynk event record in Blynk.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/external/api/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_code": {
+            "type": "string",
+            "description": "Configured alert event code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Event detail text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "event_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_hardware_online",
+      "title": "Check Blynk device online status",
+      "description": "Verify real-time cloud heartbeat connectivity for a hardware unit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/isHardwareConnected"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Device auth token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "batch_update_pins",
+      "title": "Batch update Blynk virtual pins",
+      "description": "Atomically update multiple actuator virtual pins in one HTTPS call.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "GET",
+        "path": "/external/api/batch/update"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "description": "Device auth token"
+          },
+          "pins": {
+            "type": "object",
+            "description": "Key-value virtual pin map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://blynk.cloud",
+        "required": [
+          "token",
+          "pins"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

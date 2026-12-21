@@ -1,4 +1,5 @@
 import copy
+import math
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -108,6 +109,95 @@ def _refuse_write(*args, **kwargs):
     )
 
 
+_MISSING: Any = object()
+_NON_CHOICE_CONFIG_OUTPUTS: frozenset[str] = frozenset({"Pass/Fail", "score"})
+_LEGACY_MODEL_NAME_MAP: dict[str, str] = {
+    "small": "turing_small",
+    "large": "turing_large",
+    "flash": "turing_flash",
+}
+
+
+def normalize_legacy_model_name(model: str) -> str:
+    return _LEGACY_MODEL_NAME_MAP.get(model, model)
+
+
+def _is_non_choice_output(cfg: dict[str, Any]) -> bool:
+    output = cfg.get("output")
+    return isinstance(output, str) and output in _NON_CHOICE_CONFIG_OUTPUTS
+
+
+def _finite_float(raw: Any) -> float | None:
+    if not isinstance(raw, (int, float)) or isinstance(raw, bool):
+        return None
+    try:
+        val = float(raw)
+    except OverflowError:
+        return None
+    return val if math.isfinite(val) else None
+
+
+def _multi_choice_from_config(cfg: dict[str, Any]) -> Any:
+    raw = cfg.get("multi_choice")
+    if isinstance(raw, bool):
+        return raw
+    if cfg.get("eval_type_id") == "DeterministicEvaluator":
+        return _MISSING
+    if _is_non_choice_output(cfg) and not (
+        isinstance(cfg.get("choice_scores"), dict) and cfg["choice_scores"]
+    ):
+        return False
+    return _MISSING
+
+
+def _pass_threshold_from_config(cfg: dict[str, Any]) -> Any:
+    val = _finite_float(cfg.get("pass_threshold"))
+    if val is not None and 0.0 <= val <= 1.0:
+        return val
+    return _MISSING
+
+
+def _choice_scores_from_config(cfg: dict[str, Any]) -> Any:
+    if "choice_scores" in cfg:
+        raw = cfg["choice_scores"]
+        if raw is None:
+            return None
+        if isinstance(raw, dict) and raw:
+            parsed: dict[str, float] = {}
+            for k, v in raw.items():
+                if not isinstance(k, str) or not k.strip():
+                    return _MISSING
+                score = _finite_float(v)
+                if score is None:
+                    return _MISSING
+                parsed[k] = score
+            return parsed
+        return _MISSING
+    if _is_non_choice_output(cfg):
+        return None
+    return _MISSING
+
+
+def _choices_from_config(cfg: dict[str, Any]) -> Any:
+    raw = cfg.get("choices")
+    return raw if isinstance(raw, (list, dict)) and raw else _MISSING
+
+
+def _error_localizer_from_config(cfg: dict[str, Any]) -> Any:
+    raw = cfg.get("error_localizer_enabled")
+    return raw if isinstance(raw, bool) else _MISSING
+
+
+def _model_from_config(cfg: dict[str, Any]) -> str:
+    raw = cfg.get("model")
+    if not isinstance(raw, str):
+        return ""
+    stripped = raw.strip()
+    if not stripped or len(stripped) > 255:
+        return ""
+    return stripped
+
+
 @dataclass(frozen=True)
 class SnapshotField:
     """Snapshot column to restore from version → template. Future fields
@@ -116,17 +206,98 @@ class SnapshotField:
 
     name: str
     transform: Callable[[Any], Any] | None = None
+    from_config: Callable[[dict[str, Any]], Any] | None = None
 
 
 VERSION_SNAPSHOT_FIELDS: tuple[SnapshotField, ...] = (
     SnapshotField("output_type_normalized"),
-    SnapshotField("pass_threshold"),
-    SnapshotField("choice_scores"),
-    SnapshotField("error_localizer_enabled"),
+    SnapshotField("pass_threshold", from_config=_pass_threshold_from_config),
+    SnapshotField(
+        "choice_scores",
+        transform=copy.deepcopy,
+        from_config=_choice_scores_from_config,
+    ),
+    SnapshotField(
+        "error_localizer_enabled",
+        from_config=_error_localizer_from_config,
+    ),
     SnapshotField("eval_tags", transform=list),
-    SnapshotField("choices", transform=copy.deepcopy),
-    SnapshotField("multi_choice"),
+    SnapshotField(
+        "choices",
+        transform=copy.deepcopy,
+        from_config=_choices_from_config,
+    ),
+    SnapshotField(
+        "multi_choice",
+        from_config=_multi_choice_from_config,
+    ),
 )
+
+_NULLABLE_SNAPSHOT_FIELDS: frozenset[str] = frozenset(
+    snap.name
+    for snap in VERSION_SNAPSHOT_FIELDS
+    if getattr(EvalTemplate._meta.get_field(snap.name), "null", False)
+)
+
+SNAPSHOT_FIELD_BY_NAME: dict[str, SnapshotField] = {
+    snap.name: snap for snap in VERSION_SNAPSHOT_FIELDS
+}
+
+
+def resolve_version_model(version, *, normalize_legacy: bool = False) -> str:
+    """Return the version's model: column first, then ``config_snapshot['model']``."""
+    version_model = getattr(version, "model", None)
+    if isinstance(version_model, str) and version_model:
+        resolved = version_model
+    else:
+        cfg = getattr(version, "config_snapshot", None)
+        resolved = _model_from_config(cfg) if isinstance(cfg, dict) else ""
+    if normalize_legacy and resolved:
+        return normalize_legacy_model_name(resolved)
+    return resolved
+
+
+def recover_version_field_from_config(version, field_name: str) -> tuple[bool, Any]:
+    """Try to recover ``field_name`` from ``version.config_snapshot`` alone.
+
+    Returns ``(True, value)`` when ``config_snapshot`` carries a valid value
+    (including explicit ``None`` clears) and ``(False, None)`` otherwise.
+    """
+    snap = SNAPSHOT_FIELD_BY_NAME[field_name]
+    if snap.from_config is None:
+        return False, None
+    cfg = getattr(version, "config_snapshot", None)
+    if not isinstance(cfg, dict):
+        return False, None
+    value = snap.from_config(cfg)
+    if value is _MISSING:
+        return False, None
+    if value is not None and snap.transform is not None:
+        value = snap.transform(value)
+    return True, value
+
+
+def _resolve_snapshot_field_or_missing(version, snap: SnapshotField) -> Any:
+    value = getattr(version, snap.name, None)
+    if value is not None:
+        return snap.transform(value) if snap.transform is not None else value
+    found, recovered = recover_version_field_from_config(version, snap.name)
+    return recovered if found else _MISSING
+
+
+def resolve_version_snapshot_field(version, field_name: str) -> Any:
+    value = _resolve_snapshot_field_or_missing(
+        version, SNAPSHOT_FIELD_BY_NAME[field_name]
+    )
+    return None if value is _MISSING else value
+
+
+def resolved_snapshot_values(version) -> dict[str, Any]:
+    """Return resolved values for all ``VERSION_SNAPSHOT_FIELDS`` entries."""
+    return {
+        snap.name: resolve_version_snapshot_field(version, snap.name)
+        for snap in VERSION_SNAPSHOT_FIELDS
+    }
 
 
 def apply_version_to_template(template, version) -> list[str]:
@@ -135,18 +306,29 @@ def apply_version_to_template(template, version) -> list[str]:
     Shared by SetDefaultVersionView (activating a version),
     RestoreVersionView (after creating a mirror version), and
     ``template_as_of_version`` (on an unsaveable copy). ``config`` and
-    ``criteria`` are always overwritten; ``model`` is restored only when
-    non-empty; each ``VERSION_SNAPSHOT_FIELDS`` entry is restored only
-    when non-NULL on the version row. Returns the list of changed field
-    names for ``template.save(update_fields=...)``.
+    ``criteria`` are always overwritten; ``model`` and each
+    ``VERSION_SNAPSHOT_FIELDS`` entry prefer the version's snapshot column
+    and fall back to validated mirrored values in ``config_snapshot`` when
+    empty or NULL. When ``build_from_version_enabled()`` is true and neither
+    the column nor ``config_snapshot`` carries a value, empty ``model``
+    (``""``) and ``None`` on nullable ``VERSION_SNAPSHOT_FIELDS`` columns
+    overwrite the template as the version's own values, while non-nullable
+    snapshot columns (``error_localizer_enabled``, ``eval_tags``) continue
+    skipping missing values. When ``build_from_version_enabled()`` is false,
+    still-missing fields keep the template's current values. Returns the
+    list of changed field names for ``template.save(update_fields=...)``.
     """
+    from evaluations.engine.version_switch import build_from_version_enabled
+
+    empty_counts_as_own = build_from_version_enabled()
+
     fields_to_update = ["config", "criteria", "updated_at"]
     template.config = getattr(version, "config_snapshot", None) or {}
     template.criteria = getattr(version, "criteria", None) or ""
 
-    version_model = getattr(version, "model", None)
-    if version_model:
-        template.model = version_model
+    version_model = resolve_version_model(version)
+    if version_model or empty_counts_as_own:
+        template.model = version_model or ""
         fields_to_update.append("model")
 
     # Realign eval_type column with restored config so detail view (column)
@@ -170,11 +352,11 @@ def apply_version_to_template(template, version) -> list[str]:
         fields_to_update.append("eval_type")
 
     for snap in VERSION_SNAPSHOT_FIELDS:
-        value = getattr(version, snap.name, None)
-        if value is None:
-            continue
-        if snap.transform is not None:
-            value = snap.transform(value)
+        value = _resolve_snapshot_field_or_missing(version, snap)
+        if value is _MISSING:
+            if not (empty_counts_as_own and snap.name in _NULLABLE_SNAPSHOT_FIELDS):
+                continue
+            value = None
         setattr(template, snap.name, value)
         fields_to_update.append(snap.name)
 
@@ -232,6 +414,13 @@ def differing_graded_fields(
     diffs: list[str] = []
     save_added_model = False
 
+    row_cfg_raw = getattr(row, "config", None)
+    row_cfg = row_cfg_raw if isinstance(row_cfg_raw, dict) else None
+    v_cfg_raw = (
+        getattr(version, "config_snapshot", None) if version is not None else None
+    )
+    v_cfg = v_cfg_raw if isinstance(v_cfg_raw, dict) else None
+
     for field in GRADED_FIELDS:
         row_val = getattr(row, field)
         as_of_val = getattr(as_of, field)
@@ -252,16 +441,56 @@ def differing_graded_fields(
                     diffs.append(field)
             elif row_val != as_of_val:
                 diffs.append(field)
-        elif field in ("criteria", "model"):
+        elif field == "criteria":
             if (row_val or "") != (as_of_val or ""):
                 diffs.append(field)
-        elif field == "choices":
-            row_choices = [] if row_val is None else row_val
-            as_of_choices = [] if as_of_val is None else as_of_val
-            if row_choices != as_of_choices:
+        elif field == "model":
+            if version is not None and not row_val and row_cfg is not None:
+                recovered_model = _model_from_config(row_cfg)
+                version_model = getattr(version, "model", None) or ""
+                if recovered_model and (
+                    not version_model
+                    or normalize_legacy_model_name(version_model)
+                    == normalize_legacy_model_name(recovered_model)
+                ):
+                    row_val = recovered_model
+            if normalize_legacy_model_name(
+                row_val or ""
+            ) != normalize_legacy_model_name(as_of_val or ""):
                 diffs.append(field)
-        elif row_val != as_of_val:
-            diffs.append(field)
+        else:
+            snap = SNAPSHOT_FIELD_BY_NAME.get(field)
+            if (
+                version is not None
+                and snap is not None
+                and snap.from_config is not None
+                and row_cfg is not None
+            ):
+                version_col = getattr(version, field, None)
+                if row_val is None:
+                    recovered_row = snap.from_config(row_cfg)
+                    if recovered_row is not _MISSING and (
+                        version_col is None or version_col == recovered_row
+                    ):
+                        row_val = recovered_row
+                elif (
+                    field == "multi_choice"
+                    and v_cfg is not None
+                    and field not in row_cfg
+                    and field not in v_cfg
+                ):
+                    recovered_row = snap.from_config(row_cfg)
+                    if recovered_row is not _MISSING and (
+                        version_col is None or version_col == recovered_row
+                    ):
+                        row_val = recovered_row
+            if field == "choices":
+                row_choices = [] if row_val is None else row_val
+                as_of_choices = [] if as_of_val is None else as_of_val
+                if row_choices != as_of_choices:
+                    diffs.append(field)
+            elif row_val != as_of_val:
+                diffs.append(field)
 
     if save_added_model:
         diffs.append(SAVE_ADDED_MODEL_KEY)

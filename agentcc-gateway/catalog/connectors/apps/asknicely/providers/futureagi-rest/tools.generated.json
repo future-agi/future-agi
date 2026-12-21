@@ -1,0 +1,681 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://asknicely.asknice.ly/help/articles/api",
+    "sha256": "6be015dd515a73de89b4bb7fa52bd9f400ace03f9d8ba3cf3f745d041a96cf75"
+  },
+  "tools": [
+    {
+      "name": "list_nps_contacts",
+      "title": "List AskNicely nps contacts",
+      "description": "Retrieve a paginated list of nps contacts from AskNicely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nps contacts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nps_contact",
+      "title": "Get AskNicely nps contact",
+      "description": "Fetch full details for one AskNicely nps contact by contact_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "AskNicely nps contact identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nps_contact",
+      "title": "Create AskNicely nps contact",
+      "description": "Create a new nps contact record in AskNicely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/contacts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          },
+          "segment": {
+            "type": "string",
+            "description": "Customer segment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nps_contact",
+      "title": "Update AskNicely nps contact",
+      "description": "Update fields on an existing AskNicely nps contact.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "AskNicely nps contact identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer full name"
+          },
+          "segment": {
+            "type": "string",
+            "description": "Customer segment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_nps_contact",
+      "title": "Delete AskNicely nps contact",
+      "description": "Permanently delete a nps contact from AskNicely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/contacts/{contact_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "description": "AskNicely nps contact identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "contact_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nps_responses",
+      "title": "List AskNicely nps responses",
+      "description": "Retrieve a paginated list of nps responses from AskNicely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/responses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nps responses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nps_response",
+      "title": "Get AskNicely nps response",
+      "description": "Fetch full details for one AskNicely nps response by response_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/responses/{response_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "response_id": {
+            "type": "string",
+            "description": "AskNicely nps response identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "response_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_nps_responses",
+      "title": "Search AskNicely nps responses",
+      "description": "Search and filter AskNicely nps responses by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/responses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for nps responses"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nps_response",
+      "title": "Update AskNicely nps response",
+      "description": "Update fields on an existing AskNicely nps response.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/responses/{response_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "response_id": {
+            "type": "string",
+            "description": "AskNicely nps response identifier"
+          },
+          "contact_id": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "score": {
+            "type": "integer",
+            "description": "NPS score 0-10"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "response_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cx_workflows",
+      "title": "List AskNicely cx workflows",
+      "description": "Retrieve a paginated list of cx workflows from AskNicely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cx workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cx_workflow",
+      "title": "Get AskNicely cx workflow",
+      "description": "Fetch full details for one AskNicely cx workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "AskNicely cx workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cx_workflow",
+      "title": "Create AskNicely cx workflow",
+      "description": "Create a new cx workflow record in AskNicely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Follow-up workflow name"
+          },
+          "score_threshold": {
+            "type": "integer",
+            "description": "Trigger score threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cx_workflow",
+      "title": "Update AskNicely cx workflow",
+      "description": "Update fields on an existing AskNicely cx workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "AskNicely cx workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Follow-up workflow name"
+          },
+          "score_threshold": {
+            "type": "integer",
+            "description": "Trigger score threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_frontline_leaders",
+      "title": "List AskNicely frontline leaders",
+      "description": "Retrieve a paginated list of frontline leaders from AskNicely.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/leaderboard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum frontline leaders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_frontline_leader",
+      "title": "Get AskNicely frontline leader",
+      "description": "Fetch full details for one AskNicely frontline leader by leader_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/leaderboard/{leader_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leader_id": {
+            "type": "string",
+            "description": "AskNicely frontline leader identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "leader_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_frontline_leader",
+      "title": "Create AskNicely frontline leader",
+      "description": "Create a new frontline leader record in AskNicely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/leaderboard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "staff_name": {
+            "type": "string",
+            "description": "Frontline rep name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Branch or team"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "staff_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_frontline_leader",
+      "title": "Delete AskNicely frontline leader",
+      "description": "Permanently delete a frontline leader from AskNicely.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/leaderboard/{leader_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "leader_id": {
+            "type": "string",
+            "description": "AskNicely frontline leader identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "leader_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_asknicely_survey",
+      "title": "Trigger AskNicely survey",
+      "description": "Immediately queue an NPS or CSAT survey email or SMS to a customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/contact/trigger"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          },
+          "delayminutes": {
+            "type": "integer",
+            "description": "Optional send delay"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com",
+        "required": [
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_asknicely_nps_stats",
+      "title": "Get AskNicely NPS summary",
+      "description": "Retrieve current rolling NPS score, response count, and sentiment splits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/getnps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "Lookback window days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.asknicely.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

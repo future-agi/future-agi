@@ -17,7 +17,7 @@ def _fernet():
     secret_key = settings.SECRET_KEY
     if not isinstance(secret_key, bytes):
         secret_key = secret_key.encode()
-    return Fernet(base64.b64encode(hashlib.sha256(secret_key).digest()))
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(secret_key).digest()))
 
 
 def _encrypted(payload: bytes) -> str:

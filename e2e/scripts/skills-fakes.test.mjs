@@ -5,10 +5,23 @@ import { readFileSync } from 'node:fs';
 import { createFixtureHandler } from '../stack/skills-fakes/server.mjs';
 
 test('both test topologies freeze prices and production does not recognize the fixture switch', () => {
-  for (const [file, processes] of [['docker-compose.e2e.yml', 2], ['docker-compose.standalone-e2e.yml', 1]]) {
+  for (const [file, fixtureProcesses, priceFrozenProcesses] of [
+    ['docker-compose.e2e.yml', 2, 6],
+    ['docker-compose.standalone-e2e.yml', 1, 1],
+  ]) {
     const text = readFileSync(new URL(`../stack/${file}`, import.meta.url), 'utf8');
-    assert.equal((text.match(/E2E_SKILLS_FIXTURES: "1"/g) ?? []).length, processes);
-    assert.equal((text.match(/LITELLM_LOCAL_MODEL_COST_MAP: "True"/g) ?? []).length, processes);
+    assert.equal((text.match(/E2E_SKILLS_FIXTURES: "1"/g) ?? []).length, fixtureProcesses);
+    assert.equal(
+      (text.match(/LITELLM_LOCAL_MODEL_COST_MAP: "True"/g) ?? []).length,
+      priceFrozenProcesses,
+    );
+    // Every service block enabling the Skills fixture switch must also freeze LiteLLM prices.
+    const serviceBlocks = text.split(/\n(?=  [a-z0-9-]+:\n)/);
+    const fixtureBlocks = serviceBlocks.filter(block => block.includes('E2E_SKILLS_FIXTURES: "1"'));
+    assert.equal(fixtureBlocks.length, fixtureProcesses);
+    for (const block of fixtureBlocks) {
+      assert.equal(block.includes('LITELLM_LOCAL_MODEL_COST_MAP: "True"'), true);
+    }
   }
   const settings = readFileSync(new URL('../../futureagi/tfc/settings/settings.py', import.meta.url), 'utf8');
   assert.equal(settings.includes('E2E_SKILLS_FIXTURES'), false);
@@ -150,6 +163,28 @@ test('recorded GitHub responses preserve bytes and isolate mutable refs from imm
   for (const url of ['http://api.github.com/repos/x/y', 'https://localhost/x', 'https://api.github.com.evil.invalid/x']) {
     assert.equal((await send('/scenarios', { namespace: namespace + '-bad', rules: [], github: [{ ...recording, url }] })).status, 400);
   }
+});
+
+test('an assistance request is matched by the skill name it carries, and its kind by the system prompt', async t => {
+  const send = await fixture(t);
+  // assist.py sends the canonical payload as the whole user message, without a request field.
+  const payload = { failures: [{ id: 'case-1', prompt: 'eligible' }], files: [{ path: 'SKILL.md', content: 'Synthetic.' }], name: 'synthetic' };
+  const assist = (system, content = JSON.stringify(payload)) => ({ model: 'gpt-4o-mini',
+    messages: [{ role: 'system', content: system }, { role: 'user', content }] });
+  const output = JSON.stringify({ files: [{ path: 'SKILL.md', content: 'Revised.' }], reason: 'Fixture', missing_information: [] });
+  await send('/scenarios', { namespace, rules: [{ match: { request: 'synthetic', turn: 0, system_text: 'Propose a minimal revision' },
+    response: { message: { role: 'assistant', content: output }, finish_reason: 'stop' } }], github: [] });
+  const revised = await send('/v1/chat/completions', assist('Propose a minimal revision of this bundle.'), 'POST', namespace);
+  assert.equal(revised.status, 200);
+  assert.equal(revised.body.choices[0].message.content, output);
+  // Another kind for the same skill matches no rule; a wrapped task input without a request is not assistance.
+  assert.equal((await send('/v1/chat/completions', assist('Write a concise version note.'), 'POST', namespace)).status, 409);
+  const wrapped = assist('Propose a minimal revision of this bundle.', `User request and supplied input\n${JSON.stringify(payload)}`);
+  assert.equal((await send('/v1/chat/completions', wrapped, 'POST', namespace)).status, 409);
+  const { body: { ledger } } = await send('/scenarios/' + namespace, undefined, 'GET');
+  assert.deepEqual(ledger.map(row => [row.request, row.turn, row.status]), [
+    ['synthetic', 0, 200], ['synthetic', 0, 409], [undefined, 0, 409],
+  ]);
 });
 
 test('a rule can name the one skill to load among many whose opaque ids differ per run', async t => {

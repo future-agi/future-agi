@@ -133,6 +133,7 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
     assistantTalkPct,
     silenceTotal,
     timeToFirstWord,
+    worstAgentLatency: worstLatency,
   } = m;
 
   const turnCount = api.turnCount ?? m.turnCount;
@@ -147,7 +148,7 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
   const talkRatioValue =
     userTalkPct != null && assistantTalkPct != null ? (
       <>
-        <Box component="span" sx={{ color: "status.warning.fg" }}>
+        <Box component="span" sx={{ color: "status.info.fg" }}>
           {userTalkPct}
         </Box>
         <Box component="span" sx={{ color: "text.disabled" }}>
@@ -173,6 +174,14 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
       label: "Latency",
       value: avgLatency != null ? fmtMs(avgLatency, { forceMs: true }) : "—",
       hint: "Avg agent response latency",
+    },
+    {
+      label: "Worst latency",
+      value:
+        worstLatency != null
+          ? fmtMs(worstLatency * 1000, { forceMs: true })
+          : "—",
+      hint: "Longest silence before an agent turn",
     },
     { label: "User / AI", value: talkRatioValue, hint: "Talk time split (%)" },
     {
@@ -725,14 +734,20 @@ const CallAnalyticsView = ({
 }) => {
   const metrics = useMemo(() => {
     const turns = enrichTurns(transcript);
-    return computeCallMetrics(turns);
-  }, [transcript]);
+    return computeCallMetrics(turns, {
+      ttfwMs: apiMetrics?.ttfwMs,
+      mediaConnectedOffsetMs: apiMetrics?.mediaConnectedOffsetMs,
+    });
+  }, [transcript, apiMetrics?.ttfwMs, apiMetrics?.mediaConnectedOffsetMs]);
 
-  // A length alone isn't analytics: it only fills the strip's Duration.
+  // A length or media offset alone isn't analytics: length only fills the strip's Duration.
   const hasApiMetrics =
     apiMetrics &&
     Object.entries(apiMetrics).some(
-      ([key, v]) => key !== "durationSeconds" && v != null,
+      ([key, v]) =>
+        key !== "durationSeconds" &&
+        key !== "mediaConnectedOffsetMs" &&
+        v != null,
     );
 
   const hasAny =
@@ -827,6 +842,8 @@ CallAnalyticsView.propTypes = {
     aiInterruptionCount: PropTypes.number,
     avgStopTimeAfterInterruptionMs: PropTypes.number,
     durationSeconds: PropTypes.number,
+    ttfwMs: PropTypes.number,
+    mediaConnectedOffsetMs: PropTypes.number,
   }),
 };
 

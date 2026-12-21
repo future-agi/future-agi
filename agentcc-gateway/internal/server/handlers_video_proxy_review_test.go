@@ -148,7 +148,7 @@ func TestReviewVideoKeyAllowedIPsBehindProxy(t *testing.T) {
 		t.Run(route, func(t *testing.T) {
 			f := newVideoHTTP(t)
 			id := completedVideoFixture(t, f)
-			bound, raw := f.s.handlers.keyStore.Create("ip-bound", "owner", nil, nil, map[string]string{"org_id": "a"})
+			bound, raw := f.s.handlers.keyStore.Create("ip-bound", "owner", nil, nil, map[string]string{"org_id": "a"}, "off")
 			bound.AllowedIPs = []string{"10.0.0.0/8"}
 			cfg := f.s.cfg
 			cfg.IPACL.TrustedProxies = 2

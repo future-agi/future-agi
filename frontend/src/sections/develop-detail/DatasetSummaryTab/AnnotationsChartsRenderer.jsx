@@ -1,4 +1,5 @@
 import React from "react";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import PropTypes from "prop-types";
 import { Box } from "@mui/material";
 import { ShowComponent } from "src/components/show";
@@ -74,7 +75,7 @@ const AnnotationsChartsRenderer = ({ labels = [], names = [] }) => {
                       const label = w.globals.labels[seriesIndex];
                       const value = series[seriesIndex];
                       return `<div style="padding: 8px 12px; background: var(--bg-neutral); color: var(--text-primary); border: 1px solid var(--border-default); border-radius: 4px; font-size: 14px;">
-                        <strong>${label}</strong><br/>
+                        <strong>${escapeHtml(label)}</strong><br/>
                         ${value.toFixed(1)}%
                       </div>`;
                     },

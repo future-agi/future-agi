@@ -32,6 +32,7 @@ from deploy.update.baseline import BaselineStore, sha
 from deploy.update.contracts import ReasonCode, VerificationSnapshot
 from deploy.update.discovery import DiscoveredRelease, DiscoveryResult
 from deploy.update.envfile import read_env
+from deploy.update.host_facts import PATH_WRITABLE
 from deploy.update.manifest import canonical_json, manifest_hash
 from deploy.update.orchestrator import GuardRefused
 from deploy.update.receipt import StateDir
@@ -57,13 +58,25 @@ class InstallationFixture:
         return InstallationFixture(self.f)
 
     def futureagi_services(self):
-        return [{'service': 'app', 'component': 'standalone', 'image': 'docker.io/futureagi/standalone:' +
-                 (self.env.get('FUTURE_AGI_VERSION') or 'latest'), 'buildable': self.f.source_build}]
+        services = [{'service': 'app', 'component': 'standalone', 'image': 'docker.io/futureagi/standalone:' +
+                     (self.env.get('FUTURE_AGI_VERSION') or 'latest'), 'buildable': self.f.source_build}]
+        if getattr(self.f, 'include_code_executor', False):
+            services.append({'service': 'code-executor', 'component': 'code_executor',
+                             'image': 'docker.io/futureagi/code-executor:' +
+                             (self.env.get('CODE_EXECUTOR_VERSION') or 'latest'), 'buildable': self.f.source_build})
+        return services
 
     def containers(self):
-        return [{'id': 'a' * 64, 'service': 'app', 'status': 'running', 'image_id': 'sha256:' + 'd' * 64}]
+        rows = [{'id': 'a' * 64, 'service': 'app', 'status': 'running', 'image_id': 'sha256:' + 'd' * 64}]
+        if getattr(self.f, 'include_code_executor', False):
+            rows.append({'id': 'b' * 64, 'service': 'code-executor', 'status': 'running',
+                         'image_id': 'sha256:' + 'e' * 64})
+        return rows
 
     def image(self, ref):
+        extra = getattr(self.f, 'extra_images', {})
+        if ref in extra:
+            return dict(extra[ref])
         if ref in self.f.aliases or ref.startswith('sha256:') or ref.endswith(':latest'):
             return dict(self.f.image_data, id=self.f.aliases.get(ref, 'sha256:' + 'd' * 64))
         return None
@@ -71,7 +84,7 @@ class InstallationFixture:
     def docker_run(self, *args, **kwargs):
         if args[0] == 'inspect':
             return SimpleNamespace(returncode=0, stdout=json.dumps([{
-                'Id': 'a' * 64, 'HostConfig': {'RestartPolicy': {'Name': self.f.restart_policy}},
+                'Id': args[1], 'HostConfig': {'RestartPolicy': {'Name': self.f.restart_policy}},
             }]))
         self.f.assertEqual(args[:2], ('image', 'tag'))
         self.f.tags.append(args)
@@ -316,6 +329,55 @@ class EnrollmentTests(unittest.TestCase):
             self.restart_policy = 'unless-stopped'
         self.restart_policy = 'no'
         en.qualify_restart_policies(InstallationFixture(self))
+
+    def test_a_service_automatic_updates_do_not_cover_yet_refuses_with_its_own_reason(self):
+        self.model['services']['code-executor'] = {'restart': 'unless-stopped'}
+        en.qualify_restart_policies(InstallationFixture(self))
+        real_decode = en.decode_document
+        def with_unsupported(raw, *args, **kwargs):
+            doc = real_decode(raw, *args, **kwargs)
+            if isinstance(doc, dict) and 'automatic_unsupported' in doc:
+                doc = copy.deepcopy(doc)
+                doc['automatic_unsupported']['services']['code-executor'] = 'Synthetic unsupported entry'
+            return doc
+        with mock.patch.object(en, 'decode_document', side_effect=with_unsupported):
+            with self.assertRaises(GuardRefused) as caught:
+                en.qualify_restart_policies(InstallationFixture(self))
+            self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+            self.assertEqual(caught.exception.not_covered, ('code-executor',))
+            with self.assertRaises(GuardRefused) as caught:
+                self.setup()
+            self.assertEqual(caught.exception.reason_code, ReasonCode.UNSUPPORTED_INSTALLATION)
+            self.assertEqual(caught.exception.not_covered, ('code-executor',))
+            self.assertEqual(self.tags, [])
+        del self.model['services']['code-executor']
+        en.qualify_restart_policies(InstallationFixture(self))
+
+    def test_default_four_service_standalone_with_code_executor_enrolls_and_pins_both(self):
+        from deploy.update.compatibility import topology_profile
+        from deploy.tests.test_update_compatibility import runtime_images
+        self.include_code_executor = True
+        self.model['services']['code-executor'] = {'restart': 'unless-stopped'}
+        ce_comp = self.a.manifest['components']['code_executor']
+        ce_id = 'sha256:' + 'e' * 64
+        self.aliases[ce_comp['image']] = ce_id
+        self.extra_images = {
+            ce_id: {'version': 'v1.51.0', 'repo_digests': ['docker.io/futureagi/code-executor@' + ce_comp['digest']], 'id': ce_id},
+            ce_comp['image']: {'version': 'v1.51.0', 'repo_digests': ['docker.io/futureagi/code-executor@' + ce_comp['digest']], 'id': ce_id},
+        }
+        orig_obs = self.observation
+        def obs4(release, env):
+            base = orig_obs(release, env)
+            layout4 = topology_profile('standalone', (), has_code_executor=True)
+            pimgs = runtime_images(release.manifest['components'], layout4)
+            rt = replace(base.facts.runtime_observation, product_images=pimgs)
+            return replace(base, facts=replace(base.facts, product_images=pimgs, runtime_observation=rt))
+        self.observation = obs4
+        result = self.setup()
+        self.assertEqual((result.state, result.scheduler, result.policy_state), ('active', 'active', 'enabled'))
+        written = read_env(self.root / '.env')
+        self.assertEqual(written.get('FUTURE_AGI_VERSION'), 'v1.51.0')
+        self.assertEqual(written.get('CODE_EXECUTOR_VERSION'), 'v1.51.0')
 
     def test_deactivation_disables_forward_but_retains_safety_launcher_when_pending(self):
         self.setup()
@@ -754,6 +816,68 @@ class EnrollmentTests(unittest.TestCase):
                     en.configuration(self.store, SimpleNamespace(**dict(vars(self.options), release_source=value)), 'dedicated-context')
 
 
+class SetupRefusalTextTests(unittest.TestCase):
+    def test_not_covered_names_the_reason_and_the_commands_that_work(self):
+        from deploy.update.__main__ import setup_refusal_lines
+        text = '\n'.join(setup_refusal_lines('unsupported_installation', ('code-executor',)))
+        self.assertIn('Setup incomplete: unsupported_installation.', text)
+        for needle in ('Automatic updates are not available for this install in this release: it runs code-executor,',
+                       './bin/update', './bin/install', '--from-source', 'The install and its .env were not changed.'):
+            self.assertIn(needle, text)
+        other = '\n'.join(setup_refusal_lines('unsupported_installation'))
+        self.assertIn('Setup incomplete: unsupported_installation.', other)
+        self.assertIn('Check host Python 3.9+', other)
+        self.assertNotIn('Automatic updates are not available', other)
+
+    def test_a_named_prerequisite_is_printed_after_the_reason(self):
+        from deploy.update.__main__ import setup_refusal_lines
+        lines = setup_refusal_lines('ownership_unconfirmed', (), 'the docker command was not found on PATH')
+        self.assertEqual(lines[0], 'Setup incomplete: ownership_unconfirmed. Unattended work was not activated by this action.')
+        self.assertEqual(lines[1], 'Failing check: the docker command was not found on PATH.')
+        self.assertIn('Check host Python 3.9+', lines[2])
+        # The real harness accepts exactly one Setup/Reason header line.
+        self.assertFalse(any(line.startswith(('Setup', 'Reason')) for line in lines[1:]))
+        self.assertFalse(any(line.startswith('Failing check') for line in setup_refusal_lines('ownership_unconfirmed')))
+
+    def test_a_running_release_without_a_signed_manifest_says_so(self):
+        from deploy.update.orchestrator import PrerequisiteRefused
+        service = {'service': 'backend', 'image': 'ghcr.io/future-agi/backend:v1.68.0'}
+        for reason in (ReasonCode.RELEASE_INCOMPLETE, ReasonCode.MANIFEST_UNAVAILABLE):
+            discovery = SimpleNamespace(refresh=mock.Mock(return_value=DiscoveryResult(reason_codes=(reason,))))
+            with self.subTest(reason=reason), \
+                    mock.patch.object(en, '_images', return_value=[(service, {'version': 'v1.68.0'})]), \
+                    self.assertRaises(PrerequisiteRefused) as raised:
+                en.current_release(object(), discovery, 'stable')
+            self.assertEqual(raised.exception.reason_code, reason)
+            self.assertEqual(raised.exception.prerequisite, en.NO_SIGNED_MANIFEST)
+            discovery.refresh.assert_called_once_with('v1.68.0', channel='stable')
+        # Other discovery failures keep their own reason and add no manifest claim.
+        discovery = SimpleNamespace(refresh=mock.Mock(return_value=DiscoveryResult(
+            reason_codes=(ReasonCode.RATE_LIMITED,))))
+        with mock.patch.object(en, '_images', return_value=[(service, {'version': 'v1.68.0'})]), \
+                self.assertRaises(GuardRefused) as raised:
+            en.current_release(object(), discovery, 'stable')
+        self.assertEqual(raised.exception.reason_code, ReasonCode.RATE_LIMITED)
+        self.assertEqual(getattr(raised.exception, 'prerequisite', ''), '')
+
+    def test_docker_selection_refusals_name_the_variable_or_command(self):
+        host = en.SetupHost()
+        options = SimpleNamespace(docker_context=None)
+        cases = (({'DOCKER_CONFIG': '/x'}, en.DOCKER_CONFIG_SET), ({'DOCKER_HOST': 'tcp://x:2375'}, en.DOCKER_HOST_SET),
+                 ({'DOCKER_CONTEXT': 'two words'}, en.DOCKER_CONTEXT_INVALID), ({'PATH': '/nonexistent'}, en.DOCKER_MISSING))
+        for environment, text in cases:
+            clean = {k: v for k, v in os.environ.items() if k not in ('DOCKER_CONFIG', 'DOCKER_HOST', 'DOCKER_CONTEXT')}
+            with self.subTest(text=text), mock.patch.dict(os.environ, {**clean, **environment}, clear=True), \
+                    self.assertRaises(GuardRefused) as raised:
+                host.context(options)
+            self.assertEqual(raised.exception.reason_code, ReasonCode.OWNERSHIP_UNCONFIRMED)
+            self.assertEqual(raised.exception.prerequisite, text)
+
+    def test_the_public_reason_vocabulary_is_unchanged(self):
+        from deploy.update.contracts import ReasonCode
+        self.assertNotIn('automatic_updates_not_covered', {code.value for code in ReasonCode})
+
+
 class SetupCliTests(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([str(ROOT / 'bin/update'), *args], cwd=str(ROOT),
@@ -785,6 +909,9 @@ class SetupCliTests(unittest.TestCase):
             root = Path(temp).resolve()
             (root / '.env').write_text('FUTURE_AGI_VERSION=latest\n')
             (root / 'docker-compose.yml').write_text('services: {}\n')
+            # A self-hosted release origin (setup accepts only that or the GitHub latest-release URL): the
+            # signed-update probe reads only the GitHub release list, so this run makes no network request.
+            (root / 'update.conf').write_text('FUTURE_AGI_UPDATE_MANIFEST_URL=https://updates.example.invalid\n')
             binpath = root / 'bin'
             binpath.mkdir()
             for name, source in (('bash', '/bin/bash'), ('dirname', '/usr/bin/dirname')):
@@ -805,6 +932,36 @@ class SetupCliTests(unittest.TestCase):
                 self.assertIn('Setup incomplete:', result.stdout)
                 self.assertNotIn('Setup active;', result.stdout)
                 self.assertFalse(RunnerStateStore(root, root / '.env').read_control().enabled_override)
+
+    def test_group_writable_checkout_names_the_permission_check_without_paths(self):
+        # A clone made with umask 0002: the bare "ownership_unconfirmed" used to be all setup said.
+        for writable in ('checkout', 'update.conf'):
+            with self.subTest(writable=writable), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp).resolve()
+                (root / '.env').write_text('FUTURE_AGI_VERSION=latest\n')
+                (root / '.env').chmod(0o600)
+                (root / 'docker-compose.yml').write_text('services: {}\n')
+                (root / 'update.conf').write_text('FUTURE_AGI_UPDATE_MANIFEST_URL=https://updates.example.invalid\n')
+                (root / 'update.conf').chmod(0o644)
+                binpath = root / 'bin'
+                binpath.mkdir()
+                for name, source in (('bash', '/bin/bash'), ('dirname', '/usr/bin/dirname')):
+                    (binpath / name).symlink_to(source)
+                if writable == 'checkout':
+                    root.chmod(0o775)
+                else:
+                    (root / 'update.conf').chmod(0o664)
+                environment = dict(os.environ, PYTHON=sys.executable, PATH=str(binpath))
+                result = subprocess.run([str(ROOT / 'bin/update'), '--root', str(root), 'setup', '--mode', 'apply',
+                    '--docker-context', 'private-fixture', '--yes'], env=environment, cwd=str(ROOT),
+                    capture_output=True, text=True, timeout=30)
+                root.chmod(0o700)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn('Setup incomplete: ownership_unconfirmed.', result.stdout)
+                self.assertIn('Failing check: ' + PATH_WRITABLE + '.', result.stdout)
+                self.assertNotIn(str(root), result.stdout + result.stderr)
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertEqual(sum(line.startswith('Setup') for line in result.stdout.splitlines()), 1)
 
     def test_legacy_prefixes_and_full_diagnostics_stay_intact(self):
         from deploy.update.__main__ import build_parser
@@ -904,6 +1061,50 @@ class SetupCapacityReasonTests(unittest.TestCase):
                 self.capacity(available)
             self.assertEqual(raised.exception.reason_code, code)
         self.capacity(64 * 1024 * 1024)
+
+
+class SetupSignedUpdatesWarningTests(unittest.TestCase):
+    """Opting in warns, before consent, when no release has a signed update manifest yet."""
+
+    REASON = 'Signed updates are not available yet: no stable release of future-agi/future-agi has one'
+
+    def warn(self, root, **args):
+        from deploy.update import __main__ as cli
+        options = SimpleNamespace(**{'mode': 'apply', **args})
+        out = io.StringIO()
+        with mock.patch.object(cli, 'signed_updates_unavailable', return_value=self.REASON) as probe, \
+                mock.patch('sys.stdout', out):
+            cli._signed_updates_warning(options, root)
+        return out.getvalue(), probe
+
+    def test_unpublished_manifest_warns_for_every_opt_in_mode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for mode in ('notify', 'download', 'apply'):
+                with self.subTest(mode=mode):
+                    out, probe = self.warn(root, mode=mode)
+                    self.assertTrue(out.startswith('Warning: ' + self.REASON), out)
+                    self.assertIn('scheduled runs report it and update nothing', out)
+                    self.assertIn('stops incomplete when that release has none', out)
+                    probe.assert_called_once_with(
+                        'https://github.com/future-agi/future-agi/releases/latest/download/future-agi-update-manifest.json')
+
+    def test_no_probe_when_nothing_would_be_scheduled_or_the_source_is_explicit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for args in ({'mode': 'manual'}, {'mode': None}, {'deactivate': True},
+                         {'release_source': 'https://github.com/acme/fork'}):
+                with self.subTest(args=args):
+                    out, probe = self.warn(root, **args)
+                    self.assertEqual(out, '')
+                    probe.assert_not_called()
+
+    def test_configured_manifest_source_is_the_one_probed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'update.conf').write_text('FUTURE_AGI_UPDATE_MANIFEST_URL=https://updates.example.com/m.json\n')
+            out, probe = self.warn(root)
+            probe.assert_called_once_with('https://updates.example.com/m.json')
 
 
 if __name__ == '__main__':

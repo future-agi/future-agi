@@ -512,7 +512,7 @@ test("the suite runs once, in shards, with coverage only off pull requests and m
   );
   assert.deepEqual(vitest.strategy, {
     "fail-fast": false,
-    matrix: { shard: [1, 2, 3, 4, 5, 6] },
+    matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8] },
   });
   const run = vitest.steps.find((step) => step.name === "Run Vitest shard");
   assert.equal(run.env.SHARD, "${{ matrix.shard }}/${{ strategy.job-total }}");
@@ -536,7 +536,7 @@ test("the suite runs once, in shards, with coverage only off pull requests and m
     (step) => step.name === "Upload the shard's test inventory",
   );
   assert.equal(upload.if, "${{ !cancelled() }}");
-  assert.equal(upload.with.name, "vitest-inventory-${{ matrix.shard }}");
+  assert.equal(upload.with.name, "vitest-inventory-${{ matrix.shard }}-a${{ github.run_attempt }}");
   assert.equal(upload.with.overwrite, true);
   const count = jobs["vitest-count"];
   assert.equal(count.name, "Vitest shard count");

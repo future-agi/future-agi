@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "chromatic-mcp"
+version: "1.0.0"
+name: "Chromatic Visual QA MCP"
+description: "Remote MCP server for inspecting Chromatic Storybook visual diffs and UI snapshot approvals."
+vendor:
+  name: "Chromatic"
+  domains:
+    - "chromatic.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "visual-testing"
+  - "storybook"
+  - "mcp"
+tags:
+  - "chromatic"
+  - "storybook"
+  - "diffs"
+  - "mcp"
+docsUrl: "https://www.chromatic.com/docs/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.chromatic.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

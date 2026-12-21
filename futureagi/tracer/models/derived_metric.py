@@ -822,6 +822,7 @@ class MetricProjectRefresh(models.Model):
         ],
         blank=True,
         default="",
+        db_default="",
     )
     paused_at = models.DateTimeField(null=True, blank=True)
     paused_rows = models.PositiveBigIntegerField(null=True, blank=True)

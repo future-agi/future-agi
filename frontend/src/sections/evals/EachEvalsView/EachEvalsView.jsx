@@ -1,5 +1,6 @@
+import SideDrawer from "src/components/side-drawer";
 import React from "react";
-import { Box, Button, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, Button, IconButton, Typography } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import HeadingAndSubHeading from "src/components/HeadingAndSubheading/HeadingAndSubheading";
@@ -13,7 +14,6 @@ import SystemEvalsLoading from "./SystemEvalsLoading";
 import CustomEvalsLoading from "./CustomEvalsLoading";
 import SvgColor from "src/components/svg-color";
 import { Evals_Docs_mapping, evalsDoc } from "../constant";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const defaultValues = {
   templateType: "Futureagi",
@@ -258,22 +258,17 @@ EachCustomEvalsViewChild.propTypes = {
 
 const EachEvalsView = ({ evaluation, onClose, open }) => {
   const isUserBuild = evaluation?.eval_template_tags?.includes("USER_BUILT");
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       variant="temporary"
       onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
-          width: "640px",
           position: "fixed",
           zIndex: 10,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -288,7 +283,7 @@ const EachEvalsView = ({ evaluation, onClose, open }) => {
       <ShowComponent condition={Boolean(isUserBuild)}>
         <EachCustomEvalsViewChild evaluation={evaluation} onClose={onClose} />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -11,6 +11,7 @@ const PersonaInfoDrawer = ({
   editPersona,
   setSelectedTab,
   persona,
+  onUseInEnvironment,
 }) => {
   const handleOnSuccess = () => {
     if (!editPersona) {
@@ -43,6 +44,7 @@ const PersonaInfoDrawer = ({
           onSuccess={handleOnSuccess}
           onCancel={onClose}
           persona={persona}
+          onUseInEnvironment={onUseInEnvironment}
         />
       </Box>
     </Drawer>
@@ -55,6 +57,7 @@ PersonaInfoDrawer.propTypes = {
   editPersona: PropTypes.object,
   setSelectedTab: PropTypes.func,
   persona: PropTypes.object,
+  onUseInEnvironment: PropTypes.func,
 };
 
 export default PersonaInfoDrawer;

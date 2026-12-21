@@ -7,7 +7,7 @@ import Iconify from "src/components/iconify";
 import { useSettingsContext } from "src/components/settings";
 
 import AccountGeneral from "../account-general";
-import AccountChangePassword from "../account-change-password";
+import ChangePasswordSection from "src/sections/settings/Security/ChangePasswordSection";
 import UserListPage from "src/pages/dashboard/user/list";
 import { Typography } from "@mui/material";
 
@@ -66,7 +66,7 @@ export default function AccountView() {
 
       {currentTab === "users" && <UserListPage />}
 
-      {currentTab === "security" && <AccountChangePassword />}
+      {currentTab === "security" && <ChangePasswordSection />}
     </Container>
   );
 }

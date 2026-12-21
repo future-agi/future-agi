@@ -1,0 +1,36 @@
+schema: "connector-manifest/v1#provider"
+app: "logseq-mcp"
+id: "local"
+version: "1.0.0"
+kind: "vendor_local"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "stdio"
+  command: "uvx"
+  args:
+    - "mcp-server-logseq"
+hosted: false
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "local_setup"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "kind"
+    url: "https://docs.logseq.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

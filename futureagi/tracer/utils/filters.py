@@ -13,6 +13,10 @@ from django.utils.dateparse import parse_datetime as django_parse_datetime
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
 from tracer.utils.helper import extract_date
+from tracer.utils.input_output_search import (
+    INPUT_OUTPUT_SEARCH_COLUMN,
+    validate_input_output_search,
+)
 
 
 def _finite_float(value):
@@ -212,6 +216,7 @@ class FilterEngine:
         "last_message",
         "has_eval",
         "has_annotation",
+        INPUT_OUTPUT_SEARCH_COLUMN,
     }
 
     # Voice system metric IDs that need custom SYSTEM_METRIC handling.
@@ -748,6 +753,24 @@ class FilterEngine:
         return sort_conditions
 
     @staticmethod
+    def _input_output_search_q(filter_type, filter_op, filter_value, field_map):
+        """Postgres form of the input/output search leaf: the same literal,
+        case-insensitive "contains" the ClickHouse compilers apply."""
+        input_field = (field_map or {}).get("input")
+        output_field = (field_map or {}).get("output")
+        try:
+            needle = validate_input_output_search(
+                str(filter_type or "").lower(), filter_op, filter_value
+            )
+        except ValueError:
+            return Q(pk__isnull=True)
+        if not input_field or not output_field:
+            return Q(pk__isnull=True)
+        return Q(**{f"{input_field}__icontains": needle}) | Q(
+            **{f"{output_field}__icontains": needle}
+        )
+
+    @staticmethod
     def get_filter_conditions_for_system_metrics(filters, field_map=None):
         """
         Convert filter conditions into Django Q objects for filtering aggregated fields.
@@ -819,6 +842,17 @@ class FilterEngine:
             filter_op = filter_config.get("filter_op")
             filter_value = filter_config.get("filter_value")
             filter_type = filter_config.get("filter_type")
+
+            if column_id == INPUT_OUTPUT_SEARCH_COLUMN:
+                # The Observe toolbar search: input OR output contains the
+                # literal text. It never silently widens a query: a leaf it
+                # cannot apply here matches nothing.
+                q_objects.append(
+                    FilterEngine._input_output_search_q(
+                        filter_type, filter_op, filter_value, field_map
+                    )
+                )
+                continue
 
             if not filter_op or not filter_type:
                 continue
@@ -1334,12 +1368,38 @@ class FilterEngine:
         return None, []
 
     @staticmethod
-    def get_sql_filter_conditions_for_cte_eval_metrics(filters):
+    def _parse_cte_eval_metric_column(column_id, *, allowed_column_ids=None):
+        """Validate a CTE eval-metric column id as ``UUID`` or ``UUID**choice``.
+
+        Returns ``(sanitized_uuid, choice_or_none)`` where ``sanitized_uuid`` is
+        derived solely from a canonical hyphenated UUID (hex digits and
+        underscores only). Raises ``ValueError`` when ``column_id`` is missing,
+        unlisted in ``allowed_column_ids`` (when provided), or malformed.
         """
-        Converts filter conditions into SQL HAVING conditions for eval metrics in final SELECT.
-        Returns conditions that can be applied after LEFT JOINs in the final SELECT.
+        if not isinstance(column_id, str) or not column_id:
+            raise ValueError("Invalid eval metric filter column.")
+        if allowed_column_ids is not None and column_id not in allowed_column_ids:
+            raise ValueError(f"Unsupported eval metric filter column: {column_id}")
+        if "**" in column_id:
+            config_part, choice_part = column_id.split("**", 1)
+            if not choice_part or not FilterEngine._is_canonical_uuid(config_part):
+                raise ValueError(f"Invalid eval metric filter column: {column_id}")
+            return config_part.lower().replace("-", "_"), choice_part
+        if not FilterEngine._is_canonical_uuid(column_id):
+            raise ValueError(f"Invalid eval metric filter column: {column_id}")
+        return column_id.lower().replace("-", "_"), None
+
+    @staticmethod
+    def get_sql_filter_conditions_for_cte_eval_metrics(
+        filters, allowed_column_ids=None
+    ):
+        """
+        Converts filter conditions into SQL WHERE conditions for eval metrics in
+        final SELECT after LEFT JOINs.
 
         :param filters: List of filter conditions.
+        :param allowed_column_ids: Optional allow-list of permitted eval-metric
+            column ids (``UUID`` or ``UUID**choice``).
         :return: Tuple of (SQL string with placeholders, list of parameters) or (None, [])
         """
         if not filters:
@@ -1386,8 +1446,15 @@ class FilterEngine:
                 continue
 
             # Skip voice system metric filters — handled separately
-            if column_id in FilterEngine.VOICE_SYSTEM_METRIC_IDS:
+            if (
+                isinstance(column_id, str)
+                and column_id in FilterEngine.VOICE_SYSTEM_METRIC_IDS
+            ):
                 continue
+
+            sanitized_config, choice_part = FilterEngine._parse_cte_eval_metric_column(
+                column_id, allowed_column_ids=allowed_column_ids
+            )
 
             filter_op = filter_config.get("filter_op")
             filter_value = filter_config.get("filter_value")
@@ -1410,11 +1477,7 @@ class FilterEngine:
             if filter_type == "number":
                 # For eval metrics, handle both regular and choice-based metrics
                 # column_id format: "config_id" or "config_id**choice_name"
-
-                if "**" in column_id:
-                    # Choice-based metric: config_id**choice_name
-                    config_part, choice_part = column_id.split("**", 1)
-                    sanitized_config = config_part.replace("-", "_").replace("*", "_")
+                if choice_part is not None:
                     # For choice metrics: metric_xxx->'choice'->>'score'
                     # Use parameterized query for the choice_part as well to prevent injection
                     metric_column = (
@@ -1446,11 +1509,8 @@ class FilterEngine:
                         conditions.append(f"{metric_column} NOT BETWEEN %s AND %s")
                         params.extend([choice_part] + converted_value)
                 else:
-                    # Regular metric: config_id
-                    # Replace '*' and '-' with '_' to match metric column naming
-                    sanitized_column_id = column_id.replace("*", "_").replace("-", "_")
                     # For regular metrics: metric_xxx->>'score'
-                    metric_column = f"(metric_{sanitized_column_id}->>'score')::numeric"
+                    metric_column = f"(metric_{sanitized_config}->>'score')::numeric"
 
                     if filter_op in [
                         "equals",

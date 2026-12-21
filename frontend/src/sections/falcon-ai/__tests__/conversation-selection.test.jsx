@@ -22,6 +22,7 @@ import useFalconStore from "../store/useFalconStore";
 const { sendChat } = vi.hoisted(() => ({ sendChat: vi.fn() }));
 vi.mock("../hooks/useFalconSocket", () => ({ default: () => ({ sendChat }) }));
 vi.mock("../hooks/useFalconContext", () => ({ useFalconContext: () => ({}) }));
+vi.mock("src/hooks/use-responsive", () => ({ useResponsive: () => true }));
 vi.mock("../hooks/useFalconAPI", () => ({
   fetchConversations: async () => ({
     results: ["A", "B"].map((id) => ({
@@ -110,7 +111,14 @@ describe("Falcon conversation selection", () => {
       target: { value: "Explain that answer" },
     });
     fireEvent.click(screen.getByTitle("Send"));
-    expect(sendChat).toHaveBeenCalledWith("Explain that answer", "B", {}, []);
+    expect(sendChat).toHaveBeenCalledWith(
+      "Explain that answer",
+      "B",
+      {},
+      [],
+      [],
+      expect.any(String),
+    );
   });
 
   it("keeps the selected composer's status when an earlier status arrives", async () => {

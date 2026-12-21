@@ -4,7 +4,7 @@ from functools import wraps
 import structlog
 from django.db import connection
 
-from tfc.utils.path_redaction import redact_token_path
+from tfc.utils.path_redaction import redact_request_path
 
 logger = structlog.get_logger(__name__)
 
@@ -23,7 +23,7 @@ class QueryTimeoutMiddleware:
         execution_time = time.time() - start_time
 
         if execution_time > 10:  # Log slow queries
-            path = redact_token_path(request.path)
+            path = redact_request_path(request)
             logger.warning("slow_request", path=path, seconds=round(execution_time, 2))
 
         return response

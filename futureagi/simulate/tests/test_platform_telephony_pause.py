@@ -28,6 +28,7 @@ from simulate.services.hosted_harness import (
 )
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.services.phone_telephony import (
+    PHONE_DESTINATION_NOT_ALLOWED,
     PLATFORM_TELEPHONY_PAUSED,
     PLATFORM_TELEPHONY_PAUSED_MESSAGE,
     needs_platform_telephony,
@@ -256,6 +257,65 @@ class TestLaunch:
 
         with patch(FIRST_STEP, side_effect=_Reached), pytest.raises(_Reached):
             _gateway().launch(job, endpoint_base_url=ENDPOINT)
+
+    @pytest.mark.parametrize(
+        "connector, config",
+        [
+            ("phone", {"phone_number": "+18765551234"}),
+            ("vapi", {"assistant_id": "asst-1", "phone_number": "+447911123456"}),
+        ],
+        ids=["phone_blocked_range", "vapi_unsupported_country"],
+    )
+    def test_launch_rechecks_saved_phone_destination(
+        self, organization, settings, connector, config
+    ):
+        settings.PLATFORM_DIAL_ALLOWED_PREFIXES = ["+1"]
+        settings.PLATFORM_DIAL_BLOCKED_PREFIXES = ["+1876", "+1900"]
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = False
+
+        job = _environment(organization, connector, config=config)
+        # Ensure mode is connect_only for vapi connect-only phone targets.
+        payload = dict(job.payload)
+        payload["agent"] = {**payload["agent"], "mode": "connect_only"}
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(payload=payload)
+        job.refresh_from_db()
+
+        gateway = _gateway()
+        with (
+            patch(FIRST_STEP, side_effect=_Reached),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            gateway.launch(job, endpoint_base_url=ENDPOINT)
+
+        assert refused.value.code == PHONE_DESTINATION_NOT_ALLOWED
+        assert refused.value.status_code == 422
+        assert refused.value.retryable is False
+        assert not gateway.client.mock_calls
+        assert not job.attempts.exists()
+
+        # Also refused non-retryably with no attempt/sandbox when pause is on.
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+        gateway_paused = _gateway()
+        with (
+            patch(FIRST_STEP, side_effect=_Reached),
+            pytest.raises(HostedHarnessError) as paused_refused,
+        ):
+            gateway_paused.launch(job, endpoint_base_url=ENDPOINT)
+        assert paused_refused.value.code == PHONE_DESTINATION_NOT_ALLOWED
+        assert paused_refused.value.status_code == 422
+        assert paused_refused.value.retryable is False
+        assert not gateway_paused.client.mock_calls
+        assert not job.attempts.exists()
+
+        # Control: a saved phone job with an allowed number still reaches FIRST_STEP.
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = False
+        allowed_job = _environment(
+            organization,
+            "phone",
+            config={"phone_number": "+14155550100"},
+        )
+        with patch(FIRST_STEP, side_effect=_Reached), pytest.raises(_Reached):
+            _gateway().launch(allowed_job, endpoint_base_url=ENDPOINT)
 
 
 # The activities query on their own connection, which sees only committed rows.

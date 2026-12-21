@@ -770,6 +770,7 @@ CAPABILITY_FLAG_KEYS = {
     "run_limits",
     "metrics_enabled",
     "coding_agent_attempts_enabled",
+    "voice_provider_import_enabled",
 }
 CAPABILITY_FEATURE_KEYS = {
     "display_name",
@@ -778,6 +779,9 @@ CAPABILITY_FEATURE_KEYS = {
     "requires_network",
     "oss_baseline",
 }
+# A service-state entry (kind "service") may also carry kind and, when off,
+# the sentence a person reads (tfc/capabilities/contracts.py).
+CAPABILITY_FEATURE_OPTIONAL_KEYS = {"kind", "reason"}
 
 
 def test_capabilities_answer_a_marked_caller_with_flags_only(
@@ -803,7 +807,11 @@ def test_capabilities_answer_a_marked_caller_with_flags_only(
     body = marked.json()
     assert set(body) == CAPABILITY_FLAG_KEYS
     for feature_id, feature in body["features"].items():
-        assert set(feature) == CAPABILITY_FEATURE_KEYS, feature_id
+        assert (
+            CAPABILITY_FEATURE_KEYS
+            <= set(feature)
+            <= CAPABILITY_FEATURE_KEYS | CAPABILITY_FEATURE_OPTIONAL_KEYS
+        ), feature_id
     for value in (organization.id, workspace.id, team.id, team.name):
         assert str(value) not in marked.content.decode(), value
     # The positive control: the same deployment shows a seated staff member
@@ -934,11 +942,15 @@ def test_a_marked_caller_accepts_their_own_invite_and_is_seated(
     # Made after sign-in, which itself accepts a pending invite.
     invite = _pending_invite(organization, user, workspace, seatless.email)
     url = _accept_url(seatless, _invite_token(User.objects.get(pk=seatless.pk)))
+    password = User.objects.get(pk=seatless.pk).password
 
     response = _call(client, "post", url, ACCEPT_BODY)
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert response.json()["access"]
+    # The account was already active: the link accepts the invite and leaves
+    # its password as it was.
+    assert User.objects.get(pk=seatless.pk).password == password
     invite.refresh_from_db()
     assert invite.status == InviteStatus.ACCEPTED
     assert invite.accepted_by_id == seatless.id

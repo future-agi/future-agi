@@ -959,6 +959,53 @@ class TestLiveKitRooms:
             url="wss://customer.livekit.example",
             api_key="lk-key",
             api_secret="lk-secret",
+            customer_url=True,
+        )
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "wss://127.0.0.1:7880",
+            "https://10.0.0.5",
+            "wss://169.254.169.254",
+            "ws://customer.livekit.example",
+            "http://customer.livekit.example",
+        ],
+    )
+    def test_an_internal_or_plain_livekit_url_is_never_called(self, url):
+        # OME-1905: the customer's LiveKit URL is checked before any room call;
+        # the unguarded requests.post is never used for it.
+        secrets = {**_LIVEKIT_SECRETS, "LIVEKIT_URL": url}
+        with (
+            patch.object(harness_cancel, "_job_secrets", return_value=secrets),
+            patch("simulate.services.phone_telephony.requests.post") as post,
+            patch("simulate.services.harness_credential_probes.safe_fetch") as fetch,
+        ):
+            assert provider_calls(_job(_LIVEKIT)) is ProviderCalls.UNREACHABLE
+
+        post.assert_not_called()
+        fetch.assert_not_called()
+
+    def test_a_livekit_redirect_is_refused_not_followed(self):
+        secrets = {**_LIVEKIT_SECRETS, "LIVEKIT_URL": "wss://93.184.215.14"}
+        redirect = SimpleNamespace(
+            status_code=302, content=b"", headers={"Location": "http://127.0.0.1/"}
+        )
+        with (
+            patch.object(harness_cancel, "_job_secrets", return_value=secrets),
+            patch("simulate.services.phone_telephony.requests.post") as post,
+            patch(
+                "simulate.services.harness_credential_probes.safe_fetch",
+                return_value=redirect,
+            ) as fetch,
+        ):
+            assert provider_calls(_job(_LIVEKIT)) is ProviderCalls.UNREACHABLE
+
+        post.assert_not_called()
+        assert fetch.call_count == 1
+        assert fetch.call_args.kwargs["follow_redirects"] is False
+        assert fetch.call_args.args[0] == (
+            "https://93.184.215.14/twirp/livekit.RoomService/ListRooms"
         )
 
     def test_a_room_still_there_reads_active(self):

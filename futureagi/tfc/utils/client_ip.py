@@ -1,4 +1,4 @@
-"""Resolve the client address of a request through configured proxies.
+"""Resolve the client address and proxy trust of a request through configured proxies.
 
 ``AUTH_TRUSTED_PROXY_CIDRS`` lists the addresses (CIDRs, comma-separated) of
 the reverse proxies in front of the API, plus every proxy that appends to
@@ -7,19 +7,28 @@ X-Forwarded-For on the way.
 - Set: the client address comes from X-Forwarded-For only on connections from
   those proxies. The header is walked from the right through listed addresses,
   and the first unlisted entry is the client. Any other connection is keyed on
-  its own address.
-- Unset or empty: no proxy is listed, so X-Forwarded-For is ignored and every
-  request is keyed on the address of its connection (REMOTE_ADDR).
+  its own address. ``AUTH_TRUSTED_PROXY_CIDRS`` also governs
+  ``X-Forwarded-Proto`` trust: listed proxies must overwrite
+  ``X-Forwarded-Proto``, and on connections from a listed peer the rightmost
+  non-empty ``X-Forwarded-Proto`` value ``https`` upgrades the HTTP ASGI scope
+  scheme to ``https``.
+- Unset or empty: no proxy is listed, so X-Forwarded-For and
+  X-Forwarded-Proto are ignored and every request is keyed on the address of
+  its connection (REMOTE_ADDR).
 """
 
 import ipaddress
 import os
 import re
+import threading
 from functools import lru_cache
 
+import structlog
 from django.conf import settings
 
 SETTING_NAME = "AUTH_TRUSTED_PROXY_CIDRS"
+_logger = structlog.get_logger(__name__)
+_UNPARSEABLE_LOGGED = threading.Event()
 
 # Private IPv4 ranges treated as non-routable by get_client_ip.
 _PRIVATE_IPV4_NETWORKS = (
@@ -82,20 +91,41 @@ def _configured_value():
     return configured
 
 
-def trusted_proxies_configured():
-    """Whether AUTH_TRUSTED_PROXY_CIDRS names at least one entry.
-
-    A value that does not parse still counts as configured: its connections
-    are then keyed on their own address, never on the header.
-    """
+def _has_raw_trusted_proxy_value():
     configured = _configured_value()
     if isinstance(configured, str):
-        # Any supplied value counts, even one with no usable entry ("," or
-        # "0"): it then trusts no proxy, and startup logs an error.
         return bool(configured.strip())
     if isinstance(configured, (list, tuple)):
         return any(not isinstance(v, str) or v.strip() for v in configured)
     return bool(configured)
+
+
+def trusted_proxies_configured():
+    """Whether AUTH_TRUSTED_PROXY_CIDRS parses to at least one usable proxy network.
+
+    An unparseable non-empty value logs once and is treated as unset so
+    callers do not mistake a broken setting for a configured proxy tier.
+    """
+    if not _has_raw_trusted_proxy_value():
+        return False
+    networks = trusted_proxy_networks()
+    usable = [
+        network
+        for network in networks
+        if not (
+            network.prefixlen == network.max_prefixlen
+            and network.network_address.is_unspecified
+        )
+    ]
+    if not usable:
+        if not _UNPARSEABLE_LOGGED.is_set():
+            _UNPARSEABLE_LOGGED.set()
+            _logger.warning(
+                "trusted_proxy_setting_unparseable_ignored",
+                setting=SETTING_NAME,
+            )
+        return False
+    return True
 
 
 def trusted_proxy_networks():
@@ -136,6 +166,23 @@ def _forwarded_address(value):
     return _address(host)
 
 
+def is_trusted_proxy_peer(peer_addr) -> bool:
+    """Whether ``peer_addr`` belongs to a configured AUTH_TRUSTED_PROXY_CIDRS network.
+
+    Used by proxy-aware middleware (including ASGI ``X-Forwarded-Proto`` scheme
+    handling, where listed proxies must overwrite ``X-Forwarded-Proto`` and the
+    rightmost value ``https`` from a listed peer upgrades the request scheme).
+    """
+    if not peer_addr:
+        return False
+    try:
+        peer = _address(peer_addr)
+    except ValueError:
+        return False
+    trusted = trusted_proxy_networks()
+    return any(peer.version == net.version and peer in net for net in trusted)
+
+
 def _trusted_client_address(request):
     try:
         peer = _address(request.META.get("REMOTE_ADDR", ""))
@@ -167,9 +214,17 @@ def _trusted_client_address(request):
 
 
 def get_auth_peer(request):
-    """Admission trusts forwarded hops only behind configured proxies."""
+    """Admission trusts forwarded hops only behind configured proxies.
+
+    IPv6 addresses are aggregated to their /64 network prefix so rotating
+    interface identifiers within one allocation share the same peer key.
+    """
     address = _trusted_client_address(request)
-    return str(address) if address is not None else "unknown"
+    if address is None:
+        return "unknown"
+    if address.version == 6:
+        return str(ipaddress.IPv6Network((address, 64), strict=False))
+    return str(address)
 
 
 def get_client_ip(request):
@@ -193,7 +248,7 @@ def check_trusted_proxy_setting(cloud_deployment, logger):
     Returns True when the configuration is usable. It never raises: the
     process starts either way.
     """
-    if trusted_proxies_configured():
+    if _has_raw_trusted_proxy_value():
         usable = [
             network
             for network in trusted_proxy_networks()

@@ -1,9 +1,11 @@
 package pricing
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,14 +124,14 @@ func TestCustomPricing_DBErrorCachedBriefly(t *testing.T) {
 	// Age the cached error entry past errTTL (in-package access to cp.cache)
 	// and confirm the next call re-queries rather than serving the stale
 	// error entry forever.
-	key := "org-3" + "\x00" + "ws-3" + "\x00" + "m"
+	key := cp.cacheKey("org-3", "ws-3", "m")
 	cp.mu.Lock()
 	e, cached := cp.cache[key]
 	e.expires = time.Now().Add(-time.Second)
 	cp.cache[key] = e
 	cp.mu.Unlock()
 	if !cached {
-		t.Fatalf("error entry not cached under %q", key)
+		t.Fatal("error entry not cached under its key")
 	}
 
 	if _, ok := cp.Cost(context.Background(), "org-3", "ws-3", "m", 10, 10, true); ok {
@@ -137,6 +139,31 @@ func TestCustomPricing_DBErrorCachedBriefly(t *testing.T) {
 	}
 	if db.calls != 2 {
 		t.Fatalf("expired error entry must trigger a re-query, got %d queries", db.calls)
+	}
+}
+
+// TestCustomPricing_DBErrorLogLeavesOutTheModel proves the failed-lookup
+// warning names the organization and workspace but not the span's model text.
+func TestCustomPricing_DBErrorLogLeavesOutTheModel(t *testing.T) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
+	db := &fakeDB{row: fakeRow{err: errors.New("conn refused")}}
+	cp := NewCustomPricing(db, time.Hour, logger)
+	const model = "model-text-7f3c-not-for-logs"
+	if _, ok := cp.Cost(context.Background(), "org-log", "ws-log", model, 10, 10, true); ok {
+		t.Fatal("db error must yield ok=false")
+	}
+	out := buf.String()
+	if !strings.Contains(out, "custom pricing lookup failed") {
+		t.Fatalf("expected the lookup warning, got %q", out)
+	}
+	for _, want := range []string{"org=org-log", "workspace=ws-log", "conn refused"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("warning must carry %q, got %q", want, out)
+		}
+	}
+	if strings.Contains(out, model) {
+		t.Fatalf("warning must not carry the model text, got %q", out)
 	}
 }
 

@@ -120,7 +120,7 @@ export default function DesignProgress({ job, conversation, stage, failure }) {
         <Stack spacing={1} sx={{ mt: 1.5 }}>
           <Typography variant="body2" color="text.secondary">
             {failure.code === "design_waiting"
-              ? "The design is waiting for your answer. Continue it to answer and carry on."
+              ? "Nobody answered the design's question in time, so it paused. Continue it to answer and carry on."
               : "The design ran out of time. Continue it from where it stopped."}
           </Typography>
           <Box>

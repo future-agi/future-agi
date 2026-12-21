@@ -14,7 +14,7 @@ from mcp.shared.auth import OAuthClientInformationFull
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from mcp_server import oauth_provider
 from mcp_server.oauth_provider import (
     ACCESS_TTL,
@@ -26,8 +26,16 @@ from mcp_server.oauth_provider import (
     FutureAGIOAuthProvider,
     FutureAGIRefreshToken,
     _revoked_access_key,
+    _revoked_refresh_key,
 )
 from mcp_server.oauth_utils import generate_oauth_token
+
+
+@pytest.fixture(autouse=True)
+def _keep_test_connection(monkeypatch):
+    from mcp_server import oauth_provider
+
+    monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
 
 
 def _token(user, organization, workspace=None, expires_in=3600):
@@ -38,6 +46,7 @@ def _token(user, organization, workspace=None, expires_in=3600):
         client_id="test-client",
         scope=["evaluations"],
         expires_in=expires_in,
+        session_hash=user.get_session_auth_hash(),
     )
     return token
 
@@ -46,6 +55,13 @@ def _authenticate(token):
     from mcp_server.mcp_app import _authenticate_via_oauth
 
     return _authenticate_via_oauth(token)
+
+
+@pytest.fixture(autouse=True)
+def _keep_test_connection(monkeypatch):
+    # The grant and account checks recycle stale connections; inside a test
+    # transaction that would close the test's own connection.
+    monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
 
 
 @pytest.mark.django_db
@@ -97,7 +113,7 @@ class TestOAuthBearerTenantClaims:
 
     def test_token_for_invited_org_authenticates(self, user, workspace):
         other = Organization.objects.create(name="Invited Organization")
-        OrganizationMembership.no_workspace_objects.create(
+        org_membership = OrganizationMembership.no_workspace_objects.create(
             user=user, organization=other, is_active=True
         )
         other_workspace = Workspace.objects.create(
@@ -106,6 +122,12 @@ class TestOAuthBearerTenantClaims:
             is_default=True,
             is_active=True,
             created_by=user,
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=other_workspace,
+            user=user,
+            organization_membership=org_membership,
+            is_active=True,
         )
 
         ctx = _authenticate(_token(user, other, other_workspace))
@@ -168,6 +190,7 @@ def _issue_pair(provider, user, workspace, code_value):
         user_id=str(user.id),
         organization_id=str(user.organization_id),
         workspace_id=str(workspace.id),
+        session_hash=user.get_session_auth_hash(),
     )
     cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), CODE_TTL)
     return async_to_sync(provider.exchange_authorization_code)(CLIENT, code)
@@ -251,9 +274,10 @@ class TestRevokedBearerTokens:
 
         _revoke_access_token(provider, revoked)
 
-        # Base64 decoding skips the stray character, so the respelled copy of
-        # the other token still decrypts and authenticates.
-        assert _authenticate(f"{kept}!") is not None
+        # Non-canonical token spellings are rejected before decrypt or cache
+        # lookup so revocation digests cannot be bypassed via base64 padding/stray bytes.
+        assert _authenticate(kept) is not None
+        assert _authenticate(f"{kept}!") is None
         assert _authenticate(f"{revoked}!") is None
 
     def test_cache_error_while_checking_revocation_propagates(
@@ -324,7 +348,7 @@ class TestRevokedBearerTokens:
         self, monkeypatch, provider, user, workspace
     ):
         pair = _issue_pair(provider, user, workspace, "code-retry")
-        failing = _FailOnceSetCache(_revoked_access_key(pair.access_token))
+        failing = _FailOnceSetCache(_revoked_refresh_key(pair.refresh_token))
         monkeypatch.setattr(oauth_provider, "cache", failing)
 
         with pytest.raises(ConnectionError, match="cache unavailable"):

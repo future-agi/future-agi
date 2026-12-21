@@ -413,6 +413,7 @@ def _fetch_trace_field_values(
                 limit=SMART_FILTER_VALUE_LIMIT,
                 lookback_days=365,
                 deadline=deadline,
+                **({"organization": organization} if organization is not None else {}),
             )
             if not read.query_complete:
                 logger.warning(

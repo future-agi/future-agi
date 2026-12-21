@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "workboard"
+version: "1.0.0"
+name: "WorkBoard"
+description: "Enterprise OKR alignment, executive scorecards, and quarterly business reviews MCP."
+vendor:
+  name: "WorkBoard"
+  domains:
+    - "workboard.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "okrs"
+  - "strategy-execution"
+  - "business-reviews"
+tags:
+  - "workboard"
+  - "okrs"
+  - "scorecards"
+  - "alignment"
+docsUrl: "https://docs.workboard.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.workboard.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

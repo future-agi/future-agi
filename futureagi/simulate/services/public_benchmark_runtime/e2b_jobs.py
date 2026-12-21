@@ -234,6 +234,11 @@ def benchmark_job_payload(
         "upstream_runtime_config": dict(spec.upstream_runtime_config),
         "task_selection_mode": benchmark_import.task_selection_mode,
         "selected_task_ids": list(benchmark_import.selected_task_ids or []),
+        "subset_size": (
+            len(benchmark_import.selected_task_ids or [])
+            if benchmark_import.task_selection_mode == "subset"
+            else None
+        ),
         "repeats": int(benchmark_import.repeats),
         "is_subset": bool(benchmark_import.is_subset),
         "subset_label": benchmark_import.subset_label or "",
@@ -1236,6 +1241,11 @@ def record_benchmark_job(
                 "updated_at",
             ]
         )
+        from simulate.services.hosted_harness_key_retirement import (
+            schedule_job_sandbox_key_retirement,
+        )
+
+        schedule_job_sandbox_key_retirement(locked_job.id)
         return locked_job
 
 

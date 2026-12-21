@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "src/utils/test-utils";
 import SyncAgentDialog from "../SyncAgentDialog";
+import { PROMPT_MAX } from "../syncAgentValues";
 
 const mockSnackbar = vi.fn();
 const mockMutate = vi.fn();
@@ -58,11 +59,11 @@ const CONFIG = {
   target_speaks_first: true,
 };
 
-const loaded = (config = CONFIG) => {
+const loaded = (config = CONFIG, check = "passed") => {
   mockVersion.current = {
     isLoading: false,
     isError: false,
-    data: { config },
+    data: { config, check },
   };
 };
 
@@ -117,6 +118,34 @@ describe("SyncAgentDialog", () => {
     renderDialog();
     expect(save()).toBeDisabled();
     fireEvent.click(screen.getByLabelText("Agent speaks first"));
+    expect(save()).toBeEnabled();
+  });
+
+  it("allows saving unchanged settings when the active version has no runtime check yet", () => {
+    loaded(CONFIG, null);
+    renderDialog(LIVEKIT_AGENT);
+    expect(save()).toBeEnabled();
+    fireEvent.click(save());
+    expect(mockMutate).toHaveBeenCalledWith(
+      { kind: "manual", prompt: "You answer refill calls." },
+      expect.any(Object),
+    );
+  });
+
+  it("counts the trimmed prompt in the character counter, matching validation", () => {
+    renderDialog();
+    const prompt = screen.getByTestId("sync-agent-prompt");
+    const padded = `   ${"a".repeat(PROMPT_MAX - 2)}   `;
+    fireEvent.change(prompt, { target: { value: padded } });
+    fireEvent.blur(prompt);
+
+    const expectedCount = `${(PROMPT_MAX - 2).toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`;
+    expect(screen.getByText(new RegExp(expectedCount))).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        new RegExp(`Keep it under ${PROMPT_MAX.toLocaleString()} characters`),
+      ),
+    ).not.toBeInTheDocument();
     expect(save()).toBeEnabled();
   });
 

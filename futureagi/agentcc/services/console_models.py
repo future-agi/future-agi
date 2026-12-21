@@ -1,0 +1,580 @@
+"""The Console's model list: every model an organization can run, and who pays.
+
+One row per model the Console's run path can serve for the org, in the
+gateway's own payer words, in the run path's order (agentcc-gateway
+internal/server/handlers.go orgRouteFor):
+
+- ``byok``: one of the org's own usable providers serves it.
+- ``managed``: no own key serves it, the org's Future AGI credits are on, and
+  the managed catalog prices it.
+"""
+
+import re
+from decimal import Decimal
+
+import structlog
+from django.core.cache import cache
+
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+
+logger = structlog.get_logger(__name__)
+
+MAX_ROWS = 200
+MAX_TOP = 12
+CATALOG_CACHE_KEY = "agentcc:managed-models:catalog"
+CATALOG_CACHE_SECONDS = 300
+
+KNOWN_PROVIDER_NAMES = frozenset(
+    {
+        "openai",
+        "anthropic",
+        "google",
+        "gemini",
+        "vertex",
+        "bedrock",
+        "azure",
+        "cohere",
+        "groq",
+        "mistral",
+        "together",
+        "fireworks",
+        "deepinfra",
+        "perplexity",
+        "cerebras",
+        "xai",
+        "huggingface",
+        "anyscale",
+        "replicate",
+        "openrouter",
+        "deepseek",
+    }
+)
+
+_NON_CHAT_SUFFIX = (
+    r"(?:image|audio|realtime|transcribe|tts|embed|embedding|guard|video|search)"
+)
+_FLAGSHIP_VAR = rf"(?:-(?!mini\b|nano\b|{_NON_CHAT_SUFFIX}\b)[a-z]+(?:-(?!{_NON_CHAT_SUFFIX}\b)[a-z]+)*)?"
+_ANY_VAR = rf"(?:-(?!{_NON_CHAT_SUFFIX}\b)[a-z]+(?:-(?!{_NON_CHAT_SUFFIX}\b)[a-z]+)*)?"
+_DATE_TAIL = r"(?:-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{4}))?"
+_VER_SEG = r"\d+(?:[.-]\d+)*"
+
+# The curated "top" families, ordered so flagship frontier lines (including
+# GPT-6, Gemini 4, Claude Fable, Claude Mythos, Grok, DeepSeek, Kimi, Llama,
+# and Mistral Large) always occupy the attested 12 top slots before secondary
+# mini/haiku/flash tiers fill remaining capacity.
+TOP_FAMILIES = (
+    re.compile(rf"^gpt-({_VER_SEG}{_FLAGSHIP_VAR}{_DATE_TAIL})$"),
+    re.compile(rf"^claude-mythos-({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(rf"^claude-fable-({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(rf"^claude-sonnet-({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(rf"^claude-opus-({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(
+        rf"^gemini-(?!.*-{_NON_CHAT_SUFFIX}\b)({_VER_SEG}-[a-z]+(?:-[a-z]+)*{_DATE_TAIL})$"
+    ),
+    re.compile(rf"^grok-({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(rf"^deepseek-v({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(rf"^kimi-k({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(
+        rf"^llama-(?!guard\b)({_VER_SEG}-(?:maverick|scout)(?:-[a-z]+)*{_DATE_TAIL})$"
+    ),
+    re.compile(rf"^mistral-large-({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(rf"^gpt-({_VER_SEG}-mini{_DATE_TAIL})$"),
+    re.compile(rf"^claude-haiku-({_VER_SEG}{_ANY_VAR}{_DATE_TAIL})$"),
+    re.compile(
+        rf"^gemini-(?!.*-{_NON_CHAT_SUFFIX}\b)({_VER_SEG}-flash(?:-[a-z]+)*{_DATE_TAIL})$"
+    ),
+)
+
+_HYPHEN_ISO_DATE_RE = re.compile(
+    r"^(.*?)-(20\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$"
+)
+_YYYYMMDD_RE = re.compile(r"^(20\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+_YYMM_RE = re.compile(r"^(2[0-9])(0[1-9]|1[0-2])$")
+_MMDD_RE = re.compile(r"^(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])$")
+_NUM_SEG_RE = re.compile(r"^\d+(?:\.\d+)*$")
+
+
+class ConsoleModelsUnavailable(Exception):
+    """Raised when org providers or config cannot be read."""
+
+    def __init__(self, status=503):
+        super().__init__("console_models_unavailable")
+        self.status = 502 if status == 502 else 503
+
+
+def _has_credentials(cfg):
+    return bool(
+        cfg.get("api_key")
+        or cfg.get("service_account_json")
+        or (cfg.get("aws_access_key_id") and cfg.get("aws_secret_access_key"))
+    )
+
+
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}")
+
+
+def _unassembled_providers(org_id, assembled_ids):
+    from agentcc.models.provider_credential import AgentccProviderCredential
+
+    unsure = {}  # type: ignore[var-annotated]
+    rows = AgentccProviderCredential.no_workspace_objects.filter(
+        organization_id=org_id, is_active=True, deleted=False
+    ).values_list("provider_name", "models_list")
+    for provider_name, models in rows:
+        if not isinstance(provider_name, str) or provider_name in assembled_ids:
+            continue
+        ids = []
+        for entry in models if isinstance(models, list) else []:
+            value = entry.get("id") if isinstance(entry, dict) else entry
+            if isinstance(value, str) and value:
+                ids.append(value)
+        unsure.setdefault(provider_name, []).extend(ids)
+    return unsure
+
+
+def _usable_org_providers(org_id):
+    from agentcc.services.config_push import _assemble_providers
+
+    assembled = _assemble_providers(org_id) or {}
+    usable = {}
+    for provider_id, cfg in assembled.items():
+        if not isinstance(cfg, dict):
+            continue
+        if cfg.get("enabled") is not True or not _has_credentials(cfg):
+            continue
+        models = cfg.get("models") or []
+        usable[str(provider_id)] = [m for m in models if isinstance(m, str) and m]
+    unsure = _unassembled_providers(org_id, set(assembled))
+    return usable, unsure
+
+
+def _known_provider_names():
+    try:
+        from agentcc.services.provider_validation import KNOWN_PROVIDER_NAMES as names
+
+        return names | KNOWN_PROVIDER_NAMES
+    except ImportError:
+        return KNOWN_PROVIDER_NAMES
+
+
+def _provider_label(provider_id):
+    return provider_id if provider_id in _known_provider_names() else "custom"
+
+
+def _org_settings(organization):
+    from agentcc.models.org_config import AgentccOrgConfig
+
+    active = AgentccOrgConfig.no_workspace_objects.filter(
+        organization=organization, is_active=True, deleted=False
+    ).first()
+    if active is None:
+        return False, {}
+    credits_on = bool((getattr(active, "managed_models", None) or {}).get("enabled"))
+    model_map = active.model_map if isinstance(active.model_map, dict) else {}
+    return credits_on, model_map
+
+
+_ASCII_FOLD_PARTNERS = {"k": "\u212a", "s": "\u017f"}
+
+
+def _fold_set(char):
+    seen, todo = {char}, [char]
+    while todo:
+        current = todo.pop()
+        for other in (current.lower(), current.upper(), current.casefold()):
+            if len(other) == 1 and other not in seen:
+                seen.add(other)
+                todo.append(other)
+    return seen
+
+
+def _chars_fold(a, b):
+    if a == b:
+        return True
+    if a.isascii() and b.isascii():
+        return a.lower() == b.lower()
+    if a.isascii() or b.isascii():
+        ascii_char, other = (a, b) if a.isascii() else (b, a)
+        return _ASCII_FOLD_PARTNERS.get(ascii_char.lower()) == other
+    return bool(_fold_set(a) & _fold_set(b))
+
+
+def _equal_fold(left, right):
+    return len(left) == len(right) and all(
+        _chars_fold(a, b) for a, b in zip(left, right, strict=True)
+    )
+
+
+def _redirected(model, providers, model_map):
+    mapped = model_map.get(model)
+    if not isinstance(mapped, str) or mapped not in providers:
+        return False
+    listed = providers[mapped]
+    return len(listed) == 1 and not _model_matches(listed[0], model, mapped)
+
+
+def _model_matches(listed, requested, provider_id):
+    if listed == requested:
+        return True
+    prefix, sep, bare = requested.partition("/")
+    return bool(sep and prefix) and _equal_fold(prefix, provider_id) and listed == bare
+
+
+def _byok_provider(model, providers, model_map):
+    mapped = model_map.get(model)
+    if isinstance(mapped, str) and mapped in providers:
+        return mapped
+    prefix, sep, _ = model.partition("/")
+    if sep and prefix:
+        for provider_id in sorted(providers):
+            if _equal_fold(prefix, provider_id) and any(
+                _model_matches(m, model, provider_id) for m in providers[provider_id]
+            ):
+                return provider_id
+    for provider_id in sorted(providers):
+        if any(_model_matches(m, model, provider_id) for m in providers[provider_id]):
+            return provider_id
+    return None
+
+
+def _error_code(error):
+    return getattr(error, "code", None) or getattr(error, "error_code", "gateway_error")
+
+
+def _source_error(error):
+    return {
+        "code": _error_code(error),
+        "message": getattr(
+            error, "public_message", "The gateway service is temporarily unavailable."
+        ),
+    }
+
+
+def _catalog(client):
+    try:
+        data = cache.get(CATALOG_CACHE_KEY)
+    except Exception:  # noqa: BLE001 - boundary exception handling
+        data = None
+    if data is None:
+        data = client.get_catalog()
+        try:
+            cache.set(CATALOG_CACHE_KEY, data, CATALOG_CACHE_SECONDS)
+        except Exception:  # noqa: BLE001 - boundary exception handling
+            logger.info("console_models_catalog_cache_unavailable")
+    return data
+
+
+def _number(value):
+    return (
+        value
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+        else None
+    )
+
+
+def _row(model, name, provider, vendor, billing_mode, payers, prices, context_length):
+    input_price, output_price = prices
+    priced = bool(input_price and output_price and input_price > 0 and output_price > 0)
+    return {
+        "model": model,
+        "name": name or model,
+        "provider": provider,
+        "vendor": vendor or None,
+        "billing_mode": billing_mode,
+        "payers": payers,
+        "priced": priced,
+        "input_per_mtok_usd": input_price if priced else None,
+        "output_per_mtok_usd": output_price if priced else None,
+        "cached_input_per_mtok_usd": None,
+        "context_length": context_length if isinstance(context_length, int) else None,
+        "top": False,
+        "top_rank": None,
+    }
+
+
+def _parse_version_key(tail):
+    """Compare undated BYOK tails semantically, keeping YYMM/MMDD/YYYYMMDD as dates."""
+    date_tuple = (0, 0)
+    iso_match = _HYPHEN_ISO_DATE_RE.match(tail)
+    if iso_match:
+        tail = iso_match.group(1)
+        date_tuple = (
+            1,
+            int(f"{iso_match.group(2)}{iso_match.group(3)}{iso_match.group(4)}"),
+        )
+
+    ver_tokens = []
+    for part in tail.split("-"):
+        if not part:
+            continue
+        if _YYYYMMDD_RE.fullmatch(part):
+            date_tuple = max(date_tuple, (1, int(part)))
+        elif _YYMM_RE.fullmatch(part):
+            date_tuple = max(date_tuple, (1, 20000000 + int(part) * 100))
+        elif _MMDD_RE.fullmatch(part):
+            date_tuple = max(date_tuple, (0, int(part)))
+        elif _NUM_SEG_RE.fullmatch(part):
+            ver_tokens.extend(part.split("."))
+
+    if not ver_tokens:
+        return (0, (0, Decimal(0), ()), date_tuple)
+    major = int(ver_tokens[0])
+    minor = Decimal(f"0.{ver_tokens[1]}") if len(ver_tokens) >= 2 else Decimal(0)
+    rest = tuple(int(s) for s in ver_tokens[2:])
+    return (1, (major, minor, rest), date_tuple)
+
+
+def _is_chat_candidate(info):
+    if not isinstance(info, dict) or not info:
+        return True
+    output_modalities = info.get("output_modalities")
+    if isinstance(output_modalities, list) and output_modalities:
+        return "text" in output_modalities
+    modality = info.get("modality")
+    if isinstance(modality, str) and "->" in modality:
+        _, _, outputs = modality.partition("->")
+        return "text" in outputs.lower()
+    return True
+
+
+def _mark_top(rows, created_by_model=None, info_by_model=None):
+    created_map = created_by_model or {}
+    info_map = info_by_model or {}
+    picked = []
+    picked_ids = set()
+
+    for family in TOP_FAMILIES:
+        candidates = []
+        for row in rows:
+            model_id = row["model"]
+            if model_id in picked_ids or not _is_chat_candidate(info_map.get(model_id)):
+                continue
+            match = family.match(model_id.rsplit("/", 1)[-1])
+            if match:
+                candidates.append((match.group(1), row))
+        if not candidates:
+            continue
+
+        all_dated = all(
+            isinstance(created_map.get(row["model"]), (int, float))
+            and not isinstance(created_map.get(row["model"]), bool)
+            and created_map[row["model"]] > 0
+            for _, row in candidates
+        )
+        if all_dated:
+            _, chosen = max(
+                candidates,
+                key=lambda item: (
+                    created_map[item[1]["model"]],
+                    _parse_version_key(item[0]),
+                    1 if item[1]["billing_mode"] == "byok" else 0,
+                    item[1]["model"],
+                ),
+            )
+        else:
+            _, chosen = max(
+                candidates,
+                key=lambda item: (
+                    _parse_version_key(item[0]),
+                    created_map.get(item[1]["model"]) or 0,
+                    1 if item[1]["billing_mode"] == "byok" else 0,
+                    item[1]["model"],
+                ),
+            )
+        picked.append(chosen)
+        picked_ids.add(chosen["model"])
+        if len(picked) == MAX_TOP:
+            break
+
+    for rank, row in enumerate(picked, start=1):
+        row["top"] = True
+        row["top_rank"] = rank
+
+
+def list_console_models(organization, workspace=None):
+    """The org's Console model list (attested 13-key row shape)."""
+    del workspace
+    org_id = str(organization.id)
+    client = get_gateway_client()
+
+    try:
+        credits_on, model_map = _org_settings(organization)
+        providers, unsure = _usable_org_providers(org_id)
+    except Exception:  # noqa: BLE001 - boundary exception handling
+        logger.warning("console_models_org_unavailable", org_id=org_id)
+        raise ConsoleModelsUnavailable(503) from None
+
+    managed = {
+        "available": False,
+        "enabled": credits_on,
+        "balance_usd": None,
+        "markup_percent": None,
+        "error": None,
+    }
+    catalog_models = []
+    try:
+        credits = client.get_org_credits(org_id)
+        managed.update(
+            available=True,
+            balance_usd=_number(credits.get("balance_usd")),
+            markup_percent=_number(credits.get("markup_percent")),
+        )
+        catalog = _catalog(client)
+        if catalog.get("available") is False:
+            managed["available"] = False
+        else:
+            catalog_models = [
+                m for m in catalog.get("models") or [] if isinstance(m, dict)
+            ]
+    except GatewayClientError as error:
+        if not (
+            error.status_code == 404 and _error_code(error) == "managed_models_disabled"
+        ):
+            managed["available"] = False
+            managed["error"] = _source_error(error)
+        else:
+            managed["available"] = False
+
+    catalog_by_id = {
+        m.get("id"): m for m in catalog_models if isinstance(m.get("id"), str)
+    }
+    catalog_by_model = {}  # type: ignore[var-annotated]
+    for key in sorted(catalog_by_id):  # type: ignore[type-var]
+        prefix, sep, bare = key.partition("/")  # type: ignore[union-attr]
+        if sep and prefix and bare:
+            catalog_by_model.setdefault(bare, []).append((prefix, catalog_by_id[key]))
+
+    def prefixed_details(model, provider_id):
+        for prefix, details in catalog_by_model.get(model, ()):
+            if _equal_fold(prefix, provider_id):
+                return details
+        return None
+
+    rows = {}
+    created_by_model = {}
+    info_by_model = {}
+
+    listed = {}  # type: ignore[var-annotated]
+    for provider_id in sorted(providers):
+        for model in providers[provider_id]:
+            listed.setdefault(model, provider_id)
+    for model in listed:
+        if ":batch" in model or not _showable(model):
+            continue
+        if _redirected(model, providers, model_map):
+            continue
+        provider_id = _byok_provider(model, providers, model_map)
+        if provider_id is None:
+            continue
+        info = catalog_by_id.get(model) or prefixed_details(model, provider_id) or {}
+        if _number(info.get("created")) is not None:
+            created_by_model[model] = info["created"]
+        if info:
+            info_by_model[model] = info
+        payers = (
+            ["byok", "managed"]
+            if (
+                credits_on
+                and model in catalog_by_id
+                and _billed(catalog_by_id[model]) is not None
+            )
+            else ["byok"]
+        )
+        rows[model] = _row(
+            model,
+            info.get("name"),
+            _provider_label(provider_id),
+            info.get("vendor"),
+            "byok",
+            payers,
+            (_number(info.get("input_per_mtok")), _number(info.get("output_per_mtok"))),
+            info.get("context_length"),
+        )
+
+    if credits_on and managed["available"]:
+        for model_id, info in catalog_by_id.items():
+            if ":batch" in model_id or model_id in rows or not _showable(model_id):  # type: ignore[operator]
+                continue
+            if _redirected(model_id, providers, model_map):
+                continue
+            billed = _billed(info)
+            if billed is None:
+                continue
+            if model_map.get(model_id) in unsure or (
+                _byok_provider(model_id, unsure, {}) is not None
+            ):
+                continue
+            if _number(info.get("created")) is not None:
+                created_by_model[model_id] = info["created"]
+            info_by_model[model_id] = info
+            provider_id = _byok_provider(model_id, providers, model_map)
+            if provider_id is not None:
+                rows[model_id] = _row(
+                    model_id,
+                    info.get("name"),
+                    _provider_label(provider_id),
+                    info.get("vendor"),
+                    "byok",
+                    ["byok", "managed"],
+                    (
+                        _number(info.get("input_per_mtok")),
+                        _number(info.get("output_per_mtok")),
+                    ),
+                    info.get("context_length"),
+                )
+                continue
+            rows[model_id] = _row(
+                model_id,
+                info.get("name"),
+                str(info.get("provider") or ""),
+                info.get("vendor"),
+                "managed",
+                ["managed"],
+                billed,
+                info.get("context_length"),
+            )
+
+    ordered = list(rows.values())
+    _mark_top(ordered, created_by_model=created_by_model, info_by_model=info_by_model)
+    ordered.sort(
+        key=lambda r: (
+            0 if r["top"] else 1,
+            r["top_rank"] or 0,
+            0 if r["billing_mode"] == "byok" else 1,
+            (r["vendor"] or "").lower(),
+            r["name"].lower(),
+            r["model"],
+        )
+    )
+    return {
+        "sources": {
+            "byok": {
+                "available": bool(providers),
+                "providers": sorted({_provider_label(p) for p in providers}),
+                "error": None,
+            },
+            "managed": managed,
+        },
+        "models": ordered[:MAX_ROWS],
+        "total": len(ordered),
+        "truncated": len(ordered) > MAX_ROWS,
+    }
+
+
+def _billed(info):
+    billed_in = _number(info.get("billed_input_per_mtok"))
+    billed_out = _number(info.get("billed_output_per_mtok"))
+    if billed_in is None or billed_out is None or billed_in <= 0 or billed_out <= 0:
+        return None
+    return billed_in, billed_out
+
+
+_ROUTER_NAMES = frozenset({"auto", "agentcc/auto", "omega-default", "omega/auto"})
+
+
+def _showable(model):
+    if not _MODEL_ID.fullmatch(model) or "://" in model:
+        return False
+    if model.rsplit("/", 1)[-1].casefold() == "auto":
+        return False
+    return model.casefold() not in _ROUTER_NAMES

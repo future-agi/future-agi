@@ -548,3 +548,36 @@ func TestWrite_Traces_NameSessionOmittedWhenEmpty(t *testing.T) {
 		t.Errorf("input/output must be present empty strings: in=%#v out=%#v", row["input"], row["output"])
 	}
 }
+
+func TestTraceRow_IncludesTagsWhenPresent(t *testing.T) {
+	now := time.Date(2026, 12, 14, 1, 2, 3, 0, time.UTC)
+
+	withTags := traceRow(Trace{
+		ID:        "t-1",
+		ProjectID: "p-1",
+		Tags:      `["prod","canary"]`,
+		CreatedAt: "2026-12-14 01:02:03.000000",
+		Version:   42,
+	}, now)
+	if got := withTags["tags"]; got != `["prod","canary"]` {
+		t.Fatalf("traceRow tags = %#v, want %q", got, `["prod","canary"]`)
+	}
+
+	withoutTags := traceRow(Trace{
+		ID:        "t-2",
+		ProjectID: "p-1",
+		Tags:      "[]",
+		CreatedAt: "2026-12-14 01:02:03.000000",
+		Version:   43,
+	}, now)
+	if _, present := withoutTags["tags"]; present {
+		t.Fatalf("expected empty tags to be omitted so CH default applies, got %#v", withoutTags["tags"])
+	}
+
+	b := NewBatch()
+	b.AddTrace(Trace{ID: "t-1", ProjectID: "p-1", Tags: `["a"]`})
+	b.AddTraceTags("p-1", "t-1", `["b","a"]`)
+	if got := b.Traces()[0].Tags; got != `["a","b"]` {
+		t.Fatalf("merged trace tags = %#v, want %q", got, `["a","b"]`)
+	}
+}

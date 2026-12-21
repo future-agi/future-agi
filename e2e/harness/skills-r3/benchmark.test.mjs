@@ -4,19 +4,22 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { JOBS } from '../../benchmarks/context-hub/jobs.mjs';
-import { baselineReport, compareActionRuns, comparisonContract, runJourney, validateProvenance } from '../../benchmarks/context-hub/runner.mjs';
+import { approvedEnvironment, baselineReport, compareActionRuns, comparisonContract, runJourney, validateProvenance } from '../../benchmarks/context-hub/runner.mjs';
 import { extractDocumentedBaselines } from '../../benchmarks/context-hub/flow-audit.mjs';
 import { assertObservation, OracleFailure } from '../../lib/skills-r3/oracles.mjs';
 import { digest, sha256 } from '../../lib/skills-r3/canonical.mjs';
 import { ActionLedger, summarizeLedger } from '../../lib/skills-r3/ledger.mjs';
 import { expectedLoadRows } from '../../benchmarks/context-hub/host-cohort.mjs';
+// Synthetic project id: the runner approves only the GCP project set in CTXHUB_GCP_PROJECT.
+const gcpProject = 'synthetic-gcp-project';
+process.env.CTXHUB_GCP_PROJECT = gcpProject;
 
 const hash = 'a'.repeat(64);
 const commit = 'b'.repeat(40);
 const decision = { packet_sha256: hash, preconditions_sha256: hash };
 const provenance = { product_base: commit, product_head: commit, product_tree: commit, sdk_commit: commit,
   fixture_hash: hash, runtime_digest: hash, package_hashes: [hash], lockfile_hashes: [hash], dirty: false,
-  environment: 'gcp', project: 'fagi-omega-staging' };
+  environment: 'gcp', project: gcpProject };
 // Synthetic host pins for jobs that measure host loads; not a supported version claim.
 const pinnedHosts = [
   { profile: 'claude-code', version: '1.0.0', runtime_sha256: 'c'.repeat(64) },
@@ -175,4 +178,36 @@ test('provenance rejects Mac, unknown packages and synthetic checkout markers', 
   assert.throws(() => validateProvenance({ ...provenance, environment: 'mac' }));
   assert.throws(() => validateProvenance({ ...provenance, package_hashes: [] }));
   assert.throws(() => validateProvenance({ ...provenance, product_head: 'gitify' }));
+});
+
+test('CI runner provenance accepts exactly the hosted and Blacksmith identities', () => {
+  const ci = { ...provenance, project: undefined, run_id: '42' };
+  for (const identity of [{ environment: 'github', runner: 'ubuntu-24.04' }, { environment: 'blacksmith', runner: 'blacksmith-8vcpu-ubuntu-2404' }]) {
+    assert.equal(approvedEnvironment({ ...ci, ...identity }), true);
+    validateProvenance({ ...ci, ...identity });
+    assert.throws(() => validateProvenance({ ...ci, ...identity, run_id: undefined }));
+    assert.throws(() => validateProvenance({ ...ci, ...identity, run_id: 'latest' }));
+  }
+  for (const bad of [
+    { environment: 'github', runner: 'ubuntu-latest' },
+    { environment: 'github', runner: 'ubuntu-22.04' },
+    { environment: 'github', runner: 'self-hosted' },
+    { environment: 'github', runner: 'blacksmith-8vcpu-ubuntu-2404' },
+    { environment: 'blacksmith', runner: 'ubuntu-24.04' },
+    { environment: 'blacksmith', runner: 'blacksmith-ubuntu-2404' },
+    { environment: 'hosted', runner: 'ubuntu-24.04' },
+  ]) {
+    assert.equal(approvedEnvironment({ ...ci, ...bad }), false, JSON.stringify(bad));
+    assert.throws(() => validateProvenance({ ...ci, ...bad }));
+  }
+  // GCP and E2B are unchanged.
+  assert.equal(approvedEnvironment({ environment: 'gcp', project: gcpProject }), true);
+  assert.equal(approvedEnvironment({ environment: 'gcp', project: 'production' }), false);
+  assert.equal(approvedEnvironment({ environment: 'e2b' }), true);
+  // With no project configured, no GCP host is approved.
+  delete process.env.CTXHUB_GCP_PROJECT;
+  try {
+    assert.equal(approvedEnvironment({ environment: 'gcp', project: gcpProject }), false);
+    assert.equal(approvedEnvironment({ environment: 'gcp' }), false);
+  } finally { process.env.CTXHUB_GCP_PROJECT = gcpProject; }
 });

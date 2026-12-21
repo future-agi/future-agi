@@ -648,15 +648,18 @@ def _sync_results(rows, value_types, skipped_steps=None):
             if skipped_steps and index < len(skipped_steps)
             else None
         )
+        entry = {
+            "reason": row.reason,
+            "runtime": row.runtime,
+            "value": restore_value(row.value, type_name),
+            "output": row.output_type,
+        }
+        if isinstance(row.data, dict) and row.data:
+            entry["data"] = row.data
         results.append(
             _format_standalone_eval_result(
                 row.eval_template,
-                {
-                    "reason": row.reason,
-                    "runtime": row.runtime,
-                    "value": restore_value(row.value, type_name),
-                    "output": row.output_type,
-                },
+                entry,
                 row.id,
                 skipped_step=skipped_step,
             )

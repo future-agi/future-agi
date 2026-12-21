@@ -1,5 +1,6 @@
 import json
 import traceback
+from types import SimpleNamespace
 
 import structlog
 from django.db import close_old_connections
@@ -12,6 +13,7 @@ from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.serializers.develop_optimisation import EvalTemplateSerializer
 from tfc.routers import uses_db
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 from tracer.db_routing import DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
@@ -19,8 +21,12 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger
 from tracer.models.project_version import ProjectVersion
 from tracer.queries.projects import projects_for_config_request
+from tracer.selectors.eval_tasks.scope import public_eval_config_scope
 from tracer.serializers.custom_eval_config import (
+    CustomEvalConfigCheckExistsRequestSerializer,
+    CustomEvalConfigCheckExistsResponseSerializer,
     CustomEvalConfigListQuerySerializer,
+    CustomEvalConfigListResponseSerializer,
     CustomEvalConfigSerializer,
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
@@ -46,14 +52,39 @@ def _scoped_eval_template(request, eval_template_id):
     return templates.get(id=eval_template_id)
 
 
+def _missing_required_mapping_error(eval_template, mapping, config):
+    """The error naming the template's required inputs that ``mapping`` leaves
+    unmapped, or None when every required input is mapped.
+
+    Runtime resolves only the keys a config maps, so an unmapped required
+    input would never reach the evaluator. Same rule as dataset evals: a
+    user-built custom eval (unless composite) and a full-row data injection
+    are exempt, and optional keys may stay unmapped.
+    """
+    from model_hub.utils.eval_validators import validate_metric_required_mapping
+
+    config = config if isinstance(config, dict) else {}
+    binding = SimpleNamespace(
+        template=eval_template,
+        config={
+            "mapping": mapping if isinstance(mapping, dict) else {},
+            "config": config,
+            "run_config": config.get("run_config") or {},
+        },
+    )
+    try:
+        validate_metric_required_mapping(binding)
+    except ValueError as e:
+        return str(e)
+    return None
+
+
 class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = CustomEvalConfigSerializer
 
     def get_queryset(self):
-        from tracer.views.observation_span import _project_workspace_scope_q
-
         if getattr(self, "swagger_fake_view", False):
             return CustomEvalConfig.objects.none()
 
@@ -63,7 +94,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
         # CustomEvalConfig has no organization or workspace of its own, so the
         # mixin adds nothing when the request has no workspace. Always keep
         # the caller's organization, and workspace when there is one.
-        queryset = queryset.filter(_project_workspace_scope_q(self.request))
+        queryset = queryset.filter(public_eval_config_scope(self.request))
 
         if custom_eval_config_id:
             # Primary: a config is opened, changed or deleted right after it
@@ -112,6 +143,12 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     if key in mapping and (mapping[key] is None or mapping[key] == ""):
                         mapping.pop(key)
 
+            missing_error = _missing_required_mapping_error(
+                eval_template, mapping, serializer.validated_data.get("config")
+            )
+            if missing_error:
+                return self._gm.bad_request(missing_error)
+
             serializer.validated_data["mapping"] = mapping
             custom_eval_config = serializer.save()
 
@@ -125,8 +162,6 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             )
 
     def partial_update(self, request, *args, **kwargs):
-        from tracer.views.observation_span import _project_workspace_scope_q
-
         try:
             custom_eval_config_id = kwargs.get("pk")
             try:
@@ -134,7 +169,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 # it, and the whole row loaded here is saved back, so a stale
                 # copy would 400 or undo the previous edit.
                 custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                    _project_workspace_scope_q(request),
+                    public_eval_config_scope(request),
                     id=custom_eval_config_id,
                     deleted=False,
                 )
@@ -177,6 +212,24 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                         mapping.pop(key)
                 serializer.validated_data["mapping"] = mapping
 
+            # Check the mapping the config will run with when this edit
+            # changes the mapping or the template. Edits to other fields leave
+            # an older config's mapping as it was saved.
+            if "mapping" in serializer.validated_data or eval_template_id:
+                missing_error = _missing_required_mapping_error(
+                    (
+                        eval_template
+                        if eval_template_id
+                        else custom_eval_config.eval_template
+                    ),
+                    serializer.validated_data.get(
+                        "mapping", custom_eval_config.mapping
+                    ),
+                    serializer.validated_data.get("config", custom_eval_config.config),
+                )
+                if missing_error:
+                    return self._gm.bad_request(missing_error)
+
             serializer.save()
 
             return self._gm.success_response({"id": str(custom_eval_config.id)})
@@ -188,12 +241,17 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error in updating custom eval config: {str(e)}"
             )
 
+    @validated_request(
+        request_serializer=CustomEvalConfigCheckExistsRequestSerializer,
+        responses={200: CustomEvalConfigCheckExistsResponseSerializer},
+    )
     @action(detail=False, methods=["post"])
     def check_exists(self, request, *args, **kwargs):
         try:
-            project_name = request.data.get("project_name")
-            project_type = request.data.get("project_type", "experiment")
-            eval_tags = request.data.get("eval_tags")
+            request_data = request.validated_data
+            project_name = request_data.get("project_name")
+            project_type = request_data.get("project_type", "experiment")
+            eval_tags = request_data.get("eval_tags")
 
             if not project_name or not eval_tags:
                 return self._gm.bad_request(
@@ -204,11 +262,18 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request("eval_tags must be a list")
 
             # Project names are unique per type and workspace, not per org.
-            # Use the same set for both existence and conflict checks.
+            # In the default workspace, prefer the exact workspace match and
+            # fall back to a visible legacy no-workspace project only when none
+            # exists, so a legacy project cannot trigger a false eval conflict.
             projects = projects_for_config_request(request).filter(
                 name=project_name,
                 trace_type=project_type,
             )
+            workspace = getattr(request, "workspace", None)
+            if workspace is not None:
+                exact_workspace_projects = projects.filter(workspace=workspace)
+                if exact_workspace_projects.exists():
+                    projects = exact_workspace_projects
             if not projects.exists():
                 return self._gm.success_response(
                     {
@@ -239,7 +304,10 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     )
 
             # Primary: a config created moments ago must count as a conflict,
-            # or ingestion would quietly reuse it with the old mapping.
+            # or ingestion would quietly reuse it with the old mapping. Only
+            # configs of the named project in the request's scope count. A
+            # re-score copy counts too: ingestion finds a config by project
+            # and name, so a tag must not bind to a copy with another mapping.
             conflicting_config = (
                 CustomEvalConfig.objects.using("default")
                 .filter(query, project__in=projects, deleted=False)
@@ -266,7 +334,11 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error in checking custom eval config existence: {str(e)}"
             )
 
-    @action(detail=False, methods=["get"])
+    @validated_request(
+        query_serializer=CustomEvalConfigListQuerySerializer,
+        responses={200: CustomEvalConfigListResponseSerializer},
+    )
+    @action(detail=False, methods=["get"], pagination_class=None)
     @uses_db(
         DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST,
         feature_key="feature:custom_eval_config_list",
@@ -276,12 +348,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
         List CustomEvalConfigs filtered by canonical query parameters.
         """
         try:
-            query_serializer = CustomEvalConfigListQuerySerializer(
-                data=request.query_params
-            )
-            if not query_serializer.is_valid():
-                return self._gm.bad_request(query_serializer.errors)
-            query_data = query_serializer.validated_data
+            query_data = request.validated_query_data
             task_id = query_data.get("task_id")
 
             # Pure-routing change: only the alias is different from the
@@ -300,17 +367,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     DATABASE_FOR_CUSTOM_EVAL_CONFIG_LIST
                 )
             )
-            from tracer.views.observation_span import _project_workspace_scope_q
-
-            # Only the request's workspace, fresh or not. CustomEvalConfig has
-            # no workspace of its own, so its manager adds no workspace
-            # filter and the organization alone spans sibling workspaces.
-            # A join on the project's workspace works on either alias, and,
-            # unlike Project's manager, keeps configs on simulation and
-            # soft-deleted projects.
-            queryset = manager.filter(
-                _project_workspace_scope_q(request), deleted=False
-            ).all()
+            queryset = manager.filter(public_eval_config_scope(request), deleted=False)
             project_id = query_data.get("project_id")
             if project_id:
                 queryset = queryset.filter(project_id=project_id)
@@ -342,7 +399,7 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                 # Primary: a re-run can follow the config's creation within the
                 # replica's lag.
                 custom_eval_config = CustomEvalConfig.objects.using("default").get(
-                    _project_workspace_scope_q(request),
+                    public_eval_config_scope(request),
                     id=serializer.validated_data.get("custom_eval_config_id"),
                 )
             except CustomEvalConfig.DoesNotExist:
@@ -396,19 +453,19 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             # ``list_by_project`` ANDs ``is_deleted=0`` already.
             from tracer.services.clickhouse.v2 import get_reader
 
+            # Only the span ids are needed (the worker reads each span
+            # itself): an id-only read, with no content and no hydration.
             with get_reader() as reader:
-                ch_spans = reader.list_by_project(
+                span_ids = reader.ids_by_project(
                     str(project_version.project_id),
                     project_version_id=str(project_version.id),
                     observation_type=req_eval_tag.get("value").lower(),
                 )
 
-            if not ch_spans:
+            if not span_ids:
                 return self._gm.bad_request(
                     f"No observation spans found for the custom eval config with id {custom_eval_config.id}"
                 )
-
-            span_ids = [span.id for span in ch_spans]
 
             # Mark all previous eval_logger as deleted. Was
             # ``EvalLogger.objects.filter(observation_span__in=<qs>)`` which

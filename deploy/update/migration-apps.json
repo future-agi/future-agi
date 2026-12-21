@@ -11,6 +11,7 @@
   },
   "unsupported_conditionals": [
     "ee.falcon_ai: ee_feature_enabled; EE mode is not the base OSS automatic layout",
+    "ee.cloud: has_ee AND is_cloud_env; Cloud is unsupported",
     "ee.cloud.control_plane: has_ee AND is_cloud_env; Cloud is unsupported"
   ],
   "apps": [
@@ -207,6 +208,22 @@
       "migrations": true
     },
     {
+      "label": "omega_hub",
+      "module": "omega_hub",
+      "source_root": "omega_hub",
+      "location": "backend",
+      "condition": "if_present",
+      "migrations": true
+    },
+    {
+      "label": "omega_rollout",
+      "module": "omega_rollout",
+      "source_root": "omega_rollout",
+      "location": "backend",
+      "condition": "if_present",
+      "migrations": true
+    },
+    {
       "label": "prism",
       "module": "agentcc",
       "source_root": "agentcc",
@@ -298,6 +315,14 @@
       "label": "usage",
       "module": "ee.usage",
       "source_root": "ee/usage",
+      "location": "backend",
+      "condition": "if_present",
+      "migrations": true
+    },
+    {
+      "label": "webhooks",
+      "module": "webhooks",
+      "source_root": "webhooks",
       "location": "backend",
       "condition": "if_present",
       "migrations": true

@@ -2197,10 +2197,10 @@ class TestCustomModelHandler:
         )
 
         url = "https://llm.example.com/v1/chat/completions"
-        with patch("model_hub.models.custom_models.CustomAIModel.objects") as objects:
-            objects.get.return_value = Mock(
-                actual_json={"api_base": url, "headers": {}}
-            )
+        with patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.resolve_scoped_custom_model",
+            return_value=Mock(actual_json={"api_base": url, "headers": {}}),
+        ):
             handler = CustomModelHandler(
                 self._context(mock_organization_id, simple_messages)
             )

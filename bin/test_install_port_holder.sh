@@ -92,6 +92,80 @@ if [[ "${PORT_TEST_EVIDENCE:-}" == 1 ]]; then
   printf '\n--- Actual preflight output (stubbed Windows netstat) ---\n%s\n' "$out"
 fi
 
+# A re-run on a running stack: Docker prints the collector's adjacent ports
+# as one range, and the run must still take them for its own container.
+DOCKER_PS=$(printf '%s\n' \
+  $'example-app-1\t0.0.0.0:3000->3000/tcp, :::3000->3000/tcp, 127.0.0.1:4317-4318->4317-4318/tcp' \
+  $'example-minio-1\t[::]:9010->9000/tcp' \
+  $'other-app-1\t127.0.0.1:5000-5002->5000-5002/tcp' \
+  $'example-redis-1\t6379/tcp')
+held() { # held <port> <project> -> yes|no
+  env -i PATH="$STUB" DOCKER_PS="$DOCKER_PS" bash -c '
+    source "$1/bin/lib/ports.sh"
+    docker() { printf "%s\n" "$DOCKER_PS"; }
+    held_by_project "$2" "$3" && echo yes || echo no
+  ' - "$ROOT" "$1" "$2"
+}
+check "own container holds the first port of a range" "yes" "$(held 4317 example)"
+check "own container holds the last port of a range" "yes" "$(held 4318 example)"
+check "a port just past a range is not held" "no" "$(held 4319 example)"
+check "own container holds a single mapped port" "yes" "$(held 3000 example)"
+check "IPv6 bracketed host address is parsed" "yes" "$(held 9010 example)"
+check "the container-side port is not the host port" "no" "$(held 9000 example)"
+check "another project's range is not ours" "no" "$(held 5001 example)"
+check "a project-name prefix is not ours" "no" "$(held 3000 exam)"
+check "an unpublished port is not held" "no" "$(held 6379 example)"
+
+# The full preflight on that stack keeps the collector on 4317/4318 and moves
+# only the port a foreign process holds, naming the new port.
+RERUN="$TMP/rerun"
+mkdir -p "$RERUN/bin"
+for tool in awk bash grep sed tail cut uname mktemp mv rm; do
+  ln -s "$(command -v "$tool")" "$RERUN/bin/$tool"
+done
+cat >"$RERUN/bin/netstat" <<'NETSTAT'
+#!/usr/bin/env bash
+printf '%s\r\n' \
+  '  TCP    127.0.0.1:4317        0.0.0.0:0              LISTENING       501' \
+  '  TCP    127.0.0.1:4318        0.0.0.0:0              LISTENING       501' \
+  '  TCP    0.0.0.0:8090          0.0.0.0:0              LISTENING       777'
+NETSTAT
+chmod +x "$RERUN/bin/netstat"
+
+preflight() { # preflight <docker ps output> -> preflight output; .env in $RERUN
+  : >"$RERUN/.env"
+  env -i PATH="$RERUN/bin" DOCKER_PS="$1" bash -c '
+    cd "$2"
+    source "$1/bin/lib/env.sh"
+    source "$1/bin/lib/ports.sh"
+    DIM="" RESET="" BOLD="" YELLOW=""
+    ok() { printf "%s\n" "$*"; }
+    warn() { printf "%s\n" "$*"; }
+    say() { printf "%s\n" "$*"; }
+    docker() { [[ -n "$DOCKER_PS" ]] && printf "%s\n" "$DOCKER_PS"; return 0; }
+    check_host_ports 0 example 1
+  ' - "$ROOT" "$RERUN"
+}
+has() { grep -qF -- "$1" <<<"$2" && echo yes || echo no; }
+
+out=$(preflight "$DOCKER_PS")
+check "re-run keeps the collector's OTLP gRPC port" "" "$(grep '^FI_COLLECTOR_OTLP_PORT=' "$RERUN/.env")"
+check "re-run keeps the collector's OTLP HTTP port" "" "$(grep '^FI_COLLECTOR_OTLP_HTTP_PORT=' "$RERUN/.env")"
+check "re-run reports the range-held port as its own" "yes" \
+  "$(has 'FI_COLLECTOR_OTLP_PORT=4317  (held by this project' "$out")"
+check "a foreign holder still moves its port" "AGENTCC_GATEWAY_PORT=8091" "$(grep '^AGENTCC_GATEWAY_PORT=' "$RERUN/.env")"
+check "a moved port is named in the summary" "yes" "$(has 'AGENTCC_GATEWAY_PORT: 8090 → 8091' "$out")"
+check "no OTLP warning when the OTLP ports did not move" "no" "$(has 'over OTLP' "$out")"
+if [[ "${PORT_TEST_EVIDENCE:-}" == 1 ]]; then
+  printf '\n--- Re-run preflight output (range-held collector) ---\n%s\n' "$out"
+fi
+
+# A foreign process on the collector ports moves them, with the OTLP warning.
+out=$(preflight "")
+check "a foreign OTLP holder moves the port" "FI_COLLECTOR_OTLP_PORT=4319" "$(grep '^FI_COLLECTOR_OTLP_PORT=' "$RERUN/.env")"
+check "a moved OTLP port names the new port" "yes" "$(has 'FI_COLLECTOR_OTLP_PORT: 4317 → 4319' "$out")"
+check "a moved OTLP port warns that traces need the new port" "yes" "$(has 'over OTLP' "$out")"
+
 # Existing platform choices keep precedence, even when they report no holder.
 cat >"$STUB/ss" <<'EOF'
 #!/usr/bin/env bash

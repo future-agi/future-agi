@@ -9,6 +9,7 @@ import {
   AUTH_REPLAY_MASK_CLASS,
   isSessionReplayBlockedPath,
   maskReplayInput,
+  REPLAY_BLOCK_CLASS,
   REPLAY_MASK_INPUT_TYPES,
   SESSION_REPLAY_URL_BLOCKLIST,
 } from "src/utils/sessionReplayPolicy";
@@ -16,8 +17,26 @@ import {
   hasVisitedTokenReplayPath,
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
+import { withoutDocumentAddresses } from "src/utils/replay-link-events";
 import {
+  isEmbedFramePath,
+  LOCAL_SERVER_ORIGIN,
+  REDACTED_LOCAL_SERVER,
+  SHARE_TOKEN_RULE,
+} from "src/sections/omega/embed/telemetry/guard";
+import {
+  POSTHOG_AUTH_FAST_CHECK,
+  POSTHOG_AUTH_URL_RULES,
+} from "src/sections/omega/embed/telemetry/auth-url-rules";
+import { POSTHOG_AUTOCAPTURED_EVENTS } from "src/sections/omega/embed/telemetry/sdk-guards";
+import {
+  analyticsUrl,
+  MAX_DEPTH,
+  nestedUrl,
+  ONE_TIME_PARAM_PREFIXES,
   ONE_TIME_SECRET_PARAMS,
+  PAGE_PARAMS,
+  pageParamEntries,
   TOKEN_PAGE_PATTERNS,
 } from "src/utils/analytics-url";
 import {
@@ -33,14 +52,17 @@ let replayBlocked = false;
 
 // The pages in TOKEN_PAGE_PATTERNS (invitation, set-password, verification and
 // shared links) name a one-time code in their path, and the query parameters
-// in ONE_TIME_SECRET_PARAMS hold a one-time secret (see analytics-url.js).
+// in ONE_TIME_SECRET_PARAMS, or whose name starts with one of
+// ONE_TIME_PARAM_PREFIXES, hold a one-time secret (see analytics-url.js).
 // Events keep such links but never the code or secret: every text value an
 // event carries (page and referrer URLs, person properties, the text and
 // attributes of a clicked or copied element, the autocapture element chain)
 // has each one replaced before it is sent. A link counts wherever it sits in
 // the text: a full URL, a host followed by a path, or a path on its own. The
 // rest of the text, other links and other query parameters (including the
-// other ONE_TIME_PARAMS, which are not secrets) are sent as they are.
+// other ONE_TIME_PARAMS, which are not secrets) are sent as they are, apart
+// from the values a page's own parameters hold in that page's URLs (see
+// redactPageParams below).
 //
 // A link can also sit percent-encoded, once or more, inside another URL's
 // query value (a sign-in return path), so an encoded slash counts as a slash,
@@ -67,9 +89,9 @@ const literalText = (text) => [...text].map(literalCharacter).join("");
 // there ends at the backslash.
 const PATH_SEGMENT = `(?:(?!%(?:25)*(?:2F|3F|23|26))[^/?#\\s"'&\\\\])+`;
 
-// The user id segment is kept; every other parameter segment of these pages
-// holds the one-time code.
-const KEPT_PATH_PARAMS = new Set([":uuid"]);
+// Every parameter segment of these pages (encoded user id and one-time code)
+// is replaced so multi-segment verification and invitation paths are
+// normalized consistently with analytics-url.js.
 const ONE_TIME_CODE_PLACEHOLDER = "[one-time-code]";
 // A shared link's code reads [shared-link]; the other pages' codes read
 // [one-time-code].
@@ -77,12 +99,10 @@ const codePlaceholder = (pattern) =>
   pattern.startsWith("/shared/") ? "[shared-link]" : ONE_TIME_CODE_PLACEHOLDER;
 
 // One expression per page. Each separator and segment is captured, so the
-// replacement writes the link back with only its code segments replaced.
+// replacement writes the link back with every parameter segment replaced.
 const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
   const segments = pattern.split("/").filter(Boolean);
-  const isCode = segments.map(
-    (segment) => segment.startsWith(":") && !KEPT_PATH_PARAMS.has(segment),
-  );
+  const isCode = segments.map((segment) => segment.startsWith(":"));
   const source = segments
     .map((segment) => {
       const value = segment.startsWith(":")
@@ -105,28 +125,285 @@ const TOKEN_PAGE_LINKS = TOKEN_PAGE_PATTERNS.map((pattern) => {
   };
 });
 
-// A one-time secret parameter after ?, & or # (plain or encoded), and its
-// value. The value ends at & or # (plain or encoded), a quote, a backslash or
-// whitespace; it can hold /, = and ?, which do not end it.
-const ONE_TIME_PARAM_VALUE = new RegExp(
-  `((?:[?&#]|%(?:25)*(?:3F|26|23))` +
-    `(?:${[...ONE_TIME_SECRET_PARAMS].map(literalText).join("|")})` +
-    `(?:=|%(?:25)*3D))` +
-    `(?:(?!%(?:25)*(?:26|23))[^&#\\s"'\\\\])+`,
-  "gi",
-);
+// A parameter after ?, & or # (plain or encoded) whose name matches one of
+// `names` (expressions), and its value. The value ends at & or # (plain or
+// encoded), a quote, a backslash or whitespace; it can hold /, = and ?, which
+// do not end it.
+const paramValues = (names) =>
+  new RegExp(
+    `((?:[?&#]|%(?:25)*(?:3F|26|23))` +
+      `(?:${names.join("|")})` +
+      `(?:=|%(?:25)*3D))` +
+      `(?:(?!%(?:25)*(?:26|23))[^&#\\s"'\\\\])+`,
+    "gi",
+  );
+
+// One character of a parameter name after a one-time prefix: a plain one
+// other than =, ?, &, #, %, a quote, a backslash or whitespace, or an encoded
+// one (% and two hex digits) other than an encoded =, ?, & or #. An encoded
+// character is read as one unit, so each character of a long name is read
+// only once.
+const PARAM_NAME_CHARACTER = [
+  `[^=?&#%\\s"'\\\\]`,
+  `(?!%(?:25)*(?:3D|3F|26|23))%[0-9A-F]{2}`,
+].join("|");
+
+// A one-time secret parameter and its value: a name in ONE_TIME_SECRET_PARAMS,
+// or one that starts with one of ONE_TIME_PARAM_PREFIXES right after the ?, &
+// or # (so "my_onboarding_token" does not count).
+const ONE_TIME_PARAM_VALUE = paramValues([
+  ...[...ONE_TIME_SECRET_PARAMS].map(literalText),
+  ...ONE_TIME_PARAM_PREFIXES.map(
+    (prefix) => `${literalText(prefix)}(?:${PARAM_NAME_CHARACTER})*`,
+  ),
+]);
 const ONE_TIME_PARAM_PLACEHOLDER = `$1${ONE_TIME_CODE_PLACEHOLDER}`;
+
+// A text that is one URL as a whole, such as a page or referrer URL property:
+// a path, or an address with a scheme and a host, without whitespace.
+const WHOLE_URL = /^(?:\/|[a-z][a-z0-9+.-]*:\/\/)\S*$/i;
+const URL_BASE = "https://posthog-url.invalid";
+
+// One expression per PAGE_PARAMS entry, for the values of its params, built
+// from analytics-url.js when this module loads.
+const PAGE_PARAM_VALUES = new Map(
+  PAGE_PARAMS.map((entry) => [
+    entry,
+    paramValues(entry.params.map(literalText)),
+  ]),
+);
+
+// The PAGE_PARAMS entries of the page `href` opens; none when it does not
+// parse.
+const BARE_HOST_URL = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\//i;
+
+const pageEntriesOf = (href) => {
+  try {
+    const candidate =
+      !href.startsWith("/") &&
+      !/^[a-z][a-z0-9+.-]*:\/\//i.test(href) &&
+      BARE_HOST_URL.test(href)
+        ? `https://${href}`
+        : href;
+    return pageParamEntries(new URL(candidate, URL_BASE).pathname);
+  } catch {
+    return [];
+  }
+};
+
+// A parameter's value as URLSearchParams reads it.
+const formValue = (raw) => new URLSearchParams(`v=${raw}`).get("v");
+
+// The value of a hex digit, from its character code; -1 for another one.
+const hexDigit = (code) => {
+  if (code >= 48 && code <= 57) return code - 48;
+  const lower = code | 32;
+  return lower >= 97 && lower <= 102 ? lower - 87 : -1;
+};
+
+// A view is a text read from the original text: `at[i]` is where its
+// character i starts in the original, and `at[text.length]` where it ends,
+// so a part of the view can be replaced in the original. A view whose `at`
+// is null is the original text itself.
+const positionIn = (view, index) => (view.at ? view.at[index] : index);
+
+const viewPart = (view, start, end) => ({
+  text: view.text.slice(start, end),
+  at: view.at
+    ? view.at.slice(start, end + 1)
+    : Array.from({ length: end - start + 1 }, (_, index) => start + index),
+});
+
+// `view` with each %XX of an ASCII character decoded once, as URLSearchParams
+// decodes a value. Other characters stay as they are, which keeps every
+// separator where it was.
+const decodeOnce = (view) => {
+  const { text } = view;
+  const characters = [];
+  const at = [];
+  let index = 0;
+  while (index < text.length) {
+    at.push(positionIn(view, index));
+    const escape = text.charCodeAt(index) === 37;
+    const high = escape ? hexDigit(text.charCodeAt(index + 1)) : -1;
+    const ascii = high >= 0 && high < 8;
+    const low = ascii ? hexDigit(text.charCodeAt(index + 2)) : -1;
+    if (low >= 0) {
+      characters.push(String.fromCharCode(high * 16 + low));
+      index += 3;
+    } else {
+      characters.push(text[index]);
+      index += 1;
+    }
+  }
+  at.push(positionIn(view, text.length));
+  return { text: characters.join(""), at };
+};
+
+// Calls visit(valueStart, valueEnd) for each value of the query and the
+// fragment of `text` (one URL), split on & and = as URLSearchParams splits
+// them.
+const forEachValue = (text, visit) => {
+  const hashAt = text.indexOf("#");
+  const addressEnd = hashAt < 0 ? text.length : hashAt;
+  const queryAt = text.indexOf("?");
+  const parts = [];
+  if (queryAt >= 0 && queryAt < addressEnd) {
+    parts.push([queryAt + 1, addressEnd]);
+  }
+  if (hashAt >= 0) parts.push([hashAt + 1, text.length]);
+  parts.forEach(([start, end]) => {
+    const pairs = text.slice(start, end).split("&");
+    let pairStart = start;
+    pairs.forEach((pair) => {
+      const equals = pair.indexOf("=");
+      if (equals >= 0) visit(pairStart + equals + 1, pairStart + pair.length);
+      pairStart += pair.length + 1;
+    });
+  });
+};
+
+// Adds to `masks`, as [start, end) ranges of `original`, the values to mask
+// in `view`, a URL found `depth` levels down in `original` (0 is `original`
+// itself): the values of its page's own params (PAGE_PARAMS), found in the
+// part of `original` it was read from. In each value that holds a URL (read
+// as nestedUrl in analytics-url.js reads it, so after up to two decodes),
+// that URL's are found the same way, down to MAX_DEPTH levels; a URL value
+// found deeper is masked whole, as analytics-url.js removes it.
+const collectMasks = (original, view, depth, masks) => {
+  const start = positionIn(view, 0);
+  const part = original.slice(start, positionIn(view, view.text.length));
+  pageEntriesOf(view.text).forEach((entry) => {
+    for (const match of part.matchAll(PAGE_PARAM_VALUES.get(entry))) {
+      const valueStart = start + match.index + match[1].length;
+      masks.push([valueStart, start + match.index + match[0].length]);
+    }
+  });
+  forEachValue(view.text, (valueStart, valueEnd) => {
+    const value = view.text.slice(valueStart, valueEnd);
+    const nested = nestedUrl(formValue(value));
+    if (!nested) return;
+    if (depth >= MAX_DEPTH) {
+      masks.push([positionIn(view, valueStart), positionIn(view, valueEnd)]);
+      return;
+    }
+    let inner = decodeOnce(viewPart(view, valueStart, valueEnd));
+    if (nested.encodedAgain) inner = decodeOnce(inner);
+    collectMasks(original, inner, depth + 1, masks);
+  });
+  const hashAt = view.text.indexOf("#");
+  if (hashAt >= 0) {
+    const route = view.text.slice(hashAt).match(/^#(!?)(\/.*)$/s);
+    if (route) {
+      const routeStart = hashAt + 1 + route[1].length;
+      if (depth >= MAX_DEPTH) {
+        masks.push([
+          positionIn(view, routeStart),
+          positionIn(view, view.text.length),
+        ]);
+      } else {
+        collectMasks(
+          original,
+          viewPart(view, routeStart, view.text.length),
+          depth + 1,
+          masks,
+        );
+      }
+    }
+  }
+};
+
+// `text` with each range of `masks` replaced. Ranges that overlap (a value
+// masked for its own page and again inside a URL found in it) are joined.
+const applyMasks = (text, masks) => {
+  const parts = [];
+  let from = 0;
+  masks.sort((first, second) => first[0] - second[0]);
+  masks.forEach(([start, end]) => {
+    if (start < from) {
+      from = Math.max(from, end);
+      return;
+    }
+    parts.push(text.slice(from, start), ONE_TIME_CODE_PLACEHOLDER);
+    from = end;
+  });
+  parts.push(text.slice(from));
+  return parts.join("");
+};
+
+// One URL with the values of its page's own params masked, and those of the
+// URLs its values hold (collectMasks). Only the masked values change; the
+// rest keeps its encoding.
+const maskUrl = (url) => {
+  if (!url.includes("?") && !url.includes("#")) return url;
+  const masks = [];
+  collectMasks(url, { text: url, at: null }, 0, masks);
+  return applyMasks(url, masks);
+};
+
+// A URL inside a longer text: an element's href value in the autocapture
+// element chain (href="..." or attr__href="..."), or a path or an address
+// with a scheme at the start of the text or after whitespace, a quote, =, a
+// bracket, a comma or a semicolon, up to the next whitespace, quote,
+// backslash or angle bracket. One pass over the text finds them all.
+const URL_IN_TEXT =
+  /(href=")([^"\\]*)|(^|[\s"'`=(<>[,;])((?:\/|[a-z][a-z0-9+.-]*:\/\/|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\/)[^\s"'`\\<>]*)/gi;
+
+// Some parameters hold a one-time value only on the page that receives them
+// (every entry of PAGE_PARAMS in analytics-url.js), e.g. request_id, code and
+// state on the MCP authorization routes, also under a path prefix; code,
+// state, c and token on the sign-in callbacks; code and state on the GitHub
+// install return. In a URL of such a page their values are replaced, and so
+// are those of such a page's URL held in one of its query or fragment values
+// (a sign-in returnTo, at any depth up to MAX_DEPTH). A text is read as one
+// URL when it is one as a whole (a page or referrer URL property), and
+// otherwise each URL inside it is (an href in the element chain, a link in
+// an element's text); the same names on any other page are sent as they are.
+const redactPageParams = (text) => {
+  if (!text.includes("?") && !text.includes("#")) return text;
+  if (WHOLE_URL.test(text)) return maskUrl(text);
+  return text.replace(URL_IN_TEXT, (_match, key, href, before, url) =>
+    key === undefined ? before + maskUrl(url) : key + maskUrl(href),
+  );
+};
 
 // Stands in for a value that contains itself, which no event sent as JSON has.
 const CIRCULAR_PLACEHOLDER = "[circular]";
 
+// The Omega values the replacements above do not know, from the Omega
+// telemetry guard (sections/omega/embed/telemetry/guard.js): a public
+// receipt's share token (a Console remix link,
+// /dashboard/console/remix/<token>, and a sign-in returnTo= holding it) and
+// the address of a server on this computer (a local Studio or Console). The
+// Studio connect link's connect= and t= values are already one-time secret
+// parameters (analytics-url.js).
+const redactOmegaLinks = (text) => {
+  const base = text
+    .replace(SHARE_TOKEN_RULE.regex, SHARE_TOKEN_RULE.replacement)
+    .replace(LOCAL_SERVER_ORIGIN, (origin) =>
+      typeof window !== "undefined" &&
+      origin.toLowerCase() === window.location.origin.toLowerCase()
+        ? origin
+        : REDACTED_LOCAL_SERVER,
+    );
+  if (!POSTHOG_AUTH_FAST_CHECK.test(base)) return base;
+  return POSTHOG_AUTH_URL_RULES.reduce(
+    (current, { regex, replacement }) => current.replace(regex, replacement),
+    base,
+  );
+};
+
 // A replaced code reads as a placeholder that matches again and is replaced
 // by itself, so text that was already replaced comes back unchanged.
 const redactText = (text) =>
-  TOKEN_PAGE_LINKS.reduce(
-    (current, { link, replace }) => current.replace(link, replace),
-    text,
-  ).replace(ONE_TIME_PARAM_VALUE, ONE_TIME_PARAM_PLACEHOLDER);
+  redactOmegaLinks(
+    redactPageParams(
+      TOKEN_PAGE_LINKS.reduce(
+        (current, { link, replace }) => current.replace(link, replace),
+        text,
+      ).replace(ONE_TIME_PARAM_VALUE, ONE_TIME_PARAM_PLACEHOLDER),
+    ),
+  );
 
 // Walks arrays and plain objects at any depth. `ancestors` holds the
 // containers on the current path, so only a value inside itself is cut.
@@ -196,10 +473,48 @@ export const keepSharedTokensOutOfStoredValues = () => {
   }
 };
 
+// The page an event was captured on, from its own properties.
+const eventPathname = (event) => {
+  const properties = event?.properties || {};
+  if (typeof properties.$pathname === "string") return properties.$pathname;
+  if (typeof properties.$current_url === "string") {
+    try {
+      return new URL(properties.$current_url).pathname;
+    } catch {
+      return "";
+    }
+  }
+  return typeof window === "undefined" ? "" : window.location.pathname;
+};
+
+// Pages that frame an Omega surface (Studio, the Console) are never
+// autocaptured: clicks, rage and dead clicks and copies there are dropped.
+const isFramePageAutocapture = (event) =>
+  POSTHOG_AUTOCAPTURED_EVENTS.includes(event?.event) &&
+  isEmbedFramePath(eventPathname(event));
+
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
-  return withoutSharedTokens(event);
+  if (isFramePageAutocapture(event)) return null;
+  return withoutDocumentAddresses(withoutSharedTokens(event));
+};
+
+const isReplayBlockedLocation = (href, pathname) => {
+  if (isSessionReplayBlockedPath(pathname)) return true;
+  // Pages that frame an Omega surface are never replayed.
+  if (isEmbedFramePath(pathname)) return true;
+  if (typeof href === "string" && href.length > 0) {
+    if (
+      typeof window !== "undefined" &&
+      typeof window.__analyticsUrlAllowed === "function" &&
+      !window.__analyticsUrlAllowed(href)
+    ) {
+      return true;
+    }
+    if (analyticsUrl(href) !== href) return true;
+  }
+  return false;
 };
 
 export const syncPostHogReplay = (pathname) => {
@@ -209,13 +524,14 @@ export const syncPostHogReplay = (pathname) => {
   noteSentryReplayPath(pathname);
   if (!initialized || !recordingEnabledByConfig()) return;
   const blocked =
-    isSessionReplayBlockedPath(pathname) || hasVisitedTokenReplayPath();
+    isReplayBlockedLocation(window.location.href, pathname) ||
+    hasVisitedTokenReplayPath();
   if (blocked === replayBlocked) return;
 
   // Start and stop need not line up with the recorder script loading or with
   // pushState, so the masking in session_recording below is what keeps
-  // authentication pages out of replay. A URL blocklist only takes effect
-  // when it is set in the PostHog project's replay settings.
+  // replay-blocked pages and credential fields out of replay. A URL blocklist
+  // only takes effect when it is set in the PostHog project's replay settings.
   try {
     if (blocked) posthog.stopSessionRecording();
     else posthog.startSessionRecording();
@@ -236,7 +552,10 @@ export const initPostHog = () => {
   }
 
   try {
-    replayBlocked = isSessionReplayBlockedPath(window.location.pathname);
+    replayBlocked = isReplayBlockedLocation(
+      window.location.href,
+      window.location.pathname,
+    );
     posthog.init(POSTHOG_KEY, {
       api_host: POSTHOG_HOST || "https://us.i.posthog.com",
       // Share cookie across *.futureagi.com so UTM/session survives marketing → app
@@ -248,16 +567,22 @@ export const initPostHog = () => {
       // Session replay
       session_recording: {
         maskAllInputs: false,
+        // Never record network request/response bodies (e.g. one-time keys or
+        // provider credentials) in session replay.
+        recordBody: false,
         // maskReplayInput decides per input value as it is recorded: passwords
-        // everywhere and all values on pages replay must not show
-        // (authentication and shared pages) are masked; other values are
-        // recorded as before.
+        // everywhere, credential inputs carrying AUTH_REPLAY_MASK_CLASS, and
+        // all values on replay-blocked pages (authentication, shared, and other
+        // mandatory blocked routes) are masked; other values are recorded as
+        // before.
         maskInputOptions: REPLAY_MASK_INPUT_TYPES,
         maskInputFn: maskReplayInput,
-        // Text inside authentication page roots, and inside toasts raised on
-        // pages replay must not show, is masked. This is the SDK default
-        // class, so a project-level text mask selector still applies.
+        // Text inside replay-masked roots (authentication pages, credential
+        // inputs, and toasts raised on pages replay must not show) is masked.
+        // This is the SDK default class, so a project-level text mask selector
+        // still applies.
         maskTextClass: AUTH_REPLAY_MASK_CLASS,
+        blockClass: REPLAY_BLOCK_CLASS,
         // Takes effect only when the PostHog project's replay settings set a
         // URL blocklist; kept for that setting.
         urlBlocklist: SESSION_REPLAY_URL_BLOCKLIST,

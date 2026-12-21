@@ -32,6 +32,7 @@ const ROLE_LABEL = {
   customer: "Customer",
   task: "Task",
   tool: "Tool call",
+  system: "System",
 };
 // Chat roles under the names the voice palette knows them by.
 const SPEAKER_KEY = { agent: "assistant", customer: "user", task: "system" };
@@ -40,10 +41,11 @@ const SPEAKER_KEY = { agent: "assistant", customer: "user", task: "system" };
 // so a made-up mm:ss there would misrepresent the transcript. Fall back to the
 // turn ordinal instead of inventing a timestamp.
 function turnStamp(turn, index) {
-  if (turn.at == null) return `#${index + 1}`;
-  const m = Math.floor(turn.at / 60);
-  const s = Math.floor(turn.at % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
+  if (turn.at == null || !Number.isFinite(turn.at)) return `#${index + 1}`;
+  const totalSeconds = Math.max(0, Math.floor(turn.at));
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
 const CLAMP_LINES = 4;
@@ -120,6 +122,61 @@ ClampedText.propTypes = {
   query: PropTypes.string.isRequired,
 };
 
+// A model's reasoning for one message, folded away under the reply.
+function ThinkingDisclosure({ text, query }) {
+  const [open, setOpen] = useState(false);
+  const matches =
+    Boolean(query) && text.toLowerCase().includes(query.toLowerCase());
+  const shown = open || matches;
+  return (
+    <Box sx={{ mt: 0.5 }}>
+      <ButtonBase
+        type="button"
+        onClick={() => setOpen(!shown)}
+        aria-expanded={shown}
+        sx={{
+          gap: 0.5,
+          typography: "s3",
+          color: "text.secondary",
+          "&:hover": { color: "text.primary" },
+        }}
+      >
+        <Iconify
+          icon={
+            shown
+              ? "solar:alt-arrow-down-linear"
+              : "solar:alt-arrow-right-linear"
+          }
+          width={12}
+        />
+        {shown ? "Hide reasoning" : "Show reasoning"}
+      </ButtonBase>
+      {shown && (
+        <Typography
+          data-testid="transcript-thinking"
+          sx={{
+            mt: 0.5,
+            px: 1.25,
+            py: 0.75,
+            borderRadius: "4px",
+            bgcolor: "background.neutral",
+            typography: "s3",
+            color: "text.secondary",
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {highlightMatches(text, query)}
+        </Typography>
+      )}
+    </Box>
+  );
+}
+ThinkingDisclosure.propTypes = {
+  text: PropTypes.string.isRequired,
+  query: PropTypes.string.isRequired,
+};
+
 // The left pane: the conversation, in order, filterable by speaker and text.
 // Tool calls hang under the turn that issued them so a "said, not done" gap is
 // visible in the transcript itself rather than buried in a side tab.
@@ -192,6 +249,7 @@ export default function ChatTranscriptPane({
         return calls.some((call) => callMatches(call, query));
       return (
         s.text?.toLowerCase().includes(query.toLowerCase()) ||
+        s.thinking?.toLowerCase().includes(query.toLowerCase()) ||
         calls.some((call) => callMatches(call, query))
       );
     });
@@ -289,11 +347,19 @@ export default function ChatTranscriptPane({
         <ClampedText text={s.text} query={query} />
       ) : (
         s.text && (
-          <Typography sx={{ typography: "s1", mt: 0.25 }}>
+          <Typography
+            sx={{
+              typography: "s1",
+              mt: 0.25,
+              whiteSpace: "pre-wrap",
+              overflowWrap: "anywhere",
+            }}
+          >
             {highlightMatches(s.text, query)}
           </Typography>
         )
       )}
+      {s.thinking && <ThinkingDisclosure text={s.thinking} query={query} />}
       {/* Calls a message carries itself (OpenAI-style) hang under it. */}
       {s.role !== "tool" &&
         Array.isArray(s.toolCalls) &&
@@ -443,6 +509,7 @@ ChatTranscriptPane.propTypes = {
       channel: PropTypes.string,
       text: PropTypes.string,
       toolCalls: PropTypes.any,
+      thinking: PropTypes.string,
       toolLabel: PropTypes.string,
     }),
   ).isRequired,

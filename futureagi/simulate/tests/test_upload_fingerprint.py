@@ -828,7 +828,7 @@ class TestWhoReadsIt:
         monkeypatch.setattr(
             harness_agent_versions,
             "_shared_definition",
-            lambda *_args: SimpleNamespace(id=uuid.uuid4()),
+            lambda *_args, **_kwargs: SimpleNamespace(id=uuid.uuid4()),
         )
         monkeypatch.setattr(
             harness_agent_versions, "environment_owned", lambda *_args: True
@@ -861,3 +861,47 @@ class TestWhoReadsIt:
         # It has just stored the upload: the value is in memory.
         assert uploads.asked == []
         assert _on(version) == _fingerprint_of(OTHER)
+
+
+class TestANewUploadsFolder:
+    @pytest.mark.parametrize(
+        ("connected", "uploaded"),
+        [
+            (
+                {"support_agent/__init__.py": b"", "support_agent/agent.py": b"1"},
+                {"support_agent/__init__.py": b"", "support_agent/agent.py": b"2"},
+            ),
+            ({"src/agent.py": b"print(1)"}, {"src/agent.py": b"print(2)"}),
+        ],
+        ids=["package-layout", "only-src"],
+    )
+    def test_an_agent_connected_at_the_archive_root_stays_there(
+        self, agent, connected, uploaded
+    ):
+        _version(agent, _upload(agent.organization, connected))
+        archive = _upload(agent.organization, uploaded)
+
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
+
+        assert _runtime(second).source == {"archive_artifact_id": archive}
+
+    def test_a_repository_folder_is_not_carried_onto_an_upload(self, agent):
+        create_agent_version(
+            agent,
+            parent=None,
+            env=None,
+            source={
+                "kind": "github",
+                "repository": "acme/agents",
+                "ref": "main",
+                "commit_sha": "c" * 40,
+                "subfolder": "support",
+            },
+            agent_payload={"connector": "auto", "config": {}},
+            trigger=Trigger.CONNECT,
+        )
+        archive = _upload(agent.organization, {"support/agent.py": b"print(2)"})
+
+        second = upload_version(agent, archive_artifact_id=uuid.UUID(archive))
+
+        assert _runtime(second).source == {"archive_artifact_id": archive}

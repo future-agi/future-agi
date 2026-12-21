@@ -213,11 +213,10 @@ def hub_wrapper(tmp_path, monkeypatch):
         "huggingface_hub.utils": SimpleNamespace(
             RepositoryNotFoundError=LookupError,
             _http=SimpleNamespace(
-                _GLOBAL_BACKEND_FACTORY=None, configure_http_backend=Mock()
+                _GLOBAL_CLIENT_FACTORY=None,
+                default_client_factory=Mock(),
+                set_client_factory=Mock(),
             ),
-        ),
-        "transformers.utils": SimpleNamespace(
-            hub=SimpleNamespace(_is_offline_mode=False)
         ),
     }
     with patch.dict(sys.modules, deps):

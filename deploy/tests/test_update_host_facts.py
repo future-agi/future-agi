@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -18,7 +19,7 @@ from deploy.tests.test_update_compatibility import synthetic_context  # noqa: E4
 from deploy.update import host_facts as facts  # noqa: E402
 from deploy.update.compatibility import topology_profile  # noqa: E402
 from deploy.update.contracts import ReasonCode  # noqa: E402
-from deploy.update.orchestrator import GuardRefused  # noqa: E402
+from deploy.update.orchestrator import GuardRefused, PrerequisiteRefused  # noqa: E402
 
 
 class FactsTests(pub.PublisherCase):
@@ -171,7 +172,9 @@ class SelectionTests(pub.PublisherCase):
             'scripts/update_rehearsal_trace_reference.py', 'scripts/update_rehearsal_eval_task_reference.py',
             'scripts/update_rehearsal_usage_reference.py', 'scripts/update_rehearsal_investigation_reference.py',
             'scripts/update_rehearsal_call_snapshot_reference.py',
-            'scripts/update_rehearsal_test_execution_reference.py', 'bin/update',
+            'scripts/update_rehearsal_test_execution_reference.py',
+            'scripts/update_rehearsal_model_hub_reference.py', 'scripts/update_rehearsal_model_hub_cell_reference.py',
+            'scripts/update_rehearsal_inventory.py', 'bin/update',
             'deploy/standalone/bin/start',
             'deploy/standalone/bin/bootstrap.py', 'deploy/standalone/nginx.conf',
             'api_contracts/host-update/public-status.v1.schema.json',
@@ -235,6 +238,33 @@ class SelectionTests(pub.PublisherCase):
         self.env.chmod(0o666)
         with self.assertRaises(GuardRefused):
             facts.safe_path(self.env)
+
+    def test_each_path_refusal_names_the_failing_check_and_never_the_path(self):
+        link = self.root / 'named-link'
+        link.symlink_to(self.env)
+        shared = self.root / 'shared'
+        shared.mkdir()
+        shared.chmod(0o775)  # what a clone made with umask 0002 looks like
+        inner = shared / 'docker-compose.yml'
+        inner.write_text('services: {}\n')
+        inner.chmod(0o600)
+        cases = ((Path('relative'), False, facts.PATH_NOT_ABSOLUTE), (link, False, facts.PATH_SYMLINK),
+                 (self.env, True, facts.PATH_NOT_DIRECTORY), (inner, False, facts.PATH_WRITABLE),
+                 (shared, True, facts.PATH_WRITABLE))
+        for path, directory, text in cases:
+            with self.subTest(path=path.name), self.assertRaises(PrerequisiteRefused) as raised:
+                facts.safe_path(path, directory=directory)
+            self.assertEqual(raised.exception.reason_code, ReasonCode.OWNERSHIP_UNCONFIRMED)
+            self.assertEqual(str(raised.exception), 'ownership_unconfirmed')
+            self.assertEqual(raised.exception.prerequisite, text)
+            self.assertNotIn(str(self.root), text)
+        self.assertIn('umask 0002', facts.PATH_WRITABLE)
+        self.assertIn('chmod -R go-w', facts.PATH_WRITABLE)
+        if os.geteuid() != 0:  # root may own everything; the owner check then cannot fail
+            with mock.patch.object(facts.os, 'geteuid', return_value=os.geteuid() + 1), \
+                    self.assertRaises(PrerequisiteRefused) as raised:
+                facts.safe_path(self.env)
+            self.assertEqual(raised.exception.prerequisite, facts.PATH_FOREIGN_OWNER)
 
 
 class OverlayAdapterTests(pub.PublisherCase):

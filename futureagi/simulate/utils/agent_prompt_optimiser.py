@@ -326,6 +326,9 @@ def run_agent_prompt_optimiser(prompt_optimiser_run_id: str) -> None:
     """
     Runs the agent prompt optimiser and stores the results.
     """
+    from simulate.utils.prompt_optimizer_scope import load_scoped_prompt_run
+
+    prompt_optimiser_run = load_scoped_prompt_run(prompt_optimiser_run_id)
     try:
         from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
     except ImportError:
@@ -335,10 +338,6 @@ def run_agent_prompt_optimiser(prompt_optimiser_run_id: str) -> None:
                 exc_info=True,
             )
         return
-
-    prompt_optimiser_run = AgentPromptOptimiserRun.objects.get(
-        id=prompt_optimiser_run_id
-    )
     optimiser_run = prompt_optimiser_run.agent_optimiser_run
     test_execution = prompt_optimiser_run.test_execution
 

@@ -8,6 +8,7 @@ import {
   Button,
   Chip,
   Collapse,
+  Link,
   Popover,
   Skeleton,
   Stack,
@@ -35,6 +36,7 @@ import VoiceEvalPanel from "./VoiceEvalPanel";
 import EvidenceRichBody from "./EvidenceRichBody";
 import { buildGraphDiff, comparisonGraphForMode } from "./buildGraphDiff";
 import { useErrorFeedStore } from "../store";
+import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
 import { TRACE_STATUS } from "../constants";
 
 const formatDur = (ms) => {
@@ -1426,9 +1428,9 @@ function ReelStep({
         {step.span_id && onInspectSpan && (
           <Button
             size="small"
-            variant="text"
+            variant="outlined"
             onClick={() => onInspectSpan(step.span_id)}
-            sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
+            sx={{ minWidth: 0, py: 0, color: "text.secondary" }}
           >
             Inspect →
           </Button>
@@ -2791,6 +2793,7 @@ export default function OverviewTab({
     useErrorFeedOverview(shared ? null : clusterId);
   const overview = shared ? shared.overview : fetchedOverview;
   const isOverviewLoading = shared ? false : isFetchingOverview;
+  useEndErrorFeedTabTimer(isOverviewLoading);
   const traces = useMemo(
     () => overview?.representative_traces ?? [],
     [overview],
@@ -2926,10 +2929,10 @@ export default function OverviewTab({
                 {onOpenFix && (
                   <Button
                     size="small"
-                    variant="text"
+                    variant="outlined"
                     onClick={onOpenFix}
                     endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
-                    sx={{ px: 0, minWidth: 0, flexShrink: 0, whiteSpace: "nowrap" }}
+                    sx={{ minWidth: 0, flexShrink: 0, whiteSpace: "nowrap" }}
                   >
                     Review & verify fix
                   </Button>
@@ -3020,14 +3023,15 @@ export default function OverviewTab({
                 )}
               </Stack>
               {onOpenTraces && (
-                <Button
-                  size="small"
-                  variant="text"
+                <Link
+                  component="button"
+                  type="button"
+                  underline="always"
                   onClick={onOpenTraces}
-                  sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
+                  sx={{ fontSize: "12px", color: "text.secondary" }}
                 >
                   All traces →
-                </Button>
+                </Link>
               )}
             </Stack>
 
@@ -3055,9 +3059,15 @@ export default function OverviewTab({
                   Showing {traces.length} most recent of {repTotal.toLocaleString()}
                 </Typography>
                 {onOpenTraces && (
-                  <Button size="small" variant="text" onClick={onOpenTraces} sx={{ mt: 0.25 }}>
+                  <Link
+                    component="button"
+                    type="button"
+                    underline="always"
+                    onClick={onOpenTraces}
+                    sx={{ mt: 0.25, fontSize: "12px", color: "text.secondary" }}
+                  >
                     Browse all in Traces tab →
-                  </Button>
+                  </Link>
                 )}
               </Stack>
             )}
@@ -3224,7 +3234,7 @@ export default function OverviewTab({
               </Button>
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 onClick={() => {
                   const st = (trace?.omega_deep?.story_steps || []).find(
                     (s) => s.span_alias === claimPopover.prov.reply_alias,

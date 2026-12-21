@@ -558,13 +558,25 @@ class OneLine(FunctionEvaluator):
 
 
 class CustomCodeEval(FunctionEvaluator):
-    def __init__(self, code: str, display_name: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        display_name: str | None = None,
+        *,
+        language: str | None = None,
+        code_provenance: str | None = None,
+    ):
         """
         Initialize the Custom code evaluator.
 
         Args:
             code (str): The custom code to be executed.
+            display_name (str | None): Optional display name.
+            language (str | None): Explicit language ('python' or 'javascript').
+            code_provenance (str | None): Selected-code provenance.
         """
+        self._language = language
+        self._code_provenance = code_provenance
         super().__init__(
             function_name=FunctionEvalTypeId.CUSTOM_CODE_EVAL.value,
             function_arguments={
@@ -572,6 +584,18 @@ class CustomCodeEval(FunctionEvaluator):
             },
             display_name=display_name,
         )
+
+    def _invoke_operator(self, operator, **kwargs):
+        from .functions import custom_code_eval
+
+        if operator is custom_code_eval:
+            return operator(
+                code=self._function_arguments["code"],
+                language=self._language,
+                _code_provenance=self._code_provenance,
+                _input_data=kwargs,
+            )
+        return super()._invoke_operator(operator, **kwargs)
 
 
 class JsonSchema(FunctionEvaluator):

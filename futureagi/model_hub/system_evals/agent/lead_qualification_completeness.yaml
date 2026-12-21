@@ -1,5 +1,6 @@
 eval_id: 204
 name: lead_qualification_completeness
+display_name: "Lead Qualification Completeness"
 description: Evaluates whether an agent qualifies a lead completely across a multi-turn voice or chat conversation - discovers
   needs, carries earlier answers forward without redundant re-asking, confirms critical details, and secures a consented next
   step.

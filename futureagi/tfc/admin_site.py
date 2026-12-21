@@ -116,7 +116,7 @@ def report_staff_without_authenticator(logger) -> int | None:
     """
     if not second_factor_required():
         return None
-    from django.db import DatabaseError
+    from django.db import DatabaseError, connection
 
     try:
         count: int = staff_without_confirmed_totp().count()
@@ -127,7 +127,11 @@ def report_staff_without_authenticator(logger) -> int | None:
             error_type=type(error).__name__,
         )
         return None
-    logger.warning(
+    finally:
+        if not connection.in_atomic_block:
+            connection.close()
+    log_fn = logger.warning if count > 0 else logger.info
+    log_fn(
         "admin_staff_without_authenticator",
         setting="ADMIN_REQUIRE_2FA",
         count=count,

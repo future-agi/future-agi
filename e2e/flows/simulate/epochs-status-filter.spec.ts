@@ -159,7 +159,14 @@ test('SIM-E2E-040: a developer narrows an environment\'s Epochs list to one stat
   }, { timeout: UI_READY });
 
   await test.step('ui: check 5, All statuses again lists every epoch', async () => {
-    await choose('All statuses', null);
+    // Check 1 already proved All statuses requests state=null and populated the
+    // React Query cache (app.jsx default staleTime = 5s). When checks 2-4 finish
+    // inside 5s, selecting All statuses restores the cached list immediately
+    // without a fresh request until the 60s FIX_POLL_FALLBACK_MS timer fires.
+    const askedBefore = asked.length;
+    await status.click();
+    await page.getByRole('option', { name: 'All statuses', exact: true }).click();
     await expect(rows).toHaveText([name(live), name(noSafe), name(stopped)], { timeout: UI_READY });
+    expect(asked.slice(askedBefore).every((state) => state === null)).toBe(true);
   }, { timeout: UI_READY });
 });

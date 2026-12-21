@@ -490,6 +490,21 @@ class TestProjectLink:
         assert response.status_code == status.HTTP_404_NOT_FOUND
         observe.assert_not_called()
 
+    def test_a_peek_returns_503_when_observe_read_fails(self, client, linked, project):
+        with patch(
+            "simulate.selectors.evidence_review.observe_evidence",
+            side_effect=RuntimeError("clickhouse unavailable"),
+        ):
+            response = client.get(
+                f"{ENVIRONMENTS}/{linked.id}/evidence-sources/peek/",
+                {"project_id": str(project.id), "kind": "session", "id": SESSION},
+            )
+
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, (
+            response.data
+        )
+        assert response.data["error"] == "evidence_sources_unreadable"
+
 
 class TestDraft:
     """What the review shows of a draft, and what never reaches the suite."""

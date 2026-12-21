@@ -14,8 +14,6 @@ import {
   TableCell,
   TableHead,
   TableRow,
-  ToggleButton,
-  ToggleButtonGroup,
   CircularProgress,
   Skeleton,
   Tooltip,
@@ -26,13 +24,19 @@ import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import { useQuery } from "@tanstack/react-query";
 import axiosInstance, { endpoints } from "src/utils/axios";
+import EventTime from "../components/EventTime";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
+import SegmentedFilter from "../components/SegmentedFilter";
+import { useGatewayContext } from "../context/useGatewayContext";
+import { useGatewayConfig } from "../providers/hooks/useGatewayConfig";
 import useSessions from "./hooks/useSessions";
 import {
-  formatCost,
-  isUnpriced,
-  UNPRICED_LABEL,
-  UNPRICED_TOOLTIP,
-} from "../utils/formatters";
+  NO_CHARGE,
+  formatLogCost,
+  formatLogCostCell,
+  noChargeComputed,
+} from "./logCost";
+import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -55,21 +59,6 @@ const SESSION_ORDERING_BY_SORT = {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function formatTimestamp(iso) {
-  if (!iso) return "N/A";
-  try {
-    return new Date(iso).toLocaleString(undefined, {
-      month: "short",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    });
-  } catch {
-    return "N/A";
-  }
-}
 
 const CHIP_ROLE = {
   success: "success",
@@ -155,7 +144,7 @@ function SessionDetail({ sessionId, onRequestClick }) {
             onClick={() => onRequestClick(req.id)}
           >
             <TableCell sx={{ whiteSpace: "nowrap" }}>
-              {formatTimestamp(req.started_at)}
+              <EventTime value={req.started_at} />
             </TableCell>
             <TableCell>
               <Tooltip title={req.request_id || req.id} placement="top" arrow>
@@ -164,11 +153,11 @@ function SessionDetail({ sessionId, onRequestClick }) {
                 </Typography>
               </Tooltip>
             </TableCell>
-            <TableCell>{req.model || "-"}</TableCell>
+            <TableCell>{req.model || EMPTY}</TableCell>
             <TableCell>
               <StatusBadge
                 status={req.status_code}
-                label={String(req.status_code ?? "-")}
+                label={String(req.status_code ?? EMPTY)}
                 role={CHIP_ROLE[getStatusChipColor(req.status_code)]}
               />
             </TableCell>
@@ -182,23 +171,24 @@ function SessionDetail({ sessionId, onRequestClick }) {
                       : undefined,
                 }}
               >
-                {req.latency_ms != null ? `${req.latency_ms}ms` : "-"}
+                {req.latency_ms != null ? `${req.latency_ms}ms` : EMPTY}
               </Typography>
             </TableCell>
-            <TableCell sx={{ fontVariantNumeric: "tabular-nums" }}>
-              {isUnpriced(req) ? (
-                <Tooltip title={UNPRICED_TOOLTIP} placement="top" arrow>
-                  <Chip
-                    label={UNPRICED_LABEL}
-                    size="small"
-                    variant="outlined"
-                    color="warning"
-                  />
-                </Tooltip>
-              ) : (
-                formatCost(req.cost)
-              )}
-            </TableCell>
+            {isUnpriced(req) || noChargeComputed(req) ? (
+              <TableCell
+                title={isUnpriced(req) ? NO_PRICE : NO_CHARGE}
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {EMPTY}
+              </TableCell>
+            ) : (
+              <TableCell
+                title={costTooltip(req.cost) ?? undefined}
+                sx={{ fontVariantNumeric: "tabular-nums" }}
+              >
+                {formatLogCostCell(req.cost)}
+              </TableCell>
+            )}
           </TableRow>
         ))}
       </TableBody>
@@ -215,6 +205,8 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
   const [expandedSession, setExpandedSession] = useState(null);
+  const { gatewayId } = useGatewayContext();
+  const gatewayConfig = useGatewayConfig(gatewayId);
 
   const queryFilters = useMemo(
     () => ({ ...filters, ordering: SESSION_ORDERING_BY_SORT[sortBy] }),
@@ -231,11 +223,9 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
   const totalCount = data?.result?.count ?? data?.count ?? 0;
 
   // --- Handlers -------------------------------------------------------------
-  const handleSortChange = useCallback((_event, newValue) => {
-    if (newValue) {
-      setSortBy(newValue);
-      setPage(1);
-    }
+  const handleSortChange = useCallback((newValue) => {
+    setSortBy(newValue);
+    setPage(1);
   }, []);
 
   const handleAccordionChange = useCallback(
@@ -260,6 +250,11 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
 
   return (
     <Section variant="panel" sx={{ p: 0, overflow: "hidden" }}>
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.data?.logging}
+        storageMode={gatewayConfig?.data?.gateway_log_storage_mode}
+        sx={{ m: 2, mb: 0 }}
+      />
       {/* ---- Sort controls ---- */}
       <Stack
         direction="row"
@@ -272,18 +267,12 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
         <Typography variant="body2" color="text.secondary">
           Sort by:
         </Typography>
-        <ToggleButtonGroup
+        <SegmentedFilter
+          aria-label="Sort sessions"
           value={sortBy}
-          exclusive
+          options={SORT_OPTIONS}
           onChange={handleSortChange}
-          size="small"
-        >
-          {SORT_OPTIONS.map((opt) => (
-            <ToggleButton key={opt.value} value={opt.value}>
-              {opt.label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
+        />
       </Stack>
 
       {/* ---- Loading skeletons ---- */}
@@ -351,7 +340,7 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
                     noWrap
                     sx={{ maxWidth: 200 }}
                   >
-                    {(session.models || []).join(", ") || "-"}
+                    {(session.models || []).join(", ") || EMPTY}
                   </Typography>
 
                   <Typography variant="body2" noWrap>
@@ -359,7 +348,7 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
                   </Typography>
 
                   <Typography variant="body2" noWrap>
-                    {formatCost(session.total_cost)}
+                    {formatLogCost(session.total_cost)}
                   </Typography>
 
                   <Typography
@@ -368,8 +357,8 @@ const SessionExplorer = ({ filters, onRequestClick }) => {
                     noWrap
                     sx={{ ml: "auto" }}
                   >
-                    {formatTimestamp(session.first_request_at)} -{" "}
-                    {formatTimestamp(session.last_request_at)}
+                    <EventTime value={session.first_request_at} /> -{" "}
+                    <EventTime value={session.last_request_at} />
                   </Typography>
 
                   {session.error_count > 0 && (

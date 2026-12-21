@@ -1,12 +1,38 @@
-import json
-import uuid
-
 from rest_framework import serializers
 
+from common.utils.page_limits import PageSizeIntegerField
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from simulate.models import Scenarios
+from simulate.serializers.requests.query_params import (
+    MAX_JSON_ARRAY_QUERY_ITEMS,
+    parse_json_array_query_param,
+    parse_uuid_query_item,
+)
 from simulate.utils.script_url import script_url_error
 from tracer.serializers.filters import StrictInputSerializer
+
+
+def validate_usable_persona_ids(request, value):
+    """Refuse persona ids that are not built-in or usable by this request.
+
+    Shared by every serializer that accepts persona ids. The message is fixed
+    and never echoes the ids.
+    """
+    if not value:
+        return value
+    if not request:
+        raise serializers.ValidationError("Request context is required.")
+    from simulate.views.persona import accessible_persona_queryset
+
+    wanted = set(value)
+    found = set(
+        accessible_persona_queryset(request)
+        .filter(id__in=wanted, deleted=False)
+        .values_list("id", flat=True)
+    )
+    if wanted - found:
+        raise serializers.ValidationError("Persona not found or not accessible.")
+    return value
 
 
 class ColumnDefinitionSerializer(StrictInputSerializer):
@@ -38,7 +64,7 @@ class ScenarioFilterSerializer(serializers.Serializer):
     agent_definition_id = serializers.UUIDField(required=False, allow_null=True)
     agent_type = serializers.CharField(required=False, allow_null=True)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
-    limit = serializers.IntegerField(required=False, min_value=1)
+    limit = PageSizeIntegerField(required=False, min_value=1)
 
 
 class ScenarioMultiDatasetFilterSerializer(serializers.Serializer):
@@ -52,21 +78,17 @@ class ScenarioMultiDatasetFilterSerializer(serializers.Serializer):
     )
 
     def validate_scenarios(self, value):
-        try:
-            parsed = json.loads(value)
-        except (json.JSONDecodeError, TypeError) as exc:
-            raise serializers.ValidationError(
-                "Must be a valid JSON array of scenario UUIDs."
-            ) from exc
-        if not isinstance(parsed, list):
-            raise serializers.ValidationError("Must be a JSON array.")
-        validated_ids = []
-        for item in parsed:
-            try:
-                validated_ids.append(uuid.UUID(str(item)))
-            except (ValueError, AttributeError) as exc:
-                raise serializers.ValidationError(f"Invalid UUID: {item}") from exc
-        return validated_ids
+        return parse_json_array_query_param(
+            value,
+            allow_empty=True,
+            max_items=MAX_JSON_ARRAY_QUERY_ITEMS,
+            item_validator=parse_uuid_query_item,
+            invalid_json_message="Must be a valid JSON array of scenario UUIDs.",
+            not_array_message="Must be a JSON array.",
+            too_many_message=(
+                f"Cannot specify more than {MAX_JSON_ARRAY_QUERY_ITEMS} scenario IDs."
+            ),
+        )
 
 
 class ScenarioCreateRequestSerializer(serializers.Serializer):
@@ -119,7 +141,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
     voice_name = serializers.CharField(
         max_length=100, required=False, default="marissa"
     )
-    model = serializers.CharField(max_length=100, required=False, default="gpt-4")
+    model = serializers.CharField(max_length=100, required=False, default="gpt-4o")
     llm_temperature = serializers.FloatField(required=False, default=0.7)
     initial_message = serializers.CharField(required=False, allow_blank=True)
     max_call_duration_in_minutes = serializers.IntegerField(required=False, default=30)
@@ -161,6 +183,10 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
         if problem:
             raise serializers.ValidationError(problem)
         return value
+
+    def validate_personas(self, value):
+        """Accept only built-in personas and ones the caller may use."""
+        return validate_usable_persona_ids(self.context.get("request"), value)
 
     def validate_dataset_id(self, value):
         if not value:
@@ -434,7 +460,11 @@ class ScenarioEditPromptsRequestSerializer(serializers.Serializer):
 class ScenarioAddRowsRequestSerializer(serializers.Serializer):
     """Request serializer for POST /scenarios/{scenario_id}/add-rows/."""
 
-    num_rows = serializers.IntegerField(min_value=10, max_value=20000)
+    num_rows = serializers.IntegerField(
+        min_value=10,
+        max_value=20000,
+        help_text="Number of rows to generate for the dataset scenario (minimum 10, maximum 20000).",
+    )
     description = serializers.CharField(required=False, allow_blank=True)
 
     def validate_num_rows(self, value):

@@ -46,7 +46,7 @@ import os
 import re
 import socket
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -61,6 +61,23 @@ OUTBOX_CDC_MODULE = "tracer.services.clickhouse.oss_outbox_cdc"
 CATALOG_WRITER_DEFAULT = "oss-observed-writer-local-only"
 CATALOG_READER_DEFAULT = "oss-observed-reader-local-only"
 HOSTED_ENV_TYPES = ("prod", "production", "staging")
+ALLOW_UNKNOWN_MIGRATIONS = "FI_ALLOW_UNKNOWN_MIGRATIONS"
+TRUE_ENV_VALUES = frozenset({"1", "true", "yes"})
+# Historical migration renames whose old name may still exist in django_migrations.
+KNOWN_RENAMES: dict[tuple[str, str], tuple[str, str]] = {
+    ("model_hub", "0113_backfill_eval_version_is_default"): (
+        "model_hub",
+        "0114_backfill_eval_version_is_default",
+    ),
+}
+# Historical migrations shipped in v1.67.0/v1.68.0 whose files are not yet on
+# dev; allowlist them so upgrades from v1.67.0/v1.68.0 succeed cleanly.
+KNOWN_HISTORICAL_MIGRATIONS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("accounts", "0039_launch_waitlist"),
+        ("accounts", "0044_merge_0039_launch_waitlist_and_0043"),
+    }
+)
 
 
 class BootstrapError(CommandError):
@@ -206,6 +223,85 @@ def authorization_hint() -> str:
     )
 
 
+def disk_migrations() -> set[tuple[str, str]]:
+    """Return ``(app_label, migration_name)`` pairs present on disk."""
+    from django.apps import apps
+
+    return {
+        (config.label, path.stem)
+        for config in apps.get_app_configs()
+        for path in Path(config.path, "migrations").glob("[0-9]*.py")
+    }
+
+
+def _allow_unknown_migrations(env: Mapping[str, str] | None = None) -> bool:
+    resolved = os.environ if env is None else env
+    return (
+        resolved.get(ALLOW_UNKNOWN_MIGRATIONS) or ""
+    ).strip().lower() in TRUE_ENV_VALUES
+
+
+def _is_allowlisted_migration(
+    app: str,
+    name: str,
+    on_disk: set[tuple[str, str]],
+    renames: Mapping[tuple[str, str], tuple[str, str]],
+    historical: frozenset[tuple[str, str]] = KNOWN_HISTORICAL_MIGRATIONS,
+) -> bool:
+    if (app, name) in on_disk or (app, name) in historical:
+        return True
+    renamed_to = renames.get((app, name))
+    return renamed_to is not None and renamed_to in on_disk
+
+
+def unknown_applied_migrations(
+    *,
+    on_disk: set[tuple[str, str]] | None = None,
+    renames: Mapping[tuple[str, str], tuple[str, str]] | None = None,
+) -> list[tuple[str, str]]:
+    """Return sorted ``(app, name)`` rows in django_migrations unknown on disk."""
+    from django.db import connection
+
+    if "django_migrations" not in connection.introspection.table_names():
+        return []
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT app, name FROM django_migrations")
+        applied = sorted({(str(app), str(name)) for app, name in cursor.fetchall()})
+    disk = disk_migrations() if on_disk is None else on_disk
+    active_renames = KNOWN_RENAMES if renames is None else renames
+    return [
+        (app, name)
+        for app, name in applied
+        if not _is_allowlisted_migration(app, name, disk, active_renames)
+    ]
+
+
+def ensure_known_migrations(
+    log: Callable[[str], None],
+    *,
+    env: Mapping[str, str] | None = None,
+    renames: Mapping[tuple[str, str], tuple[str, str]] | None = None,
+) -> list[tuple[str, str]]:
+    """Refuse migrate when django_migrations records migrations absent on disk."""
+    unknown = unknown_applied_migrations(renames=renames)
+    if not unknown:
+        return []
+    formatted = ", ".join(f"{app}/{name}" for app, name in unknown)
+    if _allow_unknown_migrations(env):
+        log(
+            f"WARNING: {ALLOW_UNKNOWN_MIGRATIONS} is enabled; allowing unknown "
+            f"applied migrations before migrate: {formatted}"
+        )
+        return unknown
+    raise BootstrapError(
+        "Refusing to run migrate because django_migrations contains applied "
+        f"migration(s) unknown on disk: {formatted}. This usually means an "
+        "older image is running against a newer database schema. Deploy an "
+        "image that includes those migrations, or set "
+        f"{ALLOW_UNKNOWN_MIGRATIONS}=true only after verifying compatibility."
+    )
+
+
 def call(command: str, log: Callable[[str], None], **options) -> None:
     """call_command under the same authorization as ``manage.py <command>``."""
     from django.apps import apps
@@ -224,6 +320,7 @@ def call(command: str, log: Callable[[str], None], **options) -> None:
             f"{command} is not authorized here. {authorization_hint()}"
         )
     if command == "migrate":
+        ensure_known_migrations(log)
         # ModelHubConfig.ready() connects this only when argv is `migrate`.
         post_migrate.connect(
             _seed_prompt_labels_after_migrate,
@@ -236,7 +333,13 @@ def call(command: str, log: Callable[[str], None], **options) -> None:
     log(f"{command} done in {time.monotonic() - started:.1f}s")
 
 
-def migrate_and_seed(log: Callable[[str], None]) -> None:
+def migrate_and_seed(log: Callable[[str], None]) -> list[str]:
+    """Migrate and seed. Returns the advisory steps that failed and promise a
+    retry on the next run (logged and skipped here); a caller that skips this
+    on later boots must run it again while that list is not empty, or those
+    steps are never retried. createcachetable is not one: like entrypoint.sh,
+    its failure is only logged."""
+    failed: list[str] = []
     try:
         call("createcachetable", log, database="default")
     except BootstrapError:
@@ -245,20 +348,24 @@ def migrate_and_seed(log: Callable[[str], None]) -> None:
         log(f"createcachetable failed (continuing): {exc}")
     call("migrate", log, interactive=False, verbosity=1)
     call("seed_system_evals", log)
-    ready_environments(log)
+    if not ready_environments(log):
+        failed.append("seed_ready_environments")
+    return failed
 
 
-def ready_environments(log: Callable[[str], None]) -> None:
+def ready_environments(log: Callable[[str], None]) -> bool:
     """The ready environments simulate/ready_environments.json pins, each downloaded and
     registered once. Advisory: an environment that cannot be fetched or registered (no egress
     to GitHub, storage refused) is logged and left off the shelf; the next run tries again,
-    and the rest of the install still starts."""
+    and the rest of the install still starts. Returns False when it failed."""
     try:
         call("seed_ready_environments", log)
     except BootstrapError:
         raise
     except Exception as exc:  # noqa: BLE001 - advisory step, logged and retried next run
         log(f"seed_ready_environments failed (continuing): {exc}")
+        return False
+    return True
 
 
 def clickhouse_native_schema(log: Callable[[str], None], timeout: int) -> None:
@@ -272,8 +379,9 @@ def clickhouse_native_schema(log: Callable[[str], None], timeout: int) -> None:
     ):
         raise BootstrapError(
             "ClickHouse native schema install failed (see above). Check CH_HOST, "
-            "CH_PORT, CH_HTTP_PORT, CH_DATABASE and that the ClickHouse user may "
-            "create tables."
+            "CH_PORT, CH_HTTP_PORT, CH_DATABASE, ClickHouse table-creation "
+            "permissions and ALTER on spans (to add its columns), or a schema "
+            "mismatch against an existing table."
         )
     log(f"ClickHouse native schema done in {time.monotonic() - started:.1f}s")
 

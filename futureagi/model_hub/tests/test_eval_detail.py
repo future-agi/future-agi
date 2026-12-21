@@ -10,6 +10,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from model_hub.models.choices import OwnerChoices
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 
 
@@ -436,12 +437,18 @@ class TestEvalTemplateUpdateAPI:
 
     def test_update_agent_fields(self, auth_client, user_template):
         """Update agent-specific fields through the update endpoint."""
+        kb = KnowledgeBaseFile.objects.create(
+            name="Agent fields KB",
+            organization=user_template.organization,
+            workspace=user_template.workspace,
+        )
+        kb_id = str(kb.id)
         response = auth_client.put(
             self._url(user_template.id),
             {
                 "mode": "quick",
                 "tools": {"internet": True, "connectors": ["conn-1"]},
-                "knowledge_bases": ["kb-uuid-1"],
+                "knowledge_bases": [kb_id],
                 "data_injection": {"variables_only": False, "trace_context": True},
                 "summary": {"type": "long"},
             },
@@ -454,7 +461,7 @@ class TestEvalTemplateUpdateAPI:
             "internet": True,
             "connectors": ["conn-1"],
         }
-        assert user_template.config["knowledge_bases"] == ["kb-uuid-1"]
+        assert user_template.config["knowledge_bases"] == [kb_id]
         assert user_template.config["data_injection"] == {
             "variables_only": False,
             "trace_context": True,
@@ -503,6 +510,12 @@ class TestEvalTemplateUpdateAPI:
         must land on disk; otherwise the diff-based save silently drops
         in-place JSONField mutations.
         """
+        kb = KnowledgeBaseFile.objects.create(
+            name="Autosave KB",
+            organization=user_template.organization,
+            workspace=user_template.workspace,
+        )
+        kb_id = str(kb.id)
         response = auth_client.put(
             self._url(user_template.id),
             {
@@ -513,7 +526,7 @@ class TestEvalTemplateUpdateAPI:
                 "pass_threshold": 0.8,
                 "mode": "auto",
                 "tools": {"internet": True, "connectors": []},
-                "knowledge_bases": ["kb-a"],
+                "knowledge_bases": [kb_id],
                 "data_injection": {"variables_only": True},
                 "summary": {"type": "short"},
                 "check_internet": True,
@@ -535,7 +548,7 @@ class TestEvalTemplateUpdateAPI:
         assert cfg["pass_threshold"] == 0.8
         assert cfg["agent_mode"] == "auto"
         assert cfg["tools"] == {"internet": True, "connectors": []}
-        assert cfg["knowledge_bases"] == ["kb-a"]
+        assert cfg["knowledge_bases"] == [kb_id]
         assert cfg["data_injection"] == {"variables_only": True}
         assert cfg["summary"] == {"type": "short"}
         assert cfg["check_internet"] is True

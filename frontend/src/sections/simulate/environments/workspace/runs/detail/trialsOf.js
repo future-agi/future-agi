@@ -20,6 +20,9 @@ export const trialsOf = (rows, task) => {
       id: callId,
       trialIndex,
       status: statusOf(outcome),
+      // A scenario row is its first trial's call row, so only that trial's failure is known.
+      ...(callId === owner.id &&
+        owner.failureCode && { failureCode: owner.failureCode }),
     }));
   }
   const scenarioOf = (one) => one.sourceScenarioKey ?? one.sourceScenario;
@@ -28,5 +31,10 @@ export const trialsOf = (rows, task) => {
   return (rows || [])
     .filter((one) => scenarioOf(one) === scenario && one.trialIndex != null)
     .sort((a, b) => a.trialIndex - b.trialIndex)
-    .map(({ id, trialIndex, status }) => ({ id, trialIndex, status }));
+    .map(({ id, trialIndex, status, failureCode }) => ({
+      id,
+      trialIndex,
+      status,
+      ...(failureCode && { failureCode }),
+    }));
 };

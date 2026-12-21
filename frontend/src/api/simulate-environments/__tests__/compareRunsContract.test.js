@@ -13,23 +13,26 @@ const NULLABLE_CALL_FIELDS = new Set([
 ]);
 // The generated schema reads "any JSON" as an object, so an evaluation's plain
 // value, and its null `passed`, are the server's own shape there.
+const isNullTypeIssue = (issue) =>
+  issue.received === "null" || /received null$/.test(issue.message ?? "");
+
 const generatorGap = (issue) => {
   if (issue.code !== "invalid_type" || issue.path[0] !== "rows") return false;
   const field = issue.path.at(-1);
   // A scenario's cause, null when every trial passed (x-nullable in the schema).
   if (issue.path[2] === "results" && issue.path.length === 5) {
-    return field === "cause" && issue.received === "null";
+    return field === "cause" && isNullTypeIssue(issue);
   }
   if (issue.path.includes("evaluations")) {
     return (
-      field === "value" || (field === "passed" && issue.received === "null")
+      field === "value" || (field === "passed" && isNullTypeIssue(issue))
     );
   }
   return (
     issue.path[2] === "trials" &&
     issue.path[4] === "calls" &&
     issue.path.length === 8 &&
-    issue.received === "null" &&
+    isNullTypeIssue(issue) &&
     NULLABLE_CALL_FIELDS.has(field)
   );
 };

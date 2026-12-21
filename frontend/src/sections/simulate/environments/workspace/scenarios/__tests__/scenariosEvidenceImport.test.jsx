@@ -130,6 +130,36 @@ beforeEach(() => {
 });
 
 describe("ScenariosStep evidence import", () => {
+  it("keeps import review available without suite validation when versioning is off", async () => {
+    const draft = {
+      id: IMPORT,
+      source_kind: "transcript",
+      status: "drafting",
+      case_count: 1,
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const get = vi.spyOn(axios, "get").mockImplementation(async (url) => ({
+      data: url === IMPORTS_URL ? [draft] : {},
+    }));
+    listScenarios.mockImplementation((_jobId, params) => ({
+      ...queryScenarioFixture(params, SERVER_ROWS),
+      lifecycle_counts: { proved: 0, not_proved: 1, kept_as_written: 0 },
+    }));
+    renderAt("?tab=scenarios", { ...TEST_ENV, versioning: { enabled: false } });
+
+    await screen.findByTestId("lifecycle-counts");
+    expect(screen.queryByRole("button", { name: "Re-prove all" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Validate/i })).toBeNull();
+    expect(screen.getByText(/requires environment versioning/i)).toBeVisible();
+
+    fireEvent.click(await screen.findByRole("button", { name: /Needs review/ }));
+    expect(await screen.findByText("1 to rewrite")).toBeVisible();
+    const notice = screen.getByTestId(`needs-review-row-draft-import-${IMPORT}`);
+    expect(within(notice).getByRole("button", { name: "Resume" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Validate/i })).toBeNull();
+    get.mockRestore();
+  });
+
   it("opens the review named in the URL and closes it without losing the tab", async () => {
     renderAt(`?tab=scenarios&import=${IMPORT}`);
     await waitFor(() =>
@@ -332,6 +362,9 @@ describe("ScenariosStep — Add scenarios panel", () => {
 describe("hard rule: dataset and upload", () => {
   const DATASETS_URL = "/model-hub/develops/get-datasets/";
   const TABLE_URL = "/model-hub/develops/d1/get-dataset-table/";
+  // The rows of the dataset this environment already added or drafted: none.
+  const IMPORTED_URL = `/simulate/api/harness-environments/${TEST_ENV.id}/evidence-sources/imported/`;
+  const NONE_HELD = { data: { statuses: {}, truncated: false, limit: 2000 } };
   const TABLE = {
     table: [
       { row_id: "r1", c1: { cell_value: "Refund my order" } },
@@ -362,8 +395,16 @@ describe("hard rule: dataset and upload", () => {
           },
         };
       if (url === TABLE_URL) return { data: { result: TABLE } };
+      if (url === IMPORTED_URL) return NONE_HELD;
       throw new Error(`unexpected GET ${url}`);
     });
+
+  // Continue waits for the read of the rows already added or drafted.
+  const clickContinue = async () => {
+    const next = screen.getByRole("button", { name: /^Continue with \d/ });
+    await waitFor(() => expect(next).toBeEnabled());
+    fireEvent.click(next);
+  };
 
   const stayedInDrawer = () => {
     expect(router.navigate).not.toHaveBeenCalled();
@@ -395,7 +436,7 @@ describe("hard rule: dataset and upload", () => {
     ).toHaveTextContent("Caller's request");
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     expect(
       await screen.findByText("1 row from Support tickets"),
     ).toBeInTheDocument();
@@ -460,6 +501,7 @@ describe("hard rule: dataset and upload", () => {
         };
       if (url === TABLE_URL) return { data: { result: TABLE } };
       if (url === DATASETS_URL) return { data: { result: { datasets: [] } } };
+      if (url === IMPORTED_URL) return NONE_HELD;
       throw new Error(`unexpected GET ${url}`);
     });
     const post = vi
@@ -498,7 +540,7 @@ describe("hard rule: dataset and upload", () => {
     ).toBeChecked();
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     fireEvent.click(
       await screen.findByRole("button", { name: "Create 2 drafts" }),
     );
@@ -543,7 +585,7 @@ describe("hard rule: dataset and upload", () => {
     ).not.toBeChecked();
     stayedInDrawer();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Continue with \d/ }));
+    await clickContinue();
     fireEvent.click(
       await screen.findByRole("button", { name: "Create 1 draft" }),
     );

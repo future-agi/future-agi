@@ -289,4 +289,62 @@ describe("ChatTranscriptPane", () => {
     expect(screen.queryByTestId("tool-call-group")).toBeNull();
     expect(screen.getByText("No turns match that filter.")).toBeInTheDocument();
   });
+
+  it("formats relative timestamps from 0:00 and clamps negative offsets instead of negative clock text", () => {
+    render(
+      <Pane
+        turns={[
+          { role: "customer", text: "Check my order", at: 0 },
+          {
+            role: "tool",
+            text: "lookup_order",
+            at: -1.5,
+            toolCalls: [{ name: "lookup_order", arguments: { id: "A100" } }],
+          },
+          { role: "agent", text: "Shipped today", at: 65 },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText(/0:00 · Customer/)).toBeInTheDocument();
+    expect(screen.getByText(/1:05 · Assistant/)).toBeInTheDocument();
+    const toolRow = screen.getByTestId("tool-call-row");
+    expect(toolRow).toHaveTextContent("0:00");
+    expect(toolRow).not.toHaveTextContent(/-\d+:-?\d+/);
+    expect(toolRow).not.toHaveTextContent("-1");
+  });
+
+  it("folds a reply's reasoning away and opens it on ask or on a search match", async () => {
+    render(
+      <Pane
+        turns={[
+          { role: "customer", text: "Can I get a refund?" },
+          {
+            role: "agent",
+            text: "Yes, it qualifies.",
+            thinking: "Check the 30-day window.",
+          },
+        ]}
+      />,
+    );
+    expect(screen.queryByTestId("transcript-thinking")).not.toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: /show reasoning/i }),
+    );
+    expect(screen.getByTestId("transcript-thinking")).toHaveTextContent(
+      "Check the 30-day window.",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: /hide reasoning/i }),
+    );
+    expect(screen.queryByTestId("transcript-thinking")).not.toBeInTheDocument();
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Search transcript"),
+      "30-day",
+    );
+    expect(screen.queryByText("Can I get a refund?")).not.toBeInTheDocument();
+    expect(screen.getByText("Yes, it qualifies.")).toBeInTheDocument();
+    expect(screen.getByTestId("transcript-thinking")).toBeInTheDocument();
+  });
 });

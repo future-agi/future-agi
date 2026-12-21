@@ -106,7 +106,7 @@ function IssueSituationsBody({
         <Typography sx={{ typography: "s1", color: "text.secondary" }}>
           {ERROR_FEED_COPY.situationsError}
         </Typography>
-        <Button size="small" onClick={() => query.refetch()}>
+        <Button variant="outlined" size="small" onClick={() => query.refetch()}>
           Retry
         </Button>
       </Stack>

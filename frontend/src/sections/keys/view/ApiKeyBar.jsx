@@ -18,29 +18,33 @@ const ApiKeyBar = ({ searchQuery, setSearchQuery, handleCreateClick }) => {
         size="small"
         placeholder="Search"
         sx={{
-          minWidth: "250px",
+          // On a phone the search shrinks so the create button stays on screen.
+          minWidth: { xs: 0, sm: "250px" },
+          flex: { xs: "1 1 auto", sm: "0 0 auto" },
           "& .MuiOutlinedInput-root": { height: "30px" },
         }}
         searchQuery={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
       />
-      <Box>
-        <Button
-          onClick={handleCreateClick}
-          variant="contained"
-          color="primary"
-          startIcon={
-            <Iconify
-              width={20}
-              icon="solar:add-linear"
-              color="background.paper"
-            />
-          }
-          sx={{ typography: "s1" }}
-        >
-          Add API Key
-        </Button>
-      </Box>
+      {handleCreateClick ? (
+        <Box sx={{ flexShrink: 0 }}>
+          <Button
+            onClick={handleCreateClick}
+            variant="contained"
+            color="primary"
+            startIcon={
+              <Iconify
+                width={20}
+                icon="solar:add-linear"
+                color="background.paper"
+              />
+            }
+            sx={{ typography: "s1" }}
+          >
+            Create API key
+          </Button>
+        </Box>
+      ) : null}
     </Box>
   );
 };

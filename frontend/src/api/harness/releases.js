@@ -1,8 +1,17 @@
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { officialBenchmarkScoreFromApi } from "src/api/harness/publicBenchmarks.adapters";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 // Released environments, adaptation and run reports (environment-releases.md §7.5-§7.7).
 
@@ -109,29 +118,82 @@ export const getHarnessRunReport = async (id, runId, baseline) =>
     )
   ).data;
 
-// Takes `{suite_id, agent_version_id, pairing}` and answers how the agent fits the suite: its
-// tools paired with the world's and the cases that pairing measures. Nothing is built.
+// Takes `{suite_id, agent_version_id, pairing, progress_id?}` and answers how the agent fits the suite: its
+// tools paired with the world's and the cases that pairing measures. Older code agents
+// may first need a billed sandbox reading; this does not build an environment.
 export const fitHarnessRelease = async (payload) =>
   (await axios.post(apiPath("/simulate/api/harness-releases/fit/"), payload))
     .data;
 
+// Where a fit asked with `progress_id` has got: `{steps: [{key, label, state, detail}], done,
+// total, current, failed}`. Every step is pending until the fit starts.
+export const getHarnessFitProgress = async (progressId) =>
+  (
+    await axios.get(
+      apiPath("/simulate/api/harness-releases/fit/progress/{progress_id}/", {
+        progress_id: progressId,
+      }),
+    )
+  ).data;
+
+const FIT_PROGRESS_POLL_MS = MIN_FALLBACK_POLL_MS;
+
 // A code agent's tools are read from its code a few minutes after it connects; until then the
 // fit refuses with this code, so it's asked again for up to 10 minutes.
+// Stop automatic polling after ten minutes; an explicit Retry starts a new wait.
 const FIT_READ_POLL_MS = 10000;
 const FIT_READ_POLLS = 60;
 export const fitStillReading = (error, errorCount) =>
-  error?.error === "agent_tools_unavailable" && errorCount < FIT_READ_POLLS;
+  ["agent_reading_pending", "agent_tools_unavailable"].includes(error?.error) &&
+  errorCount < FIT_READ_POLLS;
 
 export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
-  return useQuery({
-    queryKey: ["harness-release-fit", suiteId, agentVersionId, pairing || null],
-    queryFn: () =>
-      fitHarnessRelease({
+  const queryClient = useQueryClient();
+  const [progressId, setProgressId] = useState(null);
+  const retryRequest = useRef(null);
+  const pollStart = useRef({ key: null, count: 0 });
+  const choice = `${suiteId}:${agentVersionId}`;
+  const pollKey = `${choice}:${JSON.stringify(pairing || null)}`;
+  if (pollStart.current.key !== pollKey) {
+    pollStart.current = { key: pollKey, count: 0 };
+  }
+  const fitEnabled = Boolean(suiteId && agentVersionId);
+  const fitQueryKey = [
+    "harness-release-fit",
+    suiteId,
+    agentVersionId,
+    pairing || null,
+  ];
+  const { fallbackRefetchInterval: fitFallbackInterval } =
+    useEnvironmentStatusSocket({
+      enabled: fitEnabled,
+      matches: (event) =>
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING &&
+        event.agent_version_id === String(agentVersionId),
+      onInvalidate: () => {
+        queryClient.invalidateQueries({ queryKey: fitQueryKey });
+      },
+    });
+  const query = useQuery({
+    queryKey: fitQueryKey,
+    queryFn: () => {
+      const retryReading = retryRequest.current === choice;
+      if (retryReading) retryRequest.current = null;
+      const id = harnessIdempotencyKey();
+      setProgressId(id);
+      return fitHarnessRelease({
         suite_id: suiteId,
         agent_version_id: agentVersionId,
+        progress_id: id,
         ...(pairing ? { pairing } : {}),
-      }),
-    enabled: Boolean(suiteId && agentVersionId),
+        ...(retryReading ? { retry_reading: true } : {}),
+      });
+    },
+    enabled: fitEnabled,
+    // Reopening the same selection can reuse a recent fit without another request.
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // A changed pairing keeps the table in place while it is counted again; another suite or
     // version starts over.
     placeholderData: (previous, previousQuery) =>
@@ -140,12 +202,58 @@ export function useHarnessReleaseFit({ suiteId, agentVersionId, pairing }) {
         ? previous
         : undefined,
     retry: false,
-    refetchInterval: ({ state }) =>
-      fitStillReading(state.error, state.errorUpdateCount)
-        ? FIT_READ_POLL_MS
-        : false,
+    refetchInterval: (queryState) =>
+      fitFallbackInterval(queryState, {
+        active: fitStillReading(
+          queryState.state.error,
+          queryState.state.errorUpdateCount - pollStart.current.count,
+        ),
+        baseMs: FIT_READ_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
+  const progressQueryKey = ["harness-release-fit-progress", progressId];
+  const { fallbackRefetchInterval: progressFallbackInterval } =
+    useEnvironmentStatusSocket({
+      enabled: Boolean(progressId),
+      matches: (event) =>
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.RELEASE_FIT &&
+        event.progress_id === String(progressId),
+      onInvalidate: () => {
+        queryClient.invalidateQueries({ queryKey: progressQueryKey });
+      },
+    });
+  // Read while the fit runs, and once more after it ends for the last step (or the failed one).
+  const progress = useQuery({
+    queryKey: progressQueryKey,
+    queryFn: () => getHarnessFitProgress(progressId),
+    enabled: Boolean(progressId),
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) =>
+      progressFallbackInterval(queryState, {
+        active: query.isFetching,
+        baseMs: FIT_PROGRESS_POLL_MS,
+      }),
+    retry: false,
+    meta: { errorHandled: true },
+  });
+  const { isFetching } = query;
+  const { refetch: readProgress } = progress;
+  useEffect(() => {
+    if (progressId && !isFetching) readProgress();
+  }, [progressId, isFetching, readProgress]);
+  return {
+    ...query,
+    progress: progress.data || null,
+    progressId,
+    errorUpdateCount: query.errorUpdateCount - pollStart.current.count,
+    retryReading: () => {
+      pollStart.current.count = query.errorUpdateCount;
+      retryRequest.current = choice;
+      return query.refetch();
+    },
+  };
 }
 
 // Review the design: what an adaptation takes from the ready world, the pairing, the cases it
@@ -157,6 +265,21 @@ export const harnessAdaptationDesignKey = (id) => [
 ];
 
 export function useHarnessAdaptationDesign(id) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(id);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.CONVERSATION) &&
+      (event.job_id === String(id) || event.environment_id === String(id)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: harnessAdaptationDesignKey(id),
+      });
+    },
+  });
+
   return useQuery({
     queryKey: harnessAdaptationDesignKey(id),
     queryFn: async () =>
@@ -165,12 +288,20 @@ export function useHarnessAdaptationDesign(id) {
           apiPath("/simulate/api/harness-adaptations/{id}/design/", { id }),
         )
       ).data,
-    enabled: Boolean(id),
-    refetchInterval: ({ state: { data, error } }) =>
-      ["ready", "failed"].includes(data?.state) ||
-      (!data && error?.statusCode >= 400 && error.statusCode < 500)
-        ? false
-        : 5000,
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) => {
+      const { data, error } = queryState.state;
+      const done =
+        ["ready", "failed"].includes(data?.state) ||
+        (!data && error?.statusCode >= 400 && error.statusCode < 500);
+      return fallbackRefetchInterval(queryState, {
+        active: !done,
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: `${data?.state ?? ""}|${data?.updated_at ?? ""}`,
+      });
+    },
     meta: { errorHandled: true },
   });
 }
@@ -192,6 +323,8 @@ export function useHarnessReleases({ enabled = true } = {}) {
     queryFn: listHarnessReleases,
     select: (data) => (Array.isArray(data?.results) ? data.results : []),
     enabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
     meta: { errorHandled: true },
   });
 }
@@ -222,6 +355,8 @@ export function useHarnessCatalogue(params = {}, { enabled = true } = {}) {
     queryKey: [...HARNESS_CATALOGUE_KEY, cleaned],
     queryFn: () => listHarnessCatalogue(cleaned),
     enabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
     placeholderData: (previous) => previous,
     meta: { errorHandled: true },
   });
@@ -301,8 +436,24 @@ export function useHarnessRunReport(
   baseline,
   { live = false } = {},
 ) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId && runId);
+  const queryKey = harnessRunReportKey(envId, runId, baseline);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled && live,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.test_execution_id === String(runId)) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        (event.job_id === String(envId) ||
+          event.environment_id === String(envId))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   return useQuery({
-    queryKey: harnessRunReportKey(envId, runId, baseline),
+    queryKey,
     queryFn: () => getHarnessRunReport(envId, runId, baseline),
     select: (data) =>
       data
@@ -313,9 +464,14 @@ export function useHarnessRunReport(
             ),
           }
         : data,
-    enabled: Boolean(envId && runId),
-    // Trials land while the run is live; the report has no push channel of its own.
-    refetchInterval: live ? 5000 : false,
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active: live,
+        baseMs: MIN_FALLBACK_POLL_MS,
+      }),
     retry: (count, error) =>
       error?.statusCode !== 409 && error?.statusCode !== 404 && count < 2,
     meta: { errorHandled: true },

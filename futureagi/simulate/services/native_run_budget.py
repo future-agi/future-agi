@@ -20,7 +20,11 @@ from simulate.selectors.run_resume import (
     native_stopped_by_usage_limit,
     native_unfinished_calls,
 )
-from simulate.services.call_rerun import clear_call_for_rerun
+from simulate.services.call_rerun import (
+    clear_call_for_rerun,
+    has_active_eval_only_rerun,
+)
+from simulate.services.credit_cap_migration import RUN_BUDGET_UNIT_USD
 from simulate.services.harness_usage import (
     NATIVE_RUN_BUDGET_KEY,
     credits_of,
@@ -33,14 +37,33 @@ from simulate.services.hosted_harness import HostedHarnessError
 logger = logging.getLogger(__name__)
 
 
-def _native_spent_credits(execution_id: Any, budget: dict[str, Any]) -> float:
+def _execution_org_id_from_model(execution: TestExecution) -> str | None:
+    if getattr(execution, "run_test_id", None) and getattr(execution, "run_test", None):
+        raw_org = getattr(execution.run_test, "organization_id", None)
+        if raw_org:
+            return str(raw_org)
+    if getattr(execution, "agent_definition_id", None) and getattr(
+        execution, "agent_definition", None
+    ):
+        raw_org = getattr(execution.agent_definition, "organization_id", None)
+        if raw_org:
+            return str(raw_org)
+    return None
+
+
+def _native_spent_credits(
+    execution_id: Any,
+    budget: dict[str, Any],
+    *,
+    org_id: str | None = None,
+) -> float:
     """Derive current list-rate credits spent for a native run inside a savepoint.
 
     Fails closed (`422 usage_check_failed`) if pricing or DB reads raise.
     """
     try:
         with transaction.atomic():
-            sim_usd, _ = native_sim_usd(execution_id)
+            sim_usd, _ = native_sim_usd(execution_id, org_id=org_id)
             eval_usd = Decimal(str(budget.get("eval_cost_usd") or "0")).quantize(
                 Decimal("0.0001")
             )
@@ -81,7 +104,11 @@ def prepare_native_chosen_call_rerun(test_execution_id: Any) -> None:
                     "This run reached its credit limit. Raise the limit to continue.",
                     status_code=409,
                 )
-            spent_credits = _native_spent_credits(execution.id, budget)
+            spent_credits = _native_spent_credits(
+                execution.id,
+                budget,
+                org_id=_execution_org_id_from_model(execution),
+            )
             if spent_credits >= max_credits:
                 raise HostedHarnessError(
                     "run_limit_reached",
@@ -118,7 +145,9 @@ def resume_native_voice_run(
         execution = TestExecution.no_workspace_objects.select_for_update().get(
             id=test_execution.id
         )
-        if execution.status not in SETTLED_RUN_STATUSES:
+        if execution.status not in SETTLED_RUN_STATUSES or has_active_eval_only_rerun(
+            execution.execution_metadata, now=timezone.now()
+        ):
             raise HostedHarnessError(
                 "rerun_in_progress",
                 "this run is still running or grading; resume it once it finishes",
@@ -141,6 +170,8 @@ def resume_native_voice_run(
         prior_call_statuses = {call.id: call.status for call in unfinished}
         budget = dict(raw_budget or {})
 
+        org_id = str(organization.id) if getattr(organization, "id", None) else None
+
         if max_credits is not None:
             if not is_cloud_billing_active():
                 raise HostedHarnessError(
@@ -148,7 +179,7 @@ def resume_native_voice_run(
                     "Run credit limits are only available with cloud billing.",
                     status_code=422,
                 )
-            spent = _native_spent_credits(execution.id, budget)
+            spent = _native_spent_credits(execution.id, budget, org_id=org_id)
             if max_credits <= spent:
                 raise HostedHarnessError(
                     "run_limit_too_low",
@@ -161,8 +192,14 @@ def resume_native_voice_run(
                 max_credits,
                 apply_policy=True,
                 voice=True,
+                org_id=org_id,
             )
-            budget["max_credits"] = resolved_limit
+            from simulate.services.harness_usage import json_credit_value
+
+            budget["max_credits"] = json_credit_value(resolved_limit)
+            # The raised limit is in $1.00 credits; tag it so the cap migrator
+            # never rescales it as a legacy $0.01 value.
+            budget["unit"] = RUN_BUDGET_UNIT_USD
             budget["limit_reached_at"] = None
         else:
             if stopped_by == "run_limit":
@@ -172,7 +209,7 @@ def resume_native_voice_run(
                     status_code=409,
                 )
             if budget.get("max_credits") is not None and is_cloud_billing_active():
-                spent = _native_spent_credits(execution.id, budget)
+                spent = _native_spent_credits(execution.id, budget, org_id=org_id)
                 if spent >= budget["max_credits"]:
                     raise HostedHarnessError(
                         "run_limit_reached",
@@ -274,18 +311,13 @@ def resume_native_voice_run(
                     restored_budget["eval_cost_usd"] = current_budget["eval_cost_usd"]
                 locked_meta[NATIVE_RUN_BUDGET_KEY] = restored_budget
             locked_exec.execution_metadata = locked_meta
-            locked_exec.status = TestExecution.ExecutionStatus.FAILED
-            locked_exec.completed_at = now
-            locked_exec.error_reason = "Native voice resume could not be scheduled."
-            locked_exec.save(
-                update_fields=[
-                    "execution_metadata",
-                    "status",
-                    "completed_at",
-                    "error_reason",
-                    "updated_at",
-                ]
-            )
+            update_fields = ["execution_metadata", "updated_at"]
+            if not has_active_eval_only_rerun(locked_meta, now=now):
+                locked_exec.status = TestExecution.ExecutionStatus.FAILED
+                locked_exec.completed_at = now
+                locked_exec.error_reason = "Native voice resume could not be scheduled."
+                update_fields.extend(["status", "completed_at", "error_reason"])
+            locked_exec.save(update_fields=update_fields)
         raise HostedHarnessError(
             "scheduler_unavailable",
             "Native voice resume could not be scheduled.",
@@ -303,7 +335,8 @@ def resume_native_voice_run(
                 id=execution.id
             )
             locked_meta = dict(locked_exec.execution_metadata or {})
-            locked_meta["active_rerun_workflow_id"] = rerun_result["workflow_id"]
-            locked_exec.execution_metadata = locked_meta
-            locked_exec.save(update_fields=["execution_metadata", "updated_at"])
+            if not has_active_eval_only_rerun(locked_meta, now=timezone.now()):
+                locked_meta["active_rerun_workflow_id"] = rerun_result["workflow_id"]
+                locked_exec.execution_metadata = locked_meta
+                locked_exec.save(update_fields=["execution_metadata", "updated_at"])
     return call_ids

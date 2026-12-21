@@ -2,6 +2,7 @@ import React, { memo } from "react";
 import { Handle, Position } from "@xyflow/react";
 import { Box, IconButton, Stack, Typography, ButtonBase } from "@mui/material";
 import SvgColor from "src/components/svg-color";
+import CustomTooltip from "src/components/tooltip";
 import PropTypes from "prop-types";
 import NodeSelectionPopper from "../../components/NodeSelectionPopper";
 import {
@@ -28,12 +29,14 @@ const BaseNode = ({
   data,
   isConnectable,
   selected: _UI_SELECTED_NODE,
+  content,
 }) => {
   const { label, preview, ports } = data;
   const outputPort = ports?.find((p) => p.direction === PORT_DIRECTION.OUTPUT);
   const outputPortLabel = outputPort?.display_name;
   const typeConfig = NODE_TYPE_CONFIG[type] ?? {};
   const iconColor = typeConfig.color ?? "status.warning.fg";
+  const accessibleNodeLabel = label || typeConfig.title || type;
 
   const state = useBaseNodeState({ id, data });
   const {
@@ -158,35 +161,54 @@ const BaseNode = ({
             {label}
           </Typography>
           {!preview && !isWorkflowRunning && !isReadOnly && (
-            <IconButton
-              className="node-delete-btn"
-              sx={{
-                color: "status.danger.fg",
-                bgcolor: "background.paper",
-                border: "1px solid",
-                borderColor: "status.danger.solid",
-                marginLeft: "auto",
-                p: 0.5,
-                position: "absolute",
-                right: 4,
-                top: "50%",
-                transform: "translateY(-50%)",
-                "&:hover": {
-                  bgcolor: "status.danger.bg",
-                },
-              }}
-              onClick={handleDeleteClick}
+            <CustomTooltip
+              show
+              title="Delete node"
+              size="small"
+              arrow
+              placement="bottom"
             >
-              <SvgColor
-                src="/assets/icons/ic_delete.svg"
+              <Box
+                component="span"
                 sx={{
-                  width: 16,
-                  height: 16,
+                  position: "absolute",
+                  right: 4,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  display: "inline-flex",
                 }}
-              />
-            </IconButton>
+              >
+                <IconButton
+                  className="node-delete-btn"
+                  aria-label={`Delete canvas node: ${accessibleNodeLabel}`}
+                  sx={{
+                    color: "status.danger.fg",
+                    bgcolor: "background.paper",
+                    border: "1px solid",
+                    borderColor: "status.danger.solid",
+                    p: 0.5,
+                    "&:hover": {
+                      bgcolor: "status.danger.bg",
+                    },
+                  }}
+                  onClick={handleDeleteClick}
+                >
+                  <SvgColor
+                    src="/assets/icons/ic_delete.svg"
+                    sx={{
+                      width: 16,
+                      height: 16,
+                    }}
+                  />
+                </IconButton>
+              </Box>
+            </CustomTooltip>
           )}
         </Stack>
+
+        {content && (
+          <Box sx={{ width: 200, maxWidth: 200, mt: 0.75 }}>{content}</Box>
+        )}
 
         {/* Single output handle (right side) */}
         <Handle
@@ -283,6 +305,7 @@ BaseNode.propTypes = {
   }).isRequired,
   isConnectable: PropTypes.bool,
   selected: PropTypes.bool,
+  content: PropTypes.node,
 };
 
 const MemoizedBaseNode = memo(BaseNode);

@@ -1,0 +1,697 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.vcluster.com/docs/platform/api/overview",
+    "sha256": "5cf73ee4ca3466ecc339504c9dedc8f30f0d98dfbce27d4297637f92930d5086"
+  },
+  "tools": [
+    {
+      "name": "list_vc_instances",
+      "title": "List Loft vCluster vc instances",
+      "description": "Retrieve a paginated list of vc instances from Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/namespaces/{project_ns}/virtualclusterinstances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ns": {
+            "type": "string",
+            "description": "Loft project namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vc instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_ns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vc_instance",
+      "title": "Get Loft vCluster vc instance",
+      "description": "Fetch full details for one Loft vCluster vc instance by vcluster_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/namespaces/{project_ns}/virtualclusterinstances/{vcluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ns": {
+            "type": "string",
+            "description": "Loft project namespace"
+          },
+          "vcluster_name": {
+            "type": "string",
+            "description": "Loft vCluster vc instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_ns",
+          "vcluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vc_instance",
+      "title": "Create Loft vCluster vc instance",
+      "description": "Create a new vc instance record in Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/namespaces/{project_ns}/virtualclusterinstances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ns": {
+            "type": "string",
+            "description": "Loft project namespace"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "vCluster name and labels"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Host cluster ref and template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_ns",
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_vc_instance",
+      "title": "Update Loft vCluster vc instance",
+      "description": "Update fields on an existing Loft vCluster vc instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/namespaces/{project_ns}/virtualclusterinstances/{vcluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ns": {
+            "type": "string",
+            "description": "Loft project namespace"
+          },
+          "vcluster_name": {
+            "type": "string",
+            "description": "Loft vCluster vc instance identifier"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "vCluster name and labels"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Host cluster ref and template"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_ns",
+          "vcluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vc_instance",
+      "title": "Delete Loft vCluster vc instance",
+      "description": "Permanently delete a vc instance from Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/namespaces/{project_ns}/virtualclusterinstances/{vcluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ns": {
+            "type": "string",
+            "description": "Loft project namespace"
+          },
+          "vcluster_name": {
+            "type": "string",
+            "description": "Loft vCluster vc instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_ns",
+          "vcluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vc_templates",
+      "title": "List Loft vCluster vc templates",
+      "description": "Retrieve a paginated list of vc templates from Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/virtualclustertemplates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vc templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vc_template",
+      "title": "Get Loft vCluster vc template",
+      "description": "Fetch full details for one Loft vCluster vc template by template_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/virtualclustertemplates/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_name": {
+            "type": "string",
+            "description": "Loft vCluster vc template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vc_template",
+      "title": "Create Loft vCluster vc template",
+      "description": "Create a new vc template record in Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/virtualclustertemplates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "Template name"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Helm chart and sleep mode config"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vc_template",
+      "title": "Delete Loft vCluster vc template",
+      "description": "Permanently delete a vc template from Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/virtualclustertemplates/{template_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template_name": {
+            "type": "string",
+            "description": "Loft vCluster vc template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "template_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vc_projects",
+      "title": "List Loft vCluster vc projects",
+      "description": "Retrieve a paginated list of vc projects from Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vc projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vc_project",
+      "title": "Get Loft vCluster vc project",
+      "description": "Fetch full details for one Loft vCluster vc project by project_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Loft vCluster vc project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vc_project",
+      "title": "Create Loft vCluster vc project",
+      "description": "Create a new vc project record in Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "Project name"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Allowed clusters and quotas"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vc_project",
+      "title": "Delete Loft vCluster vc project",
+      "description": "Permanently delete a vc project from Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/projects/{project_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "description": "Loft vCluster vc project identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_vc_clusters",
+      "title": "List Loft vCluster vc clusters",
+      "description": "Retrieve a paginated list of vc clusters from Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum vc clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_vc_cluster",
+      "title": "Get Loft vCluster vc cluster",
+      "description": "Fetch full details for one Loft vCluster vc cluster by cluster_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "Loft vCluster vc cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_vc_cluster",
+      "title": "Create Loft vCluster vc cluster",
+      "description": "Create a new vc cluster record in Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/clusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "metadata": {
+            "type": "object",
+            "description": "Host cluster name"
+          },
+          "spec": {
+            "type": "object",
+            "description": "Kubeconfig secret ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "metadata",
+          "spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_vc_cluster",
+      "title": "Delete Loft vCluster vc cluster",
+      "description": "Permanently delete a vc cluster from Loft vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/clusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cluster_name": {
+            "type": "string",
+            "description": "Loft vCluster vc cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "sleep_vc_instance",
+      "title": "Put vCluster into sleep mode",
+      "description": "Scale down workload pods inside a virtual Kubernetes cluster to save cost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/namespaces/{project_ns}/virtualclusterinstances/{vcluster_name}/sleep"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ns": {
+            "type": "string",
+            "description": "Project namespace"
+          },
+          "vcluster_name": {
+            "type": "string",
+            "description": "vCluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_ns",
+          "vcluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "wakeup_vc_instance",
+      "title": "Wake sleeping vCluster",
+      "description": "Restore control plane and workload replicas for a sleeping vCluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/kubernetes/management/apis/management.loft.sh/v1/namespaces/{project_ns}/virtualclusterinstances/{vcluster_name}/wakeup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_ns": {
+            "type": "string",
+            "description": "Project namespace"
+          },
+          "vcluster_name": {
+            "type": "string",
+            "description": "vCluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.loft.sh",
+        "required": [
+          "project_ns",
+          "vcluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

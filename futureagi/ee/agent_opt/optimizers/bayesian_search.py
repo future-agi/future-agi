@@ -17,6 +17,7 @@ from ..generators.litellm_generator import LiteLLMGenerator
 from ..base.evaluator import Evaluator
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.named_field_template import render_named_fields
 from .stepper import BayesianStepper
 
 # Type for the per-trial callback
@@ -578,7 +579,7 @@ class BayesianSearchOptimizer(BaseOptimizer):
         if template and not force_raw:
             try:
                 # Use processed_example for substituted values
-                return template.format(**processed_example)
+                return render_named_fields(template, processed_example)
             except Exception:
                 pass
 

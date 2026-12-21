@@ -6,10 +6,16 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import {
+  buildDistributionQueryConfig,
+  buildHorizontalBarRows,
+  describeUnscoredEvaluations,
+  formatDistributionBucketLabel,
   fromAxisConfigPayload,
   getAggColumnLabel,
+  getDistributionConfigError,
   getExactDashboardResult,
   getDashboardMetricSeriesState,
+  isDistributionMetric,
   getPlottedChartSeries,
   getChartTimeWindow,
   CHART_DENSE_POINT_BUDGET,
@@ -73,6 +79,141 @@ describe("axis config contract", () => {
 
   it("restores legacy camelCase axis configs during rollout", () => {
     expect(fromAxisConfigPayload(uiConfig)).toEqual(uiConfig);
+  });
+});
+
+describe("eval score distribution helpers", () => {
+  // Editor state uses camelCase; the saved query uses the wire names.
+  const editorEval = {
+    type: "eval_metric",
+    source: "traces",
+    outputType: "SCORE",
+  };
+  const savedEval = {
+    type: "eval_metric",
+    source: "traces",
+    output_type: "NUMERIC",
+  };
+
+  it("accepts only numeric trace evals, as the backend does", () => {
+    expect(isDistributionMetric(editorEval)).toBe(true);
+    expect(isDistributionMetric(savedEval)).toBe(true);
+    // A missing output type is read as a score.
+    expect(isDistributionMetric({ type: "eval_metric" })).toBe(true);
+    expect(
+      isDistributionMetric({ ...editorEval, outputType: "PASS_FAIL" }),
+    ).toBe(false);
+    expect(isDistributionMetric({ ...editorEval, source: "datasets" })).toBe(
+      false,
+    );
+    expect(isDistributionMetric({ type: "system", source: "traces" })).toBe(
+      false,
+    );
+  });
+
+  it("explains a selection that cannot be charted as a distribution", () => {
+    expect(getDistributionConfigError([editorEval], [])).toBeNull();
+    expect(getDistributionConfigError([], [])).toMatch(/exactly one/);
+    expect(getDistributionConfigError([editorEval, savedEval], [])).toMatch(
+      /exactly one/,
+    );
+    expect(
+      getDistributionConfigError([{ ...editorEval, outputType: "CHOICE" }], []),
+    ).toMatch(/numeric score/);
+    expect(
+      getDistributionConfigError([editorEval], [{ id: "model" }]),
+    ).toMatch(/broken down/);
+    // A breakdown row with nothing picked is not sent, so it does not block.
+    expect(getDistributionConfigError([editorEval], [{}])).toBeNull();
+  });
+
+  it("asks for a counted distribution without touching the rest of the query", () => {
+    // Granularity is left out: a histogram is not split over time.
+    expect(
+      buildDistributionQueryConfig({
+        time_range: { preset: "7D" },
+        granularity: "hour",
+        metrics: [{ name: "quality", aggregation: "avg" }],
+        breakdowns: [],
+      }),
+    ).toEqual({
+      time_range: { preset: "7D" },
+      query_mode: "distribution",
+      metrics: [{ name: "quality", aggregation: "count" }],
+      breakdowns: [],
+    });
+  });
+
+  it("labels buckets by score range without float noise", () => {
+    expect(
+      formatDistributionBucketLabel({ bucket_start: 0, bucket_end: 0.1 }),
+    ).toBe("0–0.1");
+    expect(
+      formatDistributionBucketLabel({
+        bucket_start: 0.2,
+        bucket_end: 0.30000000000000004,
+      }),
+    ).toBe("0.2–0.3");
+    expect(
+      formatDistributionBucketLabel({ bucket_start: -1, bucket_end: -0.5 }),
+    ).toBe("-1–-0.5");
+    expect(
+      formatDistributionBucketLabel({ bucket_start: 0.5, bucket_end: 0.5 }),
+    ).toBe("0.5");
+    expect(formatDistributionBucketLabel({ value: 3 })).toBe("Unknown range");
+  });
+
+  it("names unscored evaluations only when there are some", () => {
+    expect(describeUnscoredEvaluations(0)).toBeNull();
+    expect(describeUnscoredEvaluations(undefined)).toBeNull();
+    expect(describeUnscoredEvaluations(1)).toBe(
+      "1 evaluation without a numeric score is not shown.",
+    );
+    expect(describeUnscoredEvaluations(3)).toBe(
+      "3 evaluations without a numeric score are not shown.",
+    );
+  });
+
+  const distributionMetric = (data) => [
+    {
+      name: "Quality",
+      aggregation: "count",
+      query_complete: true,
+      query_status: "complete",
+      query_sampled: false,
+      series: [{ name: "total", data }],
+    },
+  ];
+
+  it("maps score buckets to category points instead of timestamps", () => {
+    const { series } = getDashboardMetricSeriesState(
+      distributionMetric([
+        { bucket_start: 0, bucket_end: 0.5, value: 3 },
+        { bucket_start: 0.5, bucket_end: 1, value: 0 },
+      ]),
+      { distribution: true },
+    );
+
+    expect(series[0].data).toEqual([
+      { x: "0–0.5", y: 3, bucketStart: 0, bucketEnd: 0.5 },
+      { x: "0.5–1", y: 0, bucketStart: 0.5, bucketEnd: 1 },
+    ]);
+  });
+
+  it("collapses the ten zero-width buckets of equal scores into one bar", () => {
+    const equalScores = Array.from({ length: 10 }, (_, index) => ({
+      bucket_start: 0.5,
+      bucket_end: 0.5,
+      value: index === 0 ? 2 : 0,
+    }));
+    const { series } = getDashboardMetricSeriesState(
+      distributionMetric(equalScores),
+      { distribution: true },
+    );
+
+    expect(series[0].data).toEqual([
+      { x: "0.5", y: 2, bucketStart: 0.5, bucketEnd: 0.5 },
+    ]);
   });
 });
 
@@ -1588,7 +1729,8 @@ describe("series axis keys", () => {
   // Two copies of one metric with one aggregation carry the same id, so their
   // series share a key and therefore a side.
   it("gives series that share a key the same side", () => {
-    const list = seriesOf(latency, latency);
+    const [base] = seriesOf(latency);
+    const list = [base, { ...base }];
     const seriesAxis = setSavedSeriesAxisSide({}, list, list[1], "right");
     const plan = resolveWidgetAxisPlan(list, [0, 1], dual(seriesAxis));
     expect(plan.sideOf(0)).toBe("right");
@@ -2195,5 +2337,86 @@ describe("getSeriesScalar — unbounded ranges (review D4)", () => {
       ),
     ).toBe(9);
     expect(getSeriesScalar([], "min")).toBeNull();
+  });
+});
+
+describe("buildHorizontalBarRows", () => {
+  const multiBreakdown = [
+    {
+      key: "m1-prod",
+      name: "Requests / prod",
+      metricName: "Requests",
+      aggregation: "sum",
+      data: [{ x: 1, y: 60 }],
+    },
+    {
+      key: "m1-staging",
+      name: "Requests / staging",
+      metricName: "Requests",
+      aggregation: "sum",
+      data: [{ x: 1, y: 40 }],
+    },
+    {
+      key: "m2-prod",
+      name: "Errors / prod",
+      metricName: "Errors",
+      aggregation: "sum",
+      data: [{ x: 1, y: 10 }],
+    },
+  ];
+
+  it("builds one single-segment row per series for unstacked bar charts", () => {
+    const { rows, maxVal } = buildHorizontalBarRows(multiBreakdown, {
+      stacked: false,
+    });
+    expect(rows).toHaveLength(3);
+    expect(rows.map((r) => r.label)).toEqual([
+      "Requests / prod",
+      "Requests / staging",
+      "Errors / prod",
+    ]);
+    expect(rows.every((r) => r.segments.length === 1)).toBe(true);
+    expect(maxVal).toBe(60);
+  });
+
+  it("groups breakdown series by metric into segmented rows for stacked_bar charts", () => {
+    const { rows, maxVal } = buildHorizontalBarRows(multiBreakdown, {
+      stacked: true,
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows[0].label).toBe("Requests");
+    expect(rows[0].total).toBe(100);
+    expect(rows[0].segments).toHaveLength(2);
+    expect(rows[1].label).toBe("Errors");
+    expect(rows[1].total).toBe(10);
+    expect(rows[1].segments).toHaveLength(1);
+    expect(maxVal).toBe(100);
+  });
+
+  it("stacks multiple ungrouped metrics into a single part-to-whole Total row", () => {
+    const ungrouped = [
+      {
+        key: "p",
+        name: "Prompt Tokens",
+        metricName: "Prompt Tokens",
+        aggregation: "sum",
+        data: [{ x: 1, y: 600 }],
+      },
+      {
+        key: "c",
+        name: "Completion Tokens",
+        metricName: "Completion Tokens",
+        aggregation: "sum",
+        data: [{ x: 1, y: 400 }],
+      },
+    ];
+    const { rows, maxVal } = buildHorizontalBarRows(ungrouped, {
+      stacked: true,
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].label).toBe("Total");
+    expect(rows[0].total).toBe(1000);
+    expect(rows[0].segments).toHaveLength(2);
+    expect(maxVal).toBe(1000);
   });
 });

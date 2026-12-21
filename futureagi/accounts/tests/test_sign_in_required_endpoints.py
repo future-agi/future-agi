@@ -93,6 +93,9 @@ class Case:
     # A passkey or authenticator app route, where an API key is turned away
     # first with ``api_key_session``.
     factor: bool = False
+    # The one code an API key must get, when the route answers it with a
+    # single known check; otherwise the codes above apply.
+    key_code: str | None = None
 
 
 def _key_client(user, workspace):
@@ -165,6 +168,10 @@ def _policy(account):
         account.organization.require_2fa_grace_period_days,
         account.organization.require_2fa_enforced_at,
     )
+
+
+def _allow_saml_sso(monkeypatch):
+    monkeypatch.setattr("saml2_auth.views._saml_sso_entitled", lambda: True)
 
 
 def _idps(account):
@@ -282,11 +289,14 @@ CASES = {
         allowed=status.HTTP_204_NO_CONTENT,
         factor=True,
     ),
+    # Changing the policy checks the admin's personal sign-in before the
+    # user sign-in check, so an API key is refused with ``api_key_session``.
     "two-factor-policy-update": Case(
         "put",
         POLICY_URL,
         {"require_2fa": True, "require_2fa_grace_period_days": 10},
         _policy,
+        key_code="api_key_session",
     ),
     # The organization already has its one identity provider.
     "idp-upload": Case(
@@ -585,14 +595,19 @@ def test_a_support_session_still_reads_the_users_account(account):
 
 @pytest.mark.parametrize("case", list(CASES.values()), ids=list(CASES))
 def test_only_the_users_own_sign_in_gets_past_the_check(
-    case, account, signed_in_client, auth_client, user, workspace
+    case, account, signed_in_client, auth_client, user, workspace, monkeypatch
 ):
+    if case.path.startswith(IDP_URL):
+        _allow_saml_sso(monkeypatch)
     if case.needs:
         pytest.importorskip(case.needs)
     if case.setup:
         case.setup(account)
     before = case.snapshot(account)
-    key_codes = KEY_REFUSED_CODES if case.factor else (REFUSED_CODE,)
+    if case.key_code:
+        key_codes = (case.key_code,)
+    else:
+        key_codes = KEY_REFUSED_CODES if case.factor else (REFUSED_CODE,)
 
     _assert_refused(_send(_key_client(user, workspace), case, account), key_codes)
     assert case.snapshot(account) == before
@@ -642,9 +657,12 @@ def test_the_read_routes_answer_a_request_with_no_sign_in(account, auth_client):
         assert case.snapshot(account) == before
 
 
-def test_a_member_reads_identity_providers_with_an_api_key(account, user, workspace):
+def test_a_member_reads_identity_providers_with_an_api_key(
+    account, user, workspace, monkeypatch
+):
     """Reading the identity providers stays outside the sign-in check, unlike
     the upload, update and delete above."""
+    _allow_saml_sso(monkeypatch)
     response = _key_client(user, workspace).get(IDP_URL)
 
     assert response.status_code == status.HTTP_200_OK, response.content

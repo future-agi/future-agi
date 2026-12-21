@@ -42,6 +42,9 @@ import { evalDetailQuery } from "src/sections/evals/hooks/useEvalDetail";
 import { useEvalPickerData } from "./hooks/useEvalPickerData";
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import { useCompositeDetail } from "src/sections/evals/hooks/useCompositeEval";
+import { usesWeights } from "src/sections/common/EvalTypes/compositeModel";
+import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
+import TypedEvalPickerSummary from "src/sections/common/EvalTypes/TypedEvalPickerSummary";
 
 function getInitials(name) {
   if (!name) return "?";
@@ -49,6 +52,13 @@ function getInitials(name) {
   if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
   return name.slice(0, 2).toUpperCase();
 }
+
+// Phone layout of the evaluation table: the widths of the columns with a
+// fixed width (expand, Add, Type, Eval Type, Output, Created By), the
+// multi-select checkbox column, and the least room the name keeps.
+const PHONE_FIXED_COLS_WIDTH = 36 + 72 + 80 + 80 + 100 + 110;
+const PHONE_SELECT_COL_WIDTH = 44;
+const PHONE_NAME_COL_MIN_WIDTH = 220;
 
 const OUTPUT_TYPE_LABELS = {
   pass_fail: "Pass/fail",
@@ -242,7 +252,10 @@ const EvalDetailPanel = ({ evalData }) => {
     const aggregation =
       compositeDetail?.aggregation_function ||
       compositeDetail?.aggregationFunction ||
-      "weighted_average";
+      "weighted_avg";
+    const showChildWeights =
+      compositeDetail?.aggregation_enabled !== false &&
+      (aggregation === "weighted_average" || usesWeights(aggregation));
     return (
       <Box sx={panelSx}>
         <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
@@ -301,16 +314,18 @@ const EvalDetailPanel = ({ evalData }) => {
                   >
                     {c.name || c.child_name || c.child_id}
                   </Typography>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      fontSize: "12px",
-                      color: "text.tertiary",
-                      fontVariantNumeric: "tabular-nums",
-                    }}
-                  >
-                    {`weight ${c.weight ?? 1}`}
-                  </Typography>
+                  {showChildWeights && (
+                    <Typography
+                      variant="caption"
+                      sx={{
+                        fontSize: "12px",
+                        color: "text.tertiary",
+                        fontVariantNumeric: "tabular-nums",
+                      }}
+                    >
+                      {`weight ${c.weight ?? 1}`}
+                    </Typography>
+                  )}
                 </Box>
               ))
             )}
@@ -373,9 +388,19 @@ const EvalDetailPanel = ({ evalData }) => {
         {model && <LabeledValue label="Model" value={model} />}
         <LabeledValue
           label="Kind"
-          value={evalType === "agent" ? "Agent" : "LLM-as-a-judge"}
+          value={
+            typedEvalLabel(evalType) ??
+            (evalType === "agent" ? "Agent" : "LLM-as-a-judge")
+          }
         />
       </Box>
+      {/* integration S9: a typed eval's definition, read-only. It gets the
+          description shown below, so a tree described by its own summary
+          line says it once (M10, W7 review SF6). */}
+      <TypedEvalPickerSummary
+        evalType={evalType}
+        evalData={configData && { ...configData, description }}
+      />
 
       {description && (
         <Typography
@@ -666,6 +691,7 @@ const EvalPickerList = ({ onSelectEval }) => {
     onToggleSelect,
     addedEvals,
     addedEvalAction,
+    formatEvalName,
   } = useEvalPickerContext();
   const useScopedEvals = source === "dataset" || source === "experiment";
   const {
@@ -734,6 +760,8 @@ const EvalPickerList = ({ onSelectEval }) => {
     if (filters.eval_type?.length) count += filters.eval_type.length;
     if (filters.output_type?.length) count += filters.output_type.length;
     if (filters.owner) count += 1;
+    if (filters.template_type) count += 1;
+    if (filters.search) count += 1;
     if (filters.tags?.length) count += filters.tags.length;
     return count;
   }, [filters]);
@@ -917,7 +945,22 @@ const EvalPickerList = ({ onSelectEval }) => {
 
       {/* Scrollable Table */}
       <TableContainer sx={{ flex: 1, overflow: "auto", minHeight: 0 }}>
-        <Table size="small" stickyHeader sx={{ tableLayout: "fixed" }}>
+        <Table
+          size="small"
+          stickyHeader
+          sx={(theme) => ({
+            tableLayout: "fixed",
+            // On a phone the fixed columns alone are wider than the drawer,
+            // which squeezed the name column to nothing. The table keeps room
+            // for the name and scrolls sideways instead.
+            [theme.breakpoints.down("sm")]: {
+              minWidth:
+                (multiSelect ? PHONE_SELECT_COL_WIDTH : 0) +
+                PHONE_FIXED_COLS_WIDTH +
+                PHONE_NAME_COL_MIN_WIDTH,
+            },
+          })}
+        >
           <TableHead>
             <TableRow>
               {multiSelect && <TableCell sx={{ ...headerCellSx, width: 44 }} />}
@@ -973,6 +1016,9 @@ const EvalPickerList = ({ onSelectEval }) => {
                 const added = isAlreadyAdded(evalItem.id);
                 const createdBy = evalItem.created_by_name || "Unknown";
                 const isSystem = createdBy === "System";
+                const shownName = formatEvalName
+                  ? formatEvalName(evalItem.name)
+                  : evalItem.name;
 
                 return [
                   /* Main row */
@@ -995,6 +1041,9 @@ const EvalPickerList = ({ onSelectEval }) => {
                           checked={added || !!selectedIds?.has(evalItem.id)}
                           onClick={(e) => e.stopPropagation()}
                           onChange={() => onToggleSelect?.(evalItem)}
+                          inputProps={{
+                            "aria-label": `Select ${evalItem.name}`,
+                          }}
                           sx={{ p: 0.25 }}
                         />
                       </TableCell>
@@ -1039,19 +1088,28 @@ const EvalPickerList = ({ onSelectEval }) => {
 
                     {/* Name */}
                     <TableCell sx={bodyCellSx}>
+                      {/* A long name ends in an ellipsis on a phone instead of
+                          running under the Type column; the full name is in
+                          the title. */}
                       <Box
-                        sx={{
+                        sx={(theme) => ({
                           display: "flex",
                           alignItems: "center",
                           gap: 0.75,
-                        }}
+                          [theme.breakpoints.down("sm")]: { minWidth: 0 },
+                        })}
                       >
                         <Typography
                           variant="body2"
                           noWrap
-                          sx={{ fontWeight: 500, fontSize: "12px" }}
+                          title={shownName}
+                          sx={(theme) => ({
+                            fontWeight: 500,
+                            fontSize: "12px",
+                            [theme.breakpoints.down("sm")]: { minWidth: 0 },
+                          })}
                         >
-                          {evalItem.name}
+                          {shownName}
                         </Typography>
                         {evalItem.current_version &&
                           !evalItem.is_draft &&

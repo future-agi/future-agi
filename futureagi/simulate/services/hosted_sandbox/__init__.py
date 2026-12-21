@@ -1,7 +1,9 @@
 from .base import (
     SANDBOX_ISOLATION_UNAVAILABLE,
+    SandboxCapacityError,
     SandboxCommand,
     SandboxCommandLogs,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxCommandStep,
     SandboxConflictError,
@@ -15,29 +17,47 @@ from .base import (
     SandboxProviderError,
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
+    SandboxSnapshotInfo,
+    SandboxSummary,
 )
+from .boxd import BoxdSandboxRuntimeProvider
 from .daytona import DaytonaSandboxRuntimeProvider
-from .e2b import E2BSandboxRuntimeProvider
+from .e2b import E2BSandboxRuntimeProvider, effective_e2b_lease_ttl
 from .factory import (
+    clear_sandbox_provider_cache,
     get_sandbox_provider,
     sandbox_egress_domain_limit,
     sandbox_provider_name,
     sandbox_runtime_policy,
     sandbox_runtime_reference,
+    sandbox_supports_public_ingress,
     validate_sandbox_requirements,
+)
+from .guest_files import (
+    SandboxFileTooLargeError,
+    read_event_window,
+    read_file_head,
+)
+from .orphan_reconciler import (
+    reconcile_orphaned_sandboxes,
+    renew_active_sandbox_lease,
 )
 
 __all__ = [
+    "BoxdSandboxRuntimeProvider",
     "DaytonaSandboxRuntimeProvider",
     "E2BSandboxRuntimeProvider",
     "SANDBOX_ISOLATION_UNAVAILABLE",
+    "SandboxCapacityError",
     "SandboxCommand",
     "SandboxCommandLogs",
+    "SandboxCommandNotSentError",
     "SandboxCommandRequest",
     "SandboxCommandStep",
     "SandboxExecResult",
     "SandboxConflictError",
     "SandboxFileNotFoundError",
+    "SandboxFileTooLargeError",
     "SandboxIsolationUnavailable",
     "SandboxLaunchSpec",
     "SandboxPreview",
@@ -45,11 +65,20 @@ __all__ = [
     "SandboxProviderConfigurationError",
     "SandboxProviderUnavailableError",
     "SandboxRuntimeProvider",
+    "SandboxSnapshotInfo",
+    "SandboxSummary",
+    "effective_e2b_lease_ttl",
+    "reconcile_orphaned_sandboxes",
+    "renew_active_sandbox_lease",
+    "clear_sandbox_provider_cache",
     "get_sandbox_provider",
+    "read_event_window",
+    "read_file_head",
     "sandbox_egress_domain_limit",
     "SandboxProviderError",
     "sandbox_provider_name",
     "sandbox_runtime_policy",
     "sandbox_runtime_reference",
+    "sandbox_supports_public_ingress",
     "validate_sandbox_requirements",
 ]

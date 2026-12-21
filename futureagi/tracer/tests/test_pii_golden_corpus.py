@@ -1,16 +1,17 @@
 """Golden corpus for the PII scrubber, for parity with its Go port.
 
-PII scrubbing is moving into the Go collector (fi-collector) as a port of the
-Presidio 2.2.362 pattern recognizers. This module pins what the Python
-scrubber in ``tracer.utils.pii_scrubber`` does today with the real Presidio
-engines and the ``en_core_web_sm`` spaCy model, so the Go port can be checked
-against the same inputs. Nothing is mocked.
+This module pins what the Python scrubber in ``tracer.utils.pii_scrubber``
+does with the real Presidio 2.2.362 engines and the ``en_core_web_sm`` spaCy
+model. The Go collector checks its port against the same fixtures, with the
+differences listed in ``fi-collector/pkg/piiscrub/DIVERGENCES.md``.
 
 Fixtures, in ``fixtures/pii_golden/``:
 
 * ``inputs.json``: the corpus, in three separate layers. ``strings`` are plain
-  texts (the only layer the Go port consumes), ``values`` go through
-  ``scrub_pii_in_value`` and ``attributes`` through ``scrub_span_attributes``.
+  texts, ``values`` go through ``scrub_pii_in_value`` and ``attributes``
+  through ``scrub_span_attributes``. The Go port checks all three layers:
+  ``golden_test.go`` checks strings and ``golden_layers_test.go`` checks
+  values and attributes.
 * ``expected.json``: generated, never hand-written. For each string, the
   scrubbed text and the analyzer findings (code-point and UTF-8 byte offsets,
   score rounded to 4 places, recognizer name); for each value and attribute
@@ -25,11 +26,11 @@ prefixes). The JSON is ASCII-escaped (``\\uXXXX``), so invisible or look-alike
 characters in the corpus survive the copy. A change to it is a behaviour change
 of the scrubber and needs review as one.
 
-An input whose scrub raises is recorded as ``{"raises": "<exception type>"}``
-instead of stopping the run. In a ``strings`` input, two findings of different
-entity types on the same span with the same score are refused: Presidio resolves
-that tie in hash order, so its scrubbed text differs between processes and
-cannot be pinned. The ``values`` and ``attributes`` layers are not tie-checked.
+A scrub that raises is recorded as ``{"raises": "<exception type>"}`` in the
+``scrubbed`` field instead of stopping the run. In a ``strings`` input, two
+findings of different entity types on the same span with the same rounded
+score are refused: an exact tie can make the scrubbed text depend on hash
+order. The ``values`` and ``attributes`` layers are not tie-checked.
 """
 
 import copy

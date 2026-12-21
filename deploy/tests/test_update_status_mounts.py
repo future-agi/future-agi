@@ -14,10 +14,16 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from deploy.update.admin_tokens import DIRECTORY, admin_environment  # noqa: E402
+
 SLOT = "a" * 32
 TARGET = "/run/futureagi-host-update"
 OVERLAYS = {
@@ -28,6 +34,14 @@ OVERLAYS = {
 
 def clean_environment():
     return {key: value for key, value in os.environ.items() if key in ("PATH", "HOME")}
+
+
+def production_env(directory):
+    overlay = (ROOT / "deploy/docker-compose.production.yml").read_text()
+    keys = set(re.findall(r"\$\{([A-Z_0-9]+):\?", overlay)) - {DIRECTORY}
+    path = directory / "installation.env"
+    path.write_text("".join(f"{key}=s08-test\n" for key in sorted(keys)))
+    return path
 
 
 def normalize_service_environments(model):
@@ -346,9 +360,17 @@ class StatusEnvironmentSemanticsTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="fagi-compose-fixture-")
         self.addCleanup(temporary.cleanup)
         case.source = Path(temporary.name) / SLOT
+        case.production_env = production_env(case.source.parent)
         case.environment = {}
 
         def render(args, **kwargs):
+            if str(ROOT / "deploy/docker-compose.production.yml") in args:
+                directory = Path(kwargs["env"][DIRECTORY])
+                for name in ("backend.env", "gateway.env"):
+                    self.assertIn(
+                        "AGENTCC_ADMIN_TOKEN=s08-test",
+                        (directory / name).read_text().splitlines(),
+                    )
             consumer = "backend" if str(ROOT / "docker-compose.distributed.yml") in args else "app"
             service = {"environment": {"KEPT": "left=right==", "PASSTHROUGH": None, "PORT": 5432}}
             worker = {"environment": {"WORKER_ONLY": "untouched=="}, "profiles": ["worker"]}
@@ -422,10 +444,7 @@ class StatusOverlayComposeTests(StatusMountAssertions, unittest.TestCase):
             return subprocess.run(self.context_command(command), timeout=30, **kwargs)
         self.compose = list(resolve_compose_command(runner=probe))
         self.environment = clean_environment()
-        # Supply only test data for production's explicit interpolation requirements.
-        production = (ROOT / "deploy/docker-compose.production.yml").read_text()
-        for key in re.findall(r"\$\{([A-Z_0-9]+):\?", production):
-            self.environment[key] = "s08-test"
+        self.production_env = production_env(self.directory)
         self.environment.update({
             "FI_HOST_UPDATE_STATUS_DIR": str(self.source),
             "FI_HOST_UPDATE_STATUS_SLOT": SLOT,
@@ -439,7 +458,10 @@ class StatusOverlayComposeTests(StatusMountAssertions, unittest.TestCase):
     def render(self, topology, *, production=False, overlay=False, missing=None,
                extra_env=None, env_file=None, clear_keys=()):
         base = "docker-compose.yml" if topology == "standalone" else "docker-compose.distributed.yml"
-        args = self.context_command(self.compose) + ["--env-file", str(env_file or os.devnull), "-f", str(ROOT / base)]
+        selected = env_file or (self.production_env if production else Path(os.devnull))
+        args = self.context_command(self.compose) + [
+            "--env-file", str(selected), "-f", str(ROOT / base)
+        ]
         if production:
             args += ["-f", str(ROOT / "deploy/docker-compose.production.yml")]
         if overlay:
@@ -450,7 +472,14 @@ class StatusOverlayComposeTests(StatusMountAssertions, unittest.TestCase):
             env.pop(key, None)
         if missing:
             env.pop(missing, None)
-        result = subprocess.run(args, env=env, cwd=ROOT, capture_output=True, text=True, timeout=30)
+        projection = (
+            admin_environment(selected, env) if production else nullcontext(env)
+        )
+        with projection as environment:
+            result = subprocess.run(
+                args, env=environment, cwd=ROOT, capture_output=True, text=True,
+                timeout=30,
+            )
         if missing and overlay:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(missing, result.stderr)
@@ -507,7 +536,8 @@ class StatusOverlayComposeTests(StatusMountAssertions, unittest.TestCase):
         file_slot = "b" * 32
         file_source = self.directory / file_slot
         selected.write_text(
-            "FI_HOST_UPDATE_STATUS_DIR=" + str(file_source) + "\n"
+            self.production_env.read_text()
+            + "FI_HOST_UPDATE_STATUS_DIR=" + str(file_source) + "\n"
             + "FI_HOST_UPDATE_STATUS_SLOT=" + file_slot + "\n"
         )
         keys = ("FI_HOST_UPDATE_STATUS_DIR", "FI_HOST_UPDATE_STATUS_SLOT")
