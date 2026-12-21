@@ -7,6 +7,7 @@ import structlog
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from evaluations.run_settings import run_settings
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -1296,7 +1297,7 @@ def _build_evaluation_data(
         "required_keys": required_keys,
         "data": data,
         "mapping": mapping,
-        "config": config.config,
+        "config": run_settings(config.config),
         "eval_tags": template.eval_tags,
         "model": config.model or template.model,
         "binding_model": config.model,

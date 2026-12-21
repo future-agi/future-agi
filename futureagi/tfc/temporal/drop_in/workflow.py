@@ -67,6 +67,7 @@ def _resolve_retry_policy(input: TaskRunnerInput) -> RetryPolicy:
     )
 
 
+# Crash-detection bound; locks/leases a dead worker leaves must expire before this.
 JOB_HEARTBEAT_TIMEOUT = timedelta(minutes=5)
 
 

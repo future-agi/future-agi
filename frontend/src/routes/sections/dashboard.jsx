@@ -149,6 +149,9 @@ const BillingPageV2 = lazyWithRetry(
 const HostUpdatesPage = lazyWithRetry(
   () => import("src/sections/settings/Updates/HostUpdatesPage"),
 );
+const DeploymentHealthPage = lazyWithRetry(
+  () => import("src/sections/settings/DeploymentHealth/DeploymentHealthPage"),
+);
 const LicensePage = lazyWithRetry(
   () => import("src/sections/settings/License/LicensePage"),
 );
@@ -360,6 +363,9 @@ const SessionsView = lazyWithRetry(
 );
 const InsightsView = lazyWithRetry(
   () => import("src/sections/projects/Insights/InsightsView"),
+);
+const ScoreAnalyticsView = lazyWithRetry(
+  () => import("src/sections/projects/ScoreAnalytics/ScoreAnalyticsView"),
 );
 const AskPage = lazyWithRetry(
   () => import("src/sections/projects/LLMTracing/InstantEval/page/AskPage"),
@@ -927,6 +933,14 @@ export const dashboardRoutes = (
     // The page owns the strict organization/deployment gate, including direct
     // navigation; workspace-inclusive RoleProtection is not sufficient here.
     { path: "updates", element: <HostUpdatesPage /> },
+    {
+      path: "deployment-health",
+      element: (
+        <RoleProtection allowedRoles={["Owner", "Admin"]}>
+          <DeploymentHealthPage />
+        </RoleProtection>
+      ),
+    },
     {
       path: "org-settings",
       element: (
@@ -1559,6 +1573,10 @@ export const dashboardRoutes = (
         {
           path: "query",
           element: <SQLQueryView />,
+        },
+        {
+          path: "score-analytics",
+          element: <ScoreAnalyticsView />,
         },
         {
           path: "llm-tracing",

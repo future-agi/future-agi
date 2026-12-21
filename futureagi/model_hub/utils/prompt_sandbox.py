@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from functools import update_wrapper
 from typing import Any
 
-from jinja2 import Environment, nodes, pass_environment, pass_eval_context
+from jinja2 import Environment, Undefined, nodes, pass_environment, pass_eval_context
 from jinja2.compiler import CodeGenerator, Frame, optimizeconst
 from jinja2.filters import (
     do_center,
@@ -69,6 +69,90 @@ class PromptRenderLimitError(ValueError):
 
     def __init__(self, limit: int = DEFAULT_MAX_JINJA_RENDER_CHARS) -> None:
         super().__init__(f"Prompt exceeds {limit} characters.")
+
+
+# At most this many missing names, each cut to this length, are reported.
+MAX_UNRESOLVED_NAMES = 20
+MAX_UNRESOLVED_NAME_CHARS = 100
+
+
+class UnresolvedTemplateNamesError(ValueError):
+    """A strict render printed or used a name the variables do not define.
+
+    ``names`` are template identifiers (the missing names), never values.
+    """
+
+    def __init__(self, names: Iterable[str]) -> None:
+        self.names = clean_unresolved_names(names)
+        super().__init__("Template uses undefined names: " + ", ".join(self.names))
+
+
+def clean_unresolved_names(names: Iterable[Any]) -> list[str]:
+    """Unique names in first-seen order, capped in count and length."""
+    cleaned: list[str] = []
+    for name in names:
+        if not isinstance(name, str) or not name:
+            continue
+        name = name[:MAX_UNRESOLVED_NAME_CHARS]
+        if name not in cleaned:
+            cleaned.append(name)
+        if len(cleaned) >= MAX_UNRESOLVED_NAMES:
+            break
+    return cleaned
+
+
+_unresolved_names: ContextVar[list[str] | None] = ContextVar(
+    "_unresolved_names", default=None
+)
+
+
+class RecordingUndefined(Undefined):
+    """Undefined for strict renders: using a missing value records its name.
+
+    Printing it, iterating it, taking its length or any operation that plain
+    ``Undefined`` refuses records the name and lets the render go on, so one
+    render reports every missing name; the caller then refuses the output.
+    ``is defined``, ``| default`` and ``{% if name %}`` (false) still work,
+    so optional values stay optional.
+    """
+
+    __slots__ = ()
+
+    def _record(self) -> None:
+        names = _unresolved_names.get()
+        if names is None:
+            return
+        name = self._undefined_name
+        names.append(name if isinstance(name, str) else "")
+
+    def _fail_with_undefined_error(self, *args: Any, **kwargs: Any) -> Any:
+        if _unresolved_names.get() is None:
+            return super()._fail_with_undefined_error(*args, **kwargs)
+        self._record()
+        return self
+
+    __add__ = __radd__ = __sub__ = __rsub__ = _fail_with_undefined_error
+    __mul__ = __rmul__ = __div__ = __rdiv__ = _fail_with_undefined_error
+    __truediv__ = __rtruediv__ = _fail_with_undefined_error
+    __floordiv__ = __rfloordiv__ = _fail_with_undefined_error
+    __mod__ = __rmod__ = _fail_with_undefined_error
+    __pos__ = __neg__ = _fail_with_undefined_error
+    __call__ = __getitem__ = _fail_with_undefined_error
+    __lt__ = __le__ = __gt__ = __ge__ = _fail_with_undefined_error
+    __int__ = __float__ = __complex__ = _fail_with_undefined_error
+    __pow__ = __rpow__ = _fail_with_undefined_error
+
+    def __str__(self) -> str:
+        self._record()
+        return ""
+
+    def __iter__(self) -> Any:
+        self._record()
+        yield from ()
+
+    def __len__(self) -> int:
+        self._record()
+        return 0
 
 
 @dataclass
@@ -462,14 +546,24 @@ def render_in_sandbox(
     max_range: int = DEFAULT_MAX_JINJA_RANGE,
     max_loop_iterations: int = DEFAULT_MAX_JINJA_LOOP_ITERATIONS,
     timeout_seconds: float | None = None,
+    strict: bool = False,
 ) -> str:
-    """Compile and stream-render a Jinja2 template inside PromptSandbox."""
+    """Compile and stream-render a Jinja2 template inside PromptSandbox.
+
+    With ``strict``, a missing name that the template prints or uses raises
+    ``UnresolvedTemplateNamesError`` naming every such name, instead of
+    rendering as an empty string.
+    """
     if timeout_seconds is not None and timeout_seconds <= 0:
         raise PromptRenderLimitError(max_render_chars)
+    env_kwargs: dict[str, Any] = {}
+    if strict:
+        env_kwargs["undefined"] = RecordingUndefined
     env = PromptSandbox(
         max_render_chars=max_render_chars,
         max_range=max_range,
         max_loop_iterations=max_loop_iterations,
+        **env_kwargs,
     )
     deadline = (
         time.monotonic() + timeout_seconds if timeout_seconds is not None else None
@@ -481,6 +575,8 @@ def render_in_sandbox(
             deadline=deadline,
         )
     )
+    unresolved: list[str] | None = [] if strict else None
+    names_token = _unresolved_names.set(unresolved)
     remaining = max_render_chars
     chunks: list[str] = []
     try:
@@ -491,8 +587,19 @@ def render_in_sandbox(
             if chunk:
                 remaining -= len(chunk)
                 chunks.append(chunk)
+    except (PromptRenderLimitError, SecurityError):
+        raise
+    except Exception:
+        # An operation on a missing value can fail later in the render (an
+        # undefined passed to a filter, say); report the missing name.
+        if unresolved:
+            raise UnresolvedTemplateNamesError(unresolved) from None
+        raise
     finally:
+        _unresolved_names.reset(names_token)
         _active_render_budget.reset(budget_token)
+    if unresolved:
+        raise UnresolvedTemplateNamesError(unresolved)
     return "".join(chunks)
 
 
@@ -503,6 +610,9 @@ __all__ = [
     "JsonStr",
     "PromptRenderLimitError",
     "PromptSandbox",
+    "RecordingUndefined",
     "SecurityError",
+    "UnresolvedTemplateNamesError",
+    "clean_unresolved_names",
     "render_in_sandbox",
 ]

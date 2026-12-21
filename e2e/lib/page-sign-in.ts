@@ -49,7 +49,12 @@ export { expect };
 export async function signInThroughPage(page: Page, who: { email: string; password: string },
   opts: { timeout?: number } = {}): Promise<void> {
   const timeout = opts.timeout ?? UI_READY;
-  await page.goto('/auth/jwt/login');
+  // The form being ready to type into is the readiness signal, not the window 'load' event: on the
+  // loaded CI stack 'load' waits on every subresource of the app shell with no deadline of its own,
+  // and a flow could spend its whole step budget inside goto (SKILLS-E2E-006, SKILLS-E2E-134 timed out
+  // in sign-in on CI).
+  await page.goto('/auth/jwt/login', { waitUntil: 'domcontentloaded', timeout });
+  await expect(page.getByLabel(/email/i)).toBeEditable({ timeout });
   await page.getByLabel(/email/i).fill(who.email);
   await page.getByLabel('Password', { exact: true }).fill(who.password);
   await page.getByRole('button', { name: 'Log in', exact: true }).click();

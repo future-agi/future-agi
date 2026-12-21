@@ -8,7 +8,8 @@ refusals against a staging deployment.
   in-memory credit ledger that debits the expected amount and checks it. It
   makes zero network calls ($0 LLM API spend) and verifies only this script's
   own fixture config validation, refusal-path handling, and delta arithmetic.
-- Live staging execution (`--mode live`) reads real organization balances from
+- Live staging execution (`--mode live`) reads real organization balances and
+  billing cutover metadata (`billing_path`, `cutover_at`) from
   `GET /usage/ledger/v1/balance/`, opens a funded RL session, runs one real
   train-split episode (`create_session` -> `tasks` -> `create` -> `prompt` ->
   bounded `call` steps -> `delete` -> `delete_session` in `try/finally`), polls
@@ -16,9 +17,14 @@ refusals against a staging deployment.
   the delayed settlement window (120s / 240s retry), reconciles observed
   balance drawdown against rated `usage_debit` / gateway `spend` ledger entries
   when present (or falls back to the balance-drop check unless
-  `--require-ledger-entries` is passed, since sandbox/episode `UsageEvent`s on
-  `dev` do not yet write `/entries/` rows), and verifies HTTP `402` with
+  `--require-ledger-entries` is passed), and verifies HTTP `402` with
   unchanged real ledger balance on the low-balance org.
+  Per `futureagi/simulate/services/rl_ledger.py`, `usage_debit` ledger rows are
+  written ONLY for ledger-path organizations (`billing_path == "ledger"` with
+  `cutover_at <= occurred_at`); legacy and pre-cutover organizations emit 0
+  ledger debits by design so they are never double-billed. With
+  `--require-ledger-entries`, this script fails fast before starting an episode
+  if the funded org is not on `billing_path="ledger"` with a past `cutover_at`.
 """
 
 from __future__ import annotations
@@ -122,6 +128,15 @@ class SessionLedgerCharges:
 
 
 @dataclass(frozen=True)
+class LedgerBalanceSnapshot:
+    """Parsed response from `GET /usage/ledger/v1/balance/`."""
+
+    balance_credits: Decimal
+    billing_path: str | None = None
+    cutover_at: datetime | None = None
+
+
+@dataclass(frozen=True)
 class BillingDeltaCheck:
     """Result of verifying funded organization ledger drawdown."""
 
@@ -142,6 +157,8 @@ class BillingDeltaCheck:
     ledger_entry_count: int = 0
     call_steps_executed: int = 0
     episode_finished: bool = False
+    billing_path: str | None = None
+    cutover_at: str | None = None
 
 
 @dataclass(frozen=True)
@@ -193,6 +210,34 @@ class InMemoryCreditLedger:
     def __init__(self) -> None:
         self._balances: dict[str, Decimal] = {}
         self._idempotency_keys: set[str] = set()
+        self._billing_profiles: dict[str, tuple[str, datetime | None]] = {}
+
+    def configure_billing_profile(
+        self,
+        org_id: str,
+        *,
+        billing_path: str = "ledger",
+        cutover_at: datetime | None = None,
+    ) -> None:
+        """Set an organization's billing_path and cutover_at for ledger-path checks."""
+        normalized = billing_path.strip().lower()
+        effective_cutover = (
+            cutover_at.astimezone(UTC) if cutover_at is not None else None
+        )
+        self._billing_profiles[org_id] = (normalized, effective_cutover)
+
+    def billing_profile(self, org_id: str) -> tuple[str, datetime | None]:
+        """Return `(billing_path, cutover_at)` for `org_id` (defaults to legacy)."""
+        return self._billing_profiles.get(org_id, ("legacy", None))
+
+    def snapshot(self, org_id: str) -> LedgerBalanceSnapshot:
+        """Return a `LedgerBalanceSnapshot` matching `/usage/ledger/v1/balance/`."""
+        billing_path, cutover_at = self.billing_profile(org_id)
+        return LedgerBalanceSnapshot(
+            balance_credits=self.balance(org_id),
+            billing_path=billing_path,
+            cutover_at=cutover_at,
+        )
 
     def seed_credits(
         self, org_id: str, credits: Decimal, *, idempotency_key: str
@@ -335,6 +380,73 @@ def compute_expected_rl_billing_delta(
     return (active_sec * sandbox_rate_per_sec) + model_credits
 
 
+def _parse_utc_iso(raw: object, *, field_name: str) -> datetime | None:
+    """Parse an optional RFC3339/ISO-8601 timestamp from `/usage/ledger/v1/balance/`."""
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise StagingLaneError(
+            f"Ledger balance response has invalid {field_name!r}: {raw!r}."
+        )
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise StagingLaneError(
+            f"Ledger balance response has invalid {field_name!r} timestamp {raw!r}."
+        ) from exc
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def validate_ledger_path_org(
+    snapshot: LedgerBalanceSnapshot,
+    *,
+    at: datetime,
+    org_label: str = "funded",
+) -> None:
+    """Assert that `snapshot` belongs to a post-cutover `billing_path="ledger"` org.
+
+    `futureagi/simulate/services/rl_ledger.py` intentionally writes 0
+    `ManagedCreditEntry(kind="usage_debit")` rows for legacy (`billing_path != "ledger"`)
+    and pre-cutover (`occurred_at < cutover_at`) organizations so legacy orgs are
+    never double-billed across their legacy invoice and managed-credit wallet.
+    """
+    at_utc = at.astimezone(UTC) if at.tzinfo is not None else at.replace(tzinfo=UTC)
+    path = (snapshot.billing_path or "").strip().lower()
+    if path != "ledger":
+        reported = path or "<unset>"
+        raise StagingLaneError(
+            f"Ledger-path precondition failed for {org_label} org: "
+            f"billing_path={reported!r} (expected 'ledger'). "
+            "By design, rl_ledger writes 0 usage_debit ledger entries for legacy "
+            "organizations so they are never double-billed on both the legacy "
+            "invoice and the managed-credit wallet. Configure "
+            "ManagedCreditAccount(billing_path='ledger', cutover_at=<past UTC>) "
+            "(see docs/rl-billing-staging-fixture.md Step 2) before running with "
+            "require_ledger_entries=True."
+        )
+    if snapshot.cutover_at is None or snapshot.cutover_at > at_utc:
+        cutover_desc = (
+            _format_utc_iso(snapshot.cutover_at)
+            if snapshot.cutover_at is not None
+            else "null"
+        )
+        raise StagingLaneError(
+            f"Ledger-path precondition failed for {org_label} org: "
+            f"cutover_at={cutover_desc} must be set to a past UTC timestamp "
+            f"<= {_format_utc_iso(at_utc)}. By design, rl_ledger writes 0 "
+            "usage_debit ledger entries for pre-cutover organizations "
+            "(occurred_at < cutover_at) to prevent double-billing. Set a past "
+            "cutover_at on ManagedCreditAccount "
+            "(see docs/rl-billing-staging-fixture.md Step 2) before running with "
+            "require_ledger_entries=True."
+        )
+
+
 def verify_ledger_delta(
     balance_before_credits: Decimal,
     balance_after_credits: Decimal,
@@ -349,6 +461,8 @@ def verify_ledger_delta(
     require_ledger_entries: bool = False,
     call_steps_executed: int = 0,
     episode_finished: bool = False,
+    billing_path: str | None = None,
+    cutover_at: str | None = None,
 ) -> BillingDeltaCheck:
     """Verify funded org ledger drawdown for any positive-duration RL episode.
 
@@ -363,10 +477,11 @@ def verify_ledger_delta(
       their sum within `tolerance_credits` (and matches explicit `model_credits`
       if also given).
     - When `require_ledger_entries=False` and `session_charges` has no full
-      sandbox+model entry pair (for example on `dev`, where sandbox/episode
-      `UsageEvent`s do not yet emit `/usage/ledger/v1/entries/` rows), falls
-      back to the balance-drop check (`model_credits` exact match if provided,
-      otherwise `observed_delta + tolerance >= active_sec * rate`).
+      sandbox+model entry pair (for example on a legacy/pre-cutover org where
+      `rl_ledger` intentionally emits 0 `usage_debit` rows to prevent
+      double-billing), falls back to the balance-drop check (`model_credits`
+      exact match if provided, otherwise `observed_delta + tolerance >=
+      active_sec * rate`).
     """
     if active_sec <= Decimal(0):
         raise StagingLaneError(
@@ -385,9 +500,17 @@ def verify_ledger_delta(
             f"after={balance_after_credits}."
         )
     if observed <= Decimal(0):
+        path_hint = ""
+        if billing_path is not None and billing_path.strip().lower() != "ledger":
+            path_hint = (
+                f" Funded org has billing_path={billing_path!r} (not 'ledger'); "
+                "by design rl_ledger writes 0 ledger debits for legacy/pre-cutover "
+                "orgs to prevent double-billing."
+            )
         raise StagingLaneError(
             "Expected positive credit debit for funded episode, but balance did not "
             f"decrease: before={balance_before_credits}, after={balance_after_credits}."
+            f"{path_hint}"
         )
 
     expected: Decimal | None = None
@@ -416,7 +539,10 @@ def verify_ledger_delta(
         if session_charges.entry_count <= 0:
             raise StagingLaneError(
                 "No settled debit entries found in /usage/ledger/v1/entries/ for "
-                f"session {session_id or '<unknown>'}."
+                f"session {session_id or '<unknown>'}. Note: rl_ledger only writes "
+                "usage_debit rows for organizations with billing_path='ledger' and "
+                "cutover_at <= occurred_at; legacy and pre-cutover organizations "
+                "intentionally emit 0 ledger debits to prevent double-billing."
             )
         if (
             session_charges.sandbox_entry_count <= 0
@@ -496,6 +622,8 @@ def verify_ledger_delta(
         ledger_entry_count=ledger_entry_count,
         call_steps_executed=call_steps_executed,
         episode_finished=episode_finished,
+        billing_path=billing_path,
+        cutover_at=cutover_at,
     )
 
 
@@ -555,11 +683,18 @@ def run_dry_run_lane(
     funded_org_id = f"{config.platform_org_id}:funded"
     low_org_id = f"{config.platform_org_id}:low-balance"
 
+    dry_run_cutover = active_clock.now() - timedelta(minutes=5)
     active_ledger.seed_credits(
         funded_org_id, funded_seed_credits, idempotency_key="dry-run-funded-seed"
     )
+    active_ledger.configure_billing_profile(
+        funded_org_id, billing_path="ledger", cutover_at=dry_run_cutover
+    )
     active_ledger.seed_credits(
         low_org_id, low_balance_seed_credits, idempotency_key="dry-run-low-seed"
+    )
+    active_ledger.configure_billing_profile(
+        low_org_id, billing_path="ledger", cutover_at=dry_run_cutover
     )
 
     admit_status, _admit_body = active_ledger.admit_episode(
@@ -569,8 +704,10 @@ def run_dry_run_lane(
         raise StagingLaneError(
             f"Funded dry-run org was unexpectedly refused with status {admit_status}."
         )
-    balance_before = active_ledger.balance(funded_org_id)
     started_at = active_clock.now()
+    funded_snapshot = active_ledger.snapshot(funded_org_id)
+    validate_ledger_path_org(funded_snapshot, at=started_at, org_label="funded")
+    balance_before = funded_snapshot.balance_credits
     finished_at = active_clock.advance(active_sec)
     elapsed_sec = Decimal(str((finished_at - started_at).total_seconds()))
     expected_debit = compute_expected_rl_billing_delta(
@@ -591,6 +728,12 @@ def run_dry_run_lane(
         tolerance_credits=config.tolerance_credits,
         session_id=None,
         session_closed=True,
+        billing_path=funded_snapshot.billing_path,
+        cutover_at=(
+            _format_utc_iso(funded_snapshot.cutover_at)
+            if funded_snapshot.cutover_at is not None
+            else None
+        ),
     )
 
     low_before = active_ledger.balance(low_org_id)
@@ -939,7 +1082,7 @@ def read_session_ledger_entries(
     )
 
 
-def read_ledger_balance_credits(
+def read_ledger_balance_snapshot(
     base_url: str,
     *,
     api_key: str,
@@ -947,8 +1090,8 @@ def read_ledger_balance_credits(
     org_label: str,
     timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
     opener: HttpOpener | None = None,
-) -> Decimal:
-    """Read real net credit balance from `GET /usage/ledger/v1/balance/`."""
+) -> LedgerBalanceSnapshot:
+    """Read net credit balance plus `billing_path` and `cutover_at` from `/usage/ledger/v1/balance/`."""
     url = f"{base_url}/usage/ledger/v1/balance/"
     status, body = _http_json(
         url,
@@ -982,7 +1125,39 @@ def read_ledger_balance_credits(
         raise StagingLaneError(
             f"Ledger balance response for {org_label} org has invalid 'debt_micros': {body}"
         )
-    return (Decimal(balance_micros) - Decimal(debt_micros)) / MICROS_PER_CREDIT
+    raw_path = body.get("billing_path")
+    billing_path = (
+        str(raw_path).strip().lower()
+        if isinstance(raw_path, str) and raw_path.strip()
+        else None
+    )
+    cutover_at = _parse_utc_iso(body.get("cutover_at"), field_name="cutover_at")
+    return LedgerBalanceSnapshot(
+        balance_credits=(Decimal(balance_micros) - Decimal(debt_micros))
+        / MICROS_PER_CREDIT,
+        billing_path=billing_path,
+        cutover_at=cutover_at,
+    )
+
+
+def read_ledger_balance_credits(
+    base_url: str,
+    *,
+    api_key: str,
+    secret_key: str,
+    org_label: str,
+    timeout: float = DEFAULT_HTTP_TIMEOUT_SECONDS,
+    opener: HttpOpener | None = None,
+) -> Decimal:
+    """Read real net credit balance from `GET /usage/ledger/v1/balance/`."""
+    return read_ledger_balance_snapshot(
+        base_url,
+        api_key=api_key,
+        secret_key=secret_key,
+        org_label=org_label,
+        timeout=timeout,
+        opener=opener,
+    ).balance_credits
 
 
 def _close_rl_session(
@@ -1040,8 +1215,8 @@ def _is_settlement_complete(
     if has_sandbox and not has_model:
         # Rated sandbox row landed; keep waiting for delayed model settlement.
         return False
-    # Balance dropped without sandbox entry rows (e.g., dev where sandbox/episode
-    # UsageEvents are not converted into /usage/ledger/v1/entries/ rows).
+    # Balance dropped without sandbox entry rows (e.g., legacy/pre-cutover org
+    # where rl_ledger intentionally emits 0 usage_debit rows to prevent double-billing).
     return observed + tolerance_credits >= expected_sandbox
 
 
@@ -1134,7 +1309,7 @@ def run_live_staging_lane(
     }
 
     episode_window_start = now_fn()
-    balance_before = read_ledger_balance_credits(
+    before_snapshot = read_ledger_balance_snapshot(
         config.harness_public_base_url,
         api_key=eff_funded_ledger_key,
         secret_key=eff_funded_ledger_secret,
@@ -1142,6 +1317,11 @@ def run_live_staging_lane(
         timeout=timeout,
         opener=opener,
     )
+    if require_ledger_entries:
+        validate_ledger_path_org(
+            before_snapshot, at=episode_window_start, org_label="funded"
+        )
+    balance_before = before_snapshot.balance_credits
 
     funded_status, funded_raw = _http_raw(
         f"{rl_base}/create_session",
@@ -1314,6 +1494,12 @@ def run_live_staging_lane(
         require_ledger_entries=require_ledger_entries,
         call_steps_executed=call_steps_executed,
         episode_finished=episode_finished,
+        billing_path=before_snapshot.billing_path,
+        cutover_at=(
+            _format_utc_iso(before_snapshot.cutover_at)
+            if before_snapshot.cutover_at is not None
+            else None
+        ),
     )
 
     low_before = read_ledger_balance_credits(
@@ -1473,9 +1659,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--require-ledger-entries",
         action="store_true",
         help=(
-            "Require both rated sandbox (usage_debit) and model/episode debit "
-            "rows in /usage/ledger/v1/entries/ in live mode instead of falling "
-            "back to balance-drop verification when entries are absent."
+            "Require a post-cutover ledger-path funded org (billing_path='ledger' "
+            "with cutover_at <= now) and verify both rated sandbox (usage_debit) "
+            "and model/episode debit rows in /usage/ledger/v1/entries/ in live "
+            "mode (fails fast on legacy/pre-cutover orgs, which emit 0 ledger "
+            "debits by design to prevent double-billing)."
         ),
     )
     return parser

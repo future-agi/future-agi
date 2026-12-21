@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Locator } from "@playwright/test";
 import { test, expect } from "../../lib/scope-actors";
 import { createTraceScenario } from "../../lib/skill-trace-scenario";
 import { E2E } from "../../lib/env";
@@ -58,6 +59,17 @@ const rolledBack = (version: number) =>
 // runtimeCopy.js:PRODUCTION_ROW, the Loaded by badge on the version that
 // production points to.
 const PRODUCTION_NOW = "production now";
+// runtimeCopy.js:CONSEQUENCE_TEXT and consequenceText: what a recorded outcome reads as.
+const CONSEQUENCE_TEXT: Record<string, string> = {
+  regressed: "Recorded: worse after the move",
+  held: "Recorded: held after the move",
+  insufficient_evidence: "Recorded: not enough traces to judge the move",
+};
+type ConsequenceRow = { outcome: string | null; window_complete: boolean };
+const recordedText = (row: ConsequenceRow) =>
+  row.outcome === "regressed" && !row.window_complete
+    ? `${CONSEQUENCE_TEXT.regressed}, before its window closed`
+    : CONSEQUENCE_TEXT[row.outcome ?? ""];
 // One browser action's first-paint budget, as in the observe flows
 // (e2e/README.md: UI_READY). setDefaultTimeout covers actions only, so the
 // first-paint assertions and each UI step pass it explicitly.
@@ -86,13 +98,13 @@ test(
         "Undo a production move that made things worse from the skill's Runtime card: as a request for review while production is protected, and in one step once it is not",
       steps: [
         "publish v1 and v2 of a skill, serve 32 v1 requests, move production to v2 and serve 32 failing v2 requests",
-        "open the skill's Runtime tab and read the move card: worse so far after the move, with no recorded outcome yet",
+        "open the skill's Runtime tab and read the move card: worse so far after the move, and the recorded outcome only once the scheduled job has written one",
         "with production protected, open the rollback from the card and send the rollback request it offers to the chosen reviewer",
         "unprotect production, reopen the rollback, read the v2 to v1 preview and confirm it with a note",
         "see production back on v1 on the Runtime tab",
       ],
       backendChecks: [
-        "the move is enrolled for a recorded outcome that is still empty, and the rollback preview carries no consequence",
+        "the move is enrolled for a recorded outcome, and the rollback preview, the card and the dialog show a recorded consequence exactly when its row holds one",
         "the protected rollback creates a pending release request for the chosen reviewer under its operation key, and production stays on v2 with no new label event",
         "a send carrying the release revision from before the policy change is refused with 409 release_conflict and writes no label event",
         "the confirmed rollback writes exactly one label event, v2 to v1 by the operator with the typed note, and the labels API points production at v1",
@@ -176,25 +188,52 @@ test(
       await s.waitForTraces(2 * REQUESTS_PER_SIDE);
 
       // consequences.py:enrol_move_locked enrols a production move; only the
-      // scheduled job writes its outcome, and that job is off in the E2E stack
-      // (tfc/settings/settings.py:SKILLS_LABEL_CONSEQUENCES_ENABLED defaults to
-      // false and nothing under e2e/ sets it), so the outcome stays empty for
-      // the whole flow. With the job on, the move would be due at once and
-      // settle early, racing these checks.
-      expect(
-        await probe.pg(
-          "SELECT outcome FROM model_hub_hubskilllabelconsequence WHERE label_event_id = $1",
+      // scheduled job writes its outcome. That job is on in both E2E overlays
+      // (e2e/README.md: record-skill-label-consequences, every 900 s, and
+      // SKILLS-E2E-154 starts it on demand), and with 32 requests a side this
+      // move can settle early as regressed at any point of the flow. A settled
+      // outcome is never rewritten, so each check below reads the row before
+      // the read it judges: a row settled before must show; a consequence shown
+      // must match the row.
+      const consequenceRow = async (): Promise<ConsequenceRow> => {
+        const rows = await probe.pg<ConsequenceRow>(
+          "SELECT outcome, window_complete FROM model_hub_hubskilllabelconsequence WHERE label_event_id = $1",
           [moveId],
-        ),
-      ).toEqual([{ outcome: null }]);
+        );
+        expect(rows, "the move is enrolled for a recorded outcome").toHaveLength(1);
+        return rows[0];
+      };
+      // A preview read taken after `before` was read.
+      const expectPreviewConsequence = async (
+        before: ConsequenceRow,
+        preview: { consequence: { outcome: string } | null },
+      ) => {
+        if (before.outcome !== null) {
+          expect(preview.consequence?.outcome).toBe(before.outcome);
+        } else if (preview.consequence !== null) {
+          expect((await consequenceRow()).outcome).toBe(preview.consequence.outcome);
+        }
+      };
+      // A consequence line rendered from reads taken after `before` was read.
+      const expectConsequenceLine = async (
+        line: Locator,
+        before: ConsequenceRow,
+      ) => {
+        if (before.outcome !== null) {
+          await expect(line).toHaveText(recordedText(before), { timeout: UI_READY });
+        } else if ((await line.count()) > 0) {
+          await expect(line).toHaveText(recordedText(await consequenceRow()));
+        }
+      };
+      await consequenceRow();
       const protection = (await s.call(
         "GET",
         `${skillId}/label-protection/`,
       )) as Protection;
       expect(protection.protected_label_names).toEqual(DEFAULT_PROTECTED);
-      expect(
-        await s.call("GET", `${rollbackPath}?event_id=${moveId}`),
-      ).toMatchObject({
+      const beforeProtectedPreview = await consequenceRow();
+      const protectedPreview = await s.call("GET", `${rollbackPath}?event_id=${moveId}`);
+      expect(protectedPreview).toMatchObject({
         event_id: moveId,
         label: LABEL,
         is_protected: true,
@@ -202,10 +241,10 @@ test(
         from: { version: 2, version_id: v2.id, digest: v2.digest },
         to: { version: 1, version_id: v1.id, digest: v1.digest },
         expected_version: 2,
-        consequence: null,
         can_rollback: true,
         reason: null,
       });
+      await expectPreviewConsequence(beforeProtectedPreview, protectedPreview);
       // r3/release_options.py:release_options, the list the dialog's picker reads.
       const options = (await s.call(
         "GET",
@@ -238,6 +277,7 @@ test(
             res.request().method() === "POST",
         );
       const openRollback = async () => {
+        const before = await consequenceRow();
         await card
           .getByRole("button", { name: rollBackTo(1), exact: true })
           .click();
@@ -255,14 +295,16 @@ test(
         await expect(
           dialog.getByText(afterLine(1), { exact: true }),
         ).toBeVisible();
-        await expect(
+        await expectConsequenceLine(
           dialog.locator('[data-line="consequence"]'),
-        ).toHaveCount(0);
+          before,
+        );
       };
 
       await test.step(
-        "read the move card before an outcome",
+        "read the move card and any recorded outcome",
         async () => {
+          const beforeCard = await consequenceRow();
           await page.goto(`/dashboard/skills/${skillId}?tab=runtime`);
           await expect(
             card.getByRole("heading", { name: moveTitle(1, 2) }),
@@ -270,8 +312,9 @@ test(
           await expect(
             card.getByText(WORSE_SO_FAR, { exact: true }),
           ).toBeVisible({ timeout: UI_READY });
-          await expect(card.locator('[data-line="consequence"]')).toHaveCount(
-            0,
+          await expectConsequenceLine(
+            card.locator('[data-line="consequence"]'),
+            beforeCard,
           );
           await expect(productionBadge(2)).toBeVisible({ timeout: UI_READY });
           await expect(productionBadge(1)).toHaveCount(0);
@@ -362,17 +405,17 @@ test(
       expect(unprotected.release_revision).toBeGreaterThan(
         current.release_revision,
       );
-      expect(
-        await s.call("GET", `${rollbackPath}?event_id=${moveId}`),
-      ).toMatchObject({
+      const beforeOpenPreview = await consequenceRow();
+      const openPreview = await s.call("GET", `${rollbackPath}?event_id=${moveId}`);
+      expect(openPreview).toMatchObject({
         is_protected: false,
         path: "label_move",
         expected_version: 2,
         release_revision: unprotected.release_revision,
-        consequence: null,
         can_rollback: true,
         release: null,
       });
+      await expectPreviewConsequence(beforeOpenPreview, openPreview);
 
       const eventsBefore = await labelEvents();
       // v11/governance.py:_check_revision refuses the revision from before the
