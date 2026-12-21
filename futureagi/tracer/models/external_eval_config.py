@@ -190,7 +190,25 @@ class ExternalEvalConfig(BaseModel):
         if update_fields is None or any(
             field in update_fields for field in ("platform", "credentials")
         ):
-            self.full_clean()
+            # Built-in system EvalTemplate rows have organization=None and
+            # workspace=None, so EvalTemplate's workspace-scoped default manager
+            # hides them during ForeignKey.validate() in a workspace context.
+            self.full_clean(exclude=["eval_template"])
+            if self.eval_template_id is None:
+                raise ValidationError(
+                    {"eval_template": ["This field cannot be null."]}
+                )
+            if not EvalTemplate.no_workspace_objects.filter(
+                pk=self.eval_template_id
+            ).exists():
+                raise ValidationError(
+                    {
+                        "eval_template": [
+                            f"eval template instance with id {self.eval_template_id} "
+                            "does not exist."
+                        ]
+                    }
+                )
         if (
             (update_fields is None or "credentials" in update_fields)
             and isinstance(self.credentials, dict)
