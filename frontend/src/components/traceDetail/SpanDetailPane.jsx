@@ -86,7 +86,7 @@ import { reservedClipValue } from "../attachments/clipPlacement";
 import { isOpenAIMessages } from "./ChatMessageView";
 import useSearchHighlight from "./useSearchHighlight";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
-import { normalizeTags } from "./tagUtils";
+import { normalizeTags, traceTagNames } from "./tagUtils";
 import TagChip from "./TagChip";
 import ProjectTagInput from "./ProjectTagInput";
 import EvalsTabView, { collectAllEvalsFromEntry } from "./EvalsTabView";
@@ -1274,7 +1274,7 @@ const InlineTagsRow = ({
         });
       }
       return axios.patch(apiPath("/tracer/trace/{id}/tags/", { id: traceId }), {
-        tags: newTags,
+        tags: traceTagNames(newTags),
       });
     },
     onSuccess: () => {

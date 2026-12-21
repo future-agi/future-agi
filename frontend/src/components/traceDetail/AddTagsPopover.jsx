@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { enqueueSnackbar } from "notistack";
-import { normalizeTags } from "./tagUtils";
+import { normalizeTags, traceTagNames } from "./tagUtils";
 import TagChip from "./TagChip";
 import ProjectTagInput from "./ProjectTagInput";
 
@@ -49,7 +49,9 @@ const AddTagsPopover = ({
   }, [open, seedTags, isBulk]);
 
   const patchTrace = (id, newTags) =>
-    axios.patch(apiPath("/tracer/trace/{id}/tags/", { id }), { tags: newTags });
+    axios.patch(apiPath("/tracer/trace/{id}/tags/", { id }), {
+      tags: traceTagNames(newTags),
+    });
   const patchSpan = (id, newTags) =>
     axios.post(apiPath("/tracer/observation-span/update-tags/"), {
       span_id: id,
