@@ -103,6 +103,7 @@ export const isSyntheticGenerationCanceled = (error) =>
     error &&
       (isCancel(error) ||
         error.code === "ERR_CANCELED" ||
+        error.transportCode === "ERR_CANCELED" ||
         error.name === "CanceledError" ||
         error.name === "AbortError"),
   );

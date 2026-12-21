@@ -204,6 +204,40 @@ describe("Edit Synthetic Data append choice", () => {
     );
   });
 
+  it("shows the info toast when the axios interceptor rejects with transportCode ERR_CANCELED", async () => {
+    let capturedSignal;
+    h.put.mockImplementation(
+      (_url, _payload, { signal }) =>
+        new Promise((_resolve, reject) => {
+          capturedSignal = signal;
+          signal.addEventListener("abort", () => {
+            reject({ message: "canceled", transportCode: "ERR_CANCELED" });
+          });
+        }),
+    );
+
+    mount();
+    await openOptions();
+    fireEvent.click(screen.getByRole("radio", { name: /Add it to existing dataset/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+    await waitFor(() => expect(h.put).toHaveBeenCalledTimes(1));
+
+    const cancelBtn = await screen.findByRole("button", { name: "Cancel request" });
+    fireEvent.click(cancelBtn);
+
+    expect(capturedSignal.aborted).toBe(true);
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        SYNTHETIC_REQUEST_CANCELED_MESSAGE,
+        { variant: "info" },
+      ),
+    );
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ variant: "error" }),
+    );
+  });
+
   it("aborts silently on unmount without showing a toast", async () => {
     let capturedSignal;
     h.put.mockImplementation(

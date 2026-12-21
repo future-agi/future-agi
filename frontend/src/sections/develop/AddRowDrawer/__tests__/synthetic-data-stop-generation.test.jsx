@@ -40,6 +40,12 @@ describe("Synthetic data Cancel request control", () => {
   it("detects canceled/aborted request errors", () => {
     expect(isSyntheticGenerationCanceled({ __CANCEL__: true })).toBe(true);
     expect(isSyntheticGenerationCanceled({ code: "ERR_CANCELED" })).toBe(true);
+    expect(
+      isSyntheticGenerationCanceled({
+        message: "canceled",
+        transportCode: "ERR_CANCELED",
+      }),
+    ).toBe(true);
     expect(isSyntheticGenerationCanceled({ name: "CanceledError" })).toBe(true);
     expect(isSyntheticGenerationCanceled({ name: "AbortError" })).toBe(true);
     expect(isSyntheticGenerationCanceled({ message: "Server error" })).toBe(
