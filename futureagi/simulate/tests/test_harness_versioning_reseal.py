@@ -203,9 +203,7 @@ def test_a_drafts_own_bundle_counts_as_that_draft_recorded_it(
 def test_stamped_and_resealed_accept_state_json_digest_during_rollout(head):
     tree = {**BUILT, "world.sqlite": b"edited", "state.json": b'{"version": 1}'}
     stamp_without_state = drafts.sealed_from(tree)
-    stamp_with_state = drafts.sealed_from(
-        tree, inputs=drafts._RESEAL_INPUTS_WITH_STATE
-    )
+    stamp_with_state = drafts.sealed_from(tree, inputs=drafts._RESEAL_INPUTS_WITH_STATE)
     assert stamp_with_state != stamp_without_state
 
     # Both the current (without state.json) and rolled-out (with state.json) stamps
