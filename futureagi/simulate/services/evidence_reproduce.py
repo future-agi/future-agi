@@ -252,7 +252,9 @@ def _build_private_versions(
         existing_suite = locked_import.check_suite_version
         existing_env = locked_import.check_environment_version
         required_keys = {case.scenario_key for case in cases}
-        existing_suite_covers_all = False
+        existing_env_current = (
+            existing_env is not None and existing_env.hash == prepared.environment_hash
+        )
         if existing_suite is not None:
             existing_keys = set(
                 HarnessSuiteMember.no_workspace_objects.filter(
@@ -260,15 +262,10 @@ def _build_private_versions(
                     scenario_key__in=required_keys,
                 ).values_list("scenario_key", flat=True)
             )
-            existing_suite_covers_all = required_keys.issubset(existing_keys)
-        existing_env_current = (
-            existing_env is not None
-            and existing_env.hash == prepared.environment_hash
-        )
-        if existing_suite_covers_all and (
-            not needs_private_env or existing_env_current
-        ):
-            return (existing_env or base_env), existing_suite
+            if required_keys.issubset(existing_keys) and (
+                not needs_private_env or existing_env_current
+            ):
+                return (existing_env or base_env), existing_suite
 
         env_ver = base_env
         if needs_private_env:
