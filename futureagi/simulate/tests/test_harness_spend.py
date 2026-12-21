@@ -660,7 +660,10 @@ def test_cleanup_conversation_runtime_reads_spend_before_deleting_chat_only_sand
 
     assert "exec" in events
     assert events[-1] == "delete"
-    assert _spend(job)["total_usd"] == 0.37
+    spend = _spend(job)
+    assert spend["total_usd"] == 0.0
+    assert spend["attempts"] == {}
+    assert spend["chat_sandbox_ledgers"]["sbx-chat-cleanup"]["total_usd"] == 0.37
     lease.refresh_from_db()
     assert lease.state == HostedHarnessConversationLease.State.EXPIRED
 
@@ -712,11 +715,14 @@ def test_delete_chat_sandbox_reads_spend_before_deleting_retired_sandbox(
     assert deleted is True
     assert "exec" in events
     assert events[-1] == "delete"
-    assert _spend(job)["total_usd"] == 0.19
+    spend = _spend(job)
+    assert spend["total_usd"] == 0.0
+    assert spend["attempts"] == {}
+    assert spend["chat_sandbox_ledgers"]["sbx-chat-retire"]["total_usd"] == 0.19
 
 
 @pytest.mark.django_db
-def test_chat_sandbox_spend_adds_to_attempt_builder_spend_without_overwriting(
+def test_chat_sandbox_spend_is_isolated_from_attempt_spend_and_preserved_across_polls(
     organization, monkeypatch
 ):
     from simulate.models import HostedHarnessConversation
@@ -724,23 +730,27 @@ def test_chat_sandbox_spend_adds_to_attempt_builder_spend_without_overwriting(
 
     job = _job(organization)
     conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+
+    # Attempt sandbox poll S = 0.60
     gateway._record_harness_spend(
         job,
         1,
         builder={
-            "total_usd": 0.50,
+            "total_usd": 0.60,
             "unpriced_turns": 0,
-            "stages": [{"stage": "builder", "usd": 0.50, "turns": 2}],
+            "stages": [{"stage": "builder", "usd": 0.60, "turns": 2}],
         },
     )
-    assert _spend(job)["total_usd"] == 0.50
+    assert _spend(job)["total_usd"] == 0.60
 
+    # Chat-only sandbox read C = 0.25 (< S) goes to non-billed chat_sandbox_ledgers
+    # without altering billed attempt totals or archiving S.
     chat_ledger = (
-        b'{"total_usd": 0.80, "unpriced_turns": 0, '
-        b'"stages": [{"stage": "builder", "usd": 0.80, "turns": 3}]}'
+        b'{"total_usd": 0.25, "unpriced_turns": 0, '
+        b'"stages": [{"stage": "builder", "usd": 0.25, "turns": 1}]}'
     )
     sandbox = SimpleNamespace(
-        id="sbx-chat-additive",
+        id="sbx-chat-overlap",
         process=SimpleNamespace(
             exec=reading_exec({"/work/builder-cost.json": chat_ledger})
         ),
@@ -760,51 +770,14 @@ def test_chat_sandbox_spend_adds_to_attempt_builder_spend_without_overwriting(
     gw.client = _Client()
 
     assert gw._delete_chat_sandbox(
-        "sbx-chat-additive", conversation.id, revoke_key=False
+        "sbx-chat-overlap", conversation.id, revoke_key=False
     )
-    assert _spend(job)["total_usd"] == 1.30
-    sources = _spend(job)["attempts"]["1"]["sources"]
-    assert sources["builder"]["total_usd"] == 0.50
-    assert sources["chat:sbx-chat-additive:builder"]["total_usd"] == 0.80
+    spend = _spend(job)
+    assert spend["total_usd"] == 0.60
+    assert spend["attempts"]["1"]["sources"]["builder"]["total_usd"] == 0.60
+    assert spend["chat_sandbox_ledgers"]["sbx-chat-overlap"]["total_usd"] == 0.25
 
-
-@pytest.mark.django_db
-def test_overlapping_attempt_poll_and_chat_sandbox_read_neither_double_counts_nor_drops(
-    organization, monkeypatch
-):
-    from simulate.models import HostedHarnessConversation
-    from simulate.services import hosted_harness_gateway as gateway
-
-    job = _job(organization)
-    conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
-
-    # Attempt sandbox poll S = 0.60
-    gateway._record_harness_spend(
-        job,
-        1,
-        builder={
-            "total_usd": 0.60,
-            "unpriced_turns": 0,
-            "stages": [{"stage": "builder", "usd": 0.60, "turns": 2}],
-        },
-    )
-    # Chat sandbox read C = 0.25 (< S) must not archive S or overwrite builder.
-    chat_ledger = (
-        b'{"total_usd": 0.25, "unpriced_turns": 0, '
-        b'"stages": [{"stage": "builder", "usd": 0.25, "turns": 1}]}'
-    )
-    sandbox = SimpleNamespace(
-        id="sbx-chat-overlap",
-        process=SimpleNamespace(
-            exec=reading_exec({"/work/builder-cost.json": chat_ledger})
-        ),
-    )
-    gateway.HostedHarnessGateway._read_chat_sandbox_spend(
-        conversation.id, sandbox, provider_ref="sbx-chat-overlap"
-    )
-    assert _spend(job)["total_usd"] == 0.85
-
-    # Next attempt sandbox poll S' = 0.90 updates builder without double-counting S.
+    # Next attempt sandbox poll S' = 0.90 updates attempt 1 without dropping chat_sandbox_ledgers.
     gateway._record_harness_spend(
         job,
         1,
@@ -814,17 +787,21 @@ def test_overlapping_attempt_poll_and_chat_sandbox_read_neither_double_counts_no
             "stages": [{"stage": "builder", "usd": 0.90, "turns": 3}],
         },
     )
-    assert _spend(job)["total_usd"] == 1.15
-    assert "completed_sources" not in _spend(job)["attempts"]["1"]
+    spend = _spend(job)
+    assert spend["total_usd"] == 0.90
+    assert "completed_sources" not in spend["attempts"]["1"]
+    assert spend["chat_sandbox_ledgers"]["sbx-chat-overlap"]["total_usd"] == 0.25
 
 
 @pytest.mark.django_db
-def test_repeated_read_of_same_chat_sandbox_is_idempotent(organization):
+def test_repeated_read_of_same_chat_sandbox_is_idempotent_across_attempts(organization):
     from simulate.models import HostedHarnessConversation
     from simulate.services import hosted_harness_gateway as gateway
+    from simulate.services.hosted_harness import register_attempt
 
     job = _job(organization)
     conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+    register_attempt(job.id, endpoint_base_url="https://platform.example")
     chat_ledger = (
         b'{"total_usd": 0.44, "unpriced_turns": 0, '
         b'"stages": [{"stage": "builder", "usd": 0.44, "turns": 2}]}'
@@ -839,10 +816,95 @@ def test_repeated_read_of_same_chat_sandbox_is_idempotent(organization):
     gateway.HostedHarnessGateway._read_chat_sandbox_spend(
         conversation.id, sandbox, provider_ref="sbx-chat-idem"
     )
+    # A retry creates attempt 2; re-reading the same chat sandbox must stay idempotent.
+    register_attempt(job.id, endpoint_base_url="https://platform.example")
     gateway.HostedHarnessGateway._read_chat_sandbox_spend(
         conversation.id, sandbox, provider_ref="sbx-chat-idem"
     )
-    assert _spend(job)["total_usd"] == 0.44
+    spend = _spend(job)
+    assert spend["total_usd"] == 0.0
+    assert spend["attempts"] == {}
+    assert list(spend["chat_sandbox_ledgers"]) == ["sbx-chat-idem"]
+    assert spend["chat_sandbox_ledgers"]["sbx-chat-idem"]["total_usd"] == 0.44
+
+
+@pytest.mark.django_db
+def test_chat_only_sandbox_spend_does_not_double_bill_builder_turn_usage(
+    organization, monkeypatch
+):
+    from simulate.models import (
+        HostedHarnessBuilderTurnUsage,
+        HostedHarnessConversation,
+    )
+    from simulate.services import harness_usage
+    from simulate.services import hosted_harness_gateway as gateway
+    from simulate.services.hosted_harness import register_attempt
+    from simulate.services.hosted_harness_conversation import enqueue_message
+
+    job = _job(organization)
+    conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    attempt = capability.attempt
+
+    # Chat turn is already billed per turn via HostedHarnessBuilderTurnUsage.
+    _, command, _ = enqueue_message(
+        job, content="adjust scenario", client_request_id="chat-turn-1"
+    )
+    HostedHarnessBuilderTurnUsage.no_workspace_objects.create(
+        job=job,
+        organization=organization,
+        command_message=command,
+        usage={"tokens_in": 1_000_000, "tokens_out": 100_000},
+        report={
+            "schema_version": "futureagi.harness-authoring-usage.v1",
+            "records": [{"stage": "builder-turn", "credits": 12.5}],
+        },
+    )
+
+    chat_ledger = (
+        b'{"total_usd": 0.37, "unpriced_turns": 0, '
+        b'"stages": [{"stage": "builder", "models": ["gemini-3.7-flash"], '
+        b'"tokens_in": 1000000, "tokens_out": 100000, "usd": 0.37, "turns": 1}]}'
+    )
+    sandbox = SimpleNamespace(
+        id="sbx-chat-billed",
+        process=SimpleNamespace(
+            exec=reading_exec({"/work/builder-cost.json": chat_ledger})
+        ),
+    )
+
+    class _Client:
+        name = "fake"
+
+        def get(self, ref, request_timeout=None):
+            return sandbox
+
+        def delete(self, sbx, timeout=120, wait=True):
+            return True
+
+    monkeypatch.setattr(gateway, "release_slot_by_provider_ref", lambda *a, **kw: None)
+    gw = object.__new__(gateway.HostedHarnessGateway)
+    gw.client = _Client()
+
+    assert gw._delete_chat_sandbox("sbx-chat-billed", conversation.id, revoke_key=False)
+
+    job.refresh_from_db()
+    spend = _spend(job)
+    assert spend["chat_sandbox_ledgers"]["sbx-chat-billed"]["total_usd"] == 0.37
+    assert spend["total_usd"] == 0.0
+    assert spend["attempts"] == {}
+
+    # Finalizing attempt authoring usage must not bill the chat-only ledger again.
+    harness_usage.record_harness_authoring_usage(
+        attempt, spend["attempts"].get(str(attempt.attempt_number)) or {}
+    )
+    attempt.refresh_from_db()
+    assert attempt.authoring_usage_report is None
+
+    # Job consumption reflects only the per-turn HostedHarnessBuilderTurnUsage total.
+    consumption = harness_usage.harness_consumption(job)
+    assert consumption is not None
+    assert consumption["ai_credits"] == 12.5
 
 
 @pytest.mark.django_db
@@ -856,10 +918,7 @@ def test_delete_chat_sandbox_still_deletes_when_spend_read_raises(
     conversation = HostedHarnessConversation.no_workspace_objects.get(job=job)
     deleted_refs: list[str] = []
 
-    def boom(*_args, **_kwargs):
-        raise RuntimeError("guest exec failed")
-
-    sandbox = SimpleNamespace(id="sbx-chat-err", process=SimpleNamespace(exec=boom))
+    sandbox = SimpleNamespace(id="sbx-chat-err", process=SimpleNamespace())
 
     class _Client:
         name = "fake"
@@ -871,6 +930,12 @@ def test_delete_chat_sandbox_still_deletes_when_spend_read_raises(
             deleted_refs.append(sbx.id)
             return True
 
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("unexpected ledger read failure")
+
+    # Monkeypatch _read_ledger directly so _read_chat_sandbox_spend's outer try/except
+    # is exercised (fails if the outer guard is removed).
+    monkeypatch.setattr(gateway, "_read_ledger", boom)
     monkeypatch.setattr(gateway, "release_slot_by_provider_ref", lambda *a, **kw: None)
     gw = object.__new__(gateway.HostedHarnessGateway)
     gw.client = _Client()
