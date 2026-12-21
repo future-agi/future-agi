@@ -1,0 +1,778 @@
+{
+  "$defs": {
+    "AnswerExposure": {
+      "enum": [
+        "withheld",
+        "public_upstream"
+      ],
+      "title": "AnswerExposure",
+      "type": "string"
+    },
+    "BaseForkConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Digest",
+          "type": "string"
+        },
+        "override": {
+          "items": {
+            "$ref": "#/$defs/ForkOverride"
+          },
+          "minItems": 1,
+          "title": "Override",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "ref": {
+          "pattern": "^@[a-z][a-z0-9-]{1,38}/[a-z][a-z0-9-]{2,39}@(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})$",
+          "title": "Ref",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "digest",
+        "override"
+      ],
+      "title": "BaseForkConfig",
+      "type": "object"
+    },
+    "BundleSourceConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Root",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "title": "BundleSourceConfig",
+      "type": "object"
+    },
+    "CorpusSourceConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "release": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Release",
+          "type": "string"
+        }
+      },
+      "required": [
+        "release"
+      ],
+      "title": "CorpusSourceConfig",
+      "type": "object"
+    },
+    "DataLicenseEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "attribution": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Attribution",
+          "type": "string"
+        },
+        "holder": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Holder",
+          "type": "string"
+        },
+        "source_url": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Source Url",
+          "type": "string"
+        },
+        "spdx": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Spdx",
+          "type": "string"
+        }
+      },
+      "required": [
+        "spdx",
+        "holder",
+        "source_url",
+        "attribution"
+      ],
+      "title": "DataLicenseEntry",
+      "type": "object"
+    },
+    "EntrypointsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "events": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Events"
+        },
+        "persona": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Persona"
+        },
+        "reference": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference"
+        },
+        "tasks": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tasks"
+        },
+        "tools": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+            "type": "string"
+          },
+          "title": "Tools",
+          "type": "array"
+        },
+        "verifier": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Verifier"
+        },
+        "world": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "World"
+        }
+      },
+      "title": "EntrypointsConfig",
+      "type": "object"
+    },
+    "EnvDomain": {
+      "enum": [
+        "automotive",
+        "banking",
+        "coding",
+        "computer_use",
+        "customer_support",
+        "data_analysis",
+        "design",
+        "document_processing",
+        "education",
+        "finance",
+        "games",
+        "general",
+        "healthcare",
+        "hospitality",
+        "human_resources",
+        "insurance",
+        "it_operations",
+        "knowledge_work",
+        "legal",
+        "logistics",
+        "math",
+        "operations_simulation",
+        "procurement",
+        "productivity",
+        "property_management",
+        "reasoning",
+        "retail",
+        "sales",
+        "science",
+        "security",
+        "software_engineering",
+        "telecom",
+        "terminal_ops",
+        "tool_use",
+        "travel",
+        "utilities",
+        "web_browsing"
+      ],
+      "title": "EnvDomain",
+      "type": "string"
+    },
+    "EnvModality": {
+      "enum": [
+        "audio",
+        "browser",
+        "chat",
+        "code",
+        "computer_use",
+        "document",
+        "image",
+        "shell",
+        "speech",
+        "text",
+        "tool",
+        "tools",
+        "vision",
+        "voice"
+      ],
+      "title": "EnvModality",
+      "type": "string"
+    },
+    "ForkOverride": {
+      "enum": [
+        "tasks",
+        "events",
+        "persona",
+        "tools",
+        "verifier",
+        "world"
+      ],
+      "title": "ForkOverride",
+      "type": "string"
+    },
+    "HarborSourceConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Root",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "title": "HarborSourceConfig",
+      "type": "object"
+    },
+    "LicenseConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "items": {
+            "$ref": "#/$defs/DataLicenseEntry"
+          },
+          "title": "Data",
+          "type": "array"
+        },
+        "holder": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Holder"
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice"
+        },
+        "package": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Package",
+          "type": "string"
+        },
+        "source_url": {
+          "anyOf": [
+            {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Url"
+        }
+      },
+      "required": [
+        "package"
+      ],
+      "title": "LicenseConfig",
+      "type": "object"
+    },
+    "LimitsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "call_timeout_seconds": {
+          "default": 30,
+          "maximum": 600,
+          "minimum": 1,
+          "title": "Call Timeout Seconds",
+          "type": "integer"
+        },
+        "max_turns": {
+          "default": 20,
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Max Turns",
+          "type": "integer"
+        },
+        "memory_mb": {
+          "default": 1024,
+          "maximum": 16384,
+          "minimum": 64,
+          "title": "Memory Mb",
+          "type": "integer"
+        }
+      },
+      "title": "LimitsConfig",
+      "type": "object"
+    },
+    "PackageKind": {
+      "enum": [
+        "python_wheel",
+        "release_pair",
+        "harbor",
+        "corpus",
+        "bundle_v2"
+      ],
+      "title": "PackageKind",
+      "type": "string"
+    },
+    "ReleaseSourceConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "root": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Root",
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "title": "ReleaseSourceConfig",
+      "type": "object"
+    },
+    "SplitsConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "test": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Test",
+          "type": "integer"
+        },
+        "train": {
+          "minimum": 0,
+          "title": "Train",
+          "type": "integer"
+        },
+        "validation": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation"
+        }
+      },
+      "required": [
+        "train"
+      ],
+      "title": "SplitsConfig",
+      "type": "object"
+    }
+  },
+  "$id": "futureagi.env-package.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "python_wheel"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "bundle": false,
+          "corpus": false,
+          "entrypoints": {
+            "$ref": "#/$defs/EntrypointsConfig"
+          },
+          "harbor": false,
+          "release": false
+        },
+        "required": [
+          "entrypoints"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "release_pair"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "bundle": false,
+          "corpus": false,
+          "entrypoints": false,
+          "harbor": false,
+          "release": {
+            "$ref": "#/$defs/ReleaseSourceConfig"
+          }
+        },
+        "required": [
+          "release"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "harbor"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "bundle": false,
+          "corpus": false,
+          "entrypoints": false,
+          "harbor": {
+            "$ref": "#/$defs/HarborSourceConfig"
+          },
+          "release": false
+        },
+        "required": [
+          "harbor"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "corpus"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "bundle": false,
+          "corpus": {
+            "$ref": "#/$defs/CorpusSourceConfig"
+          },
+          "entrypoints": false,
+          "harbor": false,
+          "release": false
+        },
+        "required": [
+          "corpus"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "bundle_v2"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "bundle": {
+            "$ref": "#/$defs/BundleSourceConfig"
+          },
+          "corpus": false,
+          "entrypoints": false,
+          "harbor": false,
+          "release": false
+        },
+        "required": [
+          "bundle"
+        ]
+      }
+    },
+    {
+      "if": {
+        "not": {
+          "required": [
+            "base"
+          ]
+        },
+        "properties": {
+          "kind": {
+            "const": "python_wheel"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "entrypoints": {
+            "properties": {
+              "reference": {
+                "type": "string"
+              },
+              "tasks": {
+                "type": "string"
+              },
+              "verifier": {
+                "type": "string"
+              },
+              "world": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "world",
+              "tasks",
+              "verifier",
+              "reference"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "properties": {
+    "answer_exposure": {
+      "$ref": "#/$defs/AnswerExposure"
+    },
+    "api": {
+      "const": "1",
+      "title": "Api",
+      "type": "string"
+    },
+    "base": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BaseForkConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "bundle": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BundleSourceConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "corpus": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CorpusSourceConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "domain": {
+      "$ref": "#/$defs/EnvDomain"
+    },
+    "entrypoints": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/EntrypointsConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "harbor": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HarborSourceConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "kind": {
+      "$ref": "#/$defs/PackageKind"
+    },
+    "license": {
+      "$ref": "#/$defs/LicenseConfig"
+    },
+    "limits": {
+      "$ref": "#/$defs/LimitsConfig"
+    },
+    "modalities": {
+      "items": {
+        "$ref": "#/$defs/EnvModality"
+      },
+      "minItems": 1,
+      "title": "Modalities",
+      "type": "array",
+      "uniqueItems": true
+    },
+    "name": {
+      "pattern": "^@[a-z][a-z0-9-]{1,38}/[a-z][a-z0-9-]{2,39}$",
+      "title": "Name",
+      "type": "string"
+    },
+    "release": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReleaseSourceConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "schema": {
+      "const": "futureagi.env-package.v1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "splits": {
+      "$ref": "#/$defs/SplitsConfig"
+    },
+    "summary": {
+      "maxLength": 280,
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    },
+    "title": {
+      "maxLength": 120,
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "version": {
+      "pattern": "^(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})\\.(?:0|[1-9][0-9]{0,5})$",
+      "title": "Version",
+      "type": "string"
+    },
+    "withheld": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Withheld",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "api",
+    "name",
+    "version",
+    "kind",
+    "title",
+    "summary",
+    "domain",
+    "modalities",
+    "answer_exposure",
+    "license",
+    "splits"
+  ],
+  "title": "Future AGI ALK Environment Package Manifest (v1)",
+  "type": "object"
+}
