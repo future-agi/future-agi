@@ -432,7 +432,8 @@ export default function usePanelBuild() {
 
   const lastTrackedPreflight = useRef(null);
   useEffect(() => {
-    if (preparing || preflight.isPending) return;
+    if (preparing || preflight.isPending || (!prepared && !lastSource.current))
+      return;
     const settled = preflight.error || preflight.data;
     if (!settled || lastTrackedPreflight.current === settled) return;
     lastTrackedPreflight.current = settled;
