@@ -160,7 +160,7 @@ function FitTab({
           flexShrink: 0,
         }}
       >
-        <Iconify icon={icon} width={16} />
+        <Iconify icon={icon} width={14} />
       </Box>
       <Box
         sx={{
@@ -320,7 +320,7 @@ export function HubFitColumns({
                   color: "text.disabled",
                 }}
               >
-                <Iconify icon="solar:arrow-right-linear" width={16} />
+                <Iconify icon="solar:arrow-right-linear" width={14} />
               </Box>
             )}
             <FitTab
@@ -373,7 +373,7 @@ export function HubFitColumns({
                 {from.map((tab) => TAB_META[tab].label).join(" / ")}
                 <Iconify
                   icon="solar:arrow-right-linear"
-                  width={12}
+                  width={11}
                   sx={{ color: "text.tertiary" }}
                 />
                 <Box component="span" sx={visuallyHidden}>
@@ -432,7 +432,7 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
         onClick={popover.onOpen}
         sx={{ p: 0.25, color: "text.disabled" }}
       >
-        <Iconify icon="solar:info-circle-linear" width={14} />
+        <Iconify icon="solar:info-circle-linear" width={13} />
       </IconButton>
       <CustomPopover
         open={popover.open}
@@ -478,7 +478,7 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
               onClick={popover.onClose}
               sx={{ color: "text.disabled" }}
             >
-              <Iconify icon="solar:close-linear" width={16} />
+              <Iconify icon="solar:close-linear" width={14} />
             </IconButton>
           </Box>
           <HubFitColumns
@@ -636,7 +636,7 @@ function AssistantButton() {
           size="small"
           sx={{ flexShrink: 0, color: "text.secondary" }}
         >
-          <FalconIcon sx={{ fontSize: 20 }} />
+          <FalconIcon sx={{ fontSize: 18 }} />
         </IconButton>
       </CustomTooltip>
     </Box>
@@ -688,11 +688,11 @@ function InactiveScope({ tab, projectId }) {
               borderRadius: "4px",
               borderColor: "divider",
               color: "text.tertiary",
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 500,
             }}
           >
-            <Iconify icon={icon} width={14} sx={{ color: "text.disabled" }} />
+            <Iconify icon={icon} width={13} sx={{ color: "text.disabled" }} />
             {label}
           </ButtonBase>
         ))}
@@ -727,9 +727,9 @@ function ChangeBadge({ projectId }) {
           borderRadius: "8px",
           flexShrink: 0,
           whiteSpace: "nowrap",
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: 500,
-          lineHeight: "16px",
+          lineHeight: "14px",
           textDecoration: "none",
           // A pill at rest too: background.neutral barely shows on the page.
           bgcolor: "background.muted",
@@ -958,8 +958,8 @@ export default function HubFrame({
                           gap: 0.75,
                           height: 32,
                           flexShrink: 0,
-                          fontSize: 12,
-                          lineHeight: "18px",
+                          fontSize: 11,
+                          lineHeight: "16px",
                           fontWeight: 500,
                           color: active ? "text.primary" : "text.secondary",
                           "&:hover": { color: "text.primary" },
@@ -982,7 +982,7 @@ export default function HubFrame({
                           }),
                         }}
                       >
-                        <Iconify icon={icon} width={16} />
+                        <Iconify icon={icon} width={14} />
                         {label}
                         {locked && <EnterpriseMark compact />}
                       </ButtonBase>

@@ -242,7 +242,7 @@ export default function ResultsFilterBar({
           <InputAdornment position="start">
             <Iconify
               icon="solar:filter-linear"
-              width={16}
+              width={14}
               sx={{ color: "text.secondary" }}
             />
           </InputAdornment>
@@ -274,7 +274,7 @@ export default function ResultsFilterBar({
               >
                 <Iconify
                   icon="solar:info-circle-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary" }}
                 />
               </IconButton>
@@ -287,7 +287,7 @@ export default function ResultsFilterBar({
               >
                 <Iconify
                   icon="solar:close-circle-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.secondary" }}
                 />
               </IconButton>

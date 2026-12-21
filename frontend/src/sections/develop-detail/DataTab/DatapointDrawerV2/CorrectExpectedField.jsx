@@ -167,7 +167,7 @@ function CorrectExpectedContent({ context, standalone, onClose }) {
           <Button
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="solar:pen-linear" width={14} />}
+            startIcon={<Iconify icon="solar:pen-linear" width={13} />}
             onClick={() => {
               setDraft(
                 suggestion?.status === "suggested"

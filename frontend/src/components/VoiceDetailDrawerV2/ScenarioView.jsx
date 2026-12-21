@@ -79,7 +79,7 @@ const prettyJson = (value) => {
 const SectionLabel = ({ children }) => (
   <Typography
     sx={{
-      fontSize: 12,
+      fontSize: 11,
       fontWeight: 600,
       color: "text.secondary",
       textTransform: "none",
@@ -108,7 +108,7 @@ const KeyValueRow = ({ label, value }) => {
       <Box sx={{ minWidth: 0 }}>
         <Typography
           sx={{
-            fontSize: 12,
+            fontSize: 11,
             fontWeight: 600,
             color: "text.secondary",
             textTransform: "none",
@@ -126,7 +126,7 @@ const KeyValueRow = ({ label, value }) => {
             sx={{
               m: 0,
               p: 1,
-              fontSize: 12,
+              fontSize: 11,
               lineHeight: 1.5,
               fontFamily: "'JetBrains Mono', 'SF Mono', Consolas, monospace",
               color: "text.primary",
@@ -145,7 +145,7 @@ const KeyValueRow = ({ label, value }) => {
         ) : (
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               lineHeight: 1.5,
               color: value == null ? "text.disabled" : "text.primary",
               whiteSpace: "pre-wrap",
@@ -271,7 +271,7 @@ const ScenarioView = ({ data }) => {
           minHeight: 160,
         }}
       >
-        <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+        <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
           No scenario data available
         </Typography>
       </Box>
@@ -298,7 +298,7 @@ const ScenarioView = ({ data }) => {
       >
         <Iconify
           icon="solar:magnifier-linear"
-          width={14}
+          width={13}
           color="text.disabled"
         />
         <Box
@@ -311,7 +311,7 @@ const ScenarioView = ({ data }) => {
             border: "none",
             outline: "none",
             bgcolor: "transparent",
-            fontSize: 12,
+            fontSize: 11,
             color: "text.primary",
             fontFamily: "inherit",
             py: 0.25,
@@ -321,7 +321,7 @@ const ScenarioView = ({ data }) => {
         {query && (
           <Iconify
             icon="solar:close-linear"
-            width={12}
+            width={11}
             onClick={() => setQuery("")}
             sx={{
               cursor: "pointer",
@@ -341,7 +341,7 @@ const ScenarioView = ({ data }) => {
             minHeight: 120,
           }}
         >
-          <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+          <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
             No matching scenario fields
           </Typography>
         </Box>
@@ -362,14 +362,14 @@ const ScenarioView = ({ data }) => {
           <Stack direction="row" alignItems="center" gap={0.5}>
             <Iconify
               icon="solar:list-ordered-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled" }}
             />
             <SectionLabel>Scenario</SectionLabel>
           </Stack>
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               lineHeight: 1.55,
               color: "text.primary",
               whiteSpace: "pre-wrap",
@@ -396,7 +396,7 @@ const ScenarioView = ({ data }) => {
           <Stack direction="row" alignItems="center" gap={0.5}>
             <Iconify
               icon="solar:user-linear"
-              width={14}
+              width={13}
               sx={{ color: "text.disabled" }}
             />
             <SectionLabel>Persona</SectionLabel>

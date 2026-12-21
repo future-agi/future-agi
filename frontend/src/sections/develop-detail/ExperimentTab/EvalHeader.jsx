@@ -25,7 +25,7 @@ const BetterGlyph = ({ higherIsBetter }) => {
       >
         <Iconify
           icon={higherIsBetter ? "solar:graph-up-linear" : "solar:graph-down-linear"}
-          width={14}
+          width={13}
         />
       </Box>
     </CustomTooltip>
@@ -113,7 +113,7 @@ const EvalHeader = ({
                 bgcolor: "action.hover",
                 borderRadius: "2px",
                 px: 0.5,
-                lineHeight: "16px",
+                lineHeight: "14px",
                 flexShrink: 0,
               }}
             >
@@ -124,7 +124,7 @@ const EvalHeader = ({
         {sort && (
           <Iconify
             icon={SORT_ICON[sort]}
-            width={14}
+            width={13}
             aria-label={
               sort === "asc" ? "Sorted ascending" : "Sorted descending"
             }

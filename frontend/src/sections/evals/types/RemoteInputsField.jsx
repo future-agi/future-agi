@@ -42,7 +42,7 @@ export default function RemoteInputsField({ inputs, onChange, error }) {
             aria-label="Remove input"
             onClick={() => onChange(inputs.filter((_, j) => j !== i))}
           >
-            <Iconify icon="solar:close-linear" width={16} />
+            <Iconify icon="solar:close-linear" width={14} />
           </IconButton>
         </Stack>
       ))}

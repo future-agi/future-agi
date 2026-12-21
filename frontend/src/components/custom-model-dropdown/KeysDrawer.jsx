@@ -230,7 +230,7 @@ const KeyConfigDrawerChild = ({
                     <InputAdornment position="start">
                       <Iconify
                         icon="solar:magnifier-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: "text.disabled" }}
                       />
                     </InputAdornment>
@@ -241,7 +241,7 @@ const KeyConfigDrawerChild = ({
                       lineHeight: "normal !important",
                     },
                     "& input::placeholder": {
-                      fontSize: "12px",
+                      fontSize: "11px",
                     },
                   },
                 }}
@@ -258,7 +258,7 @@ const KeyConfigDrawerChild = ({
                 }}
                 startIcon={
                   <SvgColor
-                    width={16}
+                    width={14}
                     sx={{ color: "text.primary" }}
                     src={"/assets/icons/ic_add.svg"}
                   />

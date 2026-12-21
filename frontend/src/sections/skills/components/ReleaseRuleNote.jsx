@@ -22,7 +22,7 @@ export default function ReleaseRuleNote({ rules, canChangeRules = false, onChang
   return (
     <Stack direction="row" spacing={1} alignItems="flex-start" id={id} data-testid="release-rule-note" sx={{ minWidth: 0, ...sx }}>
       <Box sx={{ display: 'flex', color: 'text.secondary', pt: '1px', flexShrink: 0 }} aria-hidden>
-        <Iconify icon="solar:info-circle-linear" width={16} />
+        <Iconify icon="solar:info-circle-linear" width={14} />
       </Box>
       <Stack direction="row" useFlexGap spacing={0.5} sx={{ flexWrap: 'wrap', alignItems: 'baseline', minWidth: 0 }}>
         <Typography variant="s3" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>{sentences.join(' ')}</Typography>

@@ -42,8 +42,8 @@ const FieldHeader = ({
             src="/assets/icons/ic_image.svg"
             sx={{
               color: errorMessage ? "error.main" : "text.disabled",
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
             }}
           />
         )}
@@ -52,8 +52,8 @@ const FieldHeader = ({
             src="/assets/icons/ic_audio.svg"
             sx={{
               color: errorMessage ? "error.main" : "text.disabled",
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
             }}
           />
         )}
@@ -62,8 +62,8 @@ const FieldHeader = ({
             src="/assets/icons/navbar/ic_new_text.svg"
             sx={{
               color: errorMessage ? "error.main" : "text.disabled",
-              width: "16px",
-              height: "16px",
+              width: "14px",
+              height: "14px",
             }}
           />
         )}

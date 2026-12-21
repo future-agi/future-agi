@@ -324,7 +324,7 @@ const CustomColumnDialog = ({
                   key={`${l.row}-${l.target}`}
                   direction="row"
                   gap={1}
-                  sx={{ fontFamily: MONO, fontSize: 12 }}
+                  sx={{ fontFamily: MONO, fontSize: 11 }}
                 >
                   <Box sx={{ width: 64, color: "text.secondary" }}>
                     Row {l.row}

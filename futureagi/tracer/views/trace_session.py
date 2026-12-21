@@ -987,10 +987,20 @@ def _resolve_ch_session_fields(request, trace_session_id):
             .exists()
         ):
             return None
-    # Workspace-scoped lookup — the project is discovered from the resolved
-    # fields below, so there's no single project_id to scope the read by here.
+    # The session's project is not known before the read, but the projects the
+    # gate below admits are. Scope the read to them on the ``trace_sessions``
+    # sort-key prefix: a session outside them was denied by that gate anyway.
+    # An empty scope would mean an unscoped read, and the gate admits nothing.
+    request_project_ids = [
+        str(value)
+        for value in _project_queryset_for_request(request).values_list("id", flat=True)
+    ]
+    if not request_project_ids:
+        return None
     session_fields = resolve_session_fields(
-        [trace_session_id], include_canonical_id=True
+        [trace_session_id],
+        project_ids=request_project_ids,
+        include_canonical_id=True,
     ).get(str(trace_session_id))
     if not session_fields:
         return None

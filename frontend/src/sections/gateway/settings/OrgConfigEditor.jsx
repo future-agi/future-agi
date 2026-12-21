@@ -541,7 +541,7 @@ const ScopedOrgConfigEditor = ({
     >
       {/* The dialog title is the largest text in the editor (16/600); the
           tab section headings sit under it at 14/600. */}
-      <DialogTitle sx={{ fontSize: 16, fontWeight: 600 }}>
+      <DialogTitle sx={{ fontSize: 14, fontWeight: 600 }}>
         {canEdit ? "Edit organization config" : "View organization config"}
       </DialogTitle>
       {(closeBlocked || draftOpen) && (

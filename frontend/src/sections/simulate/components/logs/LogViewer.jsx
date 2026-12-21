@@ -147,7 +147,7 @@ export function CopyDebugDetailsButton({ id }) {
       >
         <Iconify
           icon={copied ? "solar:check-circle-linear" : "solar:copy-linear"}
-          width={14}
+          width={13}
         />
       </IconButton>
     </Tooltip>
@@ -180,7 +180,7 @@ function StepIcon({ status, endedOnWarning }) {
       <Iconify
         data-step-icon="failed"
         icon="solar:close-circle-bold"
-        width={14}
+        width={13}
         sx={{ color: "status.danger.fg" }}
       />
     );
@@ -190,7 +190,7 @@ function StepIcon({ status, endedOnWarning }) {
       <Iconify
         data-step-icon="warning"
         icon="solar:danger-triangle-bold"
-        width={14}
+        width={13}
         sx={{ color: "status.warning.fg" }}
       />
     );
@@ -199,7 +199,7 @@ function StepIcon({ status, endedOnWarning }) {
     <Iconify
       data-step-icon="done"
       icon="solar:check-circle-bold"
-      width={14}
+      width={13}
       sx={{ color: "status.success.fg" }}
     />
   );
@@ -445,8 +445,8 @@ function LogLine({ line, at, highlight, lineRef }) {
         px: 1.5,
         py: "1px",
         fontFamily: MONO,
-        fontSize: 12,
-        lineHeight: "18px",
+        fontSize: 11,
+        lineHeight: "16px",
         bgcolor: highlight
           ? "action.selected"
           : line.level === "error"
@@ -904,7 +904,7 @@ export default function LogViewer({
                 aria-label="First error"
                 sx={ICON_BTN_SX}
               >
-                <Iconify icon="solar:danger-circle-linear" width={16} />
+                <Iconify icon="solar:danger-circle-linear" width={14} />
               </IconButton>
             </span>
           </Tooltip>
@@ -918,7 +918,7 @@ export default function LogViewer({
               aria-label="Download"
               sx={ICON_BTN_SX}
             >
-              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -969,7 +969,7 @@ export default function LogViewer({
             color="inherit"
             disabled={!firstError}
             onClick={jumpToError}
-            startIcon={<Iconify icon="solar:danger-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:danger-circle-linear" width={13} />}
           >
             First error
           </Button>
@@ -984,7 +984,7 @@ export default function LogViewer({
               disabled={skeleton}
               onClick={handleDownload}
               startIcon={
-                <Iconify icon="solar:download-minimalistic-linear" width={14} />
+                <Iconify icon="solar:download-minimalistic-linear" width={13} />
               }
             >
               Download
@@ -1011,7 +1011,7 @@ export default function LogViewer({
             onClick={() => setDownloadError(null)}
             sx={{ color: "status.danger.fg" }}
           >
-            <Iconify icon="solar:close-linear" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </IconButton>
         </Stack>
       )}
@@ -1081,7 +1081,7 @@ export default function LogViewer({
               >
                 <Iconify
                   icon="solar:alt-arrow-right-linear"
-                  width={12}
+                  width={11}
                   sx={{
                     color: "text.disabled",
                     transform: isOpen ? "rotate(90deg)" : "none",
@@ -1125,7 +1125,7 @@ export default function LogViewer({
                   title={s.summary || undefined}
                   sx={{
                     fontFamily: MONO,
-                    fontSize: 12,
+                    fontSize: 11,
                     color: summaryColor,
                     visibility: isOpen ? "hidden" : "visible",
                   }}
@@ -1225,7 +1225,7 @@ export default function LogViewer({
                     <Typography
                       sx={{
                         fontFamily: MONO,
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "text.disabled",
                         px: 1.5,
                         pt: 0.5,
@@ -1277,7 +1277,7 @@ export default function LogViewer({
           <Typography
             sx={{
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               px: 1.5,
               py: 1.5,
