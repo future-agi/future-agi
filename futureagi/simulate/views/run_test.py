@@ -1265,13 +1265,6 @@ class RunTestExecutionView(APIView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.gm = GeneralMethods()
-        self._test_executor = None
-
-    @property
-    def test_executor(self):
-        if self._test_executor is None:
-            self._test_executor = TestExecutor()
-        return self._test_executor
 
     @viewer_denied("start a paid run")
     @validated_request(
@@ -1465,28 +1458,16 @@ class RunTestExecutionView(APIView):
                 return self.gm.not_found("Simulator agent not found")
 
             # Route to the hosted runner (released SDK) when enabled and the run
-            # is eligible; otherwise fall through to the native Temporal/Celery
-            # paths. Default off — existing flows are unaffected.
+            # is eligible; otherwise dispatch to the Temporal workflow engine.
             if use_hosted_runner:
                 result = self._execute_with_hosted_runner(
                     run_test=run_test,
                     scenario_ids=final_scenario_ids,
                     simulator_id=simulator_id,
                 )
-            # Check if Temporal test execution is enabled
-            elif getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
+            else:
                 result = self._execute_with_temporal(
                     run_test=run_test,
-                    scenario_ids=final_scenario_ids,
-                    simulator_id=simulator_id,
-                    max_credits=resolved_max_credits,
-                    track_run_budget=enforces_run_limit,
-                )
-            else:
-                # Execute the test using the legacy test executor (Celery)
-                result = self.test_executor.execute_test(
-                    run_test_id=str(run_test.id),
-                    user_id=str(request.user.id),
                     scenario_ids=final_scenario_ids,
                     simulator_id=simulator_id,
                     max_credits=resolved_max_credits,
@@ -1875,17 +1856,23 @@ class TestExecutionCancelView(APIView):
                     run_test__organization=user_organization,
                     run_test__deleted=False,
                 )
-                run_test_id = str(test_execution.run_test_id)
             elif run_test_id:
                 # Verify user has access to this run test
-                get_object_or_404(
+                run_test = get_object_or_404(
                     RunTest,
                     run_test_workspace_filter(request),
                     id=run_test_id,
                     organization=user_organization,
                     deleted=False,
                 )
-                test_execution_id = None
+                test_execution = (
+                    user_executions()
+                    .filter(run_test=run_test)
+                    .order_by("-created_at")
+                    .first()
+                )
+                if test_execution is None:
+                    return self.gm.not_found("Test execution not found")
             else:
                 return self.gm.bad_request(
                     "Either run_test_id or test_execution_id must be provided"
@@ -1922,19 +1909,7 @@ class TestExecutionCancelView(APIView):
                 state=TestExecution.ExecutionStatus.CANCELLING,
             )
 
-            # Check if Temporal test execution is enabled
-            if getattr(app_settings, "TEMPORAL_TEST_EXECUTION_ENABLED", False):
-                result = self._cancel_with_temporal(test_execution)
-            else:
-                # Cancel using legacy test executor (Celery)
-                test_executor = TestExecutor(
-                    initialize_voice_service=self._needs_voice_service_for_cancel(
-                        test_execution
-                    )
-                )
-                result = test_executor.cancel_test(
-                    run_test_id=run_test_id, test_execution_id=test_execution_id
-                )
+            result = self._cancel_with_temporal(test_execution)
 
             if result["success"]:
                 response_data = {
@@ -2072,14 +2047,6 @@ class TestExecutionCancelView(APIView):
         except Exception as e:
             logger.exception(f"Failed to cancel Temporal workflow: {str(e)}")
             return self._cancel_via_db(test_execution_id)
-
-    def _needs_voice_service_for_cancel(self, test_execution) -> bool:
-        return (
-            CallExecution.objects.filter(test_execution=test_execution)
-            .exclude(service_provider_call_id__isnull=True)
-            .exclude(service_provider_call_id="")
-            .exists()
-        )
 
     def _cancel_via_db(self, test_execution_id: str) -> dict:
         """Fallback: cancel test execution directly in DB when Temporal is unavailable."""

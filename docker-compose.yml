@@ -299,7 +299,6 @@ services:
       FI_SECRET_KEY: ${FI_SECRET_KEY:-}
       FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
 
-      TEMPORAL_TEST_EXECUTION_ENABLED: ${TEMPORAL_TEST_EXECUTION_ENABLED:-true}
       # Error localization. The default claude_agent_sdk backend needs the
       # `localizer` extra (claude-agent-sdk, ~100 MB), which the slim image the
       # app is built on leaves out; the original localizer needs nothing more.
