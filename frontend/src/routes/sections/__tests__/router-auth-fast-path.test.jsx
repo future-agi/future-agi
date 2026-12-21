@@ -110,6 +110,12 @@ describe("Router auth fast path", () => {
   });
 
   it("redirects /auth/signup to /auth/jwt/register while preserving query parameters", async () => {
+    mocks.deploymentMode = {
+      isOSS: false,
+      isCloud: true,
+      isSuccess: true,
+      isLoading: false,
+    };
     let observedLocation = null;
     function LocationProbe() {
       observedLocation = useLocation();
