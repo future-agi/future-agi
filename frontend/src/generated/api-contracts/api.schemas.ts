@@ -30818,6 +30818,18 @@ export interface SkillsHubConflictDetailApi {
   candidate_digest?: string;
   /** @minLength 1 */
   expected_head_digest?: string | null;
+  /** @minLength 1 */
+  request_id?: string;
+  /** @minLength 1 */
+  status?: string;
+  /** @minLength 1 */
+  subject_id?: string;
+  /** @minLength 1 */
+  subject_kind?: string;
+  /** @minLength 1 */
+  name?: string;
+  /** @minLength 1 */
+  author_id?: string;
 }
 
 export type SkillsHubCheckApiSeverity =

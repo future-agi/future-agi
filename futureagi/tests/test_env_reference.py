@@ -549,3 +549,27 @@ def test_collector_redaction_and_id_token_settings_are_documented() -> None:
     page = docs_site.render_reference(reference())
     for key in ("FI_PII_SCRUB", "FI_REQUIRE_ID_TOKEN_SECRET", "ID_TOKEN_SECRET"):
         assert f"`{key}`" in page, key
+
+
+def test_alk_harness_sandbox_token_is_documented() -> None:
+    rows_by_key = {
+        key: row
+        for row in env_reference.rows(reference())
+        for key in row.get("keys", ())
+    }
+    assert "ALK_HARNESS_SANDBOX_TOKEN" in rows_by_key
+    row = rows_by_key["ALK_HARNESS_SANDBOX_TOKEN"]
+
+    assert row["setups"] == ["S", "D", "dev"]
+    assert row["default"] == {
+        "S D": "Empty",
+        "dev": "Required by the `local-sandbox` profile",
+    }
+    text = row["text"].lower()
+    assert "local-sandbox" in text
+    assert "alk-harness-sandbox-check" in text
+    assert "no spaces" in text
+    assert "whitespace" in text
+
+    page = docs_site.render_reference(reference())
+    assert "`ALK_HARNESS_SANDBOX_TOKEN`" in page
