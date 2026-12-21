@@ -85,7 +85,7 @@ def _scoped_version_queryset(request, dataset_id, *, include_counts=True):
     """Return non-deleted versions for a dataset visible to this tenant."""
 
     if getattr(request, "organization", None) is None:
-        return DatasetVersion.objects.none()
+        return DatasetVersion.no_workspace_objects.none()
     return (
         DatasetVersion.objects.filter(
             dataset__in=scoped_dataset_queryset(request).filter(id=dataset_id),
