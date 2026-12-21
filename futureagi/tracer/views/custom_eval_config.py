@@ -1,10 +1,13 @@
 import json
 import traceback
 from types import SimpleNamespace
+from typing import Any, cast
 
 import structlog
+from django.conf import settings
 from django.db import close_old_connections
 from django.db.models import Q
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
@@ -31,11 +34,52 @@ from tracer.serializers.custom_eval_config import (
     GetCustomEvalTemplateSerializer,
     RunEvaluationSerializer,
 )
+from tracer.services.clickhouse.read_budget import (
+    is_clickhouse_query_error,
+    is_read_budget_error,
+)
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
 from tracer.utils.eval import evaluate_observation_span
 from tracer.utils.eval_tags import span_type_eval_tags
 
 logger = structlog.get_logger(__name__)
+
+# run_evaluation lists, soft-deletes and dispatches inside the HTTP request,
+# one blocking Temporal start per span, so a version with millions of spans
+# would time out mid-run. Above the cap the re-run is refused before anything
+# is deleted; settings can override both numbers. The cap is near the one
+# fan-out size on record (769 spans, tracer/utils/eval.py), not derived from
+# a measured start latency.
+RUN_EVALUATION_MAX_SPANS = 1_000
+RUN_EVALUATION_BATCH_SIZE = 500
+# Each Temporal start waits at most this long; outside an activity a start
+# otherwise has no deadline and could hold the request for ever.
+RUN_EVALUATION_DISPATCH_TIMEOUT_SECONDS = 10
+
+RUN_EVALUATION_READ_TIMED_OUT = (
+    "Listing the spans of this project version took too long. "
+    "No evaluation was started."
+)
+RUN_EVALUATION_READ_UNAVAILABLE = (
+    "The spans of this project version could not be read right now. "
+    "No evaluation was started; please retry."
+)
+
+
+def _run_evaluation_limits() -> tuple[int, int]:
+    """(max spans, batch size), read at call time so settings and tests apply."""
+    max_spans = int(
+        getattr(settings, "RUN_EVALUATION_MAX_SPANS", RUN_EVALUATION_MAX_SPANS)
+    )
+    batch_size = int(
+        getattr(settings, "RUN_EVALUATION_BATCH_SIZE", RUN_EVALUATION_BATCH_SIZE)
+    )
+    return max(max_spans, 1), max(batch_size, 1)
+
+
+def _run_evaluation_read_cap_ms() -> int:
+    """The server cap of the span id read: the interactive analytics wall."""
+    return int(cast(Any, settings).INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS)
 
 
 def _scoped_eval_template(request, eval_template_id):
@@ -451,15 +495,49 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
             # fetched above within the request's organization and workspace,
             # so its ``project_id`` is in the caller's org. CHSpanReader's
             # ``list_by_project`` ANDs ``is_deleted=0`` already.
-            from tracer.services.clickhouse.v2 import get_reader
+            from tracer.services.clickhouse.v2 import (
+                get_reader,
+                reader_with_server_cap,
+            )
+
+            max_spans, batch_size = _run_evaluation_limits()
 
             # Only the span ids are needed (the worker reads each span
             # itself): an id-only read, with no content and no hydration.
-            with get_reader() as reader:
-                span_ids = reader.ids_by_project(
-                    str(project_version.project_id),
+            # One id past the cap is read so an oversized version is detected
+            # without holding all of its ids. The LIMIT bounds the rows, not
+            # the scan (project_version_id is not in the sort key), so the
+            # read also carries a server execution cap; a read it stops is
+            # answered before anything is deleted or queued.
+            try:
+                with reader_with_server_cap(
+                    _run_evaluation_read_cap_ms(), get_reader
+                ) as reader:
+                    span_ids = reader.ids_by_project(
+                        str(project_version.project_id),
+                        project_version_id=str(project_version.id),
+                        observation_type=req_eval_tag.get("value").lower(),
+                        limit=max_spans + 1,
+                    )
+            except Exception as exc:
+                timed_out = is_read_budget_error(exc)
+                if not (timed_out or is_clickhouse_query_error(exc)):
+                    raise
+                # The type only: a ClickHouse message can carry the SQL.
+                logger.warning(
+                    "run_evaluation_span_read_unavailable",
                     project_version_id=str(project_version.id),
-                    observation_type=req_eval_tag.get("value").lower(),
+                    error_type=type(exc).__name__,
+                    over_budget=timed_out,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    (
+                        RUN_EVALUATION_READ_TIMED_OUT
+                        if timed_out
+                        else RUN_EVALUATION_READ_UNAVAILABLE
+                    ),
+                    code="service_unavailable",
                 )
 
             if not span_ids:
@@ -467,26 +545,46 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     f"No observation spans found for the custom eval config with id {custom_eval_config.id}"
                 )
 
-            # Mark all previous eval_logger as deleted. Was
-            # ``EvalLogger.objects.filter(observation_span__in=<qs>)`` which
-            # joined on the FK; substitute the PK ``__in`` form using the
-            # collected CH span ids (EvalLogger.observation_span_id is the
-            # underlying column the FK resolves to).
-            soft_delete_eval_results(
-                EvalLogger.objects.filter(
-                    observation_span_id__in=span_ids,
-                    custom_eval_config=custom_eval_config,
+            # Refuse rather than run a subset: a truncated run would report
+            # success while leaving most spans unevaluated. Returned before
+            # any delete, so the old results stay intact.
+            if len(span_ids) > max_spans:
+                return self._gm.bad_request(
+                    f"This project version has more than {max_spans} "
+                    f"{req_eval_tag.get('value')} spans, the most a single "
+                    "re-run can evaluate. No evaluation was started."
                 )
-            )
 
-            # The spans were listed in the version's project; the worker reads
-            # each one there (a span id can exist in another project).
-            for span_id in span_ids:
-                evaluate_observation_span.delay(
-                    span_id,
-                    custom_eval_config.id,
-                    project_id=str(project_version.project_id),
+            # Per batch: soft-delete the previous results, then dispatch the
+            # batch. The delete must precede the dispatch for the same ids, or
+            # a fast worker's new result could be deleted here after it lands.
+            # Batching keeps each row lock to one batch (unless ATOMIC_REQUESTS
+            # wraps the whole request), and a failure part-way
+            # leaves at most one batch deleted without a re-run queued.
+            # Was ``EvalLogger.objects.filter(observation_span__in=<qs>)``
+            # which joined on the FK; the PK ``__in`` form uses the CH span
+            # ids (EvalLogger.observation_span_id is the FK's column).
+            for start in range(0, len(span_ids), batch_size):
+                batch = span_ids[start : start + batch_size]
+                soft_delete_eval_results(
+                    EvalLogger.objects.filter(
+                        observation_span_id__in=batch,
+                        custom_eval_config=custom_eval_config,
+                    )
                 )
+
+                # The spans were listed in the version's project; the worker
+                # reads each one there (a span id can exist in another
+                # project). Each start has a deadline, so one stuck start
+                # fails the request instead of holding it open.
+                for span_id in batch:
+                    evaluate_observation_span.apply_async(
+                        args=(span_id, custom_eval_config.id),
+                        kwargs={"project_id": str(project_version.project_id)},
+                        dispatch_timeout_seconds=(
+                            RUN_EVALUATION_DISPATCH_TIMEOUT_SECONDS
+                        ),
+                    )
 
             return self._gm.success_response({"message": "Evaluation Ran Successfully"})
         except Exception as e:
