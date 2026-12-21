@@ -143,7 +143,6 @@ def register_mock_runners(monkeypatch):
     """
     monkeypatch.setattr(node_runner, "_runners", {})
     register_runner("llm_prompt", LLMPromptEchoRunner())
-    yield
 
 
 @pytest.fixture(autouse=True)
@@ -157,7 +156,6 @@ def register_sinks(monkeypatch):
     """
     monkeypatch.setattr(output_sink, "_SINK_REGISTRY", {})
     register_sink("cell", CellOutputSink())
-    yield
 
 
 @pytest.fixture(autouse=True)

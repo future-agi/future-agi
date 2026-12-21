@@ -171,7 +171,6 @@ def register_mock_runners(monkeypatch):
     register_runner("echo_template", EchoRunner())
     register_runner("fail_template", FailRunner())
     register_runner("slow_template", SlowRunner())
-    yield
 
 
 @pytest.fixture(autouse=True)
@@ -186,7 +185,6 @@ def register_mock_sinks(monkeypatch):
     monkeypatch.setattr(output_sink, "_SINK_REGISTRY", {})
     register_sink("mock_sink", MockSink())
     register_sink("failing_sink", FailingSink())
-    yield
 
 
 @pytest.fixture(autouse=True)

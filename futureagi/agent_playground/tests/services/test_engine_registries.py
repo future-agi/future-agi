@@ -8,15 +8,21 @@ tests fail when some earlier test left a registry empty.
 
 import pytest
 
-from agent_playground.services.engine.node_runner import has_runner
-from agent_playground.services.engine.output_sink import list_sinks
+from agent_playground.services.engine.node_runner import get_runner
+from agent_playground.services.engine.output_sink import get_sink
+from agent_playground.services.engine.output_sinks.cell_sink import CellOutputSink
+from agent_playground.services.engine.runners.http_request import HttpRequestRunner
+from agent_playground.services.engine.runners.llm_prompt import LLMPromptRunner
 
 
 @pytest.mark.unit
 class TestRealEntriesAreRegistered:
-    @pytest.mark.parametrize("template_name", ["llm_prompt", "http_request"])
-    def test_runner(self, template_name):
-        assert has_runner(template_name)
+    @pytest.mark.parametrize(
+        ("template_name", "runner_class"),
+        [("llm_prompt", LLMPromptRunner), ("http_request", HttpRequestRunner)],
+    )
+    def test_runner(self, template_name, runner_class):
+        assert type(get_runner(template_name)) is runner_class
 
     def test_cell_sink(self):
-        assert "cell" in list_sinks()
+        assert type(get_sink("cell")) is CellOutputSink
