@@ -2,6 +2,7 @@
 
 import pytest
 
+from agent_playground.services.engine.utils import json_path
 from agent_playground.services.engine.utils.json_path import (
     ParsedVariable,
     extract_json_path,
@@ -208,6 +209,41 @@ class TestResolveVariable:
         inputs = {"items": [1, 2, 3]}
         result = resolve_variable("items", inputs)
         assert result == [1, 2, 3]
+
+
+@pytest.mark.unit
+class TestResolveVariableOrNone:
+    """JSON-string fallback with a parse cap; None whenever it cannot resolve."""
+
+    def test_json_string_at_limit_resolves_path(self):
+        raw = '{"label": "refund"}'
+        inputs = {"A.response.label": raw}
+        assert (
+            json_path.resolve_variable_or_none("A.response.label", inputs, len(raw))
+            == "refund"
+        )
+
+    def test_json_string_over_limit_is_none(self):
+        raw = '{"label": "refund"}'
+        inputs = {"A.response.label": raw}
+        assert (
+            json_path.resolve_variable_or_none("A.response.label", inputs, len(raw) - 1)
+            is None
+        )
+
+    def test_malformed_json_is_none(self):
+        inputs = {"A.response.label": '{"label": '}
+        assert (
+            json_path.resolve_variable_or_none("A.response.label", inputs, 100) is None
+        )
+
+    def test_missing_variable_is_none(self):
+        assert json_path.resolve_variable_or_none("A.response.label", {}, 100) is None
+
+    def test_parse_json_container_rejects_scalars(self):
+        assert json_path.parse_json_container("1", 100) is None
+        assert json_path.parse_json_container("[1]", 100) == [1]
+        assert json_path.parse_json_container("[1]", 2) is None
 
 
 # =============================================================================
