@@ -257,6 +257,13 @@ def _per_1k_character_costs(
     return prompt_cost, completion_cost
 
 
+# ``pricing_source`` of a usage event whose model cost nobody collected: the
+# work made model calls, but nothing reads their cost, so the event bills a
+# model cost of 0. That is not an unknown price (``"unknown"`` means the price
+# list lacks a model), and is kept apart so counts of unknown prices stay clean.
+PRICING_SOURCE_NOT_COLLECTED = "not_collected"
+
+
 def cost_is_unknown(cost: dict | None) -> bool:
     """Whether a cost dict is for a model with no known price: no total and the
     source ``"unknown"``. Billing bills such a cost as 0 (``known_total_cost``)
@@ -282,6 +289,22 @@ def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
             **log_fields,
         )
     return total or 0
+
+
+def usage_cost(cost: dict | None, **log_fields: Any) -> tuple[float, dict[str, str]]:
+    """The dollars a usage event bills for ``cost``, and the event properties
+    that flag an unknown price.
+
+    A model with no known price reports ``total_cost: None`` and
+    ``pricing_source: "unknown"``. That bills 0 (and is logged by
+    ``known_total_cost``), like an eval run on such a model, and the event says
+    so instead of looking like a free call that was priced. Spread the second
+    value into the event's ``properties``.
+    """
+    return (
+        known_total_cost(cost, **log_fields),
+        {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
+    )
 
 
 def calculate_total_cost(

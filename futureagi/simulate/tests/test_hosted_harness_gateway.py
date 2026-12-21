@@ -1138,6 +1138,31 @@ def test_provider_egress_uses_selected_simulator_audio_provider():
     assert domains == {"api.deepgram.com"}
 
 
+def test_provider_egress_keeps_default_deepgram_stt_when_only_tts_provider_is_set():
+    domains = _provider_egress_domains(
+        {
+            "SIMULATOR_DEEPGRAM_API_KEY": "configured",
+            "SIMULATOR_CARTESIA_API_KEY": "configured",
+            "SIMULATOR_TTS_PROVIDER": "cartesia",
+        }
+    )
+
+    assert domains == {"api.deepgram.com", "api.cartesia.ai"}
+
+
+def test_provider_egress_excludes_deepgram_when_both_stt_and_tts_select_cartesia():
+    domains = _provider_egress_domains(
+        {
+            "SIMULATOR_DEEPGRAM_API_KEY": "configured",
+            "SIMULATOR_CARTESIA_API_KEY": "configured",
+            "SIMULATOR_STT_PROVIDER": "cartesia",
+            "SIMULATOR_TTS_PROVIDER": "cartesia",
+        }
+    )
+
+    assert domains == {"api.cartesia.ai"}
+
+
 def test_provider_egress_uses_selected_simulator_llm_provider():
     domains = _provider_egress_domains(
         {

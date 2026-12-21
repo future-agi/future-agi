@@ -545,6 +545,34 @@ _PRICING_MODELS = [
         "providers": "openrouter",
         "pricing": {"input_per_1M_tokens": 2.0, "output_per_1M_tokens": 6.0},
     },
+    # Platform-fixed fallback models retained for pricing only (not selectable in pickers).
+    {
+        "model_name": "claude-sonnet-4-20250514",
+        "providers": "anthropic",
+        "pricing": {
+            "input_per_1M_tokens": 3.0,
+            "cached_input_per_1M_tokens": 0.3,
+            "output_per_1M_tokens": 15.0,
+        },
+    },
+    {
+        "model_name": "gpt-5.1",
+        "providers": "openai",
+        "pricing": {
+            "input_per_1M_tokens": 1.25,
+            "cached_input_per_1M_tokens": 0.125,
+            "output_per_1M_tokens": 10.0,
+        },
+    },
+    {
+        "model_name": "anthropic.claude-3-5-sonnet-20240620-v1:0",
+        "providers": "bedrock",
+        "pricing": {
+            "input_per_1M_tokens": 3.0,
+            "cached_input_per_1M_tokens": 0.3,
+            "output_per_1M_tokens": 15.0,
+        },
+    },
 ]
 
 

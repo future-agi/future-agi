@@ -260,7 +260,8 @@ x-backend-env: &backend-env
   S3_ACCESS_KEY: ${MINIO_ROOT_USER:-futureagi}
   S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-futureagi}
   S3_BUCKET: futureagi
-  PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-futureagi-private}
+  # Empty = unset: the app defaults to futureagi-private on bundled MinIO only.
+  PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-}
 
   # Temporal
   TEMPORAL_HOST: temporal:7233
@@ -274,7 +275,6 @@ x-backend-env: &backend-env
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
   AWS_REGION: ${AWS_REGION:-us-east-1}
 
-  TEMPORAL_TEST_EXECUTION_ENABLED: ${TEMPORAL_TEST_EXECUTION_ENABLED:-true}
 
 x-catalog-bootstrap-env: &catalog-bootstrap-env
   <<: *backend-env
