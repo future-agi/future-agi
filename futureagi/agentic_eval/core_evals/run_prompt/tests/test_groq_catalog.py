@@ -55,9 +55,7 @@ class TestGroqCatalog(unittest.TestCase):
             self.catalog.AVAILABLE_MODELS,
         ):
             names = {
-                model["model_name"]
-                for model in catalog
-                if model["providers"] == "groq"
+                model["model_name"] for model in catalog if model["providers"] == "groq"
             }
             for retired in RETIRED_GROQ_MODELS:
                 with self.subTest(model=retired):
