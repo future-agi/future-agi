@@ -405,7 +405,8 @@ def bearer_is_support_session(user, token: str) -> bool:
     if token_id is None:
         return True
     own_sign_in = (
-        AuthToken.objects.filter(id=token_id, user_id=user.pk)
+        AuthToken.objects.using("default")
+        .filter(id=token_id, user_id=user.pk)
         .exclude(auth_origin=SOS_ORIGIN)
         .exists()
     )
@@ -1935,8 +1936,10 @@ def decode_token(
                 ):
                     reload_user = "organization" not in user._state.fields_cache
                     if reload_user:
-                        user = User.objects.select_related("organization").get(
-                            pk=user.pk
+                        user = (
+                            User.objects.using("default")
+                            .select_related("organization")
+                            .get(pk=user.pk)
                         )
                     if reload_user or transport != "http":
                         token_cache.call(
@@ -1952,7 +1955,8 @@ def decode_token(
         if cache_data:
             token_cache.call("delete", cache_key)
         token_row = (
-            AuthToken.objects.filter(id=token_id)
+            AuthToken.objects.using("default")
+            .filter(id=token_id)
             .values(
                 "id",
                 "user_id",
@@ -1976,7 +1980,11 @@ def decode_token(
             credential = validate_saml_credential(
                 token_row, user_id, now=now, transport=transport
             )
-            user = User.objects.select_related("organization").get(id=user_id)
+            user = (
+                User.objects.using("default")
+                .select_related("organization")
+                .get(id=user_id)
+            )
             if touch and not _touch_live_token(
                 AuthToken.objects.filter(id=token_id, is_active=True),
                 now,
@@ -2011,17 +2019,19 @@ def decode_token(
             )
         if (
             token_row["auth_origin"] == SOS_ORIGIN
-            and not AuthToken.objects.filter(
-                id=token_row["id"], created_at__gte=_sos_session_cutoff(now)
-            ).exists()
+            and not AuthToken.objects.using("default")
+            .filter(id=token_row["id"], created_at__gte=_sos_session_cutoff(now))
+            .exists()
         ):
             # A read-only no-touch check refuses it but cleans nothing up.
             if touch:
                 AuthToken.objects.filter(id=token_row["id"]).update(is_active=False)
             raise AuthenticationFailed("Support session expired")
 
-        users = User.objects.select_related("organization").filter(
-            id=user_id, is_active=True
+        users = (
+            User.objects.using("default")
+            .select_related("organization")
+            .filter(id=user_id, is_active=True)
         )
         if not touch:
             user = users.get()
