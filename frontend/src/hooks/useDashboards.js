@@ -1002,6 +1002,20 @@ export function buildFilterValueRetryScope({
   });
 }
 
+const DASHBOARD_FILTER_VALUE_SOURCES = new Set([
+  "traces",
+  "spans",
+  "sessions",
+  "users",
+  "voice_calls",
+  "prompts",
+  "datasets",
+  "dataset_column",
+  "simulation",
+  "both",
+  "all",
+]);
+
 export function useDashboardFilterValues({
   propertyId,
   metricName,
@@ -1179,7 +1193,10 @@ export function useDashboardFilterValues({
         ? undefined
         : nextCursor;
     },
-    enabled: enabled && Boolean(metricName),
+    enabled:
+      enabled &&
+      Boolean(metricName) &&
+      DASHBOARD_FILTER_VALUE_SOURCES.has(source),
     retry: false,
     staleTime: FILTER_VALUE_STALE_TIME_MS,
     gcTime: FILTER_VALUE_CACHE_TIME_MS,
