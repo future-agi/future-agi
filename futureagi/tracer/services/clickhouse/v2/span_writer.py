@@ -141,8 +141,8 @@ def mirror_stored_spans_on_commit(span_ids, *, previous_spans=()):
     that rolls back sends nothing. The rows are then read back,
     ``_STORED_ROWS_CHUNK`` at a time, and each chunk is one insert, so the
     mirror carries what PG stored, versioned by its ``updated_at``, and holds
-    one chunk at a time. ``previous_spans`` are pre-images whose old key is
-    retired (``mirror_spans_to_clickhouse``). Outside a transaction the rows
+    one chunk at a time. ``previous_spans`` are pre-images whose old identity
+    is retired (``mirror_spans_to_clickhouse``). Outside a transaction the rows
     are read and sent at once. Nothing is read while the flag is off.
     """
     if not span_dual_write_enabled():
@@ -246,9 +246,8 @@ def _version(row):
     ) * 1000
 
 
-def _physical_key(row):
-    # Mirrors the table ORDER BY, including its time bucket/partition. The
-    # synthetic root can move to an earlier hour when another batch arrives.
+def _sort_key(row):
+    # Mirrors the table ORDER BY, including its time bucket/partition.
     return (
         row.project_id,
         row.observation_type,
@@ -259,11 +258,26 @@ def _physical_key(row):
     )
 
 
+def _reader_identity(row):
+    # What the trace-detail and trace-root reads group a span by: the sort key
+    # with the exact start_time, not its hour. A move inside the hour keeps the
+    # sort key but leaves the old identity live until a background merge.
+    return (
+        row.project_id,
+        row.observation_type,
+        row.service_name,
+        row.start_time,
+        row.trace_id,
+        row.id,
+    )
+
+
 def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
     """Insert committed adapter rows with explicit ReplacingMergeTree versions.
 
-    Retire the old physical key when an update changes its time bucket/type;
-    otherwise a synthetic root whose earliest child changed would appear twice.
+    Retire the old identity when an update changes any part of it (exact
+    start_time, trace, type or service); otherwise a synthetic root whose
+    earliest child changed would appear twice, even inside the same hour.
     An explicit span flag overrides the cutover default independently of traces.
     A row the adapter cannot convert is skipped, not the batch. A pre-image it
     cannot convert leaves its old key in place; the current row is still sent.
@@ -271,6 +285,12 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
     if not span_dual_write_enabled():
         return True
     rows = []
+    # Set when a retired row shares its live row's sort key (a move inside
+    # the hour). Insert-time dedup (optimize_on_insert) keeps one row per sort
+    # key of a block and would drop that tombstone, so such a batch is sent
+    # with the dedup off; the tombstone and its live row stay one insert.
+    # Other batches are sent exactly as before.
+    same_key_retired = False
     skipped = 0
     unretired = 0
     try:
@@ -289,11 +309,13 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
                 except AdapterError:
                     unretired += 1
                 else:
-                    if _physical_key(old) != _physical_key(current):
+                    if _reader_identity(old) != _reader_identity(current):
                         # One below the live row, which stays the newest
                         # version of the span id, and still above the old
                         # row (a PG revision moves updated_at by >= 1 us).
                         old.is_deleted = 1
+                        if _sort_key(old) == _sort_key(current):
+                            same_key_retired = True
                         rows.append((*row_to_tuple(old), version - 1))
             rows.append((*row_to_tuple(current), version))
         # Counts only: the rows hold span content. PG keeps them.
@@ -302,7 +324,15 @@ def mirror_spans_to_clickhouse(spans, *, previous_spans=()):
         if unretired:
             log.warning("span_dual_write_previous_rows_skipped", n_rows=unretired)
         if rows:
-            trace_writer.insert_rows("spans", rows, list(_COLUMNS))
+            if same_key_retired:
+                trace_writer.insert_rows(
+                    "spans",
+                    rows,
+                    list(_COLUMNS),
+                    settings=trace_writer.NO_INSERT_DEDUP,
+                )
+            else:
+                trace_writer.insert_rows("spans", rows, list(_COLUMNS))
         return True
     except Exception as exc:  # noqa: BLE001 - best-effort by design
         # Best-effort: PG keeps the spans. Nothing re-sends a batch that failed
