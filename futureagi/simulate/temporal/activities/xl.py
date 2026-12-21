@@ -1556,7 +1556,6 @@ def _run_single_evaluation(
             call_context_for,
             is_harness_call,
         )
-
         from simulate.services.harness_evals import resolve_simulation_eval_model
 
         effective_model = resolve_simulation_eval_model(
@@ -1564,9 +1563,7 @@ def _run_single_evaluation(
         )
         if is_harness_call(call_execution):
             _call_context = (
-                call_context_for(
-                    call_execution, config, eval_template, effective_model
-                )
+                call_context_for(call_execution, config, eval_template, effective_model)
                 or _call_context
             )
 

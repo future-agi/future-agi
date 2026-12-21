@@ -6759,7 +6759,6 @@ class TestExecutor:
                 call_context_for,
                 is_harness_call,
             )
-
             from simulate.services.harness_evals import resolve_simulation_eval_model
 
             effective_model = resolve_simulation_eval_model(

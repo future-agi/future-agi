@@ -777,9 +777,7 @@ FALLBACK_EVAL_MODEL = "turing_large"
 _AUDIO_UNSUPPORTED_TURING_MODELS = frozenset({"turing_flash", "turing_small"})
 
 
-def resolve_simulation_eval_model(
-    model: str | None, mapping: Any
-) -> str | None:
+def resolve_simulation_eval_model(model: str | None, mapping: Any) -> str | None:
     """Promote audio-unsupported Turing models to ``turing_large`` when an eval reads audio."""
     if (
         isinstance(model, str)
