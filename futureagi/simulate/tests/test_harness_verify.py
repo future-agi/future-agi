@@ -867,6 +867,39 @@ class TestVerifyApi:
         for hidden in (key, names, "refunded"):
             assert hidden not in text
 
+    def test_verify_result_zero_held_back_cases_is_not_limited_validation(
+        self, monkeypatch
+    ):
+        from types import SimpleNamespace
+        from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
+        from simulate.selectors.held_back import verify_result
+
+        class _EmptyExecs:
+            def select_related(self, *_args):
+                return self
+
+            def only(self, *_args):
+                return []
+
+        monkeypatch.setattr(
+            HostedHarnessExecution.no_workspace_objects,
+            "filter",
+            lambda **_kwargs: _EmptyExecs(),
+        )
+
+        def _run_for(keys):
+            return SimpleNamespace(
+                id="run-1",
+                state="completed",
+                run_test_id=None,
+                payload={"metadata": {"selected_scenario_keys": keys, "trials": 1}},
+            )
+
+        assert verify_result(_run_for([]))["limited_validation"] is False
+        assert verify_result(_run_for(["s1"]))["limited_validation"] is True
+        at_min = [f"s{i}" for i in range(HELD_BACK_VERIFIED_MIN)]
+        assert verify_result(_run_for(at_min))["limited_validation"] is False
+
     def test_held_back_range_treats_case_as_sampling_unit_and_hides_below_min(self):
         def _exec(case_id, passed_verdict):
             if passed_verdict is None:

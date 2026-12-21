@@ -660,7 +660,7 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
         "total": total,
         "trials": int(metadata.get("trials") or 0),
         "held_back_pass_rate": rate,
-        "limited_validation": cases < HELD_BACK_VERIFIED_MIN,
+        "limited_validation": 0 < cases < HELD_BACK_VERIFIED_MIN,
         "held_back_by": "lock" if lock is not None else "sample",
         "locked_version": (
             locked_version_ref(locked_version_id, *lock) if lock is not None else None
