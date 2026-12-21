@@ -2742,7 +2742,7 @@ RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF = env_datetime(
 # while this is false. Set it true to make that site refuse a run over its limit.
 SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES = os.getenv(
     "SIMULATE_USAGE_PRECHECK_ENFORCE_NEW_SITES", "false"
-).strip().lower() in ("true", "1", "yes")
+).strip().lower() in ("true", "1", "yes", "on")
 
 # Django Channels layer. CHANNEL_LAYER_BACKEND: auto (default) | memory | redis |
 # rabbitmq. With one web process the layer lives in memory and needs no broker;

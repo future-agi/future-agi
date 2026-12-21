@@ -32,6 +32,7 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
     known_total_cost,
 )
 from tfc.temporal.simulate.usage_precheck import (
+    UsageCheckUnavailable,
     check_synthetic_data_usage,
     observe_new_sites,
 )
@@ -341,6 +342,9 @@ async def generate_synthetic_data_activity(
             data=data,
         )
 
+    except UsageCheckUnavailable:
+        # A store the check reads is down: fail the attempt so Temporal retries it.
+        raise
     except Exception as e:
         activity.logger.exception(f"generate_synthetic_data_activity failed: {e}")
         return GenerateSyntheticDataOutput(
@@ -737,6 +741,9 @@ async def generate_column_data_activity(
             data=data,
         )
 
+    except UsageCheckUnavailable:
+        # A store the check reads is down: fail the attempt so Temporal retries it.
+        raise
     except Exception as e:
         activity.logger.exception(f"generate_column_data_activity failed: {e}")
         return GenerateColumnDataOutput(
@@ -859,29 +866,51 @@ async def persist_column_cells_activity(
         )
 
 
-def _end_unfinished_columns(dataset_id: str, column_ids: list[str]) -> None:
+def _end_unfinished_columns(
+    dataset_id: str, column_ids: list[str], *, raise_on_error: bool = False
+) -> None:
     """End the new columns and their cells that no generation is going to fill.
 
     The view creates them as Running before it starts the workflow. When the
     activity stops before the task that would end them (a usage refusal, or an
     outage that used up the retries) nothing else will. Only columns and cells
-    still running are touched. A database error in one step is logged and does
-    not stop the other.
+    still running are touched. Both steps are tried; a database error in one is
+    logged and does not stop the other. With ``raise_on_error`` the first such
+    error is raised afterwards, so a caller that Temporal retries gets its retry;
+    the refusal path leaves it off so the refusal is the error that leaves.
     """
     from django.db import Error as DjangoDBError
+    from django.db import close_old_connections
 
     from simulate.tasks.scenario_tasks import _end_running_cells
 
+    first_error: DjangoDBError | None = None
+    close_old_connections()
     try:
-        _end_running_cells(dataset_id, column_ids)
-    except DjangoDBError:
-        logger.exception("usage_refusal_cleanup_failed", step="end the new cells")
-    try:
-        Column.objects.filter(
-            id__in=column_ids, status=StatusType.RUNNING.value
-        ).update(status=StatusType.FAILED.value)
-    except DjangoDBError:
-        logger.exception("usage_refusal_cleanup_failed", step="fail the new columns")
+        for step, end in (
+            ("end the new cells", lambda: _end_running_cells(dataset_id, column_ids)),
+            (
+                "fail the new columns",
+                lambda: Column.objects.filter(
+                    dataset_id=dataset_id,
+                    id__in=column_ids,
+                    status=StatusType.RUNNING.value,
+                ).update(status=StatusType.FAILED.value),
+            ),
+        ):
+            try:
+                end()
+            except DjangoDBError as exc:
+                logger.exception(
+                    "unfinished_columns_cleanup_failed",
+                    step=step,
+                    dataset_id=dataset_id,
+                )
+                first_error = first_error or exc
+    finally:
+        close_old_connections()
+    if raise_on_error and first_error is not None:
+        raise first_error
 
 
 @activity.defn
@@ -890,7 +919,7 @@ async def end_unfinished_columns_activity(input: AddScenarioColumnsInput) -> Non
     from tfc.telemetry import otel_sync_to_async
 
     await otel_sync_to_async(_end_unfinished_columns, thread_sensitive=False)(
-        input.dataset_id, input.column_ids
+        input.dataset_id, input.column_ids, raise_on_error=True
     )
 
 
@@ -3732,6 +3761,9 @@ async def generate_cases_for_intent_activity(
             error=result.get("error"),
         )
 
+    except UsageCheckUnavailable:
+        # A store the check reads is down: fail the attempt so Temporal retries it.
+        raise
     except Exception as e:
         activity.logger.exception(
             f"Failed to generate cases for intent {input.intent_id}: {e}"
@@ -3901,6 +3933,9 @@ def _generate_cases_for_intent_sync(
 
     except ValueError as e:
         return {"status": "FAILED", "error": str(e)}
+    except UsageCheckUnavailable:
+        # Leave it to the activity, which lets Temporal retry the attempt.
+        raise
     except Exception as e:
         logger.exception(f"System error in _generate_cases_for_intent_sync: {e}")
         return {
@@ -5272,6 +5307,9 @@ async def prepare_scenario_activity(
             num_branches=len(result.get("selected_metadata") or []),
         )
 
+    except UsageCheckUnavailable:
+        # A store the check reads is down: fail the attempt so Temporal retries it.
+        raise
     except Exception as e:
         activity.logger.exception(f"Failed to prepare scenario: {e}")
         return PrepareScenarioOutput(
@@ -5431,6 +5469,9 @@ def _prepare_scenario_sync(
             "branch_metadata_lookup": select_result.get("branch_metadata_lookup"),
         }
 
+    except UsageCheckUnavailable:
+        # Leave it to the activity, which lets Temporal retry the attempt.
+        raise
     except Exception as e:
         logger.exception(f"System error in _prepare_scenario_sync: {e}")
         return {

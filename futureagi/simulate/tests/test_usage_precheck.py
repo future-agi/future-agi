@@ -23,6 +23,7 @@ import structlog.testing
 from django.core.exceptions import SynchronousOnlyOperation
 from django.db import InterfaceError, OperationalError
 from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import TimeoutError as RedisTimeoutError
 from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.testing import ActivityEnvironment
 
@@ -39,9 +40,13 @@ from tfc.temporal.simulate import activities, usage_precheck, workflows
 from tfc.temporal.simulate.types import (
     AddColumnsWorkflowInput,
     AddScenarioColumnsInput,
+    CreateGraphScenarioWorkflowInput,
+    GenerateCasesForIntentInput,
     GenerateColumnDataInput,
     GenerateSyntheticDataInput,
+    PrepareScenarioInput,
 )
+from tfc.temporal.simulate.usage_precheck import UsageCheckUnavailable
 
 ACTIVITIES_FILE = Path(activities.__file__)
 
@@ -144,22 +149,63 @@ class TestTheHelper:
         "outage",
         [
             RedisConnectionError("redis is down"),
+            RedisTimeoutError("redis timed out"),
             OperationalError("the database is down"),
             InterfaceError("the connection is closed"),
         ],
     )
-    def test_an_outage_of_a_store_fails_the_check_and_is_not_swallowed(
+    def test_an_outage_of_a_store_leaves_the_helper_as_unavailable(
         self, monkeypatch, outage
     ):
-        """No fail-open: the activity fails and Temporal retries it."""
+        """No fail-open: the check did not run, and the caller is told so."""
 
         def check(*_):
             raise outage
 
         _install_usage_modules(monkeypatch, check)
 
-        with pytest.raises(type(outage)):
+        with pytest.raises(UsageCheckUnavailable) as caught:
             usage_precheck.check_synthetic_data_usage("a", "org-1")
+
+        assert caught.value.__cause__ is outage
+
+    def test_an_outage_while_finding_the_organization_is_unavailable_too(
+        self, monkeypatch
+    ):
+        _install_usage_modules(monkeypatch, lambda *_: _allow())
+
+        def lookup():
+            raise OperationalError("the database is down")
+
+        with pytest.raises(UsageCheckUnavailable):
+            usage_precheck.check_synthetic_data_usage("a", lookup)
+
+    def test_connections_are_closed_before_and_after_whatever_happens(
+        self, monkeypatch
+    ):
+        closed = MagicMock()
+        monkeypatch.setattr("django.db.close_old_connections", closed)
+
+        def check(*_):
+            raise RedisConnectionError("redis is down")
+
+        _install_usage_modules(monkeypatch, check)
+
+        with pytest.raises(UsageCheckUnavailable):
+            usage_precheck.check_synthetic_data_usage("a", "org-1")
+
+        assert closed.call_count == 2
+
+    def test_observing_logs_the_dimension_too(self, monkeypatch):
+        refusal = _refuse("Out of credits")
+        refusal.dimension = "synthetic_data_generation"
+        _install_usage_modules(monkeypatch, lambda *_: refusal)
+
+        with structlog.testing.capture_logs() as logs:
+            usage_precheck.check_synthetic_data_usage("a", "org-1", observe=True)
+
+        (entry,) = [e for e in logs if e["event"] == "usage_precheck_would_refuse"]
+        assert entry["dimension"] == "synthetic_data_generation"
 
     @pytest.mark.parametrize(
         "fault",
@@ -405,7 +451,7 @@ class TestTheAsyncActivities:
 
         assert "Over limit" in str(refused.value)
         assert [e["event"] for e in logs if "cleanup" in e["event"]] == [
-            "usage_refusal_cleanup_failed"
+            "unfinished_columns_cleanup_failed"
         ]
         # The next step still ran
         assert set(
@@ -498,7 +544,7 @@ class TestTheAsyncActivities:
             "simulate.tasks.scenario_tasks.add_scenario_columns_task", task
         )
 
-        with pytest.raises(RedisConnectionError):
+        with pytest.raises(UsageCheckUnavailable):
             _run_activity(activities.add_scenario_columns_activity, add_columns_input)
 
         task.assert_not_called()
@@ -609,6 +655,220 @@ class TestTheAsyncActivities:
         assert result.status == "FAILED"
         assert result.error == "Plan limit reached"
 
+    def test_the_cleanup_activity_tries_both_steps_and_raises_so_it_is_retried(
+        self, monkeypatch, half_made_columns
+    ):
+        data = half_made_columns
+        monkeypatch.setattr(
+            "simulate.tasks.scenario_tasks._end_running_cells",
+            MagicMock(side_effect=OperationalError("stale connection")),
+        )
+
+        with pytest.raises(OperationalError):
+            _run_activity(activities.end_unfinished_columns_activity, data.input)
+
+        # The other step still ran, so a retry only has the cells left
+        assert set(
+            Column.objects.filter(id__in=[c.id for c in data.new]).values_list(
+                "status", flat=True
+            )
+        ) == {StatusType.FAILED.value}
+
+    def test_the_cleanup_only_touches_columns_of_its_own_dataset(
+        self, organization, workspace, user, half_made_columns
+    ):
+        data = half_made_columns
+        other = Dataset.no_workspace_objects.create(
+            name="Another dataset",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+            source=DatasetSourceChoices.SCENARIO.value,
+        )
+        elsewhere = Column.objects.create(
+            dataset=other,
+            name="tone",
+            data_type="text",
+            source=SourceChoices.OTHERS.value,
+            status=StatusType.RUNNING.value,
+        )
+        wrong_dataset = AddScenarioColumnsInput(
+            dataset_id=str(other.id),
+            scenario_id=data.input.scenario_id,
+            columns_info=data.input.columns_info,
+            column_ids=data.input.column_ids,
+        )
+
+        _run_activity(activities.end_unfinished_columns_activity, wrong_dataset)
+
+        # The ids named belong to another dataset: they stay as they were
+        assert set(
+            Column.objects.filter(id__in=[c.id for c in data.new]).values_list(
+                "status", flat=True
+            )
+        ) == {StatusType.RUNNING.value}
+        assert Column.objects.get(id=elsewhere.id).status == StatusType.RUNNING.value
+
+    def test_the_cleanup_closes_connections_before_and_after(
+        self, monkeypatch, half_made_columns
+    ):
+        closed = MagicMock()
+        monkeypatch.setattr("django.db.close_old_connections", closed)
+
+        _run_activity(
+            activities.end_unfinished_columns_activity, half_made_columns.input
+        )
+
+        assert closed.call_count >= 2
+
+    @pytest.mark.parametrize(
+        ("activity_name", "input_type", "payload"),
+        [
+            (
+                "generate_synthetic_data_activity",
+                GenerateSyntheticDataInput,
+                {"generation_payload": {"rows": 1}, "branch_metadata": []},
+            ),
+            (
+                "generate_column_data_activity",
+                GenerateColumnDataInput,
+                {"generation_payload": {"columns": ["a"]}},
+            ),
+        ],
+    )
+    def test_generation_during_a_store_outage_fails_the_attempt_for_a_retry(
+        self, monkeypatch, organization, activity_name, input_type, payload
+    ):
+        def check(*_):
+            raise RedisConnectionError("redis is down")
+
+        _install_usage_modules(monkeypatch, check)
+        activity_input = input_type(organization_id=str(organization.id), **payload)
+
+        with pytest.raises(UsageCheckUnavailable):
+            _run_activity(getattr(activities, activity_name), activity_input)
+
+    def test_preparing_a_scenario_during_a_store_outage_fails_the_attempt_for_a_retry(
+        self, monkeypatch, scenario
+    ):
+        def check(*_):
+            raise RedisConnectionError("redis is down")
+
+        _install_usage_modules(monkeypatch, check)
+
+        with pytest.raises(UsageCheckUnavailable):
+            _run_activity(
+                activities.prepare_scenario_activity,
+                PrepareScenarioInput(scenario_id=str(scenario.id), validated_data={}),
+            )
+
+    def test_preparing_a_scenario_over_the_limit_still_comes_back_failed(
+        self, monkeypatch, scenario
+    ):
+        _install_usage_modules(monkeypatch, lambda *_: _refuse("Plan limit reached"))
+
+        result = _run_activity(
+            activities.prepare_scenario_activity,
+            PrepareScenarioInput(scenario_id=str(scenario.id), validated_data={}),
+        )
+
+        assert result.status == "FAILED"
+        assert "Plan limit reached" in result.error
+
+    def test_generating_cases_during_a_store_outage_fails_the_attempt_for_a_retry(
+        self, monkeypatch, organization
+    ):
+        def check(*_):
+            raise RedisConnectionError("redis is down")
+
+        _install_usage_modules(monkeypatch, check)
+
+        with pytest.raises(UsageCheckUnavailable):
+            _run_activity(
+                activities.generate_cases_for_intent_activity,
+                GenerateCasesForIntentInput(
+                    intent_id="intent-1",
+                    intent_value="refund",
+                    branches_metadata=[],
+                    agent_definition_data={},
+                    batch_size=1,
+                    agent_context={"organization_id": str(organization.id)},
+                ),
+            )
+
+    def test_generating_cases_over_the_limit_still_comes_back_failed(
+        self, monkeypatch, organization
+    ):
+        _install_usage_modules(monkeypatch, lambda *_: _refuse("Plan limit reached"))
+
+        result = _run_activity(
+            activities.generate_cases_for_intent_activity,
+            GenerateCasesForIntentInput(
+                intent_id="intent-1",
+                intent_value="refund",
+                branches_metadata=[],
+                agent_definition_data={},
+                batch_size=1,
+                agent_context={"organization_id": str(organization.id)},
+            ),
+        )
+
+        assert result.status == "FAILED"
+
+    @pytest.fixture
+    def graph_input(self, half_made_columns):
+        return CreateGraphScenarioWorkflowInput(
+            validated_data={}, scenario_id=half_made_columns.input.scenario_id
+        )
+
+    def test_the_graph_activity_over_the_limit_comes_back_failed(
+        self, monkeypatch, graph_input
+    ):
+        _install_usage_modules(monkeypatch, lambda *_: _refuse("Plan limit reached"))
+        body = MagicMock()
+        monkeypatch.setattr(activities, "_create_graph_scenario_sync", body)
+
+        result = _run_activity(activities.create_graph_scenario_activity, graph_input)
+
+        assert result.status == "FAILED"
+        assert result.error == "Plan limit reached"
+        body.assert_not_called()
+
+    def test_the_graph_activity_reads_the_organization_on_a_worker_thread(
+        self, monkeypatch, graph_input, half_made_columns
+    ):
+        seen = []
+
+        def check(org, event):
+            seen.append(org)
+            return _allow()
+
+        _install_usage_modules(monkeypatch, check)
+        monkeypatch.setattr(
+            activities,
+            "_create_graph_scenario_sync",
+            MagicMock(return_value={"status": "COMPLETED", "scenario_id": "s-1"}),
+        )
+
+        result = _run_activity(activities.create_graph_scenario_activity, graph_input)
+
+        assert result.status == "COMPLETED"
+        assert seen == [str(half_made_columns.dataset.organization_id)]
+
+    def test_the_graph_activity_keeps_a_store_outage_as_failed(
+        self, monkeypatch, graph_input
+    ):
+        """The v1 graph activity returns FAILED for any error, as it always has."""
+
+        def check(*_):
+            raise RedisConnectionError("redis is down")
+
+        _install_usage_modules(monkeypatch, check)
+
+        result = _run_activity(activities.create_graph_scenario_activity, graph_input)
+
+        assert result.status == "FAILED"
+
     def test_generation_without_an_organization_is_not_blocked(self, monkeypatch):
         check = MagicMock()
         _install_usage_modules(monkeypatch, check)
@@ -691,21 +951,74 @@ class TestTheActivitiesFile:
                         f"{fn.name} calls the usage check on the event loop"
                     )
 
-    def test_the_helper_catches_nothing_but_a_missing_enterprise_module(self):
+    def test_the_helper_swallows_nothing(self):
+        """Its handlers: a missing enterprise module, and the store outages it re-raises."""
         tree = ast.parse(Path(usage_precheck.__file__).read_text())
         handlers = [n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)]
 
-        names = []
+        caught = {}
         for handler in handlers:
-            caught = handler.type
-            assert caught is not None, "a bare except"
-            for part in ast.walk(caught):
-                if isinstance(part, ast.Name):
-                    names.append(part.id)
+            assert handler.type is not None, "a bare except"
+            names = {p.id for p in ast.walk(handler.type) if isinstance(p, ast.Name)}
+            assert "Exception" not in names
+            assert "BaseException" not in names
+            caught[frozenset(names)] = handler
 
-        assert "Exception" not in names
-        assert "BaseException" not in names
-        assert set(names) == {"ImportError"}
+        assert set(caught) == {
+            frozenset({"ImportError"}),
+            frozenset({"_STORE_OUTAGES"}),
+        }
+        outage_handler = caught[frozenset({"_STORE_OUTAGES"})]
+        assert any(isinstance(n, ast.Raise) for n in ast.walk(outage_handler))
+
+    def test_the_async_sites_hand_the_helper_to_a_worker_thread(self):
+        tree = _activities_tree()
+        wrappers = [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Call)
+            and isinstance(n.func.func, ast.Name)
+            and n.func.func.id == "otel_sync_to_async"
+            and n.func.args
+            and isinstance(n.func.args[0], ast.Name)
+            and n.func.args[0].id == "check_synthetic_data_usage"
+        ]
+
+        assert len(wrappers) == 4
+        for wrapper in wrappers:
+            keywords = {k.arg: k.value for k in wrapper.func.keywords}
+            assert isinstance(keywords.get("thread_sensitive"), ast.Constant)
+            assert keywords["thread_sensitive"].value is False
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "generate_synthetic_data_activity",
+            "generate_column_data_activity",
+            "generate_cases_for_intent_activity",
+            "prepare_scenario_activity",
+            "_generate_cases_for_intent_sync",
+            "_prepare_scenario_sync",
+        ],
+    )
+    def test_the_sites_that_are_retried_let_an_unavailable_check_leave(self, name):
+        tree = _activities_tree()
+        (fn,) = [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name
+        ]
+        handlers = [
+            h
+            for t in ast.walk(fn)
+            if isinstance(t, ast.Try)
+            for h in t.handlers
+            if isinstance(h.type, ast.Name) and h.type.id == "UsageCheckUnavailable"
+        ]
+
+        assert handlers
+        assert all(isinstance(h.body[-1], ast.Raise) for h in handlers)
 
 
 # ---------------------------------------------------------------------------
