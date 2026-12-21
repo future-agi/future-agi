@@ -63,7 +63,8 @@ logger = structlog.get_logger(__name__)
 #     so outputs faithfully reflecting an inaccurate input premise are not flagged.
 # 51: tone gets an explicit choice_scores mapping, so installs seeded earlier
 #     re-seed it instead of keeping the empty mapping.
-SYSTEM_EVALS_VERSION = 51
+# 52: opt-in normalization and CJK-aware tokenization for transcription metrics.
+SYSTEM_EVALS_VERSION = 52
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
