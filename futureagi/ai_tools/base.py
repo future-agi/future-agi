@@ -101,7 +101,7 @@ class ToolContext:
         return self.user is not None and self.organization is not None
 
     @classmethod
-    def unauthenticated(cls) -> "ToolContext":
+    def unauthenticated(cls) -> ToolContext:
         """Sentinel context for callers without an authenticated user/org/workspace."""
         return cls(user=None, organization=None, workspace=None)
 
