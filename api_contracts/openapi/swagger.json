@@ -2946,6 +2946,137 @@
             },
             "parameters": []
         },
+        "/accounts/organization/invite/accept/": {
+            "get": {
+                "operationId": "accounts_organization_invite_accept_list",
+                "summary": "Preview or accept a pending organization invite for an existing user.",
+                "description": "GET  /accounts/organization/invite/accept/?token=<token>\n    Validate the signed invite token for the authenticated user without\n    mutating membership or invite state.\n\nPOST /accounts/organization/invite/accept/\n    Accept the pending organization invite bound to the signed token and\n    activate the user's organization and workspace memberships.",
+                "parameters": [
+                    {
+                        "name": "token",
+                        "in": "query",
+                        "description": "Signed invite token from the invitation email.",
+                        "required": false,
+                        "type": "string",
+                        "default": ""
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExistingUserInvitePreviewResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "accounts_organization_invite_accept_create",
+                "summary": "Preview or accept a pending organization invite for an existing user.",
+                "description": "GET  /accounts/organization/invite/accept/?token=<token>\n    Validate the signed invite token for the authenticated user without\n    mutating membership or invite state.\n\nPOST /accounts/organization/invite/accept/\n    Accept the pending organization invite bound to the signed token and\n    activate the user's organization and workspace memberships.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ExistingUserInviteAcceptRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ExistingUserInviteAcceptResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
         "/accounts/organization/invite/cancel/": {
             "delete": {
                 "operationId": "accounts_organization_invite_cancel_delete",
@@ -174983,6 +175114,92 @@
                 }
             }
         },
+        "ExistingUserInvitePreviewResponse": {
+            "required": [
+                "valid",
+                "invite_id",
+                "organization_id",
+                "org_name",
+                "email",
+                "invited_by"
+            ],
+            "type": "object",
+            "properties": {
+                "valid": {
+                    "title": "Valid",
+                    "type": "boolean"
+                },
+                "invite_id": {
+                    "title": "Invite id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "org_name": {
+                    "title": "Org name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "email": {
+                    "title": "Email",
+                    "type": "string",
+                    "format": "email",
+                    "minLength": 1
+                },
+                "invited_by": {
+                    "title": "Invited by",
+                    "type": "string"
+                }
+            }
+        },
+        "ExistingUserInviteAcceptRequest": {
+            "required": [
+                "token"
+            ],
+            "type": "object",
+            "properties": {
+                "token": {
+                    "title": "Token",
+                    "description": "Signed invite token from the invitation email.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ExistingUserInviteAcceptResponse": {
+            "required": [
+                "accepted",
+                "invite_id",
+                "organization_id",
+                "org_name"
+            ],
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "title": "Accepted",
+                    "type": "boolean"
+                },
+                "invite_id": {
+                    "title": "Invite id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "organization_id": {
+                    "title": "Organization id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "org_name": {
+                    "title": "Org name",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
         "InviteCancel": {
             "required": [
                 "invite_id"
@@ -323889,7 +324106,7 @@
                     "minimum": 1
                 },
                 "held_back_pass_rate": {
-                    "description": "95% range of the trial pass rate, [low, high]; null until it ends.",
+                    "description": "95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).",
                     "type": "array",
                     "items": {
                         "type": "number",
