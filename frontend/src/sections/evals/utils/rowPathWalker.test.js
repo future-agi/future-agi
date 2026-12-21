@@ -301,3 +301,84 @@ describe("sortSpansForMapping", () => {
     ]);
   });
 });
+
+describe("JSON-stringified span attributes (_resolve_attr parity)", () => {
+  const detail = {
+    input: "top-level-plain-string",
+    span_attributes: {
+      "input.value": JSON.stringify({
+        prompt: "What is 2+2?",
+        nested: { locale: "en" },
+      }),
+      "output.value": JSON.stringify({ answer: "4" }),
+      "retrieval.documents": JSON.stringify([
+        { content: "first doc", score: 0.9 },
+        { content: "second doc", score: 0.4 },
+      ]),
+      "bad.json": "{not valid json",
+    },
+  };
+
+  it("descends into JSON-stringified object and array span attributes", () => {
+    expect(resolvePath(detail, "input.value.prompt")).toEqual({
+      status: "resolved",
+      value: "What is 2+2?",
+    });
+    expect(resolvePath(detail, "input.value.nested.locale")).toEqual({
+      status: "resolved",
+      value: "en",
+    });
+    expect(resolvePath(detail, "output.value.answer")).toEqual({
+      status: "resolved",
+      value: "4",
+    });
+    expect(resolvePath(detail, "retrieval.documents.0.content")).toEqual({
+      status: "resolved",
+      value: "first doc",
+    });
+    expect(resolvePath(detail, "retrieval.documents.1.score")).toEqual({
+      status: "resolved",
+      value: 0.4,
+    });
+  });
+
+  it("preserves raw JSON string on exact leaf match (no premature parse)", () => {
+    expect(resolvePath(detail, "output.value")).toEqual({
+      status: "resolved",
+      value: JSON.stringify({ answer: "4" }),
+    });
+  });
+
+  it("falls back to `.value` parent when resolving input.prompt -> input.value", () => {
+    expect(resolvePath(detail, "input.prompt")).toEqual({
+      status: "resolved",
+      value: "What is 2+2?",
+    });
+    expect(resolvePath(detail, "output.answer")).toEqual({
+      status: "resolved",
+      value: "4",
+    });
+  });
+
+  it("falls back to nested object `.value` parent when span_attributes is structured", () => {
+    const structured = {
+      span_attributes: {
+        input: { value: JSON.stringify({ prompt: "nested-prompt" }) },
+      },
+    };
+    expect(resolvePath(structured, "input.prompt")).toEqual({
+      status: "resolved",
+      value: "nested-prompt",
+    });
+  });
+
+  it("returns missing cleanly on malformed JSON or out-of-range array index", () => {
+    expect(resolvePath(detail, "bad.json.key")).toEqual({ status: "missing" });
+    expect(resolvePath(detail, "retrieval.documents.9.content")).toEqual({
+      status: "missing",
+    });
+    expect(resolvePath(detail, "input.nonexistent")).toEqual({
+      status: "missing",
+    });
+  });
+});

@@ -34,6 +34,23 @@ export const NO_RECURSE_KEYS = new Set([
 
 const isObjectLike = (v) => v !== null && typeof v === "object";
 
+function tryParseJsonContainer(value) {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (
+    !(trimmed.startsWith("{") && trimmed.endsWith("}")) &&
+    !(trimmed.startsWith("[") && trimmed.endsWith("]"))
+  ) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    return isObjectLike(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 // Wrapper keys that stripAttributePathPrefix removes from surfaced paths.
 // They must not consume a depth level either — otherwise the visible
 // (stripped) path is shorter than the depth budget it was charged.
@@ -115,7 +132,11 @@ function descendSegments(node, segments, ownerSides = []) {
   if (!segments.length) {
     return { found: true, value: node, unknown: false, side: null };
   }
-  if (!isObjectLike(node)) return NOT_FOUND;
+  if (!isObjectLike(node)) {
+    const parsed = tryParseJsonContainer(node);
+    if (!parsed) return NOT_FOUND;
+    return descendSegments(parsed, segments, ownerSides);
+  }
   if (Array.isArray(node)) {
     const idx = Number(segments[0]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= node.length) {
@@ -144,6 +165,39 @@ function descendSegments(node, segments, ownerSides = []) {
       );
       if (res.found) {
         return { ...res, side: res.side ?? unavailableSideForKey(sides, key) };
+      }
+      if (res.unknown) return res;
+    }
+  }
+  // Mirror BE _resolve_attr `.value` parent fallback (e.g. `input.prompt` ->
+  // `input.value` JSON string or nested `input.value` container).
+  for (let k = segments.length - 1; k >= 1; k -= 1) {
+    const prefix = segments.slice(0, k).join(".");
+    const remainder = segments.slice(k);
+    const valueKey = `${prefix}.value`;
+    const candidates = [];
+    if (valueKey in entries) {
+      candidates.push([valueKey, entries[valueKey]]);
+    }
+    if (
+      prefix in entries &&
+      isObjectLike(entries[prefix]) &&
+      !Array.isArray(entries[prefix]) &&
+      "value" in entries[prefix]
+    ) {
+      candidates.push([valueKey, entries[prefix].value]);
+    }
+    for (const [sideKey, rawValue] of candidates) {
+      const container = isObjectLike(rawValue)
+        ? rawValue
+        : tryParseJsonContainer(rawValue);
+      if (!container) continue;
+      const res = descendSegments(container, remainder, []);
+      if (res.found) {
+        return {
+          ...res,
+          side: res.side ?? unavailableSideForKey(sides, sideKey),
+        };
       }
       if (res.unknown) return res;
     }
