@@ -26,6 +26,7 @@ def test_prompt_simulation_list_annotates_last_run_at():
 
     with (
         patch.object(ps, "get_request_organization", return_value=request.organization),
+        patch.object(ps.PromptTemplate.objects, "filter", return_value=MagicMock()),
         patch.object(ps, "get_object_or_404", return_value=SimpleNamespace(id="pt-1")),
         patch.object(ps, "run_test_workspace_filter", return_value={}),
         patch.object(
