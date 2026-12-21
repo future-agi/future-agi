@@ -164,7 +164,9 @@ SOURCE_ONLY_SUITES = {'source_snapshot': 'passed', 'migration_forward': 'unrun',
 # one "ready" sample stays red. A fault in the last gap before the refusal
 # can still carry the name; the leg is red either way.
 SAMPLE_GAP_SECONDS = 45
-POST_MIGRATION_PHASES = ('clickhouse', 'schedules', 'cdc', 'api', 'ready')
+# The wait starts at api or ready (deploy/update/readiness.py); earlier boot
+# phases still count as migrating there, so they never count toward it here.
+POST_MIGRATION_PHASES = ('api', 'ready')
 
 
 def _sample_ids(sample):
@@ -194,7 +196,10 @@ def _readiness_wait_seconds():
         wait = restore_policy().wait_timeout_seconds
     except (ImportError, AttributeError, TypeError):
         return None
-    return wait if type(wait) in (int, float) and math.isfinite(wait) and wait > 0 else None
+    # A wait no longer than two sample gaps would ask for no span at all.
+    if type(wait) in (int, float) and math.isfinite(wait) and wait > 2*SAMPLE_GAP_SECONDS:
+        return wait
+    return None
 
 
 def _phase(sample):
@@ -304,8 +309,8 @@ def report_qualification_refusal(out, returncode, *, crossing):
     """Surface the producer's fixed refusal; the status the leg ends with.
 
     Only closed producer fields, never arbitrary stderr or secret command
-    output. A refusal stays RED (`returncode`), except the manual MinIO
-    crossing while the switch holds (manual_by_design).
+    output. A refusal stays RED with `returncode`; while the switch holds,
+    the manual MinIO crossing is named (ManualByDesign, same code).
     """
     for path in out.glob('acceptance/fagi-upd-e2e-real-publisher-*/v*/qualification/diagnostics.json'):
         if path.is_symlink() or path.stat().st_size > 1024*1024:

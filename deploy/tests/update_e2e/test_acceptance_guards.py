@@ -2161,7 +2161,12 @@ class ManualByDesignTests(unittest.TestCase):
         self.assertEqual(policy.wait_timeout_seconds, 600)
         # The observed refusal spans 555 s: named under a 600 s wait, red
         # under a 700 s one, and red when the wait cannot be read.
-        for wait, named in ((600, True), (640, True), (650, False), (700, False)):
+        for wait, named in (
+            (600, True),
+            (645, True),  # exactly 555 s: the boundary is named
+            (650, False),
+            (700, False),
+        ):
             with self.subTest(wait=wait), patch.object(
                 milestone,
                 "restore_policy",
@@ -2173,11 +2178,29 @@ class ManualByDesignTests(unittest.TestCase):
             {"return_value": SimpleNamespace(wait_timeout_seconds=None)},
             {"return_value": SimpleNamespace(wait_timeout_seconds=True)},
             {"return_value": SimpleNamespace()},
+            # A wait no longer than two sample gaps would ask for no span.
+            {"return_value": replace(policy, wait_timeout_seconds=90)},
+            {"return_value": replace(policy, wait_timeout_seconds=60)},
         ):
             with self.subTest(broken=broken), patch.object(
                 milestone, "restore_policy", **broken
             ):
                 self.assertRed(refusal())
+
+    def test_boot_phases_before_api_do_not_count_toward_the_wait(self):
+        # The readiness wait starts at api or ready (deploy/update/readiness.py);
+        # until then the candidate is still migrating. Long clickhouse,
+        # schedules or cdc phases then a crash soon after "ready" stay red.
+        for phase in ("clickhouse", "schedules", "cdc"):
+            with self.subTest(phase=phase):
+                diagnostic = refusal()
+                candidate = candidate_samples(diagnostic)
+                for sample in candidate[:16]:  # 7309.9..7898.1
+                    sample["bootstrap"]["phase"] = phase
+                candidate[16]["bootstrap"]["phase"] = "api"  # 7937.7
+                for sample in candidate[17:]:  # ready, to 8017.2: 79.5 s in all
+                    sample["bootstrap"]["phase"] = "ready"
+                self.assertRed(diagnostic)
 
     def test_samples_out_of_time_order_stay_red(self):
         for value in (
