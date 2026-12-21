@@ -166,7 +166,8 @@ services:
       S3_ACCESS_KEY: ${MINIO_ROOT_USER:-futureagi}
       S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-futureagi}
       S3_BUCKET: futureagi
-      PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-futureagi-private}
+      # Empty = unset: the app defaults to futureagi-private on bundled MinIO only.
+      PRIVATE_STORAGE_BUCKET: ${PRIVATE_STORAGE_BUCKET:-}
 
       # --- Postgres and ClickHouse -----------------------------------------
       PG_HOST: postgres
@@ -299,7 +300,6 @@ services:
       FI_SECRET_KEY: ${FI_SECRET_KEY:-}
       FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
 
-      TEMPORAL_TEST_EXECUTION_ENABLED: ${TEMPORAL_TEST_EXECUTION_ENABLED:-true}
       # Error localization. The default claude_agent_sdk backend needs the
       # `localizer` extra (claude-agent-sdk, ~100 MB), which the slim image the
       # app is built on leaves out; the original localizer needs nothing more.

@@ -5,9 +5,8 @@ domain change. Event and delivery rows commit or roll back with that change, so
 a rolled-back change never reaches a receiver. Network delivery happens later,
 outside any transaction, in ``events.delivery``.
 
-Later producers (version create, release-request submit/decide/execute, archive
-and restore) add their type to ``EVENT_TYPES`` and supply their own payload
-builder with a ``source_id`` that is unique per event type.
+A source identifies one transition within an event type. Retries reuse the
+stored envelope, even if the resource changes after commit.
 """
 
 from __future__ import annotations
@@ -24,6 +23,10 @@ from model_hub.models.skills_hub import (
     HubSkillLabelEvent,
     HubSkillVersion,
 )
+from model_hub.models.skills_hub_r3 import (
+    HubSkillReleaseDecision,
+    HubSkillReleasePacket,
+)
 from model_hub.models.skills_hub_webhooks import (
     HubSkillWebhookDelivery,
     HubSkillWebhookEndpoint,
@@ -32,7 +35,29 @@ from model_hub.models.skills_hub_webhooks import (
 from tfc.routers import force_primary
 
 LABEL_MOVED = "skill.label.moved"
-EVENT_TYPES: frozenset[str] = frozenset({LABEL_MOVED})
+VERSION_CREATED = "skill.version.created"
+VERSION_RESTORED = "skill.version.restored"
+RELEASE_SUBMITTED = "skill.release_request.submitted"
+RELEASE_DECIDED = "skill.release_request.decided"
+RELEASE_EXECUTED = "skill.release_request.executed"
+RELEASE_RENEWED = "skill.release_request.renewed"
+RELEASE_SUPERSEDED = "skill.release_request.superseded"
+ARCHIVED = "skill.archived"
+RESTORED = "skill.restored"
+EVENT_TYPES = frozenset(
+    {
+        LABEL_MOVED,
+        VERSION_CREATED,
+        VERSION_RESTORED,
+        RELEASE_SUBMITTED,
+        RELEASE_DECIDED,
+        RELEASE_EXECUTED,
+        RELEASE_RENEWED,
+        RELEASE_SUPERSEDED,
+        ARCHIVED,
+        RESTORED,
+    }
+)
 SCHEMA_VERSION = 1
 # Matches the per-workspace endpoint cap enforced by the settings service.
 MAX_ENDPOINTS_PER_WORKSPACE = 10
@@ -223,4 +248,79 @@ def enqueue_label_event(
         event_type=LABEL_MOVED,
         source_id=event.pk,
         build_payload=lambda: build_label_moved_payload(skill=skill, event=event),
+    )
+
+
+def _enqueue_lifecycle(
+    skill: HubSkill, event_type: str, source_id: uuid.UUID, **metadata
+) -> None:
+    enqueue_skill_event(
+        organization_id=skill.organization_id,
+        workspace_id=skill.workspace_id,
+        skill=skill,
+        event_type=event_type,
+        source_id=source_id,
+        build_payload=lambda: {
+            "skill": {"id": str(skill.pk), "kind": skill.kind},
+            **metadata,
+        },
+    )
+
+
+def enqueue_version_events(
+    *, skill: HubSkill, version: HubSkillVersion, restored: bool
+) -> None:
+    block = _version_block(version)
+    _enqueue_lifecycle(skill, VERSION_CREATED, version.pk, version=block)
+    if restored:
+        _enqueue_lifecycle(
+            skill,
+            VERSION_RESTORED,
+            version.pk,
+            version=block,
+            restored_from_version=version.origin_number,
+        )
+
+
+def enqueue_archive_event(*, skill: HubSkill) -> None:
+    # Archive has no audit row. Unarchiving advances release_revision under
+    # the same skill lock, giving each archive/restore cycle a distinct key.
+    _enqueue_lifecycle(
+        skill,
+        ARCHIVED if skill.deleted else RESTORED,
+        uuid.uuid5(skill.pk, str(skill.release_revision)),
+        release_revision=skill.release_revision,
+        latest_version=skill.latest_version_number or None,
+    )
+
+
+def enqueue_release_event(
+    *,
+    packet: HubSkillReleasePacket,
+    event_type: str,
+    decision: HubSkillReleaseDecision | None = None,
+) -> None:
+    # One immutable packet per revision, potentially many independent decisions.
+    request = packet.request
+    transition = packet.packet["transition"]
+    _enqueue_lifecycle(
+        request.skill,
+        event_type,
+        decision.pk if decision else packet.pk,
+        release_request={
+            "id": str(request.pk),
+            "revision": packet.revision,
+            "status": request.status,
+        },
+        version={
+            "version_id": str(packet.candidate_id),
+            "version": transition["version"],
+            "digest": packet.packet["candidate_digest"],
+        },
+        label=transition["label"],
+        **(
+            {"decision": decision.decision, "decision_id": str(decision.pk)}
+            if decision
+            else {}
+        ),
     )

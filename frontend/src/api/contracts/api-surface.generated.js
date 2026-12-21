@@ -143,6 +143,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
         ["get"],
+      "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/":
+        ["post"],
+      "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/":
+        ["post"],
       "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
         "patch",
       ],
@@ -1629,6 +1633,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/": [
         "post",
       ],
+      "/simulate/api/harness-corpora/": ["post"],
       "/simulate/api/harness-environment-designs/": ["post"],
       "/simulate/api/harness-environment-designs/documents/": ["post"],
       "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
@@ -2166,6 +2171,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/custom-eval-config/{id}/": ["delete", "get", "patch", "put"],
       "/tracer/dashboard/": ["get", "post"],
       "/tracer/dashboard/filter_values/": ["get", "post"],
+      "/tracer/dashboard/import/": ["post"],
       "/tracer/dashboard/metrics/": ["get", "post"],
       "/tracer/dashboard/query/": ["post"],
       "/tracer/dashboard/simulation-agents/": ["get"],
@@ -2181,6 +2187,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/dashboard/{dashboard_pk}/widgets/{id}/duplicate/": ["post"],
       "/tracer/dashboard/{dashboard_pk}/widgets/{id}/query/": ["post"],
       "/tracer/dashboard/{id}/": ["delete", "get", "patch", "put"],
+      "/tracer/dashboard/{id}/export/": ["get"],
       "/tracer/dashboard/{id}/resolve-workspace/": ["get"],
       "/tracer/dataset/": ["get", "post"],
       "/tracer/dataset/add_to_existing_dataset/": ["post"],
@@ -2239,6 +2246,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/feed/issues/{cluster_id}/create-linear-issue/": ["post"],
       "/tracer/feed/issues/{cluster_id}/deep-analysis/": ["post"],
       "/tracer/feed/issues/{cluster_id}/overview/": ["get"],
+      "/tracer/feed/issues/{cluster_id}/rca-trace/": ["get"],
       "/tracer/feed/issues/{cluster_id}/redirect/": ["get"],
       "/tracer/feed/issues/{cluster_id}/root-cause/": ["get"],
       "/tracer/feed/issues/{cluster_id}/sidebar/": ["get"],
@@ -2870,6 +2878,11 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
     ["get"],
+  "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test-run/":
+    ["post"],
+  "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/": [
+    "post",
+  ],
   "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
     "patch",
   ],
@@ -4251,6 +4264,7 @@ export const API_SURFACE_PATHS = Object.freeze({
     "post",
   ],
   "/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/": ["post"],
+  "/simulate/api/harness-corpora/": ["post"],
   "/simulate/api/harness-environment-designs/": ["post"],
   "/simulate/api/harness-environment-designs/documents/": ["post"],
   "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
@@ -4737,6 +4751,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/custom-eval-config/{id}/": ["delete", "get", "patch", "put"],
   "/tracer/dashboard/": ["get", "post"],
   "/tracer/dashboard/filter_values/": ["get", "post"],
+  "/tracer/dashboard/import/": ["post"],
   "/tracer/dashboard/metrics/": ["get", "post"],
   "/tracer/dashboard/query/": ["post"],
   "/tracer/dashboard/simulation-agents/": ["get"],
@@ -4752,6 +4767,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/dashboard/{dashboard_pk}/widgets/{id}/duplicate/": ["post"],
   "/tracer/dashboard/{dashboard_pk}/widgets/{id}/query/": ["post"],
   "/tracer/dashboard/{id}/": ["delete", "get", "patch", "put"],
+  "/tracer/dashboard/{id}/export/": ["get"],
   "/tracer/dashboard/{id}/resolve-workspace/": ["get"],
   "/tracer/dataset/": ["get", "post"],
   "/tracer/dataset/add_to_existing_dataset/": ["post"],
@@ -4810,6 +4826,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/feed/issues/{cluster_id}/create-linear-issue/": ["post"],
   "/tracer/feed/issues/{cluster_id}/deep-analysis/": ["post"],
   "/tracer/feed/issues/{cluster_id}/overview/": ["get"],
+  "/tracer/feed/issues/{cluster_id}/rca-trace/": ["get"],
   "/tracer/feed/issues/{cluster_id}/redirect/": ["get"],
   "/tracer/feed/issues/{cluster_id}/root-cause/": ["get"],
   "/tracer/feed/issues/{cluster_id}/sidebar/": ["get"],

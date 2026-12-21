@@ -115,7 +115,7 @@ def validate_bootstrap_envelope(fields, corpus, target, references):
     return reduced
 
 
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 import os
@@ -614,6 +614,8 @@ print(json.dumps({'postgres':schema}))
                 # A failed assertion is still a real failed forward attempt.
                 # Restore through the same shipping handler before keeping it red.
                 self.record('unexpected-forward-failure.json', p.failure_diagnostics(exc, self))
+                if isinstance(exc, Exception):
+                    self.sample_failed_candidate()
                 self.recover(exc)
                 raise
             role_times, helpers = p.VolumeRoleTransfers(), {}
@@ -632,6 +634,18 @@ print(json.dumps({'postgres':schema}))
                 operation_seconds=time.monotonic() - started, helper_seconds=helpers)
             self.restore_assertions('failure_restore')
         self._remember_resources()
+
+    def sample_failed_candidate(self):
+        """One last diagnostics sample of the candidate, at the moment it failed.
+
+        The periodic samples run every 30 s, and the restore replaces the
+        candidate's containers, so without this one the last 30 s before a
+        failure go unseen. Errors only: an interrupt restores at once. Its
+        reads run under the diagnostics' own read supervisors, 15 s each (two
+        in a milestone sample). It cannot raise, so the restore always starts.
+        """
+        with suppress(BaseException):  # the restore must still start
+            self._collect_diagnostics()
 
     def restore_assertions(self, suite):
         self.check(suite, 'shipping_restore', lambda: p.need(self.engine.automatic_outcome == 'restored' and

@@ -656,11 +656,29 @@ export function runUpdateMatches(event, queryClient, executionId) {
 export const refetchWaitingRunOnMount = (q) =>
   isWaitingForCapacity(q.state.data) ? "always" : true;
 
+export const LARGE_RUN_POLL_CALL_THRESHOLD = 200;
+export const LARGE_RUN_FALLBACK_POLL_MS = 12_000;
+
 function isActiveOrScoring(snapshot) {
   return (
     ACTIVE_EXECUTION_STATUSES.has(snapshot?.execution?.status) ||
     snapshot?.summary?.scoring?.pending > 0
   );
+}
+
+/**
+ * Larger active runs rescan more rows per poll, so back off their base polling
+ * cadence above LARGE_RUN_POLL_CALL_THRESHOLD while keeping smaller runs fast.
+ */
+export function runCallsPollBaseMs(snapshot, header) {
+  const total = Math.max(
+    Number(snapshot?.summary?.total ?? 0),
+    Number(header?.summary?.total ?? 0),
+    Number(snapshot?.count ?? 0),
+  );
+  return total >= LARGE_RUN_POLL_CALL_THRESHOLD
+    ? LARGE_RUN_FALLBACK_POLL_MS
+    : MIN_FALLBACK_POLL_MS;
 }
 
 /**
@@ -708,7 +726,7 @@ export function useRunCalls(executionId, opts = {}) {
             page?.requestedAt != null &&
             header.requestedAt > page.requestedAt &&
             isActiveOrScoring(header)),
-        baseMs: MIN_FALLBACK_POLL_MS,
+        baseMs: runCallsPollBaseMs(page, header),
       });
     },
   });
