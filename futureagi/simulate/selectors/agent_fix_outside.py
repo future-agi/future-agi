@@ -1197,7 +1197,12 @@ def coding_agent_brief(
         blocked is None or blocked.code in _ACTIVE_EPOCH_CODES
     ) and attempts_refused is not None:
         blocked = _launch_blocked(attempts_refused)
-    held_back = set(request.held_back_scenario_keys) if request else set()
+    attempt_held_back = set(request.held_back_scenario_keys) if request else set()
+    held_back = (
+        attempt_held_back | run_held_back(source_run, ran)
+        if request and reader is not None
+        else attempt_held_back
+    )
     scenarios = {one.key: one for one in ran}
     targets = [
         CodingAgentTarget(
@@ -1210,7 +1215,12 @@ def coding_agent_brief(
         for key in (request.target_scenario_keys if request else [])
         if key not in held_back
     ]
-    failures = source_failures(source_run, request) if request else []
+    brief_request = (
+        request.model_copy(update={"held_back_scenario_keys": sorted(held_back)})
+        if request and held_back != attempt_held_back
+        else request
+    )
+    failures = source_failures(source_run, brief_request) if brief_request else []
     commit = base_commit(source_run)
     environment_version = (
         source_run.environment_version or environment.environment_version
@@ -1235,7 +1245,11 @@ def coding_agent_brief(
         base_commit=commit,
         files=files,
         targets=targets,
-        protected_scenario_keys=request.protected_scenario_keys if request else [],
+        protected_scenario_keys=(
+            [key for key in request.protected_scenario_keys if key not in held_back]
+            if request
+            else []
+        ),
         locked_paths=request.locked_paths if request else [],
         failures=failures,
         attempts=OutsideAttempts(used=used, max=OUTSIDE_ATTEMPTS_MAX),
@@ -1248,7 +1262,7 @@ def coding_agent_brief(
             commit=commit,
             used=used,
             locked=request.locked_paths if request else [],
-            held_back=bool(held_back) if request else None,
+            held_back=bool(attempt_held_back) if request else None,
             reader=reader,
         ),
     )

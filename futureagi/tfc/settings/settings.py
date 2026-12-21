@@ -1013,11 +1013,6 @@ CELERY_IMPORTS = [
     "agentcc.tasks",
 ]
 
-# Temporal Test Execution Configuration
-# When enabled, test executions use Temporal workflows instead of Celery tasks
-TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
-    "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
-).lower() in ("true", "1", "yes")
 # Stamp eval-only reruns with an owner id (e<ms><hex>) on CallExecution
 # metadata and child workflow ids so cancelled or superseded children cannot
 # overwrite results and stalled ANALYZING calls can be recovered. Off: legacy
