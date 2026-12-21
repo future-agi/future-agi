@@ -1,5 +1,6 @@
 """Media URL detection must not send video bytes to the image decoder."""
 
+import json
 from unittest.mock import MagicMock, Mock
 
 import pytest
@@ -175,3 +176,43 @@ def test_video_url_reaches_eval_judge_as_text(
     assert f"<clip>{url}</clip>" in user_message["content"]
     _assert_sniffed_once(fetch, url)
     download_image.assert_not_called()
+
+
+def test_multi_image_input_preserves_user_order_in_media_blocks(media_io):
+    _, fetch, download_image = media_io
+    urls = [
+        "https://cdn.example.com/third.png",
+        "https://cdn.example.com/first.png",
+        "https://cdn.example.com/second.png",
+    ]
+    payload_by_url = {
+        urls[0]: b"img-bytes-0",
+        urls[1]: b"img-bytes-1",
+        urls[2]: b"img-bytes-2",
+    }
+    download_image.side_effect = lambda u: payload_by_url[u]
+
+    blocks, modalities = llm_payloads.detect_and_build_media_blocks(
+        {"images": json.dumps(urls)},
+        ["images"],
+        input_data_types={"images": "images"},
+    )
+
+    assert modalities == {"images": "images"}
+    assert [call.args[0] for call in download_image.call_args_list] == urls
+    image_blocks = [b for b in blocks if b["type"] == "image_url"]
+    assert [b["image_url"]["url"] for b in image_blocks] == [
+        "data:image/png;base64,aW1nLWJ5dGVzLTA=",
+        "data:image/png;base64,aW1nLWJ5dGVzLTE=",
+        "data:image/png;base64,aW1nLWJ5dGVzLTI=",
+    ]
+    text_tags = [b["text"] for b in blocks if b["type"] == "text"]
+    assert text_tags == [
+        "<images_1>",
+        "</images_1>",
+        "<images_2>",
+        "</images_2>",
+        "<images_3>",
+        "</images_3>",
+    ]
+    fetch.assert_not_called()

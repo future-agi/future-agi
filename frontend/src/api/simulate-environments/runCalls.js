@@ -228,6 +228,13 @@ export function mapCallRow(row, evalColumns = []) {
         : row?.duration != null
           ? Math.round(row.duration * 1000)
           : null,
+    // Background noise configuration used on a voice call (null on text or unset calls).
+    backgroundNoise: row?.background_noise ?? null,
+    backgroundNoiseLabel: row?.background_noise_label ?? null,
+    backgroundNoiseOn:
+      typeof row?.background_noise_on === "boolean"
+        ? row.background_noise_on
+        : null,
     // Routing hints for the call drawer.
     simulationCallType: row?.modality ?? row?.simulation_call_type ?? null,
     provider: row?.provider ?? null,
