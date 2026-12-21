@@ -805,20 +805,6 @@ def create_selected_harness_run(
         chosen_hb = held_back(environment)
         if chosen_hb is not None:
             hidden_for_coder = chosen_hb.scenario_keys
-    early_exclusions_pins: ResolvedPins | None = None
-    if split is None:
-        early_exclusions_pins = resolve_run_pins(
-            environment,
-            rerun_of=rerun_of,
-            picks=picks,
-            fix_run=fix_run,
-            reproduce_import=reproduce_import,
-        )
-        refuse_excluded_scenarios(
-            scenario_keys,
-            pair_exclusions(environment, pins=early_exclusions_pins),
-            ignore=hidden_for_coder,
-        )
 
     # Before the lock: reading the evidence may download an archive. When it cannot be
     # read, a repeated request is still answered with its run before refusing.
@@ -848,6 +834,7 @@ def create_selected_harness_run(
     # The pins the unpaired browser check was made for before the lock, if it was.
     paired: ResolvedPins | None = None
     paired_contracts: dict[uuid.UUID, dict[str, Any] | None] = {}
+    early_exclusions_pins: ResolvedPins | None = None
     if existing is None:
         early = resolve_run_pins(
             environment,
@@ -856,6 +843,13 @@ def create_selected_harness_run(
             fix_run=fix_run,
             reproduce_import=reproduce_import,
         )
+        if split is None:
+            early_exclusions_pins = early
+            refuse_excluded_scenarios(
+                scenario_keys,
+                pair_exclusions(environment, pins=early),
+                ignore=hidden_for_coder,
+            )
         if early is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,

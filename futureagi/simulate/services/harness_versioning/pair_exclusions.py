@@ -166,6 +166,7 @@ def _read_archive_exclusions(
             _MAX_EXCLUSIONS_BYTES,
         )
     except (
+        KeyError,
         S3Error,
         HTTPError,
         HostedHarnessError,
@@ -206,6 +207,8 @@ def _ready_bundle_key(
     environment_version_id: UUID | None = None,
     suite_version_id: UUID | None = None,
 ) -> str | None:
+    if job_id is None:
+        return None
     rows = HarnessAssembledBundle._base_manager.filter(
         job_id=job_id,
         state=HarnessAssembledBundle.State.READY,
@@ -299,6 +302,15 @@ def pair_exclusions(
         if suite_version_id is not None
         else getattr(suite_ver, "id", None)
     )
+    if (
+        pins is None
+        and env_id is None
+        and suite_id is None
+        and getattr(environment, "payload", None) is None
+    ):
+        return {}
+    if getattr(environment, "organization_id", None) is None and pins is None:
+        return {}
     for object_key in _pair_archive_keys(
         environment,
         environment_version_id=env_id,

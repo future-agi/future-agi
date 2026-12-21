@@ -186,10 +186,13 @@ def _pair_excluded_keys(
 ) -> frozenset[str]:
     if suite_version_id is None:
         return frozenset()
+    environment_version_id = getattr(environment, "environment_version_id", None)
+    if environment_version_id is None:
+        return frozenset()
     return frozenset(
         pair_exclusions(
             environment,
-            environment_version_id=environment.environment_version_id,
+            environment_version_id=environment_version_id,
             suite_version_id=suite_version_id,
         )
     )

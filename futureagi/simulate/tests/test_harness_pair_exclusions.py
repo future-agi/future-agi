@@ -46,6 +46,7 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(autouse=True)
 def versioning_on(settings):
     settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_CERTIFY_ENABLED = True
     cache.clear()
     yield
     cache.clear()
@@ -292,7 +293,12 @@ class TestLocksSplitsAndVerify:
         suite = _suite(env, _scenarios(16))
         _put_bundle(env, env.environment_version, suite, excluded_keys=("s0", "s1"))
 
-        locked = lock_version(env, user=user)
+        locked = lock_version(
+            env,
+            environment_version_id=env.environment_version_id,
+            suite_version_id=suite.id,
+            user=user,
+        )
         member_keys = set(
             HarnessLockedVersionMember.no_workspace_objects.filter(
                 locked_version=locked
@@ -308,7 +314,12 @@ class TestLocksSplitsAndVerify:
         env = _environment(user, workspace, storage, "pair-split")
         suite = _suite(env, _scenarios(16))
         # Lock before exclusions exist so every scenario is in the lock's roster.
-        locked = lock_version(env, user=user)
+        locked = lock_version(
+            env,
+            environment_version_id=env.environment_version_id,
+            suite_version_id=suite.id,
+            user=user,
+        )
         train_keys = sorted(
             HarnessLockedVersionMember.no_workspace_objects.filter(
                 locked_version=locked, split="train"
