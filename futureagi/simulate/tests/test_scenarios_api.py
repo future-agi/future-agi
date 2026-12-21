@@ -2187,7 +2187,7 @@ class TestScenariosWriteActionWorkspaceScope:
 def test_get_columns_route_uses_dedicated_view_with_multi_dataset_query_serializer():
     from django.urls import resolve
 
-    from simulate.serializers.scenarios import (
+    from simulate.serializers.requests.scenarios import (
         ScenarioFilterSerializer,
         ScenarioMultiDatasetFilterSerializer,
     )
