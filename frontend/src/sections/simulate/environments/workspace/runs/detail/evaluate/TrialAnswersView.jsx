@@ -48,6 +48,7 @@ import {
   tallyOf,
   trialOfCallName,
   whenOf,
+  whyOfUnreadRow,
 } from "./askModel";
 import ResultIdentity from "./ResultIdentity";
 import StopAnswerDialog from "./StopAnswerDialog";
@@ -108,11 +109,17 @@ function trialsOf(ask, question, calls) {
     .filter((row) => row.question_key === question.key)
     .map((row) => {
       const call = calls.byId.get(row.call_execution_id) || null;
+      const mark = markOfRow(row);
+      const notRead = mark === SKIPPED_ANSWER || leftUnreadRow(row);
+      const cannotOpen =
+        !call || row.cause === "calls_gone" || row.cause === "not_found";
       return {
         id: row.call_execution_id,
         row,
         call,
-        mark: markOfRow(row),
+        mark,
+        notRead,
+        cannotOpen,
         scenario: call?.sourceScenario || scenarioOfCallName(row.call_name),
         trial:
           trialOfCallName(row.call_name) ||
@@ -404,9 +411,9 @@ export default function TrialAnswersView({
                     <Box
                       component="button"
                       type="button"
-                      disabled={one.mark === SKIPPED_ANSWER || leftUnreadRow(one.row)}
+                      aria-disabled={one.cannotOpen || undefined}
                       onClick={() => {
-                        if (one.mark === SKIPPED_ANSWER || leftUnreadRow(one.row)) return;
+                        if (one.cannotOpen) return;
                         onOpenCall?.(one.id);
                       }}
                       aria-label={`${g.name}, ${label || "waiting"}`}
@@ -420,10 +427,7 @@ export default function TrialAnswersView({
                         borderBottom: one.failed ? "3px solid" : 0,
                         borderColor: "status.danger.solid",
                         borderRadius: "2px",
-                        cursor:
-                          one.mark === SKIPPED_ANSWER || leftUnreadRow(one.row)
-                            ? "default"
-                            : "pointer",
+                        cursor: one.cannotOpen ? "default" : "pointer",
                         bgcolor: one.mark ? colorOf(one.mark) : "action.hover",
                         opacity: dim ? 0.2 : 1,
                         transition: "opacity 120ms",
@@ -614,23 +618,19 @@ export default function TrialAnswersView({
               <TableBody>
                 {rows.slice(0, rowsShown).map((one) => {
                   const label = one.mark ? labelOfMark(one.mark) : null;
-                  const isNotRead =
-                    one.mark === SKIPPED_ANSWER || leftUnreadRow(one.row);
                   const why =
                     one.row.reason ||
-                    (isNotRead
-                      ? "Transcript missing — this trial could not be read."
-                      : "");
+                    (one.notRead ? whyOfUnreadRow(one.row) : "");
                   return (
                     <TableRow
                       key={one.id}
-                      hover={!isNotRead}
+                      hover={!one.cannotOpen}
                       onClick={
-                        isNotRead ? undefined : () => onOpenCall?.(one.id)
+                        one.cannotOpen ? undefined : () => onOpenCall?.(one.id)
                       }
                       sx={{
                         height: ROW_HEIGHT.default,
-                        cursor: isNotRead ? "default" : "pointer",
+                        cursor: one.cannotOpen ? "default" : "pointer",
                       }}
                     >
                       <TableCell sx={cellSx}>
