@@ -142,9 +142,7 @@ class TestApplyEvalGroupRecordingRefusal:
         eval_group = SimpleNamespace(id=uuid4(), name="Voice Pack")
         template = SimpleNamespace(id=uuid4(), name="audio_quality", config={})
 
-        monkeypatch.setattr(
-            eval_group_service, "get_current_organization", lambda: org
-        )
+        monkeypatch.setattr(eval_group_service, "get_current_organization", lambda: org)
         monkeypatch.setattr(
             eval_group_service.RunTest.objects, "get", lambda **_kw: run_test
         )
@@ -189,9 +187,7 @@ class TestApplyEvalGroupRecordingRefusal:
         eval_group = SimpleNamespace(id=uuid4(), name="Voice Pack")
         template = SimpleNamespace(id=uuid4(), name="audio_quality", config={})
 
-        monkeypatch.setattr(
-            eval_group_service, "get_current_organization", lambda: org
-        )
+        monkeypatch.setattr(eval_group_service, "get_current_organization", lambda: org)
         monkeypatch.setattr(
             eval_group_service.RunTest.objects, "get", lambda **_kw: run_test
         )
