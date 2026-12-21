@@ -784,12 +784,20 @@ def test_record_harness_spend_archives_equal_total_resets(organization):
     assert spend_tokens["attempts"]["1"]["stages"] == [
         {
             "stage": "understand-agent",
-            "tokens_in": 600,
-            "tokens_out": 200,
+            "tokens_in": 500,
+            "tokens_out": 100,
             "tokens_cached": 0,
-            "usd": 1.0,
-            "turns": 6,
-        }
+            "usd": 0.5,
+            "turns": 3,
+        },
+        {
+            "stage": "understand-agent#r1",
+            "tokens_in": 100,
+            "tokens_out": 100,
+            "tokens_cached": 0,
+            "usd": 0.5,
+            "turns": 3,
+        },
     ]
 
     # (c) Isolated missing-stage-only case (same total_usd and same unpriced_turns).
