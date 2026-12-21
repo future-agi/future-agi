@@ -83,10 +83,11 @@ export const PromptSection = ({
         });
       }
 
-      // Add indexed options for images-type columns (maxImagesCount comes from jsonSchemas)
+      // Add indexed options for images-type columns (json-schema sends
+      // max_images_count)
       const imagesSchema = jsonSchemas?.[col?.field];
-      if (col?.dataType === "images" && imagesSchema?.maxImagesCount) {
-        for (let idx = 0; idx < imagesSchema.maxImagesCount; idx++) {
+      if (col?.dataType === "images" && imagesSchema?.max_images_count) {
+        for (let idx = 0; idx < imagesSchema.max_images_count; idx++) {
           expandedOptions.push({
             ...col,
             headerName: `${col.headerName}[${idx}]`,
@@ -527,7 +528,7 @@ export const PromptSection = ({
             verticalAlign: "top",
             overflowY: "auto", // Ensure only vertical scroll
             lineHeight: "1.5",
-            fontSize: "12px",
+            fontSize: "11px",
             transition: "height 0.1s ease-out",
             "&::placeholder": {
               color: theme.palette.text.secondary,

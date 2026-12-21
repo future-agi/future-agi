@@ -30,7 +30,13 @@ import {
 import useSimulationAccess from "../../hooks/useSimulationAccess";
 
 import { downloadText } from "./downloadText";
-import { fixName, isReadyToShip, isShipped, winnerOf } from "./fixRunView";
+import {
+  candidateNumber,
+  fixName,
+  isReadyToShip,
+  isShipped,
+  winnerOf,
+} from "./fixRunView";
 import useCopyForCodingAgent from "./useCopyForCodingAgent";
 
 type EpochLike = AgentFixRunApi | AgentFixRunDetailApi;
@@ -125,7 +131,7 @@ function EpochRowMenuPopover({
       {dispositionItems.map((it) => (
         <MenuItem key={it.label} onClick={it.onClick} disabled={it.disabled}>
           <ListItemIcon sx={{ minWidth: 28 }}>
-            <Iconify icon={it.icon} width={16} />
+            <Iconify icon={it.icon} width={14} />
           </ListItemIcon>
           <ListItemText primary={it.label} secondary={it.hint} />
         </MenuItem>
@@ -156,7 +162,7 @@ export function EpochRowMenu({ fix }: { fix: AgentFixRunApi }) {
         data-testid={`epoch-row-menu-${fix.id}`}
         onClick={openMenu}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       {mounted && (
         <EpochRowMenuPopover fix={fix} anchor={anchor} onClose={close} />
@@ -176,6 +182,9 @@ export default function EpochMoreMenu({
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const winner = isReadyToShip(fix) ? winnerOf(fix) : null;
+  const winnerNum = winner
+    ? candidateNumber(winner, fix.candidates)
+    : undefined;
   const close = () => setAnchor(null);
   const codingAgent = useCodingAgentAttemptsEnabled() && isOutsideAttempt(fix);
   const brief = useCopyForCodingAgent(fix.source_run_id);
@@ -255,7 +264,7 @@ export default function EpochMoreMenu({
     {
       label: "Download patch",
       hint: winner
-        ? `Candidate ${winner.attempt}'s change, to apply by hand`
+        ? `Candidate ${winnerNum}'s change, to apply by hand`
         : "Only an epoch with a winner has a change to download",
       icon: "solar:download-minimalistic-linear",
       onClick: downloadPatch,
@@ -276,7 +285,7 @@ export default function EpochMoreMenu({
         aria-label="More actions"
         onClick={(e) => setAnchor(e.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -288,7 +297,7 @@ export default function EpochMoreMenu({
         {items.map((it) => (
           <MenuItem key={it.label} onClick={it.onClick} disabled={it.disabled}>
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon={it.icon} width={16} />
+              <Iconify icon={it.icon} width={14} />
             </ListItemIcon>
             <ListItemText primary={it.label} secondary={it.hint} />
           </MenuItem>
@@ -297,7 +306,7 @@ export default function EpochMoreMenu({
         {dispositionItems.map((it) => (
           <MenuItem key={it.label} onClick={it.onClick} disabled={it.disabled}>
             <ListItemIcon sx={{ minWidth: 28 }}>
-              <Iconify icon={it.icon} width={16} />
+              <Iconify icon={it.icon} width={14} />
             </ListItemIcon>
             <ListItemText primary={it.label} secondary={it.hint} />
           </MenuItem>

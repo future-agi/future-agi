@@ -14,21 +14,33 @@ from rest_framework.views import APIView
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
-from accounts.permissions import RequiresUserSignIn
+from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
 from integrations.models import (
     ConnectionStatus,
     IntegrationConnection,
     IntegrationPlatform,
 )
+from integrations.permissions import CanManageIntegrations, can_manage_integrations
+from integrations.services import credentials as _credentials_mod
 from integrations.services.credentials import CredentialManager
 from integrations.services.slack_oauth import (
+    STATE_TTL_SECONDS,
+    browser_cookie_name,
     consume_slack_state,
+    cookie_secure,
     exchange_slack_code,
     start_slack_install,
 )
 from integrations.services.slack_service import SlackApiError, SlackService
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
+
+UNREADABLE_CREDENTIALS = getattr(
+    _credentials_mod,
+    "UNREADABLE_CREDENTIALS",
+    "This connection's saved credentials can't be read. Reconnect it to use it again.",
+)
+UnreadableCredentials = getattr(_credentials_mod, "UnreadableCredentials", ValueError)
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +80,13 @@ class SlackChannelsResponseSerializer(serializers.Serializer):
 
 
 class SlackInstallView(APIView):
-    # Linking an outside workspace needs the user's own sign-in.
-    permission_classes = [IsAuthenticated, RequiresUserSignIn]
+    # Linking an outside workspace needs the user's own sign-in and integration management rights.
+    permission_classes = [
+        IsAuthenticated,
+        RequiresUserSignIn,
+        RefusesSupportSession,
+        CanManageIntegrations,
+    ]
 
     @validated_request(
         SlackInstallSerializer, responses={200: SlackInstallResponseSerializer}
@@ -94,10 +111,27 @@ class SlackInstallView(APIView):
                 workspace=workspace,
                 user=request.user,
                 connection_id=request.validated_data.get("connection_id"),
+                browser_value=request.COOKIES.get(browser_cookie_name(), ""),
             )
         except ValueError as exc:
             return Response(build_error_envelope(str(exc), status_code=400), status=400)
-        return Response({"status": True, "result": result})
+        response = Response(
+            {
+                "status": True,
+                "result": {"authorization_url": result["authorization_url"]},
+            }
+        )
+        if result.get("browser_value"):
+            response.set_cookie(
+                browser_cookie_name(),
+                result["browser_value"],
+                max_age=STATE_TTL_SECONDS,
+                httponly=True,
+                samesite="Lax",
+                secure=cookie_secure(),
+                path="/",
+            )
+        return response
 
 
 def _callback_redirect(*, state: str, connection_id: str = "") -> HttpResponseRedirect:
@@ -116,7 +150,9 @@ def slack_oauth_callback(request):
     if not state:
         return _callback_redirect(state="error")
     try:
-        context = consume_slack_state(state)
+        context = consume_slack_state(
+            state, browser_value=request.COOKIES.get(browser_cookie_name(), "")
+        )
         if request.GET.get("error") or not request.GET.get("code"):
             return _callback_redirect(state="error")
 
@@ -125,7 +161,11 @@ def slack_oauth_callback(request):
         workspace = Workspace.objects.get(
             pk=context["workspace_id"], organization=organization, is_active=True
         )
-        if not user.is_active or not user.can_write_to_workspace(workspace):
+        if (
+            not user.is_active
+            or not user.can_write_to_workspace(workspace)
+            or not can_manage_integrations(user, organization, workspace)
+        ):
             return _callback_redirect(state="error")
 
         credentials = exchange_slack_code(request.GET["code"])
@@ -146,12 +186,17 @@ def slack_oauth_callback(request):
                     platform=IntegrationPlatform.SLACK,
                     deleted=False,
                 )
-                if (
-                    CredentialManager.decrypt(
+                try:
+                    team_id = CredentialManager.decrypt(
                         bytes(connection.encrypted_credentials)
                     ).get("team_id")
-                    != credentials["team_id"]
-                ):
+                except UnreadableCredentials:
+                    # A Slack connection also keeps its workspace's team id as
+                    # its external project name, so one whose saved
+                    # credentials cannot be read still reconnects only to the
+                    # same Slack workspace.
+                    team_id = connection.external_project_name
+                if team_id != credentials["team_id"]:
                     return _callback_redirect(state="error")
                 connection.encrypted_credentials = encrypted
                 connection.display_name = credentials["team_name"] or "Slack"
@@ -236,6 +281,11 @@ class SlackChannelsView(APIView):
             )
             result = SlackService().get_channels(credentials, cursor=cursor)
             return Response({"status": True, "result": result})
+        except UnreadableCredentials:
+            return Response(
+                build_error_envelope(UNREADABLE_CREDENTIALS, status_code=409),
+                status=409,
+            )
         except (SlackApiError, ValueError):
             logger.warning(
                 "Slack channel listing failed",

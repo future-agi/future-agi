@@ -1,0 +1,813 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.dolthub.com/interfaces/dolthub-api",
+    "sha256": "a4acc9675decc23508d3fc7f3881637e763d8bb09554f744d50cc49571ce87f8"
+  },
+  "tools": [
+    {
+      "name": "list_dolt_databases",
+      "title": "List DoltHub dolt databases",
+      "description": "Retrieve a paginated list of dolt databases from DoltHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "DoltHub owner or org"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dolt databases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dolt_database",
+      "title": "Get DoltHub dolt database",
+      "description": "Fetch full details for one DoltHub dolt database by database_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}/{database_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "DoltHub owner or org"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "DoltHub dolt database identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dolt_database",
+      "title": "Create DoltHub dolt database",
+      "description": "Create a new dolt database record in DoltHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha1/{owner}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "DoltHub owner or org"
+          },
+          "repoName": {
+            "type": "string",
+            "description": "Dolt database name"
+          },
+          "visibility": {
+            "type": "string",
+            "description": "public or private"
+          },
+          "description": {
+            "type": "string",
+            "description": "Database description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "repoName",
+          "visibility"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dolt_database",
+      "title": "Delete DoltHub dolt database",
+      "description": "Permanently delete a dolt database from DoltHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1alpha1/{owner}/{database_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "DoltHub owner or org"
+          },
+          "database_name": {
+            "type": "string",
+            "description": "DoltHub dolt database identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dolt_branches",
+      "title": "List DoltHub dolt branches",
+      "description": "Retrieve a paginated list of dolt branches from DoltHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}/{database}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dolt branches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dolt_branch",
+      "title": "Get DoltHub dolt branch",
+      "description": "Fetch full details for one DoltHub dolt branch by branch_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}/{database}/branches/{branch_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "branch_name": {
+            "type": "string",
+            "description": "DoltHub dolt branch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "branch_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dolt_branch",
+      "title": "Create DoltHub dolt branch",
+      "description": "Create a new dolt branch record in DoltHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha1/{owner}/{database}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "newBranchName": {
+            "type": "string",
+            "description": "New branch name"
+          },
+          "fromBranchName": {
+            "type": "string",
+            "description": "Source branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "newBranchName",
+          "fromBranchName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dolt_branch",
+      "title": "Delete DoltHub dolt branch",
+      "description": "Permanently delete a dolt branch from DoltHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1alpha1/{owner}/{database}/branches/{branch_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "branch_name": {
+            "type": "string",
+            "description": "DoltHub dolt branch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "branch_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dolt_pulls",
+      "title": "List DoltHub dolt pulls",
+      "description": "Retrieve a paginated list of dolt pulls from DoltHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}/{database}/pulls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dolt pulls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dolt_pull",
+      "title": "Get DoltHub dolt pull",
+      "description": "Fetch full details for one DoltHub dolt pull by pull_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}/{database}/pulls/{pull_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "pull_id": {
+            "type": "string",
+            "description": "DoltHub dolt pull identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "pull_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dolt_pull",
+      "title": "Create DoltHub dolt pull",
+      "description": "Create a new dolt pull record in DoltHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha1/{owner}/{database}/pulls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Data PR title"
+          },
+          "fromBranchName": {
+            "type": "string",
+            "description": "Source branch"
+          },
+          "toBranchName": {
+            "type": "string",
+            "description": "Target branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "title",
+          "fromBranchName",
+          "toBranchName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dolt_pull",
+      "title": "Update DoltHub dolt pull",
+      "description": "Update fields on an existing DoltHub dolt pull.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1alpha1/{owner}/{database}/pulls/{pull_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "pull_id": {
+            "type": "string",
+            "description": "DoltHub dolt pull identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Data PR title"
+          },
+          "fromBranchName": {
+            "type": "string",
+            "description": "Source branch"
+          },
+          "toBranchName": {
+            "type": "string",
+            "description": "Target branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "pull_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dolt_releases",
+      "title": "List DoltHub dolt releases",
+      "description": "Retrieve a paginated list of dolt releases from DoltHub.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}/{database}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dolt releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dolt_release",
+      "title": "Get DoltHub dolt release",
+      "description": "Fetch full details for one DoltHub dolt release by tag_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}/{database}/releases/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "DoltHub dolt release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dolt_release",
+      "title": "Create DoltHub dolt release",
+      "description": "Create a new dolt release record in DoltHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha1/{owner}/{database}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "tagName": {
+            "type": "string",
+            "description": "Version tag name"
+          },
+          "branchName": {
+            "type": "string",
+            "description": "Source branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "tagName",
+          "branchName"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dolt_release",
+      "title": "Delete DoltHub dolt release",
+      "description": "Permanently delete a dolt release from DoltHub.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1alpha1/{owner}/{database}/releases/{tag_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "DoltHub dolt release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "tag_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_dolt_sql",
+      "title": "Run DoltHub SQL query",
+      "description": "Execute a read-only SQL query against a specific DoltHub branch or commit.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1alpha1/{owner}/{database}/{branch}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Branch or commit hash"
+          },
+          "q": {
+            "type": "string",
+            "description": "SQL query string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "branch",
+          "q"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_dolt_pull",
+      "title": "Merge DoltHub data pull request",
+      "description": "Merge an approved DoltHub branch diff into the target SQL branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1alpha1/{owner}/{database}/pulls/{pull_id}/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "database": {
+            "type": "string",
+            "description": "Database slug"
+          },
+          "pull_id": {
+            "type": "string",
+            "description": "Pull request ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.dolthub.com",
+        "required": [
+          "owner",
+          "database",
+          "pull_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -5,15 +5,17 @@ from __future__ import annotations
 import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict, overload
 
 from django.db.models import (
     BooleanField,
+    Case,
     ExpressionWrapper,
     Q,
     QuerySet,
     TextField,
     Value,
+    When,
 )
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Coalesce
@@ -21,8 +23,13 @@ from django.db.models.lookups import In
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.constants.run_outcome import ScenarioResult
-from simulate.services.run_results_v3 import OUTCOME_LABELS
+from simulate.services.run_results_v3 import (
+    _FIXED_FAILURE_REASONS,
+    OUTCOME_LABELS,
+    truncate_reason,
+)
 from simulate.services.run_results_v3_expressions import _json_text
+from simulate.services.run_results_v3_scoring import HARNESS_INCONCLUSIVE
 
 if TYPE_CHECKING:
     from simulate.services.run_results_v3_scoring import LiveEvals
@@ -55,6 +62,81 @@ def run_ended(execution: Any) -> bool:
     return getattr(execution, "status", None) in RUN_ENDED_STATUSES
 
 
+# A run in one of these was stopped or cancelled before all its trials ran.
+RUN_STOPPED_STATUSES = frozenset({"cancelled", "cancelling"})
+
+
+def stopped_skip(outcome: str | None, harness_status: Any, run_status: Any) -> bool:
+    """A trial the harness skipped (or left inconclusive) in a run that was
+    stopped or cancelled: the stop cut it off, so nothing about it failed."""
+    return (
+        outcome == "error"
+        and run_status in RUN_STOPPED_STATUSES
+        and harness_status in HARNESS_INCONCLUSIVE
+    )
+
+
+def stopped_skip_expression() -> Case:
+    """``stopped_skip`` over a call queryset annotated with ``result_outcome``.
+
+    Twin: ``stopped_skip`` above and its callers in run_results_v3_scan.
+    """
+    return Case(
+        When(_stopped_skip_q(), then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+
+
+def _stopped_skip_q() -> Q:
+    return (
+        Q(result_outcome="error")
+        & Q(call_metadata__harness_outcome_status__in=HARNESS_INCONCLUSIVE)
+        & Q(test_execution__status__in=RUN_STOPPED_STATUSES)
+    )
+
+
+def unscored_error_expression() -> Case:
+    """True for an error trial the rollup keeps ``not_scored``: a hosted-environment
+    error (``result_environment_error``) or a skip in a stopped run."""
+    return Case(
+        When(Q(result_environment_error=True) | _stopped_skip_q(), then=Value(True)),
+        default=Value(False),
+        output_field=BooleanField(),
+    )
+
+
+@overload
+def rollup_trial_outcome(
+    outcome: str, *, environment_error: bool = False, stopped_skip: bool = False
+) -> str: ...
+
+
+@overload
+def rollup_trial_outcome(
+    outcome: None, *, environment_error: bool = False, stopped_skip: bool = False
+) -> None: ...
+
+
+def rollup_trial_outcome(
+    outcome: str | None,
+    *,
+    environment_error: bool = False,
+    stopped_skip: bool = False,
+) -> str | None:
+    """Normalise a trial outcome for scenario rollup: an errored call without a
+    proven hosted-environment cause counts as ``failed`` (matching the Analytics
+    pass rate), while hosted-environment errors stay ``error`` (``not_scored``).
+
+    A trial skipped because its run was stopped or cancelled (``stopped_skip``)
+    also stays ``error`` (``not_scored``): the user's stop cut it off, so its
+    scenario must not read as failed. A skip in a run that was not stopped keeps
+    the failed rule above."""
+    if outcome == "error" and not environment_error and not stopped_skip:
+        return "failed"
+    return outcome
+
+
 def scenario_result(
     trial_outcomes: Iterable[str | None], *, ended: bool = False
 ) -> ScenarioResult:
@@ -77,6 +159,22 @@ def scenario_result(
     if not passed:
         return "failed" if "failed" in outcomes else "not_scored"
     return "passed" if passed == len(outcomes) else "flaky"
+
+
+def majority_passed(trial_outcomes: Sequence[str | None]) -> bool | None:
+    """Whether a scenario passed in most of its trials: True once its passes are a strict
+    majority, False once they can no longer be, None while its undecided trials could
+    still tip it or it has none. A verify gate reads both versions with this rule, so one
+    lucky trial is never a fix and one unlucky trial is never a regression."""
+    total = len(trial_outcomes)
+    if not total:
+        return None
+    need = total // 2 + 1
+    if trial_outcomes.count("passed") >= need:
+        return True
+    if total - trial_outcomes.count("failed") < need:
+        return False
+    return None
 
 
 def cause_trial(trials: Iterable[tuple[str, str | None]]) -> str | None:
@@ -142,6 +240,21 @@ UNSCORED_EVAL_STATUSES = frozenset(
 )
 
 
+def _scenario_eval_reason(
+    entries: list[Mapping[str, Any]], scored: list[Mapping[str, Any]]
+) -> str:
+    for group in (
+        (entry for entry in scored if entry.get("passed") is False),
+        scored,
+        entries,
+    ):
+        for entry in group:
+            reason = truncate_reason(entry.get("reason"))
+            if reason:
+                return reason
+    return ""
+
+
 def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, Any]:
     scored = [entry for entry in entries if _scored_eval(entry)]
     passed = sum(entry.get("passed") is True for entry in scored)
@@ -150,7 +263,19 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
         score for entry in scored if (score := _numeric(entry.get("score"))) is not None
     ]
     first = entries[0]
-    return {
+    subject = next(
+        (entry["subject"] for entry in entries if entry.get("subject")), None
+    )
+    worker_id = next(
+        (entry["worker_id"] for entry in entries if entry.get("worker_id")), None
+    )
+    subject_kind = (
+        "worker"
+        if any(entry.get("subject_kind") == "worker" for entry in entries)
+        or worker_id is not None
+        else "task"
+    )
+    result: dict[str, Any] = {
         "id": str(first["id"]),
         "name": first.get("name") or str(first["id"]),
         "type": next((entry["type"] for entry in entries if entry.get("type")), ""),
@@ -163,6 +288,8 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
         "status": _aggregate_status(
             [entry.get("status") for entry in entries], bool(scored)
         ),
+        "reason": _scenario_eval_reason(entries, scored),
+        "subject_kind": subject_kind,
         # A tally of the choices picked, for an eval with no pass or fail.
         "values": (
             dict(
@@ -176,6 +303,11 @@ def _scenario_eval(entries: list[Mapping[str, Any]], total: int) -> dict[str, An
             else {}
         ),
     }
+    if subject is not None:
+        result["subject"] = str(subject)
+    if worker_id is not None:
+        result["worker_id"] = str(worker_id)
+    return result
 
 
 def scenario_scores(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -248,14 +380,23 @@ def scenario_trials(calls: Iterable[tuple[Any, Any, str]]) -> list[Trial]:
     )
 
 
-def scenario_rollup(trials: list[Trial], *, ended: bool = False) -> ScenarioRollup:
-    outcomes = [trial["outcome"] for trial in trials]
+def scenario_rollup(
+    trials: list[Trial],
+    *,
+    ended: bool = False,
+    rollup_outcomes: Sequence[str | None] | None = None,
+) -> ScenarioRollup:
+    outcomes = (
+        list(rollup_outcomes)
+        if rollup_outcomes is not None
+        else [trial["outcome"] for trial in trials]
+    )
     passed = outcomes.count("passed")
     return {
         "result": scenario_result(outcomes, ended=ended),
         "trials_passed": passed,
         "trials_scored": passed + outcomes.count("failed"),
-        "trials_total": len(outcomes),
+        "trials_total": len(trials),
         "trials": trials,
     }
 
@@ -284,9 +425,15 @@ def run_scenario_totals(
 ) -> RunScenarioTotals:
     """A run's scenarios by result from its call value rows (``result_scenario_ref``
     and ``result_outcome``), as its runs list row counts them."""
-    by_scenario: dict[str, list[str]] = defaultdict(list)
+    by_scenario: dict[str, list[str | None]] = defaultdict(list)
     for row in rows:
-        by_scenario[row["result_scenario_ref"]].append(row["result_outcome"])
+        by_scenario[row["result_scenario_ref"]].append(
+            rollup_trial_outcome(
+                row["result_outcome"],
+                environment_error=bool(row.get("result_environment_error")),
+                stopped_skip=bool(row.get("result_stopped_skip")),
+            )
+        )
     return {
         "scenarios_total": len(by_scenario),
         **scenario_counts(
@@ -313,20 +460,36 @@ def call_rollups(
 ) -> dict[str, ScenarioRollup]:
     """Each call's scenario rollup over all of that scenario's trials in
     ``queryset``, keyed by call id: a run's calls, read unfiltered."""
-    calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
-    for call_id, ref, trial_index, outcome in (
+    calls: dict[str, list[tuple[Any, Any, str, bool]]] = defaultdict(list)
+    for call_id, ref, trial_index, outcome, env_error in (
         queryset.order_by("started_at", "id")
         .annotate(
             rollup_ref=scenario_ref(),
             rollup_trial=KT("call_metadata__harness_trial_index"),
+            # Hosted-environment errors and skips in a stopped run stay not scored.
+            rollup_env_error=unscored_error_expression(),
         )
-        .values_list("id", "rollup_ref", "rollup_trial", "result_outcome")
+        .values_list(
+            "id",
+            "rollup_ref",
+            "rollup_trial",
+            "result_outcome",
+            "rollup_env_error",
+        )
         .iterator(chunk_size=2000)
     ):
-        calls[str(ref)].append((call_id, trial_index, outcome))
+        calls[str(ref)].append((call_id, trial_index, outcome, bool(env_error)))
     by_call: dict[str, ScenarioRollup] = {}
-    for trials in calls.values():
-        rollup = scenario_rollup(scenario_trials(trials), ended=ended)
+    for entries in calls.values():
+        ordered = sorted(entries, key=lambda entry: trial_number(entry[1]))
+        rollup = scenario_rollup(
+            scenario_trials((cid, idx, out) for cid, idx, out, _ in ordered),
+            ended=ended,
+            rollup_outcomes=[
+                rollup_trial_outcome(out, environment_error=env_err)
+                for _, _, out, env_err in ordered
+            ],
+        )
         for trial in rollup["trials"]:
             by_call[trial["call_execution_id"]] = rollup
     return by_call
@@ -426,7 +589,7 @@ def trial_passes(
     key_inputs: tuple[dict[Any, list[tuple[Any, ...]]], dict[Any, int]] | None = None,
 ) -> dict[Any, TrialPass]:
     """Count all listed runs' trial verdicts in one fixed-size scan, caching completed runs."""
-    from simulate.services.run_results_v3_page import cached_run_values
+    from simulate.services.run_results_v3_page import TRIALS_SHAPE, cached_run_values
     from simulate.services.run_results_v3_scan import scan_run_verdicts
 
     if not executions:
@@ -437,7 +600,7 @@ def trial_passes(
             run_id: rollup["trial_pass"]
             for run_id, rollup in scan_run_verdicts(missed, specs).items()
         },
-        shape="trials:v1",
+        shape=TRIALS_SHAPE,
         key_inputs=key_inputs,
     )
 
@@ -460,8 +623,10 @@ def build_reliability(
     )
     labels: dict[str, str] = {}
     calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
+    rollup_outcomes_by_key: dict[str, list[str | None]] = defaultdict(list)
     excluded_not_comparable = 0
-    for call_id, scenario_key, scenario_label, outcome, trial_index, comparable in (
+    failure_codes: set[str | None] = set()
+    for row in (
         queryset.order_by("started_at", "id")
         .annotate(
             reliability_ref=scenario_ref(),
@@ -469,6 +634,11 @@ def build_reliability(
             reliability_comparable=ExpressionWrapper(
                 ~NOT_COMPARABLE, output_field=BooleanField()
             ),
+            reliability_failure_code=KT(
+                "call_metadata__hosted_harness_receipt__failure__code"
+            ),
+            # Hosted-environment errors and skips in a stopped run stay not scored.
+            reliability_env_error=unscored_error_expression(),
         )
         .values_list(
             "id",
@@ -477,12 +647,29 @@ def build_reliability(
             "result_outcome",
             "reliability_trial",
             "reliability_comparable",
+            "reliability_failure_code",
+            "reliability_env_error",
         )
         .iterator(chunk_size=2000)
     ):
+        (
+            call_id,
+            scenario_key,
+            scenario_label,
+            outcome,
+            trial_index,
+            comparable,
+            failure_code,
+            env_error,
+        ) = row
+        code = str(failure_code).strip() if failure_code else None
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
+        rollup_outcomes_by_key[key].append(
+            rollup_trial_outcome(outcome, environment_error=bool(env_error))
+        )
+        failure_codes.add(code)
         if comparable:
             counts[key][outcome] += 1
         else:
@@ -504,7 +691,7 @@ def build_reliability(
                 "evaluated": evaluated,
                 "pass_rate": round(passed * 100 / evaluated, 2) if evaluated else None,
                 "verdict": scenario_result(
-                    (trial["outcome"] for trial in scenario_trial_list), ended=ended
+                    rollup_outcomes_by_key[scenario_key], ended=ended
                 ),
                 "trials": scenario_trial_list,
             }
@@ -529,6 +716,17 @@ def build_reliability(
         },
         excluded_not_comparable,
     )
+    only_failure_code = next(iter(failure_codes)) if len(failure_codes) == 1 else None
+    not_scored_cause = (
+        _FIXED_FAILURE_REASONS.get(only_failure_code)
+        if (
+            results["scenario_pass_rate"] is None
+            and results["scenarios_not_scored"] > 0
+            and results["scenarios_running"] == 0
+            and isinstance(only_failure_code, str)
+        )
+        else None
+    )
     return {
         "trials": trials,
         "scenarios": len(rows),
@@ -537,6 +735,7 @@ def build_reliability(
         "scenarios_failed": results["scenarios_failed"],
         "scenarios_running": results["scenarios_running"],
         "not_scored": results["scenarios_not_scored"],
+        "not_scored_cause": not_scored_cause,
         "scenario_pass_rate": results["scenario_pass_rate"],
         "passed_at_least_once": sum(1 for row in rows if row["passed"]),
         "repeated": len(repeated),
@@ -597,6 +796,20 @@ def scenario_outcomes(
     }
 
 
+def scenario_rollup_outcomes(
+    executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
+) -> dict[Any, dict[str, list[str]]]:
+    """Each run's rollup-normalised trial outcomes by scenario, from one scan."""
+    from simulate.services.run_results_v3_scan import scan_run_verdicts
+
+    if not executions:
+        return {}
+    return {
+        run_id: rollup["scenario_rollup_outcomes"]
+        for run_id, rollup in scan_run_verdicts(executions, specs).items()
+    }
+
+
 def _scenario_counts_of(
     executions: Sequence[Any], specs: Mapping[Any, LiveEvals] | None = None
 ) -> dict[Any, ScenarioCounts]:
@@ -629,7 +842,11 @@ def scenario_summaries(
 
     from simulate.models import TestExecution
     from simulate.selectors.runs import user_executions
-    from simulate.services.run_results_v3_page import _run_key_inputs, cached_run_values
+    from simulate.services.run_results_v3_page import (
+        SCENARIOS_SHAPE,
+        _run_key_inputs,
+        cached_run_values,
+    )
 
     if not executions:
         return {}
@@ -660,8 +877,7 @@ def scenario_summaries(
     counts = cached_run_values(
         everyone,
         lambda missed: _scenario_counts_of(missed, specs),
-        # v4: a trial that never finished in an ended run is not scored.
-        shape="scenarios:v4",
+        shape=SCENARIOS_SHAPE,
         key_inputs=shared_keys,
     )
     trial_rates = {
@@ -714,14 +930,18 @@ def run_verdict_summaries(
     dict[Any, dict[str, Any]],
     dict[Any, int | None],
 ]:
-    """Compute ``trial_passes``, ``scenario_summaries`` and ``graded_passes`` (plus optional
+    """Compute ``trial_passes``, ``scenario_summaries`` and each run's graded pass (plus optional
     ``run_numbers``) for ``executions`` in one shared cache lookup and at most one fixed-size
     call scan for all missed runs."""
     from django.db.models import Count, OuterRef, Subquery
 
     from simulate.models import TestExecution
     from simulate.selectors.runs import user_executions
-    from simulate.services.run_results_v3_page import _run_key_inputs, cached_run_values
+    from simulate.services.run_results_v3_page import (
+        RUN_VERDICTS_SHAPE,
+        _run_key_inputs,
+        cached_run_values,
+    )
     from simulate.services.run_results_v3_scan import scan_run_verdicts
 
     if not executions:
@@ -792,7 +1012,7 @@ def run_verdict_summaries(
     cached = cached_run_values(
         everyone,
         _read_missed,
-        shape="run-verdicts:v1",
+        shape=RUN_VERDICTS_SHAPE,
         key_inputs=shared_keys,
     )
 
@@ -839,3 +1059,125 @@ def run_verdict_summaries(
             ),
         }
     return trials, scenario_rollups, graded, run_numbers
+
+
+BASELINE_CANDIDATES_PER_PIN = 20
+VersionPin = tuple[str | None, str | None]  # (environment_version_id, suite_version_id)
+
+
+def pin_of(held: Mapping[str, Any] | None) -> VersionPin | None:
+    """A run's (environment version, suite version) ids; None when unpinned."""
+    env = ((held or {}).get("environment_version") or {}).get("id")
+    suite = ((held or {}).get("suite_version") or {}).get("id")
+    return (
+        (str(env) if env else None, str(suite) if suite else None)
+        if env or suite
+        else None
+    )
+
+
+def default_baseline_candidates(
+    run_test_id: Any, version_labels: Mapping[str, Mapping[str, Any]]
+) -> dict[VersionPin, list[Any]]:
+    """The earliest completed runs of the run test on each pin the page shows,
+    oldest first, at most BASELINE_CANDIDATES_PER_PIN each. Two queries."""
+    from simulate.models import HostedHarnessJob, TestExecution
+    from simulate.selectors.runs import user_executions
+
+    pins: set[VersionPin] = {
+        pin for held in version_labels.values() if (pin := pin_of(held)) is not None
+    }
+    if not pins:
+        return {}
+
+    env_ids = {env for env, _ in pins if env}
+    suite_ids = {suite for _, suite in pins if suite}
+    pin_filter = Q()
+    if env_ids:
+        pin_filter |= Q(environment_version_id__in=env_ids)
+    if suite_ids:
+        pin_filter |= Q(suite_version_id__in=suite_ids)
+
+    completed_ids = (
+        user_executions()
+        .filter(
+            run_test_id=run_test_id,
+            status=TestExecution.ExecutionStatus.COMPLETED,
+        )
+        .values("id")
+    )
+    rows = (
+        HostedHarnessJob.no_workspace_objects.filter(
+            pin_filter,
+            test_execution__in=completed_ids,
+        )
+        .exclude(
+            environment_version__isnull=True,
+            suite_version__isnull=True,
+            locked_version__isnull=True,
+        )
+        .order_by("test_execution__created_at", "test_execution_id", "created_at")
+        .values_list("test_execution_id", "environment_version_id", "suite_version_id")
+    )
+
+    newest: dict[Any, VersionPin] = {}
+    for execution_id, env_id, suite_id in rows:
+        newest[execution_id] = (
+            str(env_id) if env_id else None,
+            str(suite_id) if suite_id else None,
+        )
+
+    picked: dict[VersionPin, list[Any]] = defaultdict(list)
+    for execution_id, pin in newest.items():
+        if pin in pins and len(picked[pin]) < BASELINE_CANDIDATES_PER_PIN:
+            picked[pin].append(execution_id)
+
+    all_picked_ids = [
+        execution_id for group in picked.values() for execution_id in group
+    ]
+    if not all_picked_ids:
+        return {}
+
+    by_id = {
+        execution.id: execution
+        for execution in user_executions().filter(id__in=all_picked_ids)
+    }
+    return {
+        pin: [by_id[eid] for eid in ids if eid in by_id] for pin, ids in picked.items()
+    }
+
+
+def default_baselines(
+    version_labels: Mapping[str, Mapping[str, Any]],
+    candidates: Mapping[VersionPin, list[Any]],
+    scenario_rollups: Mapping[Any, Mapping[str, Any]],
+    graded: Mapping[Any, Mapping[str, Any]],
+    run_numbers: Mapping[Any, int | None],
+) -> dict[str, dict[str, Any] | None]:
+    """Each listed run's default baseline: the earliest completed, scored run on its pin."""
+    by_pin: dict[VersionPin, dict[str, Any] | None] = {}
+    for pin, group in candidates.items():
+        chosen: dict[str, Any] | None = None
+        for execution in group:
+            grade = graded.get(execution.id) or {}
+            rollup = scenario_rollups.get(execution.id) or {}
+            if (
+                grade.get("graded_pass_rate") is not None
+                or rollup.get("scenario_pass_rate") is not None
+            ):
+                chosen = {
+                    "id": str(execution.id),
+                    "run_number": run_numbers.get(execution.id),
+                    "graded_pass_rate": grade.get("graded_pass_rate"),
+                    "scenario_pass_rate": rollup.get("scenario_pass_rate"),
+                    "scenarios_flaky": rollup.get("scenarios_flaky"),
+                }
+                break
+        by_pin[pin] = chosen
+
+    return {
+        execution_id: (
+            by_pin.get(held_pin) if (held_pin := pin_of(held)) is not None else None
+        )
+        for execution_id, held in version_labels.items()
+    }

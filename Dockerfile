@@ -10,14 +10,14 @@ RUN pip install --no-cache-dir \
     "daytona==0.207.0" \
     "httpx-ws==0.7.2" \
     "urllib3==2.8.0" \
-    "e2b==2.37.1" \
+    "e2b==2.67.1" \
     "claude-agent-sdk==0.2.139" \
     "aiohttp==3.14.5" \
     "yarl==1.25.1" \
     "granian[uvloop,reload]==2.8.3" \
     "channels-redis==4.3.0" \
     "asgiref==3.11.0" \
-    "django==5.1.15" \
+    "django==5.2.20" \
     "litellm==1.100.4" \
     "boto3==1.44.3" \
     "botocore==1.44.3" \
@@ -88,4 +88,9 @@ EXPOSE 5555
 EXPOSE 50051
 
 # not running makemigrations, that should be done during development time only
+ARG VERSION=dev
+ARG REVISION=unknown
+ENV SERVICE_VERSION=${VERSION} \
+    GIT_SHA=${REVISION}
+
 ENTRYPOINT ["bash", "./entrypoint.sh"]

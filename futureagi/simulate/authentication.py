@@ -3,11 +3,16 @@ coding agent's API key may make."""
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import secrets
+import time
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import UUID
 
-from django.conf import settings
+from django.core.exceptions import ValidationError
 from rest_framework import status
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import (
@@ -39,17 +44,169 @@ class InternalServiceAuthentication(BaseAuthentication):
         if len(parts) != 2 or parts[0].lower() != b"bearer":
             return None
 
-        configured_secret = getattr(settings, "INTERNAL_API_SECRET", "")
-        if not configured_secret:
-            return None
+        from tfc.utils.internal_secret import matches_internal_api_secret
 
-        # Compared as bytes: compare_digest refuses non-ASCII str input.
-        if not secrets.compare_digest(parts[1], configured_secret.encode("utf-8")):
+        if not matches_internal_api_secret(parts[1]):
             return None
         # Authentication has already consumed the bearer credential. Do not
         # retain the fleet-wide secret on request.auth for downstream code or
         # exception/logging integrations to accidentally expose.
         return InternalServiceUser(), None
+
+
+EXECUTION_SUBMIT_TOKEN_PREFIX = "alkexec1."
+DEFAULT_EXECUTION_SUBMIT_TOKEN_TTL_SECONDS = 24 * 3600
+_EXECUTION_SUBMIT_SIGNING_CONTEXT = b"futureagi.simulate.execution_submit.v1"
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(encoded: str) -> bytes | None:
+    if not encoded or not isinstance(encoded, str):
+        return None
+    padding = "=" * (-len(encoded) % 4)
+    try:
+        return base64.urlsafe_b64decode(
+            encoded.encode("ascii") + padding.encode("ascii")
+        )
+    except (ValueError, UnicodeEncodeError):
+        return None
+
+
+def _execution_submit_signing_key(secret: str) -> bytes:
+    return hmac.new(
+        secret.encode("utf-8"),
+        _EXECUTION_SUBMIT_SIGNING_CONTEXT,
+        hashlib.sha256,
+    ).digest()
+
+
+def _configured_signing_secrets(secret: str | None = None) -> list[str]:
+    if secret is not None:
+        return [secret] if isinstance(secret, str) and secret else []
+    from django.conf import settings
+
+    secrets_list: list[str] = []
+    for attr in ("INTERNAL_API_SECRET", "INTERNAL_API_SECRET_PREVIOUS"):
+        val = getattr(settings, attr, "")
+        if isinstance(val, str) and val:
+            secrets_list.append(val)
+    return secrets_list
+
+
+def mint_execution_submit_token(
+    test_execution_id: object,
+    organization_id: object,
+    *,
+    secret: str | None = None,
+    ttl_seconds: int = DEFAULT_EXECUTION_SUBMIT_TOKEN_TTL_SECONDS,
+    now: float | None = None,
+) -> str:
+    """Mint a time-bounded HMAC token scoped to one execution and organization."""
+    exec_uuid = UUID(str(test_execution_id))
+    org_uuid = UUID(str(organization_id))
+    signing_secrets = _configured_signing_secrets(secret)
+    if not signing_secrets:
+        raise ValueError("Internal signing secret is not configured")
+    issued_at = time.time() if now is None else float(now)
+    payload = {
+        "eid": str(exec_uuid),
+        "oid": str(org_uuid),
+        "exp": int(issued_at + max(1, int(ttl_seconds))),
+    }
+    payload_bytes = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode(
+        "utf-8"
+    )
+    payload_b64 = _b64url_encode(payload_bytes)
+    sig = hmac.new(
+        _execution_submit_signing_key(signing_secrets[0]),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    return f"{EXECUTION_SUBMIT_TOKEN_PREFIX}{payload_b64}.{_b64url_encode(sig)}"
+
+
+def verify_execution_submit_token(
+    token: str,
+    *,
+    secret: str | None = None,
+    now: float | None = None,
+) -> tuple[UUID, UUID] | None:
+    """Verify a scoped execution submit token and return ``(execution_id, org_id)``."""
+    if not isinstance(token, str) or not token.startswith(
+        EXECUTION_SUBMIT_TOKEN_PREFIX
+    ):
+        return None
+    body = token[len(EXECUTION_SUBMIT_TOKEN_PREFIX) :]
+    parts = body.split(".")
+    if len(parts) != 2:
+        return None
+    payload_b64, sig_b64 = parts
+    supplied_sig = _b64url_decode(sig_b64)
+    if supplied_sig is None:
+        return None
+    signing_secrets = _configured_signing_secrets(secret)
+    if not signing_secrets:
+        return None
+    matched = False
+    for candidate_secret in signing_secrets:
+        expected_sig = hmac.new(
+            _execution_submit_signing_key(candidate_secret),
+            payload_b64.encode("ascii"),
+            hashlib.sha256,
+        ).digest()
+        if secrets.compare_digest(supplied_sig, expected_sig):
+            matched = True
+            break
+    if not matched:
+        return None
+    raw_payload = _b64url_decode(payload_b64)
+    if raw_payload is None:
+        return None
+    try:
+        payload = json.loads(raw_payload.decode("utf-8"))
+        if not isinstance(payload, dict):
+            return None
+        exp = int(payload["exp"])
+        current_time = time.time() if now is None else float(now)
+        if exp <= current_time:
+            return None
+        return UUID(str(payload["eid"])), UUID(str(payload["oid"]))
+    except (KeyError, TypeError, ValueError, UnicodeDecodeError):
+        return None
+
+
+class ExecutionSubmitUser:
+    """DRF identity for a hosted runner bound to one execution and organization."""
+
+    is_authenticated = True
+    is_internal_service = True
+
+    def __init__(self, test_execution_id: UUID, organization_id: UUID) -> None:
+        self.scoped_test_execution_id = test_execution_id
+        self.scoped_organization_id = organization_id
+
+
+class ExecutionSubmitTokenAuthentication(BaseAuthentication):
+    """Authenticate a bearer token scoped to one test execution and organization."""
+
+    def authenticate(self, request):
+        parts = get_authorization_header(request).split()
+        if len(parts) != 2 or parts[0].lower() != b"bearer":
+            return None
+        try:
+            raw_token = parts[1].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        if not raw_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX):
+            return None
+        verified = verify_execution_submit_token(raw_token)
+        if verified is None:
+            raise AuthenticationFailed("Invalid or expired execution submit token")
+        execution_id, organization_id = verified
+        return ExecutionSubmitUser(execution_id, organization_id), None
 
 
 class HarnessAttemptUser:
@@ -99,7 +256,7 @@ class HarnessAttemptAuthentication(BaseAuthentication):
             attempt = HostedHarnessAttempt.no_workspace_objects.select_related(
                 "job", "job__organization"
             ).get(id=attempt_id)
-        except HostedHarnessAttempt.DoesNotExist as exc:
+        except (ValidationError, ValueError, HostedHarnessAttempt.DoesNotExist) as exc:
             raise HostedHarnessError(
                 "attempt_not_found",
                 "attempt was not found",
@@ -169,7 +326,12 @@ class AgentFixEngineAuthentication(BaseAuthentication):
             fix_run = AgentFixRun.no_workspace_objects.select_related(
                 "organization"
             ).get(id=fix_run_id)
-        except (UnicodeDecodeError, ValueError, AgentFixRun.DoesNotExist) as exc:
+        except (
+            UnicodeDecodeError,
+            ValidationError,
+            ValueError,
+            AgentFixRun.DoesNotExist,
+        ) as exc:
             raise refuse(
                 "authentication_invalid", "the fix run bearer is invalid"
             ) from exc
@@ -198,6 +360,15 @@ class TrainerApiKeyAuthentication(APIKeyAuthentication):
 
     def authenticate(self, request):
         supplied = request.headers.get("X-API-Key")
+        if not supplied:
+            parts = get_authorization_header(request).split()
+            if len(parts) == 2 and parts[0].lower() == b"bearer":
+                try:
+                    token = parts[1].decode("utf-8")
+                except UnicodeDecodeError:
+                    return None
+                if ":" in token:
+                    supplied = token
         if not supplied:
             return None
         api_key, _, secret_key = supplied.partition(":")
@@ -256,7 +427,11 @@ class HarnessConversationAuthentication(BaseAuthentication):
             lease = HostedHarnessConversationLease.no_workspace_objects.select_related(
                 "conversation", "conversation__organization"
             ).get(conversation_id=conversation_id)
-        except HostedHarnessConversationLease.DoesNotExist as exc:
+        except (
+            ValidationError,
+            ValueError,
+            HostedHarnessConversationLease.DoesNotExist,
+        ) as exc:
             raise HostedHarnessError(
                 "conversation_lease_not_found",
                 "conversation lease was not found",

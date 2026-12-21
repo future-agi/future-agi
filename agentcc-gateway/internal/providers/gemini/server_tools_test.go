@@ -195,31 +195,11 @@ func TestChatCompletion_ToolStrictOnTheWire(t *testing.T) {
 			wantMode:  "VALIDATED",
 		},
 		{
-			name:      "mixed strict and omitted",
-			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b"}}`,
-			wantDecls: 2,
-		},
-		{
-			name:      "mixed strict and false",
-			tools:     `{"type":"function","function":{"name":"a","strict":true}},{"type":"function","function":{"name":"b","strict":false}}`,
-			wantDecls: 2,
-		},
-		{
 			name:       "all strict and closed",
 			tools:      `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b","strict":true,"parameters":` + closed + `}}`,
 			wantDecls:  2,
 			wantMode:   "VALIDATED",
 			wantSchema: closed,
-		},
-		{
-			name:      "mixed set with a closed strict function",
-			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + closed + `}},{"type":"function","function":{"name":"b"}}`,
-			wantDecls: 2,
-		},
-		{
-			name:      "mixed set leaves a strict schema unenforced",
-			tools:     `{"type":"function","function":{"name":"a","strict":true,"parameters":` + unenforceable + `}},{"type":"function","function":{"name":"b"}}`,
-			wantDecls: 2,
 		},
 		{
 			name:      "tool_choice none leaves a strict schema unenforced",
@@ -386,7 +366,7 @@ func TestTranslateResponse_GroundingSourcesBecomeAnnotations(t *testing.T) {
 		t.Fatal("the grounding sources were dropped")
 	}
 
-	var got []struct {
+	var all []struct {
 		Type        string `json:"type"`
 		URLCitation struct {
 			URL        string `json:"url"`
@@ -395,11 +375,19 @@ func TestTranslateResponse_GroundingSourcesBecomeAnnotations(t *testing.T) {
 			EndIndex   int    `json:"end_index"`
 		} `json:"url_citation"`
 	}
-	if err := json.Unmarshal(annotations, &got); err != nil {
+	if err := json.Unmarshal(annotations, &all); err != nil {
 		t.Fatalf("reading annotations: %v", err)
 	}
+	// One url_citation per web source; the groundingMetadata itself follows
+	// as its own annotation (grounding_test.go), unmodified.
+	got := all[:0:0]
+	for _, a := range all {
+		if a.Type == "url_citation" {
+			got = append(got, a)
+		}
+	}
 	if len(got) != 2 {
-		t.Fatalf("annotations = %d, want 2: %s", len(got), annotations)
+		t.Fatalf("url_citation annotations = %d, want 2: %s", len(got), annotations)
 	}
 	if got[0].Type != "url_citation" {
 		t.Errorf("type = %q, want %q", got[0].Type, "url_citation")

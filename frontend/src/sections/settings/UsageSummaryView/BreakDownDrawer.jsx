@@ -16,12 +16,13 @@ import {
   usageDefaultColDef,
   workspaceEvalSummaryConfig,
 } from "./common";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { ShowComponent } from "src/components/show";
 import axiosInstance, { endpoints } from "../../../utils/axios";
 import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import { rightDrawerLayer } from "src/utils/drawerLayer";
 
 const BREAKDOWN_DRAWER_THEME_PARAMS = {
   headerColumnBorder: {
@@ -106,7 +107,9 @@ export default function BreakDownDrawer({
       PaperProps={{
         sx: {
           height: "100vh",
-          minWidth: "640px",
+          // Below md the drawer fits the screen, so its title is in view.
+          width: { xs: "100%", md: "auto" },
+          minWidth: { xs: 0, md: "640px" },
           position: "fixed",
           zIndex: 2,
           borderRadius: "8px",
@@ -121,7 +124,8 @@ export default function BreakDownDrawer({
         },
       }}
       sx={{
-        zIndex: 1099,
+        // Below md above the app's top bar, so the title and Close show.
+        zIndex: (theme) => rightDrawerLayer(theme, 1099),
         ...coveredDrawerSx(covered),
       }}
     >
@@ -141,8 +145,8 @@ export default function BreakDownDrawer({
           <IconButton size="small" onClick={handleClose}>
             <SvgColor
               sx={{
-                height: 24,
-                width: 24,
+                height: 22,
+                width: 22,
                 color: "text.primary",
               }}
               src="/assets/icons/ic_close.svg"
@@ -155,8 +159,8 @@ export default function BreakDownDrawer({
               src="/assets/icons/ic_dollar.svg"
               sx={{
                 color: "text.primary",
-                height: "20px",
-                width: "20px",
+                height: "18px",
+                width: "18px",
               }}
             />
           </ShowComponent>
@@ -192,8 +196,8 @@ export default function BreakDownDrawer({
         <Stack direction={"row"} gap={1}>
           <SvgColor
             sx={{
-              height: 20,
-              width: 20,
+              height: 18,
+              width: 18,
               color: "status.info.fg",
             }}
             src="/assets/icons/ic_info.svg"

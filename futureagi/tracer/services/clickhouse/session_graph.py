@@ -169,6 +169,31 @@ def _has_only_positive_window_filters(filters: list[dict[str, Any]]) -> bool:
     )
 
 
+def _rollup_excluded_session_ids(project_id: str) -> list[str]:
+    """Deleted CH-only session ids the rollup graph must leave out.
+
+    ``spans_per_session`` is insert-only and never subtracts a tombstoned
+    span, so a deleted session stays in it. A failed lookup is logged with
+    the error class only and excludes nothing, which is the graph as it was
+    before deletions were excluded; it never fails the graph.
+    """
+
+    from tracer.services.attachments.session_deletion import (
+        recent_deleted_overlay_session_ids,
+    )
+
+    try:
+        excluded: list[str] = recent_deleted_overlay_session_ids(project_id)
+        return excluded
+    except Exception as exc:  # noqa: BLE001 - optional exclusion; fail open
+        logger.warning(
+            "session_rollup_deleted_sessions_unavailable",
+            project_id=str(project_id),
+            error_type=type(exc).__name__,
+        )
+        return []
+
+
 def _fetch_rollup_system_metric_graph(
     *,
     analytics: QueryExecutor,
@@ -177,6 +202,7 @@ def _fetch_rollup_system_metric_graph(
     interval: str,
     metric_id: str,
     started: float,
+    excluded_session_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Execute one retained-rollup statement inside the interactive deadline."""
 
@@ -185,6 +211,7 @@ def _fetch_rollup_system_metric_graph(
         filters=filters,
         interval=interval,
         metric_id=metric_id,
+        excluded_session_ids=excluded_session_ids,
     )
     query, params = builder.build()
     if (
@@ -968,6 +995,7 @@ def fetch_session_graph_ch(
                 interval=interval,
                 metric_id=metric_id,
                 started=started,
+                excluded_session_ids=_rollup_excluded_session_ids(str(project_id)),
             )
         if metric_id == "avg_traces_per_session" and _has_only_positive_window_filters(
             filters
@@ -1005,6 +1033,9 @@ def fetch_session_graph_ch(
         if workspace_id is not None:
             identity["workspace_id"] = str(workspace_id)
         pending_payload = _pending_graph_payload(metric_id)
+        # A refresh is scheduled, and a snapshot read or refreshed, only for a
+        # request that carries both its organization and its workspace.
+        can_schedule = bool(organization_id and workspace_id)
 
         def accept_snapshot(payload: Any) -> bool:
             # A latency snapshot not marked as the mean is a miss.
@@ -1019,16 +1050,20 @@ def fetch_session_graph_ch(
             # one exact slot - but only on a true miss, as the trace path does:
             # a cached hit is served, a running refresh is polled, and an
             # explicit refresh of a hit goes to the worker.
-            cached = read_or_schedule_exact_snapshot(
-                _SESSION_GRAPH_NAMESPACE,
-                dict(identity),
-                refresh=False,
-                pending_payload=pending_payload,
-                schedule_on_miss=False,
-                accept_snapshot=accept_snapshot,
-                # An explicit refresh re-calls with refresh=True below; a probe
-                # claim would make that call find its own claim.
-                revalidate_open_window=not refresh,
+            cached = (
+                read_or_schedule_exact_snapshot(
+                    _SESSION_GRAPH_NAMESPACE,
+                    dict(identity),
+                    refresh=False,
+                    pending_payload=pending_payload,
+                    schedule_on_miss=False,
+                    accept_snapshot=accept_snapshot,
+                    # An explicit refresh re-calls with refresh=True below; a
+                    # probe claim would make that call find its own claim.
+                    revalidate_open_window=not refresh,
+                )
+                if can_schedule
+                else None
             )
             hit = (
                 isinstance(cached, dict)
@@ -1037,7 +1072,7 @@ def fetch_session_graph_ch(
             )
             if isinstance(cached, dict) and cached.get("query_refreshing") is True:
                 return cached
-            if hit and not refresh:
+            if hit and not refresh and isinstance(cached, dict):
                 return cached
             if not hit:
                 inline = _inline_session_latency_graph(
@@ -1051,6 +1086,11 @@ def fetch_session_graph_ch(
                 )
                 if inline is not None:
                     return inline
+        if not can_schedule:
+            # There is no background lane for a request without a workspace,
+            # and the statement is not run inline; retrying cannot change the
+            # missing workspace.
+            raise BoundedGraphReadError("workspace_required", retryable=False)
         return read_or_schedule_exact_snapshot(
             _SESSION_GRAPH_NAMESPACE,
             identity,

@@ -1,4 +1,4 @@
-import React, { Fragment, useMemo, useState } from "react";
+import React, { Fragment, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 import CompactTabs from "./CompactTabs";
@@ -8,7 +8,9 @@ import { getLoadingStateWithRespectiveStatus } from "src/sections/test-detail/co
 import PathAnalysisView from "./PathAnalysisView";
 import TranscriptView from "./TranscriptView";
 import VoiceAudioBridge from "./VoiceAudioBridge";
+import useVoiceAudioStore from "./voiceAudioStore";
 import { hasCallRecording } from "src/sections/test-detail/TestDetailDrawer/callRecording";
+import { ACTIVITY_SHAPE, ActivityGroup } from "./ActivityRow";
 import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 
 const TABS = {
@@ -48,8 +50,14 @@ const VoiceLeftPanel = ({
   onTabChange,
   errorTurns = null,
   onOpenLogLine = null,
+  recordingVariant,
+  // Tool calls that ran during a traced call; other hosts pass nothing.
+  activity,
+  onSelectActivity,
 }) => {
   const isSimulate = data?.module === "simulate";
+  const clearPendingSeek = useVoiceAudioStore((s) => s.clearPendingSeek);
+  useEffect(() => () => clearPendingSeek(), [clearPendingSeek]);
   const [ownTab, setOwnTab] = useState(TABS.TRANSCRIPT);
   // A host that outlives this panel can hold the chosen tab itself.
   const currentTab = tab ?? ownTab;
@@ -165,7 +173,7 @@ const VoiceLeftPanel = ({
                 <Box
                   sx={{
                     flexShrink: 0,
-                    ...(hasTranscript || hasRecording
+                    ...(hasTranscript || hasRecording || activity?.length
                       ? {}
                       : {
                           flex: 1,
@@ -177,11 +185,14 @@ const VoiceLeftPanel = ({
                   }}
                 >
                   <ShowComponent
-                    condition={(hasTranscript || hasRecording) && !embedded}
+                    condition={
+                      (hasTranscript || hasRecording || !!activity?.length) &&
+                      !embedded
+                    }
                   >
                     <Typography
                       sx={{
-                        fontSize: 12,
+                        fontSize: 11,
                         fontWeight: 600,
                         color: "text.secondary",
                         textTransform: "none",
@@ -192,7 +203,10 @@ const VoiceLeftPanel = ({
                       Recording
                     </Typography>
                   </ShowComponent>
-                  <VoiceAudioBridge data={data} />
+                  <VoiceAudioBridge
+                    data={data}
+                    recordingVariant={recordingVariant}
+                  />
                 </Box>
                 {/* Embedded hosts say this themselves, under their own layout. */}
                 <ShowComponent
@@ -207,13 +221,27 @@ const VoiceLeftPanel = ({
                 <ShowComponent condition={hasTranscript}>
                   <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
                     <TranscriptView
-                      transcript={filteredTranscript}
+                      transcript={data?.transcript}
+                      hideSystemRows
                       customerName={data?.persona}
                       participants={data?.participants}
                       hasCustomer={data?.has_customer}
                       embedded={embedded}
                       errorTurns={errorTurns}
                       onOpenLogLine={onOpenLogLine}
+                      activity={activity}
+                      onSelectActivity={onSelectActivity}
+                    />
+                  </Box>
+                </ShowComponent>
+                {/* No transcript, but the trace still says what ran. */}
+                <ShowComponent
+                  condition={!filteredTranscript?.length && !!activity?.length}
+                >
+                  <Box sx={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+                    <ActivityGroup
+                      items={activity}
+                      onSelect={onSelectActivity}
                     />
                   </Box>
                 </ShowComponent>
@@ -260,6 +288,11 @@ VoiceLeftPanel.propTypes = {
   onTabChange: PropTypes.func,
   errorTurns: PropTypes.object,
   onOpenLogLine: PropTypes.func,
+  // Which player an attachment recording uses; Voice Observability keeps the
+  // default one.
+  recordingVariant: PropTypes.oneOf(["voice", "trace"]),
+  activity: PropTypes.arrayOf(ACTIVITY_SHAPE),
+  onSelectActivity: PropTypes.func,
 };
 
 export default VoiceLeftPanel;

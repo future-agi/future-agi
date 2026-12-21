@@ -65,7 +65,7 @@ AddVersionForm.propTypes = {
   onSave: PropTypes.func.isRequired,
 };
 
-export default function AddVersionDialog({ agent, open, onClose }) {
+export default function AddVersionDialog({ agent, open, onClose, onMade }) {
   const { enqueueSnackbar } = useSnackbar();
   // The save and the saved version are held here, not in the form: the form
   // starts again when production changes, even while a save is under way, and
@@ -77,6 +77,7 @@ export default function AddVersionDialog({ agent, open, onClose }) {
   const save = (body) =>
     change.mutate(body, {
       onSuccess: (data) => {
+        if (!data.up_to_date) onMade?.(data.version.id);
         const label = data.version.version_name_display;
         enqueueSnackbar(
           data.up_to_date
@@ -131,4 +132,5 @@ AddVersionDialog.propTypes = {
   agent: PropTypes.object.isRequired,
   open: PropTypes.bool.isRequired,
   onClose: PropTypes.func.isRequired,
+  onMade: PropTypes.func,
 };

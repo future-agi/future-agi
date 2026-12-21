@@ -22,8 +22,11 @@ import {
   useReplaySessionsStoreShallow,
   useSessionsGridStoreShallow,
 } from "./store";
-import { useCreateAgentDefinitionVersion } from "src/api/agent-definition/agent-definition-version";
-import { useCreateAgentDefinition } from "../../../../api/agent-definition/agent-definition-version";
+import {
+  getAgentDefinitionCreationErrorMessage,
+  useCreateAgentDefinition,
+  useCreateAgentDefinitionVersion,
+} from "src/api/agent-definition/agent-definition-version";
 
 export const StyledBox = styled(Box)(({ theme }) => ({
   padding: theme.spacing(2),
@@ -79,8 +82,8 @@ const getExpandActions = (onSaveClick, isLoading = false) => [
       ) : (
         <SvgColor
           sx={{
-            height: "16px",
-            width: "16px",
+            height: "14px",
+            width: "14px",
             bgcolor: "text.primary",
           }}
           src="/assets/icons/ic_floppy_save.svg"
@@ -209,7 +212,13 @@ const AgentDefinitionDetails = () => {
     });
 
   const { mutate: createAgentDefinition, isPending: isCreating } =
-    useCreateAgentDefinition();
+    useCreateAgentDefinition({
+      onError: (err) => {
+        enqueueSnackbar(getAgentDefinitionCreationErrorMessage(err), {
+          variant: "error",
+        });
+      },
+    });
 
   const handleSaveAgentDefinition = () => {
     // Get the current form values
@@ -274,8 +283,8 @@ const AgentDefinitionDetails = () => {
           >
             <SvgColor
               sx={{
-                height: "24px",
-                width: "24px",
+                height: "22px",
+                width: "22px",
                 transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
                 transition: "transform 200ms ease",
                 transformOrigin: "center",
@@ -403,8 +412,8 @@ const ScenarioDetails = () => {
           >
             <SvgColor
               sx={{
-                height: "24px",
-                width: "24px",
+                height: "22px",
+                width: "22px",
                 transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
                 transition: "transform 200ms ease",
                 transformOrigin: "center",
@@ -505,8 +514,8 @@ const AdditionalDetails = () => {
         >
           <SvgColor
             sx={{
-              height: "24px",
-              width: "24px",
+              height: "22px",
+              width: "22px",
               transform: `${!collapsed ? "rotate(180deg)" : "rotate(0deg)"}`,
               transition: "transform 200ms ease",
               transformOrigin: "center",

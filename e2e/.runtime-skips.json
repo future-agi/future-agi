@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "id": "AUTH-E2E-026",
+    "stack": "distributed",
+    "reason": "Cloud-only route, skipped by design: the E2E stacks run the self-hosted (OSS) build, which does not mount the AWS Marketplace onboarding-exchange endpoint"
+  },
+  {
+    "id": "AUTH-E2E-026",
+    "stack": "standalone",
+    "reason": "Cloud-only route, skipped by design: the E2E stacks run the self-hosted (OSS) build, which does not mount the AWS Marketplace onboarding-exchange endpoint"
+  }
+]

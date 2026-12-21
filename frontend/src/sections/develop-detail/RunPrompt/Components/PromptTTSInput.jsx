@@ -26,6 +26,7 @@ export default function PromptTTSInput({
   promptHasBeenImported: _promptHasBeenImported,
   handleRemovePrompt: _handleRemovePrompt,
   setOpenImportPromptModal: _setOpenImportPromptModal,
+  jinjaMode = false,
 }) {
   const quillRef = useRef(null);
   const cursorPosition = useRef(0);
@@ -82,8 +83,8 @@ export default function PromptTTSInput({
               <IconButton size="small" onClick={onDelete}>
                 <SvgColor
                   sx={{
-                    height: "24px",
-                    width: "24px",
+                    height: "22px",
+                    width: "22px",
                   }}
                   src="/assets/icons/ic_close.svg"
                 />
@@ -142,6 +143,7 @@ export default function PromptTTSInput({
                     allowVariables={true}
                     label={true}
                     expandable={true}
+                    jinjaMode={jinjaMode}
                     sx={{
                       minHeight: "200px",
                     }}
@@ -183,8 +185,8 @@ export default function PromptTTSInput({
           >
             <SvgColor
               sx={{
-                height: "16px",
-                width: "16px",
+                height: "14px",
+                width: "14px",
                 bgcolor: "text.secondary",
               }}
               src="/assets/icons/ic_maximize.svg"
@@ -205,6 +207,7 @@ export default function PromptTTSInput({
           allowVariables
           hideExpandedHeader={true}
           role={true}
+          jinjaMode={jinjaMode}
         />
       )}
     </>
@@ -225,4 +228,5 @@ PromptTTSInput.propTypes = {
   promptHasBeenImported: PropTypes.bool,
   handleRemovePrompt: PropTypes.func,
   setOpenImportPromptModal: PropTypes.func,
+  jinjaMode: PropTypes.bool,
 };

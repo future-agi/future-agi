@@ -54,6 +54,7 @@ def _rehost_recording_urls_sync(
     *,
     api_key: str | None = None,
     project_id: str | None = None,
+    organization_id: str | None = None,
 ) -> tuple[int, dict[str, int]]:
     """Best-effort inline rehost of Vapi recording URLs to FA S3.
 
@@ -131,6 +132,7 @@ def _rehost_recording_urls_sync(
                 attrs=eval_attributes,
                 call_id=call_id,
                 s3_url_by_url_type=s3_url_by_url_type,
+                organization_id=organization_id,
             )
         except Exception:
             logger.exception(
@@ -141,7 +143,11 @@ def _rehost_recording_urls_sync(
 
 
 def normalize_vapi_data(
-    log: dict, *, api_key: str | None = None, project_id: str | None = None
+    log: dict,
+    *,
+    api_key: str | None = None,
+    project_id: str | None = None,
+    organization_id: str | None = None,
 ) -> dict:
     """Normalize a Vapi log entry; api_key routes call-logs through the auth endpoint."""
     if not isinstance(log, dict):
@@ -158,7 +164,11 @@ def normalize_vapi_data(
     # on failure leave the original URL (non-fatal).
     try:
         total_bytes, bytes_by_url_type = _rehost_recording_urls_sync(
-            log, eval_attributes, api_key=api_key, project_id=project_id
+            log,
+            eval_attributes,
+            api_key=api_key,
+            project_id=project_id,
+            organization_id=organization_id,
         )
     except Exception:
         logger.exception("normalize_vapi_data: inline rehost failed (non-fatal)")
@@ -245,11 +255,11 @@ def _extract_llm_and_token_details(log: dict, eval_attributes: dict):
 
     for cost_item in costs:
         if cost_item.get("type") == "model":
+            # Only the model: this is the call's root, whose provider is Vapi
+            # (gen_ai.system). The collector ranks gen_ai.provider.name above
+            # gen_ai.system, so the model's provider there would replace it.
             if model_info := cost_item.get("model"):
                 eval_attributes[SpanAttributes.REQUEST_MODEL] = model_info.get("model")
-                eval_attributes[SpanAttributes.PROVIDER_NAME] = model_info.get(
-                    "provider"
-                )
             prompt_tokens = cost_item.get("promptTokens", 0)
             completion_tokens = cost_item.get("completionTokens", 0)
             eval_attributes[SpanAttributes.USAGE_INPUT_TOKENS] = prompt_tokens

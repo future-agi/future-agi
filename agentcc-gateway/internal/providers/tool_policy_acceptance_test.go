@@ -112,7 +112,7 @@ func TestToolPolicyAcceptance(t *testing.T) {
 						// tool_choice is carried only on models that accept it.
 						req.Model = "command-a-03-2025"
 					}
-					denied := (test == "parallel" && provider == "cohere") ||
+					denied := (test == "parallel" && (provider == "cohere" || provider == "gemini")) ||
 						(test == "callers" && provider != "anthropic" && provider != "gemini") ||
 						(test == "empty-callers" && provider != "gemini")
 					var received []models.StreamChunk

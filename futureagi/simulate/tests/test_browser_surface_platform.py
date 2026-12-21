@@ -561,7 +561,7 @@ def test_seam3_and_4_visual_ingestion_maps_timeline_frames_to_step_screenshots()
         content_type="image/png",
     )
 
-    def _fake_read(art, *, field):
+    def _fake_read(art, *, field, prefetched_bytes=None):
         return timeline_doc if art.kind == "visual_timeline" else guards_doc
 
     metadata: dict = {}

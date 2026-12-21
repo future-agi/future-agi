@@ -186,7 +186,7 @@ describe("AgentDetailLayout", () => {
     const subline = screen.getByTestId("agent-detail-subline");
     expect(subline).toHaveTextContent(HOSTED.assistant_id);
     expect(subline).toHaveTextContent(/Connected \d+d ago/);
-    expect(subline).toHaveTextContent("No environment yet");
+    expect(subline).not.toHaveTextContent(/environment/i);
   });
 
   it.each([
@@ -261,6 +261,27 @@ describe("AgentDetailLayout", () => {
         },
       ),
     );
+  });
+
+  it("disables re-entering voice credentials for an agent an environment manages", async () => {
+    axios.put.mockReset();
+    serve({ ...HOSTED, connected: true, managed_by_environment: true });
+    renderAt(`${base(HOSTED)}/overview`);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "More actions" }),
+    );
+    const item = await screen.findByRole("menuitem", {
+      name: /Re-enter voice credentials/,
+    });
+    expect(item).toHaveAttribute("aria-disabled", "true");
+    expect(item).toHaveTextContent(
+      "An environment manages this agent; change it from there.",
+    );
+    fireEvent.click(item);
+    expect(
+      screen.queryByRole("button", { name: "Save credentials" }),
+    ).not.toBeInTheDocument();
+    expect(axios.put).not.toHaveBeenCalled();
   });
 
   it("keeps Sync from a viewer", async () => {
@@ -371,7 +392,7 @@ describe("AgentDetailLayout", () => {
     expect(currentLocation.pathname).toBe(`${base(HOSTED)}/overview`);
   });
 
-  it("shows the GitHub badge without repeating GitHub in the subline for a code agent", async () => {
+  it("shows the GitHub badge without repeating GitHub or an environment count in the subline for a code agent", async () => {
     serve(CODE);
     renderAt(`${base(CODE)}/overview`);
     expect(await screen.findByTestId("agent-source-badge")).toHaveTextContent(
@@ -379,7 +400,7 @@ describe("AgentDetailLayout", () => {
     );
     const subline = screen.getByTestId("agent-detail-subline");
     expect(subline).not.toHaveTextContent("GitHub");
-    expect(subline).toHaveTextContent("1 environment");
+    expect(subline).not.toHaveTextContent(/environment/i);
   });
 
   it("keeps the header and tabs in place while the agent loads", async () => {

@@ -27,6 +27,7 @@ import {
   sourceModeLabelOf,
   splitsSummaryOf,
 } from "./benchmarkCopy";
+import { ImportOutcomeSummary } from "./ImportExplainer";
 
 function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
   const needsAccess = entry.accessStatus === "needs_access";
@@ -113,9 +114,9 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
               dot={false}
               icon={
                 needsAccess ? (
-                  <Iconify icon="solar:lock-keyhole-linear" width={12} />
+                  <Iconify icon="solar:lock-keyhole-linear" width={11} />
                 ) : (
-                  <Iconify icon="solar:globe-linear" width={12} />
+                  <Iconify icon="solar:globe-linear" width={11} />
                 )
               }
             />
@@ -198,13 +199,16 @@ function BenchmarkChoiceCard({ entry, selected, hiddenByFilter = false }) {
             >
               <Iconify
                 icon="solar:info-circle-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
               <Typography sx={{ typography: "s3", color: "text.secondary" }}>
                 {entry.accessNote}
               </Typography>
             </Stack>
+          )}
+          {selected && !needsAccess && (
+            <ImportOutcomeSummary benchmark={entry} />
           )}
         </Box>
       </Stack>
@@ -331,7 +335,7 @@ export default function ChooseStep({
         variant="outlined"
         action={
           onRetry ? (
-            <Button size="small" color="inherit" onClick={onRetry}>
+            <Button variant="outlined" size="small" color="inherit" onClick={onRetry}>
               Retry
             </Button>
           ) : null
@@ -362,22 +366,26 @@ export default function ChooseStep({
 
   return (
     <Stack spacing={1.5}>
-      <Typography sx={{ typography: "s2", color: "text.secondary" }}>
-        Pick a benchmark to import with its own grader and pinned upstream
-        revision.
-      </Typography>
-
+      {/* The intro stays with the search and chips, so the list never
+          scrolls away from what it is for. */}
       <Stack
         spacing={1}
         sx={{
           position: "sticky",
-          top: 0,
+          // Stick over the drawer body's 16px top padding too, so no card
+          // shows above the header; the margin keeps its resting place.
+          top: (theme) => theme.spacing(-2),
+          mt: -2,
           zIndex: 1,
           bgcolor: "background.paper",
-          pt: 0.5,
+          pt: 2.5,
           pb: 1,
         }}
       >
+        <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+          Pick a benchmark to import with its own grader and pinned upstream
+          revision.
+        </Typography>
         <TextField
           size="small"
           fullWidth
@@ -397,7 +405,7 @@ export default function ChooseStep({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifer-linear"
-                  width={16}
+                  width={14}
                   sx={{ color: "text.tertiary" }}
                 />
               </InputAdornment>
@@ -413,7 +421,7 @@ export default function ChooseStep({
                     searchInputRef.current?.focus();
                   }}
                 >
-                  <Iconify icon="solar:close-circle-linear" width={16} />
+                  <Iconify icon="solar:close-circle-linear" width={14} />
                 </IconButton>
               </InputAdornment>
             ) : null,

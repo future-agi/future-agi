@@ -44,6 +44,7 @@ vi.mock("src/api/agent-definition/agent-definition-version", () => ({
 vi.mock("src/api/harness/releases", () => ({
   useHarnessReleaseFit: vi.fn(),
   createHarnessAdaptation: vi.fn(),
+  fitStillReading: (error) => error?.error === "agent_reading_pending",
 }));
 
 vi.mock("src/api/harness/harness", () => ({
@@ -164,6 +165,20 @@ const render = () => {
 };
 
 const run = () => screen.getByRole("button", { name: /^Run the/ });
+const group = (name) => screen.getByTestId(`tool-group-${name}`);
+const groupIcon = (name) => group(name).querySelector("[data-status]");
+const select = (worldTool) =>
+  screen.getByRole("combobox", { name: `ShopMate's tool for ${worldTool}` });
+// Picks with the keyboard, as a keyboard or screen-reader user would.
+const pickWithKeys = (worldTool, option) => {
+  select(worldTool).focus();
+  fireEvent.keyDown(select(worldTool), { key: "ArrowDown" });
+  const item = within(screen.getByRole("listbox")).getByRole("option", {
+    name: option,
+  });
+  item.focus();
+  fireEvent.keyDown(item, { key: "Enter" });
+};
 const PAIRED = {
   verify_order_owner: "check_owner",
   get_order: "order_details",
@@ -178,6 +193,23 @@ beforeEach(() => {
 });
 
 describe("Use with my agent", () => {
+  it("shows preparation instead of an error while an older agent is being read", () => {
+    useHarnessReleaseFit.mockReturnValue({
+      isError: true,
+      error: { error: "agent_reading_pending", message: "Preparing agent" },
+      errorUpdateCount: 1,
+    });
+    render();
+    expect(
+      screen.getByText(
+        /Your agent's code is still being read/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(createHarnessAdaptation).not.toHaveBeenCalled();
+    expect(run()).toBeDisabled();
+  });
+
   it("pairs each world tool with the agent's and counts what it measures", () => {
     render();
 
@@ -199,10 +231,13 @@ describe("Use with my agent", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("World tool")).toBeInTheDocument();
     expect(screen.getByText("ShopMate's tool")).toBeInTheDocument();
-    // Paired tools fold into one row; the unpaired ones stay out, Not available.
+    // Mapped tools start collapsed; unmapped tools have their own expanded group.
     expect(
-      screen.getByRole("button", { name: "2 matched" }),
-    ).toBeInTheDocument();
+      screen.getByRole("button", { name: "Mapped tools 2" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.getByRole("button", { name: "Unmapped tools 1" }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(
       screen.getByRole("combobox", {
         name: "ShopMate's tool for create_draft",
@@ -257,10 +292,25 @@ describe("Use with my agent", () => {
     );
   });
 
+  it("requires review instead of promising a partial run when required inputs are missing", () => {
+    useHarnessReleaseFit.mockReturnValue({
+      data: { ...FIT, requires_mapping_review: true },
+      isError: false,
+    });
+    render();
+    expect(run()).toBeDisabled();
+    expect(run()).toHaveTextContent("Run the same cases");
+    expect(
+      screen.getByRole("button", { name: "Adapt to my agent" }),
+    ).toBeEnabled();
+    expect(screen.getByText("Mapping needs review")).toBeVisible();
+    expect(screen.queryByText(/scenarios runnable/)).not.toBeInTheDocument();
+  });
+
   it("shows the matched pairs on request and counts a changed pairing again", () => {
     render();
 
-    fireEvent.click(screen.getByRole("button", { name: "2 matched" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mapped tools 2" }));
     fireEvent.mouseDown(
       screen.getByRole("combobox", { name: "ShopMate's tool for get_order" }),
     );
@@ -299,6 +349,74 @@ describe("Use with my agent", () => {
     });
   });
 
+  it("moves a newly paired tool into Mapped, opens it and keeps focus on its select", async () => {
+    render();
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 2" }),
+    ).toHaveAttribute("aria-expanded", "false");
+
+    pickWithKeys("create_draft", "check_owner");
+
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 3" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(within(group("mapped")).getAllByRole("combobox")).toContain(
+      select("create_draft"),
+    );
+    expect(select("create_draft")).toHaveTextContent("check_owner");
+    // Unmapped is now empty: its box stays, grey and inactive.
+    expect(
+      screen.getByRole("button", { name: "Unmapped tools 0" }),
+    ).toBeDisabled();
+    expect(groupIcon("unmapped")).toHaveAttribute("data-status", "neutral");
+    await waitFor(() => expect(select("create_draft")).toHaveFocus());
+  });
+
+  it("moves an unpaired tool into Unmapped and keeps focus on its select", async () => {
+    render();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mapped tools 2" }));
+    pickWithKeys("get_order", "Not available");
+
+    expect(
+      screen.getByRole("button", { name: "Unmapped tools 2" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(within(group("unmapped")).getAllByRole("combobox")).toContain(
+      select("get_order"),
+    );
+    expect(select("get_order")).toHaveTextContent("Not available");
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 1" }),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(select("get_order")).toHaveFocus());
+  });
+
+  it("opens Mapped and greys out Unmapped when every tool is mapped", () => {
+    useHarnessReleaseFit.mockReturnValue({
+      data: {
+        ...FIT,
+        rows: FIT.rows.map((row) => ({
+          ...row,
+          agent: row.agent || "check_owner",
+          kind: "mapped",
+        })),
+        unmeasured: [],
+      },
+      isError: false,
+    });
+    render();
+
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 3" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    expect(groupIcon("mapped")).toHaveAttribute("data-status", "success");
+    expect(select("create_draft")).toHaveTextContent("check_owner");
+    const unmapped = screen.getByRole("button", { name: "Unmapped tools 0" });
+    expect(unmapped).toBeDisabled();
+    expect(unmapped).not.toHaveAttribute("aria-expanded");
+    expect(groupIcon("unmapped")).toHaveAttribute("data-status", "neutral");
+  });
+
   it("says nothing can be measured when no tool matches", () => {
     useHarnessReleaseFit.mockReturnValue({ data: NO_MATCH, isError: false });
     render();
@@ -310,6 +428,14 @@ describe("Use with my agent", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Not available")).toHaveLength(3);
+    // An empty group keeps its box, grey and with nothing to open.
+    expect(
+      screen.getByRole("button", { name: "Mapped tools 0" }),
+    ).toBeDisabled();
+    expect(groupIcon("mapped")).toHaveAttribute("data-status", "neutral");
+    expect(
+      screen.getByRole("button", { name: "Unmapped tools 3" }),
+    ).toHaveAttribute("aria-expanded", "true");
     expect(
       screen.getByText("3 cases can't be measured with ShopMate"),
     ).toBeInTheDocument();
@@ -341,37 +467,20 @@ describe("Use with my agent", () => {
     ).toBeNull();
   });
 
-  it("runs the measurable cases straight away, then opens the run", async () => {
+  it("opens preparation immediately for an automatic run", async () => {
     createHarnessAdaptation.mockResolvedValue({ job: { job_id: "run-job" } });
     render();
-
     fireEvent.click(run());
-
-    expect(
-      await screen.findByRole("status", { name: "Preparing your run" }),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/run-job?tab=runs",
+      ),
+    );
     expect(createHarnessAdaptation).toHaveBeenCalledWith(
       expect.objectContaining({ mode: "run", pairing: PAIRED }),
     );
-    await waitFor(() => expect(navigate).toHaveBeenCalled());
-    expect(navigate.mock.calls[0][0]).toMatch(/env-1.*rt-1.*te-1/);
-  });
-
-  it("says why preparing the run failed and lets the person try again", async () => {
-    createHarnessAdaptation.mockResolvedValue({ job: { job_id: "lost-job" } });
-    render();
-
-    fireEvent.click(run());
-
-    expect(
-      await screen.findByText(
-        "provider sandbox disappeared before terminal delivery",
-      ),
-    ).toBeInTheDocument();
     expect(
       screen.queryByRole("status", { name: "Preparing your run" }),
     ).toBeNull();
-    expect(run()).toBeEnabled();
-    expect(navigate).not.toHaveBeenCalled();
   });
 });

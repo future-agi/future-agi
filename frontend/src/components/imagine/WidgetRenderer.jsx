@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { Box, ButtonBase, Typography } from "@mui/material";
+import { Box, Button, ButtonBase, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import EmptyState from "src/components/empty-state";
 import WIDGET_REGISTRY from "./widgets";
@@ -12,7 +12,12 @@ import WIDGET_REGISTRY from "./widgets";
  *   - Asks to save the view when it is not saved and has no summary
  *   - Shows "Rerun" button in title bar when content is available
  */
-export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
+export default function WidgetRenderer({
+  widget,
+  traceData,
+  onRunAnalysis,
+  onSaveView,
+}) {
   const needsAnalysis = widget._needsAnalysis;
   const needsSave = widget._needsSave;
   const hasDynamicAnalysis = !!widget.dynamicAnalysis;
@@ -31,8 +36,8 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
           gap: 1,
         }}
       >
-        <Iconify icon="solar:danger-circle-linear" width={24} />
-        <Typography fontSize={12}>
+        <Iconify icon="solar:danger-circle-linear" width={22} />
+        <Typography fontSize={11}>
           Unknown widget type: {widget.type}
         </Typography>
       </Box>
@@ -64,7 +69,7 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
         >
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: "text.primary",
               overflow: "hidden",
@@ -100,7 +105,7 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
                   }}
                 />
                 <Typography
-                  sx={{ fontSize: 12, color: "primary.main", fontWeight: 500 }}
+                  sx={{ fontSize: 11, color: "primary.main", fontWeight: 500 }}
                 >
                   Running...
                 </Typography>
@@ -116,14 +121,14 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
                   px: 0.75,
                   py: 0.25,
                   borderRadius: "4px",
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: 500,
                   color: "text.secondary",
                   flexShrink: 0,
                   "&:hover": { bgcolor: "action.hover", color: "primary.main" },
                 }}
               >
-                <Iconify icon="solar:refresh-linear" width={14} />
+                <Iconify icon="solar:refresh-linear" width={13} />
                 Rerun
               </ButtonBase>
             ) : null)}
@@ -156,7 +161,7 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
             ))}
             <Typography
               sx={{
-                fontSize: 12,
+                fontSize: 11,
                 color: "text.disabled",
                 mt: 0.5,
                 fontStyle: "italic",
@@ -167,10 +172,17 @@ export default function WidgetRenderer({ widget, traceData, onRunAnalysis }) {
           </Box>
         ) : needsSave ? (
           <EmptyState
-            variant="no-results"
+            variant="first-run"
             icon="solar:diskette-linear"
             title="Save this view to run this analysis"
             description="Fresh analysis needs a saved view."
+            action={
+              onSaveView ? (
+                <Button size="small" variant="contained" onClick={onSaveView}>
+                  Save view
+                </Button>
+              ) : undefined
+            }
             sx={{ pt: 3, pb: 3 }}
           />
         ) : (
@@ -193,4 +205,5 @@ WidgetRenderer.propTypes = {
   }).isRequired,
   traceData: PropTypes.object,
   onRunAnalysis: PropTypes.func,
+  onSaveView: PropTypes.func,
 };

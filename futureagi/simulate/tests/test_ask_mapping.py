@@ -308,8 +308,10 @@ def test_a_launch_stores_the_mapping_on_the_question_and_its_version(
 
 @pytest.mark.django_db
 def test_a_launch_refuses_a_mapping_the_eval_can_no_longer_take(
-    organization, workspace, user, selection, gate_passes, queued
+    settings, organization, workspace, user, selection, gate_passes, queued
 ):
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     template = _template(organization, workspace, user)
     definition = configured_eval(
         "c1",
@@ -563,7 +565,7 @@ def _the_runs_own_record(kind, calls):
         )
     elif kind == Kind.AGENT_TRACES:
 
-        def traces(source, *, call_execution_id):
+        def traces(source, *, call_execution_id, since=None):
             return [
                 RunTrace(
                     trace_id=f"t-{call_execution_id}",

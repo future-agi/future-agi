@@ -94,6 +94,9 @@ test(
 
     await test.step('verify framework groups and CLI / Python SDK snippet toggle', async () => {
       await expect(supportedGroup).toBeVisible({ timeout: UI_READY });
+      // Coming soon starts collapsed; open it to see its group.
+      await expect(comingSoonGroup).toBeHidden({ timeout: UI_READY });
+      await page.getByRole('button', { name: /^Coming soon/ }).click();
       await expect(comingSoonGroup).toBeVisible({ timeout: UI_READY });
       await expect(page.getByText(CLI_CREATE_SNIPPET)).toBeVisible({ timeout: UI_READY });
       await page.getByRole('button', { name: 'Python SDK', exact: true }).click();

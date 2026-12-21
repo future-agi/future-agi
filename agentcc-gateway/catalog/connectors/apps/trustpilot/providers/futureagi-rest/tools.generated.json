@@ -1,0 +1,724 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.trustpilot.com/",
+    "sha256": "70fcd4136aaae332f7fabcbda5283447eedbec6ec3962202e7731aca0da09519"
+  },
+  "tools": [
+    {
+      "name": "list_service_reviews",
+      "title": "List Trustpilot service reviews",
+      "description": "Retrieve a paginated list of service reviews from Trustpilot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/business-units/{business_unit_id}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum service reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_service_review",
+      "title": "Get Trustpilot service review",
+      "description": "Fetch full details for one Trustpilot service review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/business-units/{business_unit_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Trustpilot service review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_service_reviews",
+      "title": "Search Trustpilot service reviews",
+      "description": "Search and filter Trustpilot service reviews by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/business-units/{business_unit_id}/reviews/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for service reviews"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_service_review",
+      "title": "Update Trustpilot service review",
+      "description": "Update fields on an existing Trustpilot service review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/business-units/{business_unit_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Trustpilot service review identifier"
+          },
+          "stars": {
+            "type": "integer",
+            "description": "1-5 stars"
+          },
+          "language": {
+            "type": "string",
+            "description": "ISO language"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tp_product_reviews",
+      "title": "List Trustpilot tp product reviews",
+      "description": "Retrieve a paginated list of tp product reviews from Trustpilot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/product-reviews/business-units/{business_unit_id}/reviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tp product reviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tp_product_review",
+      "title": "Get Trustpilot tp product review",
+      "description": "Fetch full details for one Trustpilot tp product review by review_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/product-reviews/business-units/{business_unit_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Trustpilot tp product review identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tp_product_reviews",
+      "title": "Search Trustpilot tp product reviews",
+      "description": "Search and filter Trustpilot tp product reviews by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/product-reviews/business-units/{business_unit_id}/reviews/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tp product reviews"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tp_product_review",
+      "title": "Delete Trustpilot tp product review",
+      "description": "Permanently delete a tp product review from Trustpilot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/product-reviews/business-units/{business_unit_id}/reviews/{review_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "review_id": {
+            "type": "string",
+            "description": "Trustpilot tp product review identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_review_tags",
+      "title": "List Trustpilot review tags",
+      "description": "Retrieve a paginated list of review tags from Trustpilot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/private/reviews/{review_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Trustpilot review id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum review tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "review_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_review_tag",
+      "title": "Get Trustpilot review tag",
+      "description": "Fetch full details for one Trustpilot review tag by tag_value.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/private/reviews/{review_id}/tags/{tag_value}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Trustpilot review id parameter"
+          },
+          "tag_value": {
+            "type": "string",
+            "description": "Trustpilot review tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "review_id",
+          "tag_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_review_tag",
+      "title": "Create Trustpilot review tag",
+      "description": "Create a new review tag record in Trustpilot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/private/reviews/{review_id}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Trustpilot review id parameter"
+          },
+          "group": {
+            "type": "string",
+            "description": "Tag group e.g. Location"
+          },
+          "value": {
+            "type": "string",
+            "description": "Tag value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "review_id",
+          "group",
+          "value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_review_tag",
+      "title": "Delete Trustpilot review tag",
+      "description": "Permanently delete a review tag from Trustpilot.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/private/reviews/{review_id}/tags/{tag_value}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Trustpilot review id parameter"
+          },
+          "tag_value": {
+            "type": "string",
+            "description": "Trustpilot review tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "review_id",
+          "tag_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_invitation_templates",
+      "title": "List Trustpilot invitation templates",
+      "description": "Retrieve a paginated list of invitation templates from Trustpilot.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/private/business-units/{business_unit_id}/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum invitation templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_invitation_template",
+      "title": "Get Trustpilot invitation template",
+      "description": "Fetch full details for one Trustpilot invitation template by template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/private/business-units/{business_unit_id}/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Trustpilot invitation template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_invitation_templates",
+      "title": "Search Trustpilot invitation templates",
+      "description": "Search and filter Trustpilot invitation templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/private/business-units/{business_unit_id}/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for invitation templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_invitation_template",
+      "title": "Update Trustpilot invitation template",
+      "description": "Update fields on an existing Trustpilot invitation template.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/private/business-units/{business_unit_id}/templates/{template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Trustpilot business unit id parameter"
+          },
+          "template_id": {
+            "type": "string",
+            "description": "Trustpilot invitation template identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Invite email template title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_trustpilot_review",
+      "title": "Post public reply to Trustpilot review",
+      "description": "Publish an official merchant response on a customer Trustpilot service review.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/private/reviews/{review_id}/reply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "review_id": {
+            "type": "string",
+            "description": "Review ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Brand reply text"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "review_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_trustpilot_invite_link",
+      "title": "Generate Trustpilot review invite link",
+      "description": "Create a verified service or product review invitation link for an order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/private/business-units/{business_unit_id}/invitation-links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "business_unit_id": {
+            "type": "string",
+            "description": "Business unit ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "reference_id": {
+            "type": "string",
+            "description": "Order reference"
+          },
+          "locale": {
+            "type": "string",
+            "description": "en-US"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.trustpilot.com",
+        "required": [
+          "business_unit_id",
+          "email",
+          "reference_id",
+          "locale"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

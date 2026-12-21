@@ -12,6 +12,7 @@ const STATUS_LABELS = {
   [EXECUTION_STATUS.PENDING]: "Pending",
   [EXECUTION_STATUS.ERROR]: "Error",
   [EXECUTION_STATUS.FAILED]: "Failed",
+  [EXECUTION_STATUS.SKIPPED]: "Skipped",
 };
 
 const ExecutionSkeleton = () => (

@@ -28,6 +28,8 @@ import {
   isDenseChartSeries,
   getChartMarkerSizes,
   isAbsentChartPoint,
+  isDistributionQuery,
+  buildHorizontalBarRows,
   getSeriesScalar,
   getSuggestedUnitConfig,
   getUnitRendering,
@@ -39,6 +41,7 @@ import {
   seriesHasDataPoints,
 } from "./widgetUtils";
 import WidgetPieCharts from "./WidgetPieCharts";
+import WidgetScoreDistribution from "./WidgetScoreDistribution";
 import DerivedMetricCardContext from "./DerivedMetricCardContext";
 import {
   isPinnedWindowExcluded,
@@ -158,6 +161,9 @@ export default function WidgetChart({
   const isTable = chartType === "table";
   const isMetricCard = chartType === "metric";
   const isLineChart = apexType === "line";
+  // The query mode decides the response shape (score buckets, not time
+  // buckets), so it decides the render path whatever chart type is saved.
+  const isDistribution = isDistributionQuery(queryConfig);
 
   // Measure container height so charts fill available space
   const containerRef = useRef(null);
@@ -185,6 +191,13 @@ export default function WidgetChart({
     () => JSON.stringify(queryConfig || {}),
     [queryConfig],
   );
+  const queryStructureSignature = useMemo(
+    () =>
+      JSON.stringify(
+        queryConfig ? { ...queryConfig, time_range: undefined } : {},
+      ),
+    [queryConfig],
+  );
   // Mutation data can be pre-seeded by a caller/query cache on first mount.
   // Subsequent responses are accepted only through the exactness gate below.
   const initialSnapshot = getDashboardSnapshot(
@@ -193,6 +206,34 @@ export default function WidgetChart({
   );
   const [lastRenderableSnapshot, setLastRenderableSnapshot] =
     useState(initialSnapshot);
+  const [lastRequestIdentity, setLastRequestIdentity] = useState(() => ({
+    signature: querySignature,
+    structureSignature: queryStructureSignature,
+    refreshRequestId,
+  }));
+  if (
+    lastRequestIdentity.signature !== querySignature ||
+    lastRequestIdentity.refreshRequestId !== refreshRequestId
+  ) {
+    const isRelativeManualRefresh =
+      refreshRequestId > lastRequestIdentity.refreshRequestId &&
+      queryStructureSignature === lastRequestIdentity.structureSignature;
+    if (
+      isRelativeManualRefresh &&
+      lastRenderableSnapshot &&
+      lastRenderableSnapshot.signature === lastRequestIdentity.signature
+    ) {
+      setLastRenderableSnapshot({
+        ...lastRenderableSnapshot,
+        signature: querySignature,
+      });
+    }
+    setLastRequestIdentity({
+      signature: querySignature,
+      structureSignature: queryStructureSignature,
+      refreshRequestId,
+    });
+  }
   const [latestOutcome, setLatestOutcome] = useState(() => ({
     signature: querySignature,
     unavailable: Boolean(queryMutation.data && !initialSnapshot),
@@ -423,8 +464,11 @@ export default function WidgetChart({
       : null;
   const result = renderableSnapshot?.result;
   const { renderableMetrics, series } = useMemo(
-    () => getDashboardMetricSeriesState(result?.metrics),
-    [result?.metrics],
+    () =>
+      getDashboardMetricSeriesState(result?.metrics, {
+        distribution: isDistribution,
+      }),
+    [result?.metrics, isDistribution],
   );
   const hasRunnableQuery = Boolean(queryConfig?.metrics?.length);
   // Until a complete renderable snapshot exists, the query is unresolved—not empty. This
@@ -486,8 +530,9 @@ export default function WidgetChart({
     return series.filter((_, i) => visibleSeries.has(i));
   }, [series, visibleSeries]);
 
-  // chartSeries[i] came from series[chartSeriesIndices[i]]. series_axis is keyed
-  // by that original index, so the dual-axis branch must map through this.
+  // chartSeries[i] came from series[chartSeriesIndices[i]]. A saved side is read
+  // by stable series key (getSeriesAxisKey); a series_axis map with only numeric
+  // keys, as older widgets carry, is read by this unfiltered index instead.
   const chartSeriesIndices = useMemo(
     () => getVisibleIndices(series, visibleSeries),
     [series, visibleSeries],
@@ -649,6 +694,55 @@ export default function WidgetChart({
       )}
     </Stack>
   ) : null;
+
+  if (isDistribution) {
+    // Keep the last histogram on screen beside a refresh failure; with no
+    // snapshot yet, the read status is the whole widget.
+    const showHistogram = Boolean(renderableSnapshot) || !readUnavailable;
+    return (
+      <Box
+        ref={containerRef}
+        sx={{
+          width: "100%",
+          height: "100%",
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          // A read status standing alone sits in the middle of the card, as
+          // in the other widgets. Beside a histogram it stays on top, and the
+          // histogram keeps the full width.
+          ...(showHistogram
+            ? {}
+            : { justifyContent: "center", alignItems: "center" }),
+        }}
+      >
+        <QueryReadStatus
+          unavailable={readUnavailable}
+          hasSnapshot={Boolean(renderableSnapshot)}
+          retryUnavailable={retryUnavailable}
+          pollingPaused={pollingPaused}
+        />
+        {showHistogram && (
+          <Box
+            sx={{
+              flex: 1,
+              minHeight: 0,
+              width: "100%",
+              display: "flex",
+              flexDirection: "column",
+              "& > *": { flex: 1 },
+            }}
+          >
+            <WidgetScoreDistribution
+              series={series[0]}
+              unscoredCount={renderableMetrics[0]?.metric?.unscored_count}
+              color={series[0] ? colorFor(series[0].name) : undefined}
+            />
+          </Box>
+        )}
+      </Box>
+    );
+  }
 
   if (!series.length) {
     return (
@@ -886,7 +980,7 @@ export default function WidgetChart({
           style={{
             width: "100%",
             borderCollapse: "collapse",
-            fontSize: "12px",
+            fontSize: "11px",
           }}
         >
           <thead>
@@ -896,7 +990,7 @@ export default function WidgetChart({
                   textAlign: "left",
                   padding: "6px 10px",
                   fontWeight: 600,
-                  fontSize: "12px",
+                  fontSize: "11px",
                   color: theme.palette.text.secondary,
                   borderBottom: `2px solid ${theme.palette.divider}`,
                   position: "sticky",
@@ -930,7 +1024,7 @@ export default function WidgetChart({
                     textAlign: "right",
                     padding: "6px 10px",
                     fontWeight: 500,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: theme.palette.text.secondary,
                     borderBottom: `2px solid ${theme.palette.divider}`,
                     position: "sticky",
@@ -995,7 +1089,7 @@ export default function WidgetChart({
                     style={{
                       padding: "5px 10px",
                       fontWeight: 500,
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: theme.palette.text.primary,
                       position: "sticky",
                       left: 0,
@@ -1018,7 +1112,7 @@ export default function WidgetChart({
                           textAlign: "right",
                           padding: "5px 10px",
                           fontVariantNumeric: "tabular-nums",
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color:
                             val && val !== 0
                               ? theme.palette.text.primary
@@ -1065,24 +1159,16 @@ export default function WidgetChart({
       </Box>
     );
   }
-  // Bar chart — horizontal bar table
+  // Bar / Stacked Bar chart — shared horizontal bar builder
   if (isHorizontal) {
-    const barRows = chartSeries.map((s) => {
-      // Same aggregation-aware value the metric card, table and pie use, so
-      // one widget cannot read differently per chart type.
-      const value = getSeriesScalar(s.data, s.aggregation);
-      return {
-        value,
-        numericValue: value == null ? 0 : value,
-      };
+    const { rows: barRows, maxVal } = buildHorizontalBarRows(chartSeries, {
+      stacked: isStacked,
     });
-    const maxVal = Math.max(
-      ...barRows.map((row) => Math.abs(row.numericValue)),
-      1,
-    );
     return (
       <Box
         ref={containerRef}
+        data-testid="horizontal-bar-chart"
+        data-stacked={String(isStacked)}
         sx={{
           width: "100%",
           height: "100%",
@@ -1122,7 +1208,7 @@ export default function WidgetChart({
                 sx={{
                   color: "text.secondary",
                   fontWeight: 500,
-                  fontSize: "12px",
+                  fontSize: "11px",
                 }}
               >
                 {s.name}
@@ -1148,7 +1234,7 @@ export default function WidgetChart({
               flexShrink: 0,
               fontWeight: 600,
               color: "text.secondary",
-              fontSize: "12px",
+              fontSize: "11px",
             }}
           >
             Metric
@@ -1159,7 +1245,7 @@ export default function WidgetChart({
               flex: 1,
               fontWeight: 600,
               color: "text.secondary",
-              fontSize: "12px",
+              fontSize: "11px",
             }}
           >
             Value
@@ -1167,16 +1253,14 @@ export default function WidgetChart({
         </Box>
         {/* Bar rows */}
         <Box sx={{ flex: 1, overflow: "auto", px: 2 }}>
-          {barRows.map((row, i) => {
-            const val = row.numericValue;
-            const color = colorFor(chartSeries[i]?.name);
-            const pct = maxVal > 0 ? (Math.abs(val) / maxVal) * 100 : 0;
-            const name = chartSeries[i]?.name || "";
+          {barRows.map((row) => {
+            const name = row.label || "";
             const shortName =
               name.length > 20 ? name.slice(0, 18) + "..." : name;
             return (
               <Box
-                key={i}
+                key={row.key}
+                data-testid="horizontal-bar-row"
                 sx={{
                   display: "flex",
                   alignItems: "center",
@@ -1192,7 +1276,7 @@ export default function WidgetChart({
                     minWidth: 140,
                     flexShrink: 0,
                     fontWeight: 500,
-                    fontSize: "12px",
+                    fontSize: "11px",
                     color: "text.primary",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
@@ -1218,17 +1302,41 @@ export default function WidgetChart({
                       bgcolor: "background.neutral",
                       borderRadius: "4px",
                       overflow: "hidden",
+                      display: "flex",
                     }}
                   >
-                    <Box
-                      sx={{
-                        height: "100%",
-                        width: `${Math.max(pct, 1)}%`,
-                        bgcolor: color,
-                        borderRadius: "4px",
-                        transition: "width 0.4s ease",
-                      }}
-                    />
+                    {row.segments.map((seg, segIdx) => {
+                      const pct =
+                        maxVal > 0
+                          ? (Math.abs(seg.numericValue) / maxVal) * 100
+                          : 0;
+                      const segWidth = isStacked
+                        ? pct
+                        : Math.max(pct, 1);
+                      return (
+                        <Box
+                          key={seg.key}
+                          data-testid="horizontal-bar-segment"
+                          title={
+                            isStacked
+                              ? `${seg.name}: ${seg.value == null ? "—" : formatVal(seg.value)}`
+                              : undefined
+                          }
+                          sx={{
+                            height: "100%",
+                            width: `${segWidth}%`,
+                            bgcolor: colorFor(seg.colorKey),
+                            borderRadius: isStacked
+                              ? segIdx === 0 && row.segments.length === 1
+                                ? "4px"
+                                : 0
+                              : "4px",
+                            transition: "width 0.4s ease",
+                            flexShrink: 0,
+                          }}
+                        />
+                      );
+                    })}
                   </Box>
                   <Typography
                     variant="body2"
@@ -1236,13 +1344,13 @@ export default function WidgetChart({
                       minWidth: 60,
                       textAlign: "right",
                       fontWeight: 600,
-                      fontSize: "12px",
+                      fontSize: "11px",
                       color: "text.primary",
                       fontVariantNumeric: "tabular-nums",
                       flexShrink: 0,
                     }}
                   >
-                    {row.value == null ? "—" : formatVal(row.value)}
+                    {row.total == null ? "—" : formatVal(row.total)}
                   </Typography>
                 </Box>
               </Box>
@@ -1406,7 +1514,7 @@ export default function WidgetChart({
       ...(!isHorizontal && chartTimeWindow ? chartTimeWindow : {}),
       labels: {
         show: axisConfig?.xAxis?.visible !== false,
-        style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+        style: { colors: theme.palette.text.secondary, fontSize: "11px" },
         datetimeUTC: false,
         ...(!isHorizontal && {
           datetimeFormatter: {
@@ -1422,7 +1530,7 @@ export default function WidgetChart({
       ...(axisConfig?.xAxis?.label && {
         title: {
           text: axisConfig.xAxis.label,
-          style: { fontSize: "12px", color: theme.palette.text.secondary },
+          style: { fontSize: "11px", color: theme.palette.text.secondary },
         },
       }),
       crosshairs: {
@@ -1459,11 +1567,11 @@ export default function WidgetChart({
           ...(leftCfg.label && {
             title: {
               text: leftCfg.label,
-              style: { fontSize: "12px", color: theme.palette.text.secondary },
+              style: { fontSize: "11px", color: theme.palette.text.secondary },
             },
           }),
           labels: {
-            style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+            style: { colors: theme.palette.text.secondary, fontSize: "11px" },
             formatter: formatVal,
           },
         };
@@ -1490,11 +1598,11 @@ export default function WidgetChart({
           ...(cfg.label && {
             title: {
               text: cfg.label,
-              style: { fontSize: "12px", color: theme.palette.text.secondary },
+              style: { fontSize: "11px", color: theme.palette.text.secondary },
             },
           }),
           labels: {
-            style: { colors: theme.palette.text.secondary, fontSize: "12px" },
+            style: { colors: theme.palette.text.secondary, fontSize: "11px" },
             formatter: makeFormatter(cfg),
           },
         };
@@ -1546,7 +1654,7 @@ export default function WidgetChart({
           shared: true,
           intersect: false,
           theme: theme.palette.mode,
-          style: { fontSize: "12px" },
+          style: { fontSize: "11px" },
           x: {
             format: "MMM dd, yyyy",
           },
@@ -1593,14 +1701,14 @@ export default function WidgetChart({
                 theme,
                 pct >= 0 ? "success" : "danger",
               ).fg;
-              changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:14px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:12px">from previous</span></div>`;
+              changeHtml = `<div style="display:flex;align-items:center;gap:6px;margin-top:6px"><span style="color:${changeColor};font-weight:600;font-size:13px">${sign}${pct.toFixed(2)}%</span><span style="color:${textSecondary};font-size:11px">from previous</span></div>`;
             }
             return `<div style="display:flex;background:${bg};border:1px solid ${border};border-radius:12px;box-shadow:0 8px 24px ${isDark ? "rgba(0,0,0,0.5)" : "rgba(0,0,0,0.08)"};overflow:hidden;min-width:200px">
                             <div style="padding:14px 16px;flex:1">
-                <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:14px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
-                <div style="font-size:12px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
+                <div style="display:flex;align-items:center;gap:6px;font-weight:600;font-size:13px;color:${textPrimary};line-height:1.3"><span style="width:8px;height:8px;border-radius:50%;flex-shrink:0;background:${color}"></span>${escapeHtml(sName)}</div>
+                <div style="font-size:11px;color:${textSecondary};margin-top:3px">${escapeHtml(dateStr)}</div>
                 <div style="display:flex;align-items:baseline;gap:8px;margin-top:8px">
-                  <span style="font-weight:600;font-size:20px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
+                  <span style="font-weight:600;font-size:18px;color:${textPrimary}">${escapeHtml(fmtVal)}</span>
                 </div>
                 ${changeHtml}
               </div>

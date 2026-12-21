@@ -118,6 +118,9 @@ func (w *inspectionWriter) GuardrailError(err *models.APIError) *models.APIError
 }
 
 func safeInspectionError(err *models.APIError) *models.APIError {
+	if rejection := err.InspectedUpstreamRejection(); rejection != nil {
+		return rejection
+	}
 	status := err.Status
 	if status < 400 || status > 599 {
 		status = http.StatusInternalServerError
@@ -137,6 +140,11 @@ func safeInspectionError(err *models.APIError) *models.APIError {
 		safe.Code = err.Code
 		safe.Type = models.ErrTypeGuardrail
 		safe.Message = err.Code + ": request refused by guardrail policy"
+		// The one refusal a native client can act on: a Messages body that
+		// could not be read for inspection is that client's invalid request.
+		if err.Code == "input_guardrail_unsupported" && err.Message == err.Code+": "+anthropicUninspectableMessage {
+			safe.Status, safe.Message = http.StatusBadRequest, anthropicUninspectableMessage
+		}
 	case "invalid_api_key":
 		safe.Code, safe.Type, safe.Message = err.Code, models.ErrTypeAuthentication, "Invalid or missing API key"
 	case "permission_denied":

@@ -287,7 +287,7 @@ def test_bulk_update_traces_stamps_session_id_without_error(observe_project):
     all_traces = {trace.id: trace}
 
     # Must NOT raise (bare-UUID-to-.session ValueError / bulk_update field err).
-    _bulk_update_traces(traces_to_update, all_traces)
+    _bulk_update_traces(traces_to_update, all_traces, project.id)
 
     trace.refresh_from_db()
     assert str(trace.session_id) == str(ts_id), (trace.session_id, ts_id)

@@ -136,8 +136,13 @@ const labelBox = ({ labelX, labelY }: ObservedOrderPath): LabelBox => ({
 const boxesIntersect = (a: LabelBox, b: LabelBox) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
-// Centre-to-centre distance of two neighbours on one rank at dagre's
-// smallest spacing: 165 px across a TB row, 69 px down an LR column.
+// The smallest distance between the positions of two neighbours on one rank.
+// buildFlowData positions are box centres (AgentGraph.jsx:747-756), so this
+// is one node box plus the smallest node spacing (LAYOUT_NODESEP, 25 px,
+// agentGraphLayout.ts:14): 140 + 25 = 165 px across a TB row and 44 + 25 =
+// 69 px down an LR column. LR columns use that spacing; TB rows use
+// LAYOUT_NODESEP_TB (60 px, :15), so TB siblings sit at least 200 px apart
+// and 165 px is a lower bound there.
 const MIN_SIBLING_SPACING_TB = AGENT_NODE_WIDTH + LAYOUT_NODESEP;
 const MIN_SIBLING_SPACING_LR = AGENT_NODE_HEIGHT + LAYOUT_NODESEP;
 

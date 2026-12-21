@@ -1,0 +1,732 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://start.exactonline.nl/docs/HlpRestAPIResources.aspx",
+    "sha256": "8ad9502dd9458b87782315b81e6d1a5dd5c6bf3d95e06e83d70afe65f7be7af8"
+  },
+  "tools": [
+    {
+      "name": "list_exact_sales_invs",
+      "title": "List Exact Online exact sales invs",
+      "description": "Retrieve a paginated list of exact sales invs from Exact Online.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/salesinvoice/SalesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "10 Draft / 20 Open / 50 Processed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exact sales invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exact_sales_inv",
+      "title": "Get Exact Online exact sales inv",
+      "description": "Fetch full details for one Exact Online exact sales inv by exact_sales_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/salesinvoice/SalesInvoices/{exact_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "10 Draft / 20 Open / 50 Processed"
+          },
+          "exact_sales_inv_id": {
+            "type": "string",
+            "description": "Exact Online exact sales inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "exact_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exact_sales_inv",
+      "title": "Create Exact Online exact sales inv",
+      "description": "Create a new exact sales inv record in Exact Online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/default/salesinvoice/SalesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "10 Draft / 20 Open / 50 Processed"
+          },
+          "ordered_by": {
+            "type": "string",
+            "description": "Customer account UUID"
+          },
+          "journal": {
+            "type": "string",
+            "description": "Sales journal code"
+          },
+          "sales_invoice_lines": {
+            "type": "array",
+            "description": "Invoice lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "ordered_by",
+          "journal",
+          "sales_invoice_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exact_sales_inv",
+      "title": "Delete Exact Online exact sales inv",
+      "description": "Permanently delete a exact sales inv from Exact Online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/default/salesinvoice/SalesInvoices/{exact_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "10 Draft / 20 Open / 50 Processed"
+          },
+          "exact_sales_inv_id": {
+            "type": "string",
+            "description": "Exact Online exact sales inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "exact_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exact_purch_entries",
+      "title": "List Exact Online exact purch entries",
+      "description": "Retrieve a paginated list of exact purch entries from Exact Online.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/purchaseentry/PurchaseEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by entry status"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exact purch entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exact_purch_entry",
+      "title": "Get Exact Online exact purch entry",
+      "description": "Fetch full details for one Exact Online exact purch entry by exact_purch_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/purchaseentry/PurchaseEntries/{exact_purch_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by entry status"
+          },
+          "exact_purch_entry_id": {
+            "type": "string",
+            "description": "Exact Online exact purch entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "exact_purch_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exact_purch_entry",
+      "title": "Create Exact Online exact purch entry",
+      "description": "Create a new exact purch entry record in Exact Online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/default/purchaseentry/PurchaseEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by entry status"
+          },
+          "supplier": {
+            "type": "string",
+            "description": "Supplier UUID"
+          },
+          "journal": {
+            "type": "string",
+            "description": "Purchase journal code"
+          },
+          "purchase_entry_lines": {
+            "type": "array",
+            "description": "Expense lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "supplier",
+          "journal",
+          "purchase_entry_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_exact_purch_entry",
+      "title": "Delete Exact Online exact purch entry",
+      "description": "Permanently delete a exact purch entry from Exact Online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/default/purchaseentry/PurchaseEntries/{exact_purch_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "integer",
+            "description": "Filter by entry status"
+          },
+          "exact_purch_entry_id": {
+            "type": "string",
+            "description": "Exact Online exact purch entry identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "exact_purch_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exact_gl_accounts",
+      "title": "List Exact Online exact gl accounts",
+      "description": "Retrieve a paginated list of exact gl accounts from Exact Online.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/financial/GLAccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "balance_side": {
+            "type": "string",
+            "description": "D or C"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exact gl accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exact_gl_account",
+      "title": "Get Exact Online exact gl account",
+      "description": "Fetch full details for one Exact Online exact gl account by exact_gl_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/financial/GLAccounts/{exact_gl_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "balance_side": {
+            "type": "string",
+            "description": "D or C"
+          },
+          "exact_gl_account_id": {
+            "type": "string",
+            "description": "Exact Online exact gl account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "exact_gl_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exact_gl_account",
+      "title": "Create Exact Online exact gl account",
+      "description": "Create a new exact gl account record in Exact Online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/default/financial/GLAccounts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "balance_side": {
+            "type": "string",
+            "description": "D or C"
+          },
+          "code": {
+            "type": "string",
+            "description": "GL account code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Account title"
+          },
+          "type": {
+            "type": "integer",
+            "description": "Exact GL type code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "code",
+          "description",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exact_gl_account",
+      "title": "Update Exact Online exact gl account",
+      "description": "Update fields on an existing Exact Online exact gl account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/default/financial/GLAccounts/{exact_gl_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "balance_side": {
+            "type": "string",
+            "description": "D or C"
+          },
+          "exact_gl_account_id": {
+            "type": "string",
+            "description": "Exact Online exact gl account identifier"
+          },
+          "code": {
+            "type": "string",
+            "description": "GL account code"
+          },
+          "description": {
+            "type": "string",
+            "description": "Account title"
+          },
+          "type": {
+            "type": "integer",
+            "description": "Exact GL type code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "exact_gl_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_exact_bank_entries",
+      "title": "List Exact Online exact bank entries",
+      "description": "Retrieve a paginated list of exact bank entries from Exact Online.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/financialtransaction/BankEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "financial_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum exact bank entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_exact_bank_entry",
+      "title": "Get Exact Online exact bank entry",
+      "description": "Fetch full details for one Exact Online exact bank entry by exact_bank_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/financialtransaction/BankEntries/{exact_bank_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "financial_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "exact_bank_entry_id": {
+            "type": "string",
+            "description": "Exact Online exact bank entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "exact_bank_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_exact_bank_entry",
+      "title": "Create Exact Online exact bank entry",
+      "description": "Create a new exact bank entry record in Exact Online.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/default/financialtransaction/BankEntries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "financial_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "journal_code": {
+            "type": "string",
+            "description": "Bank journal code"
+          },
+          "bank_entry_lines": {
+            "type": "array",
+            "description": "Bank posting lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "journal_code",
+          "bank_entry_lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_exact_bank_entry",
+      "title": "Update Exact Online exact bank entry",
+      "description": "Update fields on an existing Exact Online exact bank entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/default/financialtransaction/BankEntries/{exact_bank_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "financial_year": {
+            "type": "integer",
+            "description": "Fiscal year"
+          },
+          "exact_bank_entry_id": {
+            "type": "string",
+            "description": "Exact Online exact bank entry identifier"
+          },
+          "journal_code": {
+            "type": "string",
+            "description": "Bank journal code"
+          },
+          "bank_entry_lines": {
+            "type": "array",
+            "description": "Bank posting lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "exact_bank_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "print_exact_invoice",
+      "title": "Finalize & Send Exact Invoice",
+      "description": "Finalize a draft Exact Online sales invoice and email PDF/UBL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/default/salesinvoice/PrintedSalesInvoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "Sales invoice UUID"
+          },
+          "send_email_to_customer": {
+            "type": "boolean",
+            "description": "Deliver email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl",
+        "required": [
+          "invoice_id",
+          "send_email_to_customer"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_exact_aging_ar",
+      "title": "Fetch Exact Receivables Aging",
+      "description": "Retrieve overdue customer receivables aging buckets from Exact Online.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/default/read/financial/AgingReceivablesList"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Optional customer UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://start.exactonline.nl"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

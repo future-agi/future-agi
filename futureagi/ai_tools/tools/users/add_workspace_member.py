@@ -25,8 +25,9 @@ class AddWorkspaceMemberInput(PydanticBaseModel):
 class AddWorkspaceMemberTool(BaseTool):
     name = "add_workspace_member"
     description = (
-        "Adds an existing organization user to a workspace with a specified role. "
-        "If the user is already a member, their role is updated. Requires admin permissions."
+        "Adds an active organization member to a workspace with the specified role. "
+        "Updates the role if they already belong to the workspace. "
+        "Requires admin permissions."
     )
     category = "users"
     input_model = AddWorkspaceMemberInput
@@ -34,8 +35,11 @@ class AddWorkspaceMemberTool(BaseTool):
     def execute(
         self, params: AddWorkspaceMemberInput, context: ToolContext
     ) -> ToolResult:
-        from accounts.models.user import User
+        from django.db import transaction
+
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.workspace import Workspace, WorkspaceMembership
+        from accounts.services import member_role_service
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
@@ -44,8 +48,14 @@ class AddWorkspaceMemberTool(BaseTool):
             UnknownWorkspaceRole,
             workspace_role_and_level,
         )
+        from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
         from tfc.permissions.utils import can_invite_at_level
+        from tfc.utils.error_codes import get_error_message
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
@@ -61,11 +71,10 @@ class AddWorkspaceMemberTool(BaseTool):
             role, level = workspace_role_and_level(params.role)
         except UnknownWorkspaceRole as error:
             return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
+        requested_org_level = Level.STRING_TO_LEVEL[params.role]
         # The requested role grants at most the actor's own organization level,
         # as for invite_users, even though it is stored as a workspace role.
-        if not can_invite_at_level(
-            membership_level(actor, org), Level.STRING_TO_LEVEL[params.role]
-        ):
+        if not can_invite_at_level(membership_level(actor, org), requested_org_level):
             return ToolResult.error(
                 "You can't give someone a role above your own.",
                 error_code="PERMISSION_DENIED",
@@ -79,49 +88,71 @@ class AddWorkspaceMemberTool(BaseTool):
         except Workspace.DoesNotExist:
             return ToolResult.not_found("Workspace", str(params.workspace_id))
 
-        # Validate user
-        try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
-        except User.DoesNotExist:
+        # The target belongs to this organization through its active membership
+        # row here, whichever organization the account itself points at.
+        target_membership = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user_id=params.user_id, organization=org, is_active=True
+            )
+            .select_related("user")
+            .first()
+        )
+        if target_membership is None:
             return ToolResult.not_found("User", str(params.user_id))
+        target_user = target_membership.user
 
-        # Check for soft-deleted membership
-        existing_deleted = WorkspaceMembership.all_objects.filter(
-            workspace=workspace,
-            user=target_user,
-            deleted=True,
+        # As on the Members page: below Owner, only members below your own
+        # level can be managed.
+        actor_level = membership_level(actor, org)
+        if (
+            actor_level < Level.OWNER
+            and target_membership.level_or_legacy >= actor_level
+        ):
+            return ToolResult.error(
+                "You cannot manage a user at or above your own level.",
+                error_code="PERMISSION_DENIED",
+            )
+
+        seat = WorkspaceMembership._base_manager.filter(
+            workspace=workspace, user=target_user
         ).first()
-
-        if existing_deleted:
-            existing_deleted.deleted = False
-            existing_deleted.is_active = True
-            existing_deleted.role = role
-            existing_deleted.level = level
-            existing_deleted.invited_by = actor
-            existing_deleted.save()
+        if seat is None:
+            action = "added"
+        elif seat.deleted:
             action = "re-added"
         else:
-            membership, created = (
-                WorkspaceMembership.no_workspace_objects.get_or_create(
-                    workspace=workspace,
-                    user=target_user,
-                    defaults={
-                        "role": role,
-                        "level": level,
-                        "invited_by": actor,
-                        "is_active": True,
-                    },
+            action = f"updated (role changed from {seat.role})"
+
+        # The service the Members page uses: it re-reads the target's current
+        # membership under its locks, moves role and level together and keeps
+        # the organization's last Owner. Under the same locks it reads the
+        # actor's level and the target's again, so an Admin demoted, or a
+        # target promoted, after the checks above is refused.
+        try:
+            with transaction.atomic():
+                member_role_service.update_member_role(
+                    organization=org,
+                    actor=actor,
+                    target_user_id=target_user.id,
+                    ws_level=level,
+                    workspace_id=workspace.id,
+                    require_active_membership=True,
+                    min_actor_level=Level.ADMIN,
                 )
+                # A seat added or brought back records who added it.
+                if seat is None or seat.deleted:
+                    WorkspaceMembership._base_manager.filter(
+                        workspace=workspace, user=target_user
+                    ).update(invited_by=actor)
+        except member_role_service.MemberRoleUpdateError as error:
+            return ToolResult.error(
+                get_error_message(error.code),
+                error_code=(
+                    "PERMISSION_DENIED"
+                    if error.status_code == 403
+                    else "VALIDATION_ERROR"
+                ),
             )
-            if created:
-                action = "added"
-            else:
-                old_role = membership.role
-                membership.role = role
-                membership.level = level
-                membership.is_active = True
-                membership.save()
-                action = f"updated (role changed from {old_role})"
 
         info = key_value_block(
             [

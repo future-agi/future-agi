@@ -1,0 +1,27 @@
+schema: "connector-manifest/v1#app"
+id: wise
+version: 1.0.1
+name: Wise
+description: "Profiles, balances, rates and transfer history in Wise (read-only)."
+vendor:
+  name: Wise
+  domains: [wise.com]
+eeCategory: data
+group: other
+categories: [data, finance]
+tags: [payments, transfers]
+docsUrl: https://docs.wise.com/mcp/wise-mcp
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#9FE870" d="M6.488 7.469 0 15.05h11.585l1.301-3.576H7.922l3.033-3.507.01-.092L8.993 4.48h8.873l-6.878 18.925h4.706L24 .595H2.543l3.945 6.874Z"/></svg>'
+  color: '#9FE870'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/wise.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.wise.com/mcp/wise-mcp
+    fetchedAt: 2026-11-20

@@ -110,6 +110,7 @@ class Score(BaseModel):
     )
     value = models.JSONField()
     value_history = models.JSONField(default=list, blank=True)
+    value_updated_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     # ── Who scored it ────────────────────────────────────────────────────
     annotator = models.ForeignKey(
@@ -170,6 +171,21 @@ class Score(BaseModel):
             models.Index(
                 fields=["tracer_project_id", "label"],
                 name="idx_score_tracer_project_label",
+            ),
+            # The public scores listing: one project's live scores in a
+            # creation-time window, paged by (created_at, id).
+            models.Index(
+                fields=["tracer_project_id", "created_at", "id"],
+                name="score_proj_created_live_idx",
+                condition=Q(deleted=False),
+            ),
+            # The same listing by update time (window_on=updated_at): one
+            # project's scores, deleted ones included, paged by (updated_at, id).
+            # A score with no project is never listed, so it stays out.
+            models.Index(
+                fields=["tracer_project_id", "updated_at", "id"],
+                name="score_proj_updated_idx",
+                condition=Q(tracer_project_id__isnull=False),
             ),
         ]
         constraints = [

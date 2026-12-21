@@ -20,6 +20,8 @@
 # with sslMode require works), and Memorystore with in-transit encryption for
 # the LLM gateway (it has no Redis TLS: keep Memorystore's TLS off, or run the
 # gateway with one replica).
+networkPolicy:
+  enabled: true
 global:
   # Balanced persistent disks for anything the chart itself stores.
   storageClass: premium-rwo
@@ -47,6 +49,7 @@ objectStorage:
   mode: external
   backend: gcs
   bucket: futureagi-uploads-example
+  privateBucket: futureagi-private-example
   region: us-central1
   existingSecret: futureagi-gcs
 # The GKE Gateway controller: a global external Application Load Balancer with

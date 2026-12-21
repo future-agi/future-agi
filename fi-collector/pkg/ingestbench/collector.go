@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 )
@@ -167,7 +168,16 @@ func (b BudgetCheck) Warnings() []string {
 	return out
 }
 
+const collectorAdminTokenEnv = "FI_COLLECTOR_ADMIN_TOKEN"
+
+func attachCollectorAdminAuth(req *http.Request) {
+	if token := strings.TrimSpace(os.Getenv(collectorAdminTokenEnv)); token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+}
+
 // FetchCollectorHealth reads the collector's admin /healthz (read-only GET).
+// When FI_COLLECTOR_ADMIN_TOKEN is set, it sends Authorization: Bearer <token>.
 func FetchCollectorHealth(ctx context.Context, client *http.Client, healthURL string) CollectorInfo {
 	info := CollectorInfo{HealthURL: healthURL}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -177,6 +187,7 @@ func FetchCollectorHealth(ctx context.Context, client *http.Client, healthURL st
 		info.Error = "invalid health URL"
 		return info
 	}
+	attachCollectorAdminAuth(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		info.Error = "collector health request failed (URL omitted)"

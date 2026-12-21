@@ -1,7 +1,7 @@
 import { ROW_HEIGHT } from "src/theme/sizes";
 import SelectionBar from "src/components/selection-bar";
 /* eslint-disable react/prop-types */
-import { Box, Button, Stack, Typography } from "@mui/material";
+import { Box, Button, Typography } from "@mui/material";
 import React, { useCallback, useMemo, useState } from "react";
 import { Helmet } from "react-helmet-async";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -28,6 +28,7 @@ import {
 import { camelCaseToTitleCase } from "src/utils/utils";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import PageHeader from "src/components/page-header";
+import ListLoadError from "src/sections/common/ux/ListLoadError";
 // ── Cell renderers (inlined, MUI-native) ──
 
 function AgentNameCell({ row }) {
@@ -68,7 +69,7 @@ function AgentTypeCell({ row }) {
       {config.icon && (
         <SvgColor
           src={config.icon}
-          sx={{ width: 16, height: 16, color: "text.primary" }}
+          sx={{ width: 14, height: 14, color: "text.primary" }}
         />
       )}
       <Typography variant="caption" sx={{ fontWeight: 500 }}>
@@ -87,7 +88,7 @@ function LanguagesCell({ getValue }) {
     .map((lang) => languageMap[lang] || lang);
   const remaining = value.length - maxVisible;
   return (
-    <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
+    <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
       {visible.join(", ")}
       {remaining > 0 ? `, +${remaining}` : ""}
     </Typography>
@@ -106,10 +107,11 @@ function AgentDefinitions() {
   const [pageSize, setPageSize] = useState(25);
   const [rowSelection, setRowSelection] = useState({});
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteTargets, setDeleteTargets] = useState([]);
 
   const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ["agentDefinitions", page, pageSize, debouncedSearchQuery],
     queryFn: () =>
       axios.get(endpoints.agentDefinitions.list, {
@@ -121,6 +123,8 @@ function AgentDefinitions() {
       }),
     select: (d) => d.data,
     keepPreviousData: true,
+    // The page shows its own error with Try again: no second toast.
+    meta: { errorHandled: true },
   });
 
   const items = useMemo(() => data?.results ?? [], [data]);
@@ -131,13 +135,9 @@ function AgentDefinitions() {
   const showEmptyScreen =
     !isLoading && data && total === 0 && debouncedSearchQuery === "";
 
-  // Selected items — derived from rowSelection index map.
+  // Selected items — matched by stable record ID.
   const selectedItems = useMemo(
-    () =>
-      Object.keys(rowSelection)
-        .filter((k) => rowSelection[k])
-        .map((k) => items[parseInt(k, 10)])
-        .filter(Boolean),
+    () => items.filter((item) => rowSelection[item.id]),
     [rowSelection, items],
   );
 
@@ -167,7 +167,7 @@ function AgentDefinitions() {
         size: 140,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {getValue() ? camelCaseToTitleCase(getValue()) : "-"}
           </Typography>
         ),
@@ -181,7 +181,7 @@ function AgentDefinitions() {
         cell: ({ row, getValue }) => {
           const isChat = row.original.agent_type === AGENT_TYPES.CHAT;
           return (
-            <Typography variant="body2" sx={{ fontSize: 12 }}>
+            <Typography variant="body2" sx={{ fontSize: 11 }}>
               {isChat ? "NA" : getValue() || "-"}
             </Typography>
           );
@@ -202,7 +202,7 @@ function AgentDefinitions() {
         size: 100,
         enableSorting: false,
         cell: ({ getValue }) => (
-          <Typography variant="body2" sx={{ fontSize: 12 }}>
+          <Typography variant="body2" sx={{ fontSize: 11 }}>
             {getValue() ? `v${getValue()}` : "-"}
           </Typography>
         ),
@@ -274,7 +274,7 @@ function AgentDefinitions() {
                   >
                     <SvgColor
                       src="/assets/icons/agent/docs.svg"
-                      sx={{ height: 16, width: 16, mr: 1 }}
+                      sx={{ height: 14, width: 14, mr: 1 }}
                     />
                     <Typography typography="s1" fontWeight="fontWeightMedium">
                       View Docs
@@ -283,7 +283,7 @@ function AgentDefinitions() {
                   <Button
                     variant="contained"
                     color="primary"
-                    startIcon={<Iconify icon="solar:add-linear" width={16} />}
+                    startIcon={<Iconify icon="solar:add-linear" width={14} />}
                     disabled={
                       !RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role]
                     }
@@ -327,7 +327,12 @@ function AgentDefinitions() {
                     {
                       label: "Delete",
                       icon: "solar:trash-bin-trash-linear",
-                      onClick: () => setDeleteDialogOpen(true),
+                      onClick: () => {
+                        setDeleteTargets(
+                          selectedItems.map((item) => ({ ...item })),
+                        );
+                        setDeleteDialogOpen(true);
+                      },
                       disabled:
                         !RolePermission.SIMULATION_AGENT[PERMISSIONS.DELETE][
                           role
@@ -339,31 +344,47 @@ function AgentDefinitions() {
             </Box>
 
             {/* Table */}
-            <DataTable
-              columns={columns}
-              data={items}
-              isLoading={isLoading}
-              rowCount={total}
-              rowSelection={rowSelection}
-              onRowSelectionChange={setRowSelection}
-              onRowClick={handleRowClick}
-              getRowId={(row) => row.id}
-              enableSelection
-              rowHeight={ROW_HEIGHT.default}
-              emptyMessage="No agent definitions found"
-            />
+            {isError ? (
+              <ListLoadError
+                thing="agent definitions"
+                error={error}
+                onRetry={() => refetch()}
+              />
+            ) : (
+              <>
+                <DataTable
+                  columns={columns}
+                  data={items}
+                  isLoading={isLoading}
+                  rowCount={total}
+                  rowSelection={rowSelection}
+                  selectionScope={[
+                    page,
+                    pageSize,
+                    searchQuery,
+                    debouncedSearchQuery,
+                  ]}
+                  onRowSelectionChange={setRowSelection}
+                  onRowClick={handleRowClick}
+                  getRowId={(row) => row.id}
+                  enableSelection
+                  rowHeight={ROW_HEIGHT.default}
+                  emptyMessage="No agent definitions found"
+                />
 
-            {/* Pagination */}
-            <DataTablePagination
-              page={page}
-              pageSize={pageSize}
-              total={total}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size);
-                setPage(0);
-              }}
-            />
+                {/* Pagination */}
+                <DataTablePagination
+                  page={page}
+                  pageSize={pageSize}
+                  total={total}
+                  onPageChange={setPage}
+                  onPageSizeChange={(size) => {
+                    setPageSize(size);
+                    setPage(0);
+                  }}
+                />
+              </>
+            )}
           </>
         )}
       </Box>
@@ -371,7 +392,7 @@ function AgentDefinitions() {
       <DeleteAgentDefinitionDialog
         open={deleteDialogOpen}
         onClose={() => setDeleteDialogOpen(false)}
-        agents={selectedItems.map((a) => ({
+        agents={deleteTargets.map((a) => ({
           id: a.id,
           agentName: a.agent_name,
         }))}

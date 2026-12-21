@@ -1,23 +1,23 @@
 import PropTypes from "prop-types";
 import React, { useMemo, useRef, useState } from "react";
 import { useSnackbar } from "notistack";
-import { Link as RouterLink, useOutletContext } from "react-router-dom";
+import { useOutletContext } from "react-router-dom";
 import {
   Alert,
   Box,
   Button,
   IconButton,
-  Link,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import Iconify from "src/components/iconify";
-import CustomTooltip from "src/components/tooltip";
 import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-definition-version";
 import {
   pollWhileChecking,
   toVersion,
+  useAgentVersion,
   useAgentVersionValues,
   useChangeVersion,
 } from "src/api/agents/agentDetail";
@@ -25,9 +25,9 @@ import { useUploadSecretFile } from "src/api/simulate-environments/environments"
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { HintLine } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
+import { choiceNeededText } from "src/sections/agent-playground/connect/envChoices";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
-import { agentDetailPath } from "./agentDetailTabs";
 import {
   changeBody,
   draftEmpty,
@@ -44,6 +44,7 @@ import {
   setValue,
   summaryLines,
   undoName,
+  valueChoices,
   valuesToUpdate,
   withoutSaved,
   rejectedOnSave,
@@ -68,14 +69,22 @@ const monoInputSx = {
 
 const noteSx = { typography: "s2", color: "text.secondary" };
 
-function useDraft(agentId) {
+function useDraft(agentId, versionId) {
   const page = useOutletContext();
   const own = useState(null);
   const [held, setHeld] = page?.valuesDraft ?? own;
-  const of = (one) => (one?.agentId === agentId ? one.draft : emptyDraft());
+  const of = (one) =>
+    one?.agentId === agentId && one?.versionId === versionId
+      ? one.draft
+      : emptyDraft();
   return [
     of(held),
-    (change) => setHeld((current) => ({ agentId, draft: change(of(current)) })),
+    (change) =>
+      setHeld((current) => ({
+        agentId,
+        versionId,
+        draft: change(of(current)),
+      })),
   ];
 }
 
@@ -116,6 +125,7 @@ function ValueInput({ row, draft, editable, onValue, rejected }) {
       inputProps={{
         spellCheck: false,
         "aria-label": row.name,
+        "aria-required": Boolean(row.required),
         "data-testid": `agent-env-value-${row.name}`,
       }}
       sx={monoInputSx}
@@ -174,25 +184,21 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
           {row.required && (
             <Box
               component="span"
-              aria-label="Required"
-              sx={{ color: "status.danger.fg", typography: "s2" }}
+              aria-hidden="true"
+              data-testid="required-mark"
+              sx={{
+                color: "status.danger.fg",
+                typography: "s2",
+                flexShrink: 0,
+              }}
             >
               *
             </Box>
           )}
-          {isSecretName(row.name) && (
-            <CustomTooltip
-              show
-              arrow
-              size="small"
-              title="A secret: stored encrypted and never shown again"
-            >
-              <Iconify
-                icon="solar:lock-keyhole-minimalistic-linear"
-                width={14}
-                sx={{ color: "text.secondary", flexShrink: 0, ml: 0.25 }}
-              />
-            </CustomTooltip>
+          {row.required && row.file && (
+            <Box component="span" sx={visuallyHidden}>
+              (required)
+            </Box>
           )}
         </Stack>
         <Box flex={1} minWidth={0}>
@@ -219,7 +225,7 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
           {((row.problem && !fixed) || rejected) && (
             <Iconify
               icon="solar:danger-circle-linear"
-              width={16}
+              width={14}
               aria-label={rejected ? "Rejected" : row.problem}
               sx={{ color: "status.danger.fg", mr: 0.5 }}
             />
@@ -242,7 +248,7 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
             >
               <Iconify
                 icon="solar:trash-bin-trash-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -254,7 +260,7 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
             >
               <Iconify
                 icon="solar:trash-bin-trash-linear"
-                width={16}
+                width={14}
                 sx={{ color: "text.secondary" }}
               />
             </IconButton>
@@ -291,6 +297,19 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
                 ? "Paste a new value."
                 : "Add a value."
           }`}
+        </Typography>
+      )}
+      {row.choice && !removed && (
+        <Typography
+          data-testid={`agent-env-choice-${row.name}`}
+          sx={{
+            typography: "s2",
+            color: "text.secondary",
+            mt: 0.5,
+            pl: { sm: `${KEY_W + 12}px` },
+          }}
+        >
+          {choiceNeededText(row.choice)}
         </Typography>
       )}
       {row.madeByEnvironment && !removed && (
@@ -333,6 +352,10 @@ ValueRow.propTypes = {
     problem: PropTypes.string,
     providerKey: PropTypes.bool,
     madeByEnvironment: PropTypes.bool,
+    choice: PropTypes.shape({
+      names: PropTypes.arrayOf(PropTypes.string).isRequired,
+      label: PropTypes.string.isRequired,
+    }),
   }).isRequired,
   draft: PropTypes.object.isRequired,
   editable: PropTypes.bool,
@@ -382,7 +405,7 @@ function CredentialFile({ editable, onFile }) {
             size="small"
             disabled={upload.isPending}
             onClick={() => inputRef.current?.click()}
-            startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+            startIcon={<Iconify icon="solar:upload-linear" width={11} />}
             sx={shortcutSx}
           >
             Upload credential file
@@ -480,9 +503,14 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
     : newest?.label ?? "the newest version";
   const shownId = versionId ?? baseId;
   const onBase = !!shownId && shownId === baseId;
+  const listed = recent.find((v) => v.id === shownId) ?? null;
+  const older = useAgentVersion(agentId, onBase || listed ? null : shownId);
+  const shownVersion = listed ?? older.data ?? null;
+  const shownLabel = onBase ? baseLabel : shownVersion?.label ?? "this version";
+  const promotes = !productionId || shownId === productionId;
   const values = useAgentVersionValues(agentId, shownId);
   const checking = recent.find((v) => v.check === "pending") ?? null;
-  const [draft, setDraft] = useDraft(agentId);
+  const [draft, setDraft] = useDraft(agentId, versionId ?? null);
   const [pasting, setPasting] = useState(false);
   const [note, setNote] = useState(null);
   const [saveError, setSaveError] = useState(null);
@@ -493,16 +521,26 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
   const loading =
     !agent || values.isLoading || (!productionId && versions.isLoading);
   const failed = values.isError && !values.data;
-  const editable = canEdit && !managed && onBase && !loading && !failed;
-  const toUpdate = onBase ? valuesToUpdate(newest) : [];
+  const editable = canEdit && !managed && !!shownId && !loading && !failed;
+  const toUpdate = onBase
+    ? valuesToUpdate(newest)
+    : valuesToUpdate(shownVersion);
   const madeByEnvironment = values.data?.madeByEnvironment ?? [];
+  const requiredChoices = values.data?.requiredChoices ?? [];
+  const missingRequiredChoices = values.data?.missingRequiredChoices ?? [];
   const rows = envValueRows({
     stored: values.data?.names ?? [],
     missingRequired: values.data?.missingRequired ?? [],
+    requiredChoices,
+    missingRequiredChoices,
     toUpdate,
     draft: editable ? draft : emptyDraft(),
   });
-  const count = requiredCount(rows, editable ? draft : emptyDraft());
+  const count = requiredCount(
+    rows,
+    editable ? draft : emptyDraft(),
+    valueChoices(requiredChoices, missingRequiredChoices),
+  );
   const summary = draftSummary(draft, values.data?.names ?? []);
 
   const takeEnv = (raw) => {
@@ -546,7 +584,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
     const saved = draft;
     setSaveError(null);
     setRejected(null);
-    change.mutate(changeBody(saved), {
+    change.mutate(changeBody(saved, onBase ? undefined : shownId), {
       onSuccess: (data) => {
         setDraft((current) => withoutSaved(current, saved));
         setNote(null);
@@ -588,7 +626,9 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               sx={{
                 typography: "s2",
                 fontWeight: 400,
-                color: "text.secondary",
+                color: count.missing.length
+                  ? "status.danger.fg"
+                  : "status.success.fg",
                 ml: 0.75,
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -604,7 +644,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               size="small"
               onClick={() => setPasting((open) => !open)}
               startIcon={
-                <Iconify icon="solar:clipboard-text-linear" width={12} />
+                <Iconify icon="solar:clipboard-text-linear" width={11} />
               }
               sx={shortcutSx}
             >
@@ -614,7 +654,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               variant="outlined"
               size="small"
               onClick={() => envFileRef.current?.click()}
-              startIcon={<Iconify icon="solar:upload-linear" width={12} />}
+              startIcon={<Iconify icon="solar:upload-linear" width={11} />}
               sx={shortcutSx}
             >
               Upload .env
@@ -623,7 +663,6 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               ref={envFileRef}
               type="file"
               hidden
-              accept=".env,text/plain"
               aria-label="Upload .env"
               onChange={(e) => {
                 onEnvFile(e.target.files?.[0]);
@@ -648,18 +687,7 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
       )}
       {!loading && shownId && !onBase && (
         <Typography sx={{ ...noteSx, mb: 1 }}>
-          {"Values are changed on "}
-          <Link
-            component={RouterLink}
-            to={`${agentDetailPath(agentId, "definition")}${
-              baseId === productionId ? "" : `?v=${baseId}`
-            }`}
-            underline="hover"
-            sx={{ fontWeight: 500 }}
-          >
-            {baseLabel}
-          </Link>
-          {", the version a new one starts from."}
+          {`Saving changes here makes a new version from ${shownLabel} with these values.`}
         </Typography>
       )}
       {values.isError && (
@@ -729,12 +757,25 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               row={row}
               draft={editable ? draft : emptyDraft()}
               editable={editable}
-              checkLabel={newest?.label ?? "the last"}
+              checkLabel={(onBase ? newest : shownVersion)?.label ?? "the last"}
               setDraft={setDraft}
               rejected={editable && stillRejected(rejected, draft, row.name)}
             />
           ))}
         </Box>
+      )}
+
+      {!loading && count.missing.length > 0 && (
+        <Typography
+          role="alert"
+          data-testid="agent-env-missing-summary"
+          sx={{ typography: "s2", color: "status.danger.fg", mt: 0.75 }}
+        >
+          Missing required:{" "}
+          <Box component="span" sx={{ fontFamily: MONO, fontWeight: 600 }}>
+            {count.missing.join(", ")}
+          </Box>
+        </Typography>
       )}
 
       {(editable || rows.some((row) => row.file)) && (
@@ -764,9 +805,10 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
               </Typography>
             ))}
             <Typography sx={noteSx}>
-              Saving makes a new version from {baseLabel}, and it is checked.
-              Once its check passes it becomes the production version, and the
-              environments that follow production move to it.
+              Saving makes a new version from {shownLabel}, and it is checked.
+              {promotes
+                ? " Once its check passes it becomes the production version, and the environments that follow production move to it."
+                : ` Production stays on ${baseLabel}: once the check passes, the environments are offered the new version, and it becomes production only when you set it as production.`}
               {summary.namesChange
                 ? " A name added or removed: each environment is prepared again before its next run."
                 : ""}

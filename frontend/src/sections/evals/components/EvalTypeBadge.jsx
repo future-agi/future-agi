@@ -1,11 +1,12 @@
 import { Box, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
+import { typedEvalLabel } from "src/sections/common/EvalTypes/typedEvalTypes";
 
 const EVAL_TYPE_CONFIG = {
   llm: {
     label: "LLM",
-    icon: "mdi:gavel",
+    icon: "solar:scale",
   },
   code: {
     label: "Code",
@@ -14,6 +15,15 @@ const EVAL_TYPE_CONFIG = {
   agent: {
     label: "Agent",
     icon: "solar:bot-linear",
+  },
+  // W7 typed types (typedEvalTypes.TYPED_EVAL_TYPES names them).
+  dag: {
+    label: typedEvalLabel("dag"),
+    icon: "solar:git-branch-linear",
+  },
+  remote: {
+    label: typedEvalLabel("remote"),
+    icon: "solar:globe-linear",
   },
 };
 
@@ -30,7 +40,7 @@ const EvalTypeBadge = ({ type = "llm" }) => {
       <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
         <Iconify
           icon={config.icon}
-          width={16}
+          width={14}
           sx={{ color: "text.secondary" }}
         />
         <Typography variant="caption" color="text.secondary">
@@ -49,7 +59,7 @@ const EvalTypeBadge = ({ type = "llm" }) => {
           <Iconify
             key={t}
             icon={config.icon}
-            width={16}
+            width={14}
             sx={{ color: "text.secondary" }}
           />
         );

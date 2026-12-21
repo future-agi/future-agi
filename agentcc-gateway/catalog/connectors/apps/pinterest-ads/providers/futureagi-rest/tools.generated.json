@@ -1,0 +1,809 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.pinterest.com/docs/api/v5/",
+    "sha256": "35df0f4669fafae8d6f24b90f3c27f7a3b0e702940b6fa966a3c5e33694299a8"
+  },
+  "tools": [
+    {
+      "name": "list_pin_campaigns",
+      "title": "List Pinterest Ads pin campaigns",
+      "description": "Retrieve a paginated list of pin campaigns from Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pin campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pin_campaign",
+      "title": "Get Pinterest Ads pin campaign",
+      "description": "Fetch full details for one Pinterest Ads pin campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Pinterest Ads pin campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pin_campaign",
+      "title": "Create Pinterest Ads pin campaign",
+      "description": "Create a new pin campaign record in Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/ad_accounts/{ad_account_id}/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pinterest campaign title"
+          },
+          "objective_type": {
+            "type": "string",
+            "description": "AWARENESS, CONSIDERATION, or CONVERSIONS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "name",
+          "objective_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pin_campaign",
+      "title": "Update Pinterest Ads pin campaign",
+      "description": "Update fields on an existing Pinterest Ads pin campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v5/ad_accounts/{ad_account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Pinterest Ads pin campaign identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pinterest campaign title"
+          },
+          "objective_type": {
+            "type": "string",
+            "description": "AWARENESS, CONSIDERATION, or CONVERSIONS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pin_campaign",
+      "title": "Delete Pinterest Ads pin campaign",
+      "description": "Permanently delete a pin campaign from Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v5/ad_accounts/{ad_account_id}/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Pinterest Ads pin campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pin_ad_groups",
+      "title": "List Pinterest Ads pin ad groups",
+      "description": "Retrieve a paginated list of pin ad groups from Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/ad_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pin ad groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pin_ad_group",
+      "title": "Get Pinterest Ads pin ad group",
+      "description": "Fetch full details for one Pinterest Ads pin ad group by ad_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/ad_groups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Pinterest Ads pin ad group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pin_ad_group",
+      "title": "Create Pinterest Ads pin ad group",
+      "description": "Create a new pin ad group record in Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/ad_accounts/{ad_account_id}/ad_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "budget_in_micro_currency": {
+            "type": "integer",
+            "description": "Budget micro currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "name",
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pin_ad_group",
+      "title": "Update Pinterest Ads pin ad group",
+      "description": "Update fields on an existing Pinterest Ads pin ad group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v5/ad_accounts/{ad_account_id}/ad_groups/{ad_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Pinterest Ads pin ad group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ad group title"
+          },
+          "campaign_id": {
+            "type": "string",
+            "description": "Campaign ID"
+          },
+          "budget_in_micro_currency": {
+            "type": "integer",
+            "description": "Budget micro currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "ad_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pin_audiences",
+      "title": "List Pinterest Ads pin audiences",
+      "description": "Retrieve a paginated list of pin audiences from Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pin audiences per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pin_audience",
+      "title": "Get Pinterest Ads pin audience",
+      "description": "Fetch full details for one Pinterest Ads pin audience by audience_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "audience_id": {
+            "type": "string",
+            "description": "Pinterest Ads pin audience identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pin_audience",
+      "title": "Create Pinterest Ads pin audience",
+      "description": "Create a new pin audience record in Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/ad_accounts/{ad_account_id}/audiences"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Targeting audience name"
+          },
+          "audience_type": {
+            "type": "string",
+            "description": "CUSTOMER_LIST or ACTALIKE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "name",
+          "audience_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pin_audience",
+      "title": "Delete Pinterest Ads pin audience",
+      "description": "Permanently delete a pin audience from Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v5/ad_accounts/{ad_account_id}/audiences/{audience_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "audience_id": {
+            "type": "string",
+            "description": "Pinterest Ads pin audience identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "audience_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_promoted_ads",
+      "title": "List Pinterest Ads promoted ads",
+      "description": "Retrieve a paginated list of promoted ads from Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/ads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum promoted ads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_promoted_ad",
+      "title": "Get Pinterest Ads promoted ad",
+      "description": "Fetch full details for one Pinterest Ads promoted ad by ad_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/ads/{ad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "ad_id": {
+            "type": "string",
+            "description": "Pinterest Ads promoted ad identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "ad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_promoted_ad",
+      "title": "Create Pinterest Ads promoted ad",
+      "description": "Create a new promoted ad record in Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/ad_accounts/{ad_account_id}/ads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Ad group ID"
+          },
+          "pin_id": {
+            "type": "string",
+            "description": "Promoted Pin ID"
+          },
+          "creative_type": {
+            "type": "string",
+            "description": "REGULAR, VIDEO, or CAROUSEL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "ad_group_id",
+          "pin_id",
+          "creative_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_promoted_ad",
+      "title": "Update Pinterest Ads promoted ad",
+      "description": "Update fields on an existing Pinterest Ads promoted ad.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v5/ad_accounts/{ad_account_id}/ads/{ad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "ad_id": {
+            "type": "string",
+            "description": "Pinterest Ads promoted ad identifier"
+          },
+          "ad_group_id": {
+            "type": "string",
+            "description": "Ad group ID"
+          },
+          "pin_id": {
+            "type": "string",
+            "description": "Promoted Pin ID"
+          },
+          "creative_type": {
+            "type": "string",
+            "description": "REGULAR, VIDEO, or CAROUSEL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "ad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pinterest_ad_analytics",
+      "title": "Get Pinterest ad analytics",
+      "description": "Fetch impressions, outbound clicks, spend, and ROAS across campaigns.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v5/ad_accounts/{ad_account_id}/analytics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "columns": {
+            "type": "string",
+            "description": "Comma-separated metrics"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "start_date",
+          "end_date",
+          "columns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_pinterest_conversion",
+      "title": "Send Pinterest Conversions API event",
+      "description": "Report server-side checkout or add-to-cart conversions to Pinterest Ads.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v5/ad_accounts/{ad_account_id}/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ad_account_id": {
+            "type": "string",
+            "description": "Pinterest Ads ad account id parameter"
+          },
+          "data": {
+            "type": "array",
+            "description": "Conversion event objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pinterest.com",
+        "required": [
+          "ad_account_id",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

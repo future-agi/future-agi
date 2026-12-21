@@ -14,14 +14,15 @@ page is reported incomplete (``PropertyCatalogValuePage.complete``). One read
 verifies at most ``PROPERTY_CATALOG_URL_VALUES_PER_READ`` such values: a page
 holding more ends before the next one. A cursor resumes after the last value
 served; the values examined after it are examined again by the next read. Where
-a read serves nothing, its cursor resumes after the last value examined, so an
-empty page with ``has_more`` moves on, and no cursor marks a value left out.
+a read serves nothing, its cursor resumes after the last value examined, held by
+its fingerprint alone, so an empty page with ``has_more`` moves on, and no
+cursor marks a value left out or carries any of its text.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -40,6 +41,11 @@ from tracer.services.clickhouse.v2.attribute_catalog_codec import (
 from tracer.utils.property_registry import (
     parse_property_registry_id,
     validate_property_source_binding,
+)
+from tracer.utils.skill_files_read import (
+    RESERVED_KEY_MESSAGE,
+    reserved_value_key,
+    stored_attribute_value,
 )
 
 from .codec import like_contains_pattern, stable_property_id
@@ -91,14 +97,18 @@ _OMITTED = "omitted"
 # it, each once with its most recent such span, within that value's own bounds
 # (microseconds), ordered by value, then most recent first, then by trace.
 # ``{value}`` and ``{held}`` are one fixed pair of ``_source_columns``; every
-# value, key, project and bound is a bound parameter.
+# value, key, project and bound is a bound parameter. ``sv_resource_mark`` is
+# set where any stored row of the trace holding the value has a resource path
+# that is a simulation mark or link key (``{resource_mark}``); it only starts
+# the evidence read and is never served.
 _SOURCE_TRACES_SQL = """WITH %(sv_values)s AS sv_wanted,
     %(sv_lows)s AS sv_low,
     %(sv_highs)s AS sv_high
 SELECT {value} AS sv_value,
     toString(project_id) AS sv_project_id,
     trace_id AS sv_trace_id,
-    max(start_time) AS sv_last
+    max(start_time) AS sv_last,
+    max({resource_mark}) AS sv_resource_mark
 FROM spans
 PREWHERE project_id IN %(sv_projects)s
     AND start_time >= fromUnixTimestamp64Micro(toInt64(%(sv_from)s), 'UTC')
@@ -178,6 +188,11 @@ class PropertyCatalogValueReader:
         source_kind = decoded["property_kind"]
         if source_kind == "custom_attribute":
             stable_property_id(source_kind, decoded["metric_name"])
+            # The observed index lists the values under every key name; those
+            # of skill file-read evidence, or of the containers holding it,
+            # are not served.
+            if reserved_value_key(decoded["metric_name"]):
+                raise ValueError(RESERVED_KEY_MESSAGE)
         if source_kind not in {"custom_attribute", "system_attribute"}:
             raise PropertyCatalogValueNotReady("native_value_adapter")
         if (
@@ -272,8 +287,19 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
             values = values[:page_size]
             values, candidates, capped = _within_url_value_cap(values)
             has_more = has_more or capped
+            attribute_key = decoded["metric_name"]
             served, complete = self._served_values(
-                values, candidates, scope, source_kind, decoded["metric_name"]
+                values, candidates, scope, source_kind, attribute_key
+            )
+            # A value stored with skill file-read evidence (text under an
+            # ordinary key that names the namespace, kept from before writers
+            # cleaned it) is not served, so neither a listing nor a search can
+            # show it. The catalog holds values exactly as stored, so a cleaned
+            # copy would not select the rows it names; the value is left out.
+            served = tuple(
+                value
+                for value in served
+                if not _holds_file_evidence(value.value, key=attribute_key)
             )
             next_cursor = None
             if has_more:
@@ -281,8 +307,14 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                 # examined but not served is examined again by the next read.
                 # Where this read served nothing, it resumes after the last
                 # value examined (never empty: the first value is always
-                # examined), so every read moves on.
-                last = served[-1] if served else values[-1]
+                # examined), so every read moves on. That value was left out,
+                # so it is held by its fingerprint alone, whatever left it out.
+                if served:
+                    last = served[-1]
+                    held = _cursor_value_json(last, key=attribute_key)
+                else:
+                    last = values[-1]
+                    held = _HELD_BY_FINGERPRINT
                 next_cursor = encode_property_catalog_value_cursor(
                     scope=scope,
                     query=query,
@@ -290,7 +322,7 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                     order=(
                         _ATTRIBUTE_TYPE_RANK[last.attribute_type],
                         last.value_fingerprint,
-                        _cursor_value_json(last),
+                        held,
                     ),
                 )
             return PropertyCatalogValuePage(
@@ -394,7 +426,7 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
             if not todo:
                 break
             try:
-                sources = self._source_traces(
+                sources, resource_marked = self._source_traces(
                     {index: str(candidates[index].value) for index in todo},
                     {
                         index: _source_window(candidates[index], widest=widest)
@@ -407,7 +439,12 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                     execute,
                 )
                 withheld = self._withheld_traces(
-                    sources, candidates, attribute_key, execute, memo
+                    sources,
+                    candidates,
+                    attribute_key,
+                    execute,
+                    memo,
+                    resource_marked,
                 )
             except Exception as exc:  # noqa: BLE001 - no verdict: values omitted
                 logger.warning(
@@ -442,10 +479,11 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
         attribute_key: str,
         limit: int,
         execute: EvidenceExecute,
-    ) -> dict[int, list[TraceKey]]:
+    ) -> tuple[dict[int, list[TraceKey]], set[TraceKey]]:
         """The source traces of each value (by its index), at most ``limit``
-        of each, the most recent first: read from the spans of the scope's
-        projects only, each value within its own ``bounds``
+        of each, the most recent first, and which of them have a resource path
+        that is a simulation mark or link key: read from the spans of the
+        scope's projects only, each value within its own ``bounds``
         (``_SOURCE_TRACES_SQL``), in statements whose inlined text stays
         under the evidence read's statement bound, under the catalog
         deadline and the evidence read's own settings."""
@@ -453,7 +491,10 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
 
         value_sql, held_sql = columns
         statement = _SOURCE_TRACES_SQL.format(
-            value=value_sql, held=held_sql, traces=limit
+            value=value_sql,
+            held=held_sql,
+            traces=limit,
+            resource_mark=recordings.recording_resource_path_sql(),
         )
         projects = tuple(str(project) for project in scope["project_ids"])
         fixed = (
@@ -464,6 +505,7 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
         )
         by_value = {text: index for index, text in values.items()}
         found: dict[int, list[TraceKey]] = {}
+        marked: set[TraceKey] = set()
         for batch in _source_batches(
             list(values), values, recordings.EVIDENCE_STATEMENT_BYTES - fixed
         ):
@@ -494,7 +536,9 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
                 keys = found.setdefault(index, [])
                 if key not in keys and len(keys) < limit:
                     keys.append(key)
-        return found
+                if key in keys and row.get("sv_resource_mark"):
+                    marked.add(key)
+        return found, marked
 
     def _withheld_traces(
         self,
@@ -503,6 +547,7 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
         attribute_key: str,
         execute: EvidenceExecute,
         memo: dict[Any, Any],
+        resource_marked: Collection[TraceKey] = (),
     ) -> set[TraceKey]:
         """Which of the source traces the recording gate withholds, decided
         now in this reader's organization.
@@ -512,7 +557,9 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
         of the traces as the evidence read finds them. The read runs where the
         organization has any simulation call, or is unknown, or a value names
         a call or a simulation mark (``spans_may_link_a_call``), as on every
-        trace-wide surface. A trace over the evidence bounds, set aside by the
+        trace-wide surface, or a source trace is in ``resource_marked`` (a
+        span of it has a resource path that is a simulation mark or link
+        key). A trace over the evidence bounds, set aside by the
         page budget, whose own read overruns a cap, or with more evidence than
         the cap is withheld; a read or lookup that fails raises.
         """
@@ -525,8 +572,10 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
         keys = [key for _, key in pairs]
         traces = list(dict.fromkeys(keys))
         evidence: TraceEvidence | None = None
-        if recordings.spans_may_link_a_call(
-            self.organization, [(row, None) for row in rows], memo
+        if any(key in resource_marked for key in traces) or (
+            recordings.spans_may_link_a_call(
+                self.organization, [(row, None) for row in rows], memo
+            )
         ):
             evidence = recordings.read_trace_evidence(
                 traces, execute=execute, deadline=self.observed.deadline, memo=memo
@@ -586,6 +635,15 @@ ORDER BY attribute_type_rank, value_fingerprint, value_json LIMIT %(limit)s
     _validate_scope = staticmethod(validate_scope)
 
 
+def _holds_file_evidence(value: Any, *, key: str) -> bool:
+    """Whether reads serve *value*, stored under *key*, differently from how it
+    is stored (``stored_attribute_value``), because it holds skill file-read
+    evidence, on its own or once joined to *key*."""
+    if isinstance(value, tuple):
+        value = list(value)
+    return stored_attribute_value(value, key=key) is not value
+
+
 def _holds_a_url(value: Any) -> bool:
     """Whether a value holds a URL: whether strict mode, the one rule a
     withheld trace is served by, would change it. Text with no ``://``, no
@@ -600,13 +658,22 @@ def _holds_a_url(value: Any) -> bool:
     return bool(strict_mode_value(value) != value)
 
 
-def _cursor_value_json(value: PropertyCatalogValue) -> str:
-    """The text of a value in the position a cursor holds for it. A value
-    holding a URL is held by its fingerprint alone, whether it was served or
-    not, so a cursor reads the same either way and never carries the text of a
-    value that may be withheld; every scalar's JSON sorts before "~", so the
-    cursor still moves past the value. Any other value is held by its JSON."""
-    return "~" if _holds_a_url(value.value) else value.value_json
+# What a cursor holds in place of a value's JSON where it holds the value by its
+# fingerprint alone: every scalar's JSON sorts before "~", so the cursor still
+# moves past the value.
+_HELD_BY_FINGERPRINT = "~"
+
+
+def _cursor_value_json(value: PropertyCatalogValue, *, key: str) -> str:
+    """The text of a value, stored under *key*, in the position a cursor holds
+    for it. A value holding a URL is held by its fingerprint alone, whether it
+    was served or not, so a cursor reads the same either way and never carries
+    the text of a value that may be withheld. A value holding skill file-read
+    evidence (``_holds_file_evidence``) is never served, and is held the same
+    way. Any other value is held by its JSON."""
+    if _holds_a_url(value.value) or _holds_file_evidence(value.value, key=key):
+        return _HELD_BY_FINGERPRINT
+    return value.value_json
 
 
 def _within_url_value_cap(values: _Values) -> tuple[_Values, _Values, bool]:

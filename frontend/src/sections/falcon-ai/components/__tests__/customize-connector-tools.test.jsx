@@ -799,4 +799,64 @@ describe("Customize panel — connector tools", () => {
       ]),
     );
   });
+
+  it("excludes write, destructive, contradictory, and unclassified tools from the read-only bulk grant", async () => {
+    const fixtureDetail = {
+      ...LIST_ROW,
+      tool_count: 4,
+      discovered_tools: [
+        {
+          name: "list_records",
+          description: "List records.",
+          annotations: { readOnlyHint: true, destructiveHint: false },
+        },
+        {
+          name: "archive_record",
+          description: "Archive a record.",
+          annotations: { readOnlyHint: false, destructiveHint: true },
+        },
+        {
+          name: "contradictory_tool",
+          description: "Claims both read-only and destructive.",
+          annotations: { readOnlyHint: true, destructiveHint: true },
+        },
+        {
+          name: "unclassified_tool",
+          description: "No annotations provided.",
+        },
+      ],
+      enabled_tool_names: ["list_records"],
+    };
+    mocks.getConnector.mockResolvedValue(fixtureDetail);
+
+    await openConnector();
+    await screen.findByText("archive_record");
+
+    // Two groups are rendered: Interactive tools first, Read-only tools second.
+    const alwaysAllowButtons = screen.getAllByText("Always allow");
+    expect(alwaysAllowButtons).toHaveLength(2);
+
+    // Clicking "Always allow" on the Read-only tools group leaves the saved
+    // selection unchanged (only list_records is read-only and already enabled);
+    // archive_record, contradictory_tool, and unclassified_tool stay excluded.
+    fireEvent.click(alwaysAllowButtons[1]);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(mocks.updateConnectorTools).not.toHaveBeenCalled();
+
+    // Explicitly allowing the Interactive tools group enables archive_record.
+    fireEvent.click(alwaysAllowButtons[0]);
+
+    await waitFor(() => expect(mocks.updateConnectorTools).toHaveBeenCalled());
+    const [, interactiveBulkNames] = mocks.updateConnectorTools.mock.calls[0];
+    expect(interactiveBulkNames).toEqual(
+      expect.arrayContaining([
+        "list_records",
+        "archive_record",
+        "contradictory_tool",
+        "unclassified_tool",
+      ]),
+    );
+  });
 });

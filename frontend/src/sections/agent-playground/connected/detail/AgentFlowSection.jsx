@@ -26,6 +26,7 @@ function FlowSplitView({
   onToggleDirection,
   onExpand,
   isFullscreen,
+  toolFlags,
 }) {
   return (
     <Box
@@ -81,6 +82,7 @@ function FlowSplitView({
           onSelect={onSelect}
           onStep={onStep}
           isFullscreen={isFullscreen}
+          toolFlags={toolFlags}
         />
       </Box>
     </Box>
@@ -98,9 +100,10 @@ FlowSplitView.propTypes = {
   onToggleDirection: PropTypes.func.isRequired,
   onExpand: PropTypes.func,
   isFullscreen: PropTypes.bool,
+  toolFlags: PropTypes.object,
 };
 
-export default function AgentFlowSection({ behaviour, gaps }) {
+export default function AgentFlowSection({ behaviour, gaps, toolFlags }) {
   const flow = useMemo(
     () => buildAgentFlow(behaviour, gaps),
     [behaviour, gaps],
@@ -158,7 +161,7 @@ export default function AgentFlowSection({ behaviour, gaps }) {
               ? "solar:layers-linear"
               : "solar:branching-paths-up-linear"
           }
-          width={13}
+          width={12}
         />
       </Box>
       <Typography
@@ -208,7 +211,7 @@ export default function AgentFlowSection({ behaviour, gaps }) {
           >
             <Iconify
               icon="solar:info-circle-linear"
-              width={15}
+              width={14}
               aria-hidden="true"
               sx={{ color: "text.tertiary", flexShrink: 0 }}
             />
@@ -228,6 +231,7 @@ export default function AgentFlowSection({ behaviour, gaps }) {
           onToggleDirection={handleToggleDirection}
           onExpand={() => setFullscreen(true)}
           isFullscreen={false}
+          toolFlags={toolFlags}
         />
       </Card>
 
@@ -270,6 +274,7 @@ export default function AgentFlowSection({ behaviour, gaps }) {
             onStep={handleStep}
             onToggleDirection={handleToggleDirection}
             isFullscreen
+            toolFlags={toolFlags}
           />
         </DialogContent>
       </ClosableDialog>
@@ -280,4 +285,5 @@ export default function AgentFlowSection({ behaviour, gaps }) {
 AgentFlowSection.propTypes = {
   behaviour: PropTypes.array.isRequired,
   gaps: PropTypes.array,
+  toolFlags: PropTypes.object,
 };

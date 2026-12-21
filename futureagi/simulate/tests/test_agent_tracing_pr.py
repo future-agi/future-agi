@@ -32,8 +32,10 @@ from simulate.services.agent_tracing_pr import (
     _add_node_dependency,
     _add_python_requirement,
     _branch_name,
+    _entry_language,
     _env_example_content,
     _format_dotenv_value,
+    _run_instructions_markdown,
     resolve_agent_for_tracing_pr,
 )
 from tfc.middleware.workspace_context import (
@@ -546,6 +548,32 @@ class TestPureHelpers:
             "FI_TRACES_URL=http://localhost:4319",
         ]
         assert "api.futureagi.com" not in env_file
+
+    def test_dev_cloud_env_and_instructions_omit_blank_traces_url(self, settings):
+        settings.CLOUD_DEPLOYMENT = "DEV"
+        settings.FI_API_PUBLIC_URL = "https://dev.api.futureagi.com"
+        settings.FI_COLLECTOR_PUBLIC_URL = "http://localhost:4318"
+
+        env_file = _env_example_content("bot")
+        instructions = _run_instructions_markdown(
+            language="python",
+            project_name="bot",
+            entry="agent.py",
+            node_pm="npm",
+            python_pm="pip",
+            python_sdks=["traceai-anthropic"],
+            manifest_edited=None,
+        )
+
+        assert "FI_BASE_URL=https://dev.api.futureagi.com" in env_file
+        assert "FI_TRACES_URL" not in env_file
+        assert "export FI_BASE_URL=https://dev.api.futureagi.com" in instructions
+        assert "FI_TRACES_URL" not in instructions
+        assert "fi-instrument python agent.py" in instructions
+
+    def test_entry_language_handles_module_colon_callable(self):
+        assert _entry_language("src/main.py:app") == "python"
+        assert _entry_language("src/server.ts:handler") == "node"
 
     def test_add_python_requirement_skips_hashed_continuation_or_duplicate_files(self):
         assert (

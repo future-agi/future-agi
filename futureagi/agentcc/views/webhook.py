@@ -45,6 +45,28 @@ class GatewayWebhookView(APIView):
         if not logs:
             return self._gm.success_response({"ingested": 0})
 
+        gateway_id = (request.validated_data.get("gateway_id") or "").strip()
+        if gateway_id:
+            prepared_logs = []
+            for entry in logs:
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("kind") == "tool_call"
+                    and not str(entry.get("gateway_id") or "").strip()
+                    and not (
+                        isinstance(entry.get("evidence"), dict)
+                        and str(entry["evidence"].get("gateway_id") or "").strip()
+                    )
+                    and (
+                        gateway_id.lower() != "default"
+                        or not str(entry.get("virtual_server_id") or "").strip()
+                    )
+                ):
+                    prepared_logs.append({**entry, "gateway_id": gateway_id})
+                else:
+                    prepared_logs.append(entry)
+            logs = prepared_logs
+
         try:
             count = ingest_request_logs(logs)
             return self._gm.success_response({"ingested": count})

@@ -71,6 +71,8 @@ def test_empty_root_takes_usage_content_and_model_from_the_trace():
         "provider": "OpenAI",
         "input": '[{"role":"user","content":"Summarise Hamlet."}]',
         "output": '{"role":"assistant","content":"Revenge."}',
+        "cost_status": "known",
+        "price_known": True,
     }
 
 
@@ -120,6 +122,8 @@ def test_unknown_coverage_replaces_zero_or_partial_root_cost(root_cost):
     )
     assert row["cost"] is None
     assert row["total_tokens"] == 61
+    # The missing price is reported apart from the amount.
+    assert (row["cost_status"], row["price_known"]) == ("unknown", False)
 
 
 @pytest.mark.parametrize("cost", [0.0, 0.50])
@@ -129,6 +133,16 @@ def test_known_rollup_never_becomes_unknown(cost):
         row, _rollup(trace_rollup_cost=cost, trace_rollup_cost_unknown=0)
     )
     assert row["cost"] == cost
+    # A known zero (explicit or estimated) is free usage, not a missing price.
+    assert (row["cost_status"], row["price_known"]) == ("known", True)
+
+
+def test_absent_rollup_cost_reports_no_price_status():
+    row = _root_row(cost=0.25)
+    apply_trace_rollup(row, _rollup(trace_rollup_cost=None))
+    assert row["cost"] == 0.25
+    assert "cost_status" not in row
+    assert "price_known" not in row
 
 
 def test_privacy_mode_generation_leaves_content_empty():
@@ -197,3 +211,43 @@ def test_only_the_opted_in_content_replay_carries_the_rollup():
 def test_rollup_rides_on_content_replay_only():
     with pytest.raises(ValueError, match="content replay only"):
         _builder()._root_replay_query([_identity()], content=False, trace_rollup=True)
+
+
+@pytest.mark.parametrize("root_status", ["OK", "UNSET", ""])
+def test_all_failed_tool_calls_mark_trace_status_error(root_status):
+    row = _root_row(status=root_status)
+    apply_trace_rollup(
+        row,
+        _rollup(trace_rollup_tool_count=2, trace_rollup_failed_tool_count=2),
+    )
+    assert row["status"] == "ERROR"
+
+
+@pytest.mark.parametrize(
+    ("tool_count", "failed_tool_count"),
+    [
+        (0, 0),
+        (2, 0),
+        (2, 1),
+        (None, None),
+    ],
+)
+def test_mixed_or_absent_tool_calls_preserve_root_status(tool_count, failed_tool_count):
+    row = _root_row(status="OK")
+    apply_trace_rollup(
+        row,
+        _rollup(
+            trace_rollup_tool_count=tool_count,
+            trace_rollup_failed_tool_count=failed_tool_count,
+        ),
+    )
+    assert row["status"] == "OK"
+
+
+def test_explicit_root_error_status_preserved_when_tools_succeed():
+    row = _root_row(status="ERROR")
+    apply_trace_rollup(
+        row,
+        _rollup(trace_rollup_tool_count=2, trace_rollup_failed_tool_count=0),
+    )
+    assert row["status"] == "ERROR"

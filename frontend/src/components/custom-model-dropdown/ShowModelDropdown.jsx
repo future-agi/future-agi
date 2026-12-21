@@ -424,7 +424,7 @@ const ShowModelDropdown = forwardRef(
                   minWidth: "350px",
                 }}
               >
-                <Iconify icon="solar:add-linear" width={16} />
+                <Iconify icon="solar:add-linear" width={14} />
                 <Typography
                   variant="s1"
                   fontWeight="fontWeightMedium"
@@ -550,7 +550,7 @@ const ShowModelDropdown = forwardRef(
                             text={modelName}
                             width={16}
                             height={16}
-                            fontSize={12}
+                            fontSize={11}
                           />
                         </ShowComponent>
                         <Box
@@ -574,8 +574,8 @@ const ShowModelDropdown = forwardRef(
                           {requireUserApiKey && !isAvailable && (
                             <Typography
                               sx={{
-                                lineHeight: "14px",
-                                fontSize: "12px",
+                                lineHeight: "13px",
+                                fontSize: "11px",
                                 color: "status.danger.fg",
                                 fontWeight: 400,
                               }}

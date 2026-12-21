@@ -12,6 +12,7 @@ import {
   parseTraceObserveListResponse,
   parseVoiceCallListResponse,
 } from "src/api/project/observe-contracts";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import type {
   ObserveKind,
   ObserveSelection as PanelSelection,
@@ -29,9 +30,15 @@ import type {
 } from "src/generated/api-contracts/api.schemas";
 import { simulateApiHarnessEnvironmentsEvidenceImportsBodyIdsMax } from "src/generated/api-contracts/api.zod";
 import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
+import {
+  EVIDENCE_REQUEST_TIMEOUT_MS,
   REVIEW_POLL_MS,
   evidenceImportKey,
   evidenceImportsKey,
+  importedSourcesKey,
   refreshReviews,
 } from "./evidenceImports";
 
@@ -136,8 +143,17 @@ export const reviewMoving = (review?: EvidenceReview | null) =>
 export const runnableCases = (cases: ReviewCase[]) =>
   cases.filter((one) => one.status === "drafted");
 
-export const getEvidenceReview = async (envId: string, importId: string) =>
-  (await axios.get<EvidenceReview>(IMPORT_ROUTES.review(envId, importId))).data;
+export const getEvidenceReview = async (
+  envId: string,
+  importId: string,
+  { signal }: { signal?: AbortSignal } = {},
+) =>
+  (
+    await axios.get<EvidenceReview>(IMPORT_ROUTES.review(envId, importId), {
+      signal,
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
+    })
+  ).data;
 
 // From the database only, so asking again is cheap: read while batches draft.
 export function useEvidenceReview(
@@ -145,15 +161,34 @@ export function useEvidenceReview(
   importId?: string | null,
   { enabled = true }: { enabled?: boolean } = {},
 ) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(enabled && envId && importId);
+  const queryKey = evidenceReviewKey(envId, importId);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.EVIDENCE_IMPORT &&
+        (event.import_id === String(importId) ||
+          event.environment_id === String(envId))) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.environment_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   return useQuery({
-    queryKey: evidenceReviewKey(envId, importId),
-    queryFn: () => getEvidenceReview(envId, importId as string),
-    enabled: Boolean(enabled && envId && importId),
+    queryKey,
+    queryFn: ({ signal }) =>
+      getEvidenceReview(envId, importId as string, { signal }),
+    enabled: isEnabled,
     refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      reviewMoving(query.state.data as EvidenceReview | undefined)
-        ? REVIEW_POLL_MS
-        : false,
+      fallbackRefetchInterval(query, {
+        active: reviewMoving(query.state.data as EvidenceReview | undefined),
+        baseMs: REVIEW_POLL_MS,
+      }),
     retry: false,
     meta: { errorHandled: true },
   });
@@ -167,10 +202,11 @@ export function useEvidenceCase(
 ) {
   return useQuery({
     queryKey: evidenceCaseKey(envId, importId, caseId),
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<EvidenceCaseDetail>(
           casePath(envId, importId, caseId as string),
+          { signal, timeout: EVIDENCE_REQUEST_TIMEOUT_MS },
         )
       ).data,
     enabled: Boolean(envId && importId && caseId),
@@ -220,9 +256,7 @@ function useReviewWrite<TBody>(
       queryClient.invalidateQueries({
         queryKey: ["harness-evidence-failing-cases", envId],
       });
-      queryClient.invalidateQueries({
-        queryKey: ["harness-evidence-imported-sources", envId],
-      });
+      queryClient.invalidateQueries({ queryKey: importedSourcesKey(envId) });
     },
   });
 }
@@ -261,7 +295,7 @@ export function useEvidencePeek(
 ) {
   return useQuery({
     queryKey: ["harness-evidence-peek", envId, source],
-    queryFn: async () =>
+    queryFn: async ({ signal }) =>
       (
         await axios.get<EvidencePeek>(peekPath(envId), {
           params: {
@@ -269,6 +303,8 @@ export function useEvidencePeek(
             kind: source?.kind,
             id: source?.id,
           },
+          signal,
+          timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
         })
       ).data,
     enabled: Boolean(envId && source),
@@ -303,7 +339,7 @@ export function useLinkedEnvironments(
 ) {
   return useQuery({
     queryKey: linkedEnvironmentsKey(projectId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const { data } = await axios.get<{
         results: Array<{
           id: string;
@@ -319,6 +355,8 @@ export function useLinkedEnvironments(
         }>;
       }>(apiPath("/simulate/api/harness-environments/"), {
         params: { project_id: projectId, limit: 50 },
+        signal,
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       });
       return (data?.results ?? []).map(
         ({ id, name, status, agent, agent_version }) => ({
@@ -338,6 +376,7 @@ export function useLinkedEnvironments(
       );
     },
     enabled: Boolean(enabled && projectId),
+    refetchOnWindowFocus: false,
     retry: false,
     meta: { errorHandled: true },
   });
@@ -402,11 +441,19 @@ const oneLine = (text: string | null) =>
 const isError = (status: unknown) =>
   typeof status === "string" && /error|fail/i.test(status);
 
+// A session whose first message could not be read in full holds only its
+// stored, shortened preview there, so the preview never titles it: its name
+// does, else its id.
+const sessionTitle = (row: Row) =>
+  isSideUnavailable(row, "first_message")
+    ? (str(row.session_name) ?? String(row.session_id ?? row.id))
+    : (oneLine(str(row.first_message)) ?? str(row.session_name) ?? "");
+
 export const toObserveRow = (kind: ObserveKind, row: Row): ObserveRow => {
   if (kind === "session")
     return {
       id: String(row.session_id ?? row.id),
-      title: oneLine(str(row.first_message)) ?? str(row.session_name) ?? "",
+      title: sessionTitle(row),
       startedAt: str(row.start_time),
       // Session durations come in seconds.
       durationMs:
@@ -472,12 +519,14 @@ export async function fetchObservePage({
   filters,
   cursor,
   exact = false,
+  signal,
 }: {
   kind: ObserveKind;
   projectId: string;
   filters: unknown[];
   cursor?: string | null;
   exact?: boolean;
+  signal?: AbortSignal;
 }): Promise<ObservePage> {
   const base = {
     project_id: projectId,
@@ -490,6 +539,8 @@ export async function fetchObservePage({
     const response = parseAxiosResult(
       await readQuery(endpoints.project.getCallLogs, {
         params: { ...base, remove_simulation_calls: true },
+        signal,
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       }),
       parseVoiceCallListResponse,
     );
@@ -524,6 +575,8 @@ export async function fetchObservePage({
             : {}),
           ...(exact ? { allow_sampled: false } : {}),
         },
+        signal,
+        timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
       },
     ),
     session ? parseSessionObserveListResponse : parseTraceObserveListResponse,
@@ -550,12 +603,13 @@ export function useObserveRows({
 }) {
   return useInfiniteQuery({
     queryKey: ["evidence-observe-rows", projectId, kind, filters],
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       fetchObservePage({
         kind,
         projectId: projectId as string,
         filters,
         cursor: pageParam,
+        signal,
       }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,

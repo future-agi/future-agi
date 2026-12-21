@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "local-jaeger-mcp"
+version: "1.0.0"
+name: "Jaeger Tracing Local MCP"
+description: "Local stdio MCP server for searching distributed traces, services, and span latencies in Jaeger."
+vendor:
+  name: "Jaeger"
+  domains:
+    - "jaegertracing.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "distributed-tracing"
+  - "observability"
+  - "mcp"
+tags:
+  - "jaeger"
+  - "traces"
+  - "spans"
+  - "stdio"
+docsUrl: "https://www.jaegertracing.io/docs/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.jaegertracing.io/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

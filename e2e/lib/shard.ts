@@ -34,15 +34,49 @@ export function listSpecFiles(dir: string = E2E_DIR): string[] {
   return files.sort();
 }
 
+const ERROR_FEED_FIXTURE_IMPORT = /\bfrom\s*['"][^'"\n]*\/error-feed-fixtures(?:\.ts)?['"]/;
+const ERROR_FEED_STACK_GUARD = /\bE2E_STACK\s*!==?\s*['"]error-feed['"]/;
+const LINE_COMMENT = /\/\/[^\n]*/g;
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
+const FLOW_AREA_ERROR_FEED = /\barea\s*:\s*['"]error-feed['"]/g;
+
+function isEntitledErrorFeedSource(file: string, source: string): boolean {
+  if (ERROR_FEED_FIXTURE_IMPORT.test(source)) return true;
+  if (!file.startsWith('flows/error-feed/') && !file.startsWith('harness/')) return false;
+  return ERROR_FEED_STACK_GUARD.test(source);
+}
+
+/**
+ * Spec files that read E2E_STACK and reference the 'error-feed' stack without
+ * using the recognized error-feed-fixtures import (or recognized guard under
+ * flows/error-feed/ or harness/). Such specs would skip silently in ordinary CI
+ * and escape error-feed-cases.json reconciliation.
+ */
+export function findUnrecognizedErrorFeedStackGuards(dir: string = E2E_DIR): string[] {
+  return listSpecFiles(dir).filter(file => {
+    const source = readFileSync(path.join(dir, file), 'utf8');
+    if (isEntitledErrorFeedSource(file, source)) return false;
+    const stripped = source
+      .replace(BLOCK_COMMENT, '')
+      .replace(LINE_COMMENT, '')
+      .replace(FLOW_AREA_ERROR_FEED, '');
+    return /\bE2E_STACK\b/.test(stripped) && /['"]error-feed['"]/.test(stripped);
+  });
+}
+
 // Independently of the case manifest, select specs using the entitled auto-fixture
 // or an explicit stack guard. Importing the profile validator alone needs no stack.
 export function listEntitledErrorFeedSpecs(dir: string = E2E_DIR): string[] {
-  return listSpecFiles(dir).filter(file => {
-    if (!file.startsWith('flows/error-feed/') && !file.startsWith('harness/')) return false;
-    const source = readFileSync(path.join(dir, file), 'utf8');
-    return /\bfrom\s*['"][^'"\n]*\/error-feed-fixtures(?:\.ts)?['"]/.test(source)
-      || /\bE2E_STACK\s*!==?\s*['"]error-feed['"]/.test(source);
-  });
+  const unrecognized = findUnrecognizedErrorFeedStackGuards(dir);
+  if (unrecognized.length) {
+    throw new Error(
+      `shard: unrecognized E2E_STACK error-feed guard(s) in ${unrecognized.join(', ')}; `
+      + 'import error-feed-fixtures and register the spec in e2e/error-feed-cases.json',
+    );
+  }
+  return listSpecFiles(dir).filter(file =>
+    isEntitledErrorFeedSource(file, readFileSync(path.join(dir, file), 'utf8')),
+  );
 }
 
 const SET_TIMEOUT = /\btest\.setTimeout\(\s*(\d[\d_]*)\s*\)/g;
@@ -130,24 +164,25 @@ export function readDurations(file: string = DURATIONS_FILE): Record<string, num
  * splits evenly.
  */
 export const DB_REUSE_LOADS: Record<string, Record<number, number>> = {
-  // Post-#7986 fast migrate, measured across three green merge-group runs
-  // (48532266238, 48532271093, 48532278717) at 2.066 units/s:
-  // shard 2 cold-boot delta over restore+boot: 91.4, 83.4, 47.4 s (mean 74.1 s -> 155);
-  // shard 3 dump compare: 90, 91, 107 s (mean 96.0 s -> 200).
-  distributed: { 2: 155, 3: 200 },
-  // Same three runs at 2.066 units/s:
-  // shard 2 cold-boot delta over restore+boot: 60.8, 64.6, 42.4 s (mean 55.9 s -> 115);
-  // shard 3 dump compare: 131, 112, 101 s (mean 114.7 s -> 240).
-  standalone: { 2: 115, 3: 240 },
+  // Post-#7986/#8395/#8402, measured across green runs 48615453146 & 48615152391
+  // at 1.924 dist-units/s (2 workers):
+  // shard 2 cold-boot delta over restore+boot: 93.3, 52.7 s (mean 73.0 s -> 140);
+  // shard 3 dump compare: 106, 94 s (mean 100.0 s -> 195).
+  distributed: { 2: 140, 3: 195 },
+  // Same two runs at 2.182 dist-units/s (3 workers, 1.339x stand/dist per-spec ratio):
+  // shard 2 cold-boot delta over restore+boot: 72.0, 79.8 s (mean 75.9 s -> 165);
+  // shard 3 dump compare: 122, 127 s (mean 124.5 s -> 270).
+  standalone: { 2: 165, 3: 270 },
 };
 
 export const LAST_SHARD_LOADS: Record<string, number> = {
-  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true):
-  // Flow catalog + selftest (~91 s) and Python/TS SDK live suites (~229-258 s),
-  // totaling ~320-350 s (~650-680 duration units) so the last shard finishes
-  // alongside shards 1..N-1 instead of extending the run by 5-6 minutes.
-  distributed: 680,
-  standalone: 650,
+  // Once-per-stack work on the last shard (E2E_LAST_SHARD=true): Flow catalog
+  // + SDK install + Py/TS SDK live suites. Baseline from 48615453146 &
+  // 48615152391 minus the measured Flow catalog speedup on 48711220146
+  // (distributed: 91.5 -> 34 s = -57.5 s -> 308 s at 1.924 u/s -> 590;
+  // standalone: 81 -> 45 s = -36 s -> 285 s at 2.182 u/s -> 625).
+  distributed: 590,
+  standalone: 625,
 };
 
 /**

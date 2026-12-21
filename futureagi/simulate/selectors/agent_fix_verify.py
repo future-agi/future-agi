@@ -24,11 +24,17 @@ from simulate.models import (
 from simulate.pydantic_schemas.agent_fix import OUTSIDE_ATTEMPTS_MAX
 from simulate.selectors.agent_fix import (
     FINISHED_RUN_STATES,
+    VERIFY_CHANGE_Q,
+    SplitHistory,
     active_fix_blocker,
+    environment_split_history,
     held_back_keys,
+    preload_variations_progress,
+    queue_positions_for_runs,
+    reusable_check_run_ids,
     run_number,
     scenario_results,
-    split_held_back,
+    split_seed,
     with_result_links,
     with_spend,
 )
@@ -36,13 +42,12 @@ from simulate.selectors.agent_fix_outside import attempts_used, counts_as_attemp
 from simulate.selectors.runs import user_runs
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_github import short_ref
-from simulate.services.harness_verify import pick_held_back
+from simulate.services.harness_verify import pick_held_back, preview_held_back
 from simulate.services.harness_versioning.locked_versions import run_locked_version
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
+from simulate.services.run_reliability_v3 import majority_passed
 
-# Match on a nested required key so JSON `null` stored on regular Epochs never matches.
-VERIFY_CHANGE_Q = Q(request__verify_change__number__isnull=False)
 OUTSIDE_CANDIDATE_Q = Q(request__outside_candidate__number__isnull=False)
 VERIFY_MODE_Q = VERIFY_CHANGE_Q | OUTSIDE_CANDIDATE_Q
 
@@ -59,6 +64,9 @@ class VerifySplit(NamedTuple):
     protected_keys: list[str]
     failing_sub_goals: list[str]
     locked_version_id: UUID | None
+    # Every failing target still passed in most of its baseline trials: no change can
+    # show a fix against this run.
+    flaky_only: bool = False
 
 
 def is_verify_change(fix_run: AgentFixRun) -> bool:
@@ -82,7 +90,7 @@ def verify_mode_runs(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
 
 def usd_to_credits(amount: Decimal) -> float:
     """Convert a USD Decimal amount to platform credits (100 credits per USD)."""
-    return round(float(amount) * 100, 2)
+    return round(float(amount), 2)
 
 
 def verify_chain(fix_run: AgentFixRun) -> list[AgentFixRun]:
@@ -264,45 +272,170 @@ def checked_version_view(
     }
 
 
+def _prior_verify_held_back_keys(source_run: HostedHarnessJob) -> list[str] | None:
+    """Held-back scenario keys recorded on the first verify-change run for ``source_run``.
+
+    Returns ``None`` when no prior verify-change run exists for ``source_run``.
+    """
+    source_run_id = getattr(source_run, "id", None)
+    if source_run_id is None:
+        return None
+    prior_request = (
+        AgentFixRun.no_workspace_objects.filter(
+            VERIFY_CHANGE_Q,
+            source_run_id=source_run_id,
+        )
+        .order_by("created_at", "id")
+        .values_list("request", flat=True)
+        .first()
+    )
+    if not isinstance(prior_request, Mapping):
+        return None
+    raw_keys = prior_request.get("held_back_scenario_keys")
+    if not isinstance(raw_keys, list):
+        return None
+    return [str(key) for key in raw_keys if isinstance(key, str) and key]
+
+
 def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
     """Compute target, held-back, and must-pass scenario keys for ``source_run``.
 
-    Held-back cases are never zeroed for browser sessions: locked versions use their
-    test split, and unlocked runs sample via ``split_held_back`` or ``pick_held_back``.
+    Locked versions use their test split. Unlocked runs first reuse the held-back
+    keys recorded on the earliest verify-change run for ``source_run`` so repeated
+    verify attempts on the same baseline stay deterministic even if an Epoch later
+    searches a case. Otherwise, unlocked runs intersect ``preview_held_back`` with
+    ``target_keys`` while excluding coding-agent ``seen_keys``/``read_keys`` and
+    Epoch-searched keys, filtering to majority-passing baseline cases before falling
+    back to environment-seeded ``held_back_keys`` / ``pick_held_back`` (which also
+    exclude ``seen_keys``, ``read_keys``, and Epoch-searched keys). A held-back case
+    the baseline failed in most of its trials is checked as a plain target instead:
+    with nothing to hold, it could never fail the held-back check.
     """
     ran = scenario_results(source_run)
+    in_most_trials = {r.key: majority_passed(r.trial_outcomes) for r in ran}
     failing_by_scenario = {
         r.key: r.failing_sub_goals for r in ran if r.failing_sub_goals
     }
     target_keys = (
         list(failing_by_scenario) if failing_by_scenario else [r.key for r in ran]
     )
+    target_set = frozenset(target_keys)
     failing_sub_goals = list(
         dict.fromkeys(goal for goals in failing_by_scenario.values() for goal in goals)
     ) or ["regression_check"]
     locked_version = run_locked_version(source_run)
-    if locked_version is not None:
-        held_back = held_back_keys(
-            source_run,
-            failing_by_scenario or {key: ["regression_check"] for key in target_keys},
-            locked_version,
-        )
+    if not failing_by_scenario:
+        # A 100%-passing baseline has no failing targets to hold back; every scenario
+        # runs as a regression-check target so target and protected sets stay disjoint.
+        held_back: list[str] = []
+    elif locked_version is not None:
+        held_back = [
+            key
+            for key in held_back_keys(
+                source_run,
+                failing_by_scenario,
+                locked_version,
+            )
+            if in_most_trials.get(key) is True
+        ]
+    elif not any(in_most_trials.get(key) is True for key in target_keys):
+        # No target scenario passed a majority of baseline trials, so none can be
+        # held back; skip prior-run and environment history lookups.
+        held_back = []
     else:
-        held_back = (
-            split_held_back(str(source_run.id), failing_by_scenario)
-            if len(failing_by_scenario) >= settings.AGENT_FIX_MIN_FAILING_CASES
-            else []
-        )
-        if not held_back and len(target_keys) >= 3:
-            held_back = pick_held_back(str(source_run.id), target_keys)
+        prior_held_back = _prior_verify_held_back_keys(source_run)
+        if prior_held_back is not None:
+            held_back = [
+                key
+                for key in prior_held_back
+                if key in target_set and in_most_trials.get(key) is True
+            ]
+        else:
+            environment = getattr(source_run, "environment", None)
+            environment_id = getattr(source_run, "environment_id", None)
+            history = (
+                environment_split_history(environment_id)
+                if environment_id is not None
+                else SplitHistory(held=frozenset(), searched=frozenset())
+            )
+            chosen = preview_held_back(environment) if environment is not None else None
+            chosen_seen: frozenset[str] = (
+                frozenset(chosen.seen_keys) | frozenset(chosen.read_keys)
+                if chosen is not None
+                else frozenset()
+            )
+            excluded_keys = frozenset(history.searched) | chosen_seen
+            held_back = []
+            if chosen is not None:
+                chosen_held = frozenset(chosen.scenario_keys)
+                held_back = [
+                    key
+                    for key in target_keys
+                    if key in chosen_held
+                    and key not in excluded_keys
+                    and in_most_trials.get(key) is True
+                ]
+            if not held_back:
+                unseen_failing = (
+                    {
+                        key: goals
+                        for key, goals in failing_by_scenario.items()
+                        if key not in chosen_seen
+                    }
+                    if chosen_seen
+                    else failing_by_scenario
+                )
+                fallback_history = (
+                    SplitHistory(
+                        held=frozenset(history.carried) - chosen_seen,
+                        searched=excluded_keys,
+                    )
+                    if chosen_seen
+                    else history
+                )
+                fallback_held = (
+                    held_back_keys(
+                        source_run,
+                        unseen_failing,
+                        None,
+                        history=fallback_history,
+                    )
+                    if len(unseen_failing) >= settings.AGENT_FIX_MIN_FAILING_CASES
+                    else []
+                )
+                held_back = [
+                    key
+                    for key in fallback_held
+                    if key not in excluded_keys and in_most_trials.get(key) is True
+                ]
+                if not held_back:
+                    unsearched = [
+                        key
+                        for key in target_keys
+                        if key not in excluded_keys and in_most_trials.get(key) is True
+                    ]
+                    if len(unsearched) >= 3:
+                        held_back = [
+                            key
+                            for key in pick_held_back(
+                                split_seed(source_run), unsearched
+                            )
+                            if key not in excluded_keys
+                            and in_most_trials.get(key) is True
+                        ]
     held_set = set(held_back)
     locked_test = (
         locked_version.test_keys if locked_version is not None else frozenset()
     )
+    # Must-pass reads the gate's rule: a case the baseline passed in most of its trials,
+    # and not already in the target or held-back set.
     protected_keys = [
         r.key
         for r in ran
-        if r.passed is True and r.key not in held_set and r.key not in locked_test
+        if in_most_trials.get(r.key) is True
+        and r.key not in target_set
+        and r.key not in held_set
+        and r.key not in locked_test
     ]
     return VerifySplit(
         total_count=len(ran),
@@ -311,6 +444,8 @@ def compute_verify_split(source_run: HostedHarnessJob) -> VerifySplit:
         protected_keys=protected_keys,
         failing_sub_goals=failing_sub_goals,
         locked_version_id=locked_version.id if locked_version is not None else None,
+        flaky_only=bool(failing_by_scenario)
+        and all(in_most_trials.get(key) is True for key in target_keys),
     )
 
 
@@ -679,9 +814,87 @@ def preload_epoch_context(fix_runs: Sequence[AgentFixRun]) -> dict[str, Any]:
             cursor = parent_by_id.get(cursor)
         lineage_spent_by_run[run.id] = total
 
+    earlier_by_run: dict[UUID, list[UUID]] = {}
+    all_earlier_ids: set[UUID] = set()
+    base_version_ids: set[Any] = set()
+    for run in fix_runs:
+        if not hasattr(run, "check_run_list"):
+            continue
+        earlier: list[UUID] = []
+        seen_ancestors: set[UUID] = {run.id}
+        anc_cursor: UUID | None = parent_by_id.get(run.id)
+        while anc_cursor is not None and anc_cursor not in seen_ancestors:
+            seen_ancestors.add(anc_cursor)
+            earlier.append(anc_cursor)
+            anc_cursor = parent_by_id.get(anc_cursor)
+        earlier_by_run[run.id] = earlier
+        if earlier and run.base_agent_version_id is not None:
+            all_earlier_ids.update(earlier)
+            base_version_ids.add(run.base_agent_version_id)
+
+    earlier_runs_by_key: dict[tuple[UUID, Any], list[HostedHarnessJob]] = {}
+    if all_earlier_ids and base_version_ids:
+        for job in with_result_links(
+            HostedHarnessJob.no_workspace_objects.filter(
+                fix_run_id__in=all_earlier_ids,
+                agent_version_id__in=base_version_ids,
+                state=HostedHarnessJob.State.COMPLETED,
+                deleted=False,
+            )
+        ).order_by("-created_at"):
+            if job.fix_run_id is not None:
+                earlier_runs_by_key.setdefault(
+                    (job.fix_run_id, job.agent_version_id), []
+                ).append(job)
+                if job.id not in check_run_costs:
+                    check_run_costs[job.id] = (
+                        job.fix_cost_usd,
+                        job.fix_eval_cost_usd,
+                    )
+
+    base_check_runs_by_run: dict[UUID, list[HostedHarnessJob]] = {}
+    candidates_by_run: dict[UUID, list[HostedHarnessJob]] = {}
+    candidate_ids: set[Any] = set()
+    for run in fix_runs:
+        if run.id not in earlier_by_run:
+            continue
+        base = run.base_agent_version_id
+        own = [
+            job
+            for job in getattr(run, "check_run_list", ())
+            if job.agent_version_id == base
+        ]
+        base_check_runs_by_run[run.id] = own
+        earlier = earlier_by_run[run.id]
+        if not earlier or base is None:
+            continue
+        labels = {job.fix_label for job in own}
+        found = [
+            job
+            for anc_id in earlier
+            for job in earlier_runs_by_key.get((anc_id, base), ())
+            if job.fix_label not in labels
+        ]
+        found.sort(key=lambda job: job.created_at, reverse=True)
+        if found:
+            candidates_by_run[run.id] = found
+            candidate_ids.update(job.id for job in found)
+
+    usable_earlier = reusable_check_run_ids(candidate_ids) if candidate_ids else set()
+    for run_id, found in candidates_by_run.items():
+        own = base_check_runs_by_run[run_id]
+        labels = {job.fix_label for job in own}
+        for job in found:
+            if job.id in usable_earlier and job.fix_label not in labels:
+                labels.add(job.fix_label)
+                own.append(job)
+
     return {
         "verify_chains": verify_chains,
         "check_run_costs": check_run_costs,
         "source_run_links": source_run_links,
         "lineage_spent_by_run": lineage_spent_by_run,
+        "variations_progress_by_run": preload_variations_progress(fix_runs),
+        "queue_positions": queue_positions_for_runs(fix_runs),
+        "base_check_runs_by_run": base_check_runs_by_run,
     }

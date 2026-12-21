@@ -27,6 +27,13 @@ def install_reader(monkeypatch, project, trace_id):
             output="Own output",
             metadata={},
             span_events=[],
+            project_id=str(project.pk),
+            trace_id=trace_id,
+            attrs_string={},
+            attrs_number={},
+            attrs_bool={},
+            attributes_extra="",
+            resource_attrs="",
         )
     ]
     cm = MagicMock()
@@ -100,3 +107,18 @@ def finding_params(trace_id):
         "recommendation": "Own fix",
         "confidence": 0.9,
     }
+
+
+def clear_owned_falcon_redis_state(*, org_ids=(), trace_ids=()) -> None:
+    """Clear only Redis/cache keys owned by a test's synthetic orgs and traces."""
+    from django.core.cache import cache
+
+    from ee.usage.services.entitlements import Entitlements
+    from tracer.queries import deep_analysis_state
+
+    for org_id in dict.fromkeys(str(oid) for oid in org_ids if oid):
+        Entitlements.invalidate_cache(org_id)
+    for tid in dict.fromkeys(str(t) for t in trace_ids if t):
+        deep_analysis_state.clear(tid)
+        cache.delete(f"deep_analysis:running:{tid}")
+        cache.delete(f"deep_analysis:failed:{tid}")

@@ -19,3 +19,9 @@ body:json {
     "user_eval_ids" : ["2839f630-001e-49ef-8b36-0dedbfd41cc5"]
   }
 }
+
+docs {
+  To retry only failed cells, set `failed_only` to `true` and include `experiment_id`.
+  Without `experiment_id`, this returns HTTP 400 on `failed_only` and leaves evaluations unchanged.
+  Omit `failed_only` or set it to `false` for a normal run.
+}

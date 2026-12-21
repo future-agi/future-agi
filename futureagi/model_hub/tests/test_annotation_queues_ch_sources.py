@@ -189,6 +189,28 @@ class _ReaderCM:
             str(self._span.id): SimpleNamespace(project_id=str(self._span.project_id))
         }
 
+    def newest_span_projects(self, span_ids, project_ids):
+        if self._span is None:
+            return {}
+        allowed = {str(p) for p in project_ids}
+        if str(self._span.project_id) not in allowed:
+            return {}
+        ids = {str(s) for s in span_ids}
+        if str(self._span.id) not in ids:
+            return {}
+        return {str(self._span.id): str(self._span.project_id)}
+
+    def newest_trace_projects(self, trace_ids, project_ids):
+        if self._span is None:
+            return {}
+        allowed = {str(p) for p in project_ids}
+        if str(self._span.project_id) not in allowed:
+            return {}
+        ids = {str(t) for t in trace_ids}
+        if str(self._span.trace_id) not in ids:
+            return {}
+        return {str(self._span.trace_id): str(self._span.project_id)}
+
 
 class _MultiSpanReaderCM(_ReaderCM):
     def __init__(self, spans):
@@ -413,7 +435,11 @@ class TestExportCollectorSpanContent:
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 class TestExportCollectorTraceContent:
+    """The export also reads the recording verdict of each trace (the gate); the
+    evidence store holds rows that name no call."""
+
     def test_export_renders_trace_content_from_ch(
         self, auth_client, organization, workspace, user
     ):
@@ -594,7 +620,12 @@ def _eval_result(config, trace_id, span_id, score, eval_type_id="check"):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 class TestExportEvalMetricsOwnerFence:
+    """The export also reads the recording verdict of each trace (the gate); the
+    evidence store holds rows that name no call, so the fence is the only thing
+    deciding which eval results are exported."""
+
     def _export_evals(self, auth_client, queue, span):
         with mock.patch(CH_READER_PATH, return_value=_ReaderCM(span)):
             resp = auth_client.get(

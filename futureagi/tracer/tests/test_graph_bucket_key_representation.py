@@ -222,7 +222,7 @@ def test_pass_fail_null_bucket_keeps_its_gap_under_the_utc_offset():
         custom_eval_config_id=EVAL_CONFIG_ID,
         project_id=PROJECT_ID,
         start_date=datetime(2026, 9, 24),
-        end_date=datetime(2026, 9, 24, 1),
+        end_date=datetime(2026, 9, 24, 2, 59),
         interval="hour",
         eval_output_type="PASS_FAIL",
         eval_name="verdict",
@@ -231,14 +231,19 @@ def test_pass_fail_null_bucket_keeps_its_gap_under_the_utc_offset():
         {
             "time_bucket": _driver_value("DateTime('UTC')", datetime(2026, 9, 24)),
             "value": None,
-        }
+        },
+        {
+            "time_bucket": _driver_value("DateTime('UTC')", datetime(2026, 9, 24, 2)),
+            "value": 0.0,
+        },
     ]
 
     series = builder.format_result(rows, ["time_bucket", "value"])
 
     assert series["data"] == [
         {"timestamp": "2026-09-24T00:00:00+00:00", "value": None},
-        {"timestamp": "2026-09-24T01:00:00+00:00", "value": 0},
+        {"timestamp": "2026-09-24T01:00:00+00:00", "value": None},
+        {"timestamp": "2026-09-24T02:00:00+00:00", "value": 0.0},
     ]
 
 

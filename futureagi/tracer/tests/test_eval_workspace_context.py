@@ -48,6 +48,41 @@ def test_restores_workspace_context(ws, org, user, raises):
     assert get_current_user() is user
 
 
+async def _coroutine_function():
+    return None
+
+
+async def _async_generator_function():
+    yield None
+
+
+def _generator_function():
+    yield None
+
+
+@pytest.mark.parametrize(
+    "func",
+    [_coroutine_function, _async_generator_function, _generator_function],
+    ids=["coroutine", "async-generator", "generator"],
+)
+def test_rejects_functions_that_return_before_their_body_runs(func):
+    with pytest.raises(TypeError, match="synchronous functions only"):
+        restores_workspace_context(func)
+
+
+def test_keeps_synchronous_functions_and_their_metadata():
+    def compute(value):
+        """Compute a value."""
+        return value
+
+    wrapped = restores_workspace_context(compute)
+
+    assert wrapped(sentinel.value) is sentinel.value
+    assert wrapped.__wrapped__ is compute
+    assert wrapped.__name__ == "compute"
+    assert wrapped.__doc__ == "Compute a value."
+
+
 def test_restores_unset_and_explicit_none():
     @restores_workspace_context
     def change_context():
@@ -244,12 +279,16 @@ def test_inline_recalculation_restores_caller_context(
         with pytest.raises(_RecalculateLeftNoResult):
             _recompute_task_result(previous, entry, feedback_id="feedback")
         entry.refresh_from_db()
+        from model_hub.views.utils.evals import EVALUATION_FAILED_REASON
+
         if exit_path == "engine_error":
-            # The evaluator handled the engine error and wrote an error result.
-            assert entry.output_metadata["error"] == "engine unavailable"
+            # The evaluator handled the engine error and wrote an error result
+            # with the fixed reason, not the error's own text.
+            assert entry.output_metadata["error"] == EVALUATION_FAILED_REASON
         else:
-            # The write raised out of the evaluator and run_entry recorded it.
-            assert entry.error_message == "result write failed"
+            # The write raised out of the evaluator and run_entry recorded the
+            # fixed reason, not the error's own text.
+            assert entry.error_message == EVALUATION_FAILED_REASON
 
     assert observed == [(project.workspace, project.organization, user)]
     assert _current_context() == caller

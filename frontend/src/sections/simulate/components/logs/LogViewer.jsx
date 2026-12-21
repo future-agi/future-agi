@@ -115,7 +115,7 @@ StatusDot.propTypes = {
   live: PropTypes.bool,
 };
 
-function CopySandboxIdButton({ id }) {
+export function CopyDebugDetailsButton({ id }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef(null);
 
@@ -134,10 +134,10 @@ function CopySandboxIdButton({ id }) {
   };
 
   return (
-    <Tooltip arrow title={copied ? "Copied" : "Copy sandbox ID"}>
+    <Tooltip arrow title={copied ? "Copied" : "Copy debug details"}>
       <IconButton
         size="small"
-        aria-label="Copy sandbox ID"
+        aria-label="Copy debug details"
         onClick={handleCopy}
         sx={{
           border: "1px solid",
@@ -147,13 +147,13 @@ function CopySandboxIdButton({ id }) {
       >
         <Iconify
           icon={copied ? "solar:check-circle-linear" : "solar:copy-linear"}
-          width={14}
+          width={13}
         />
       </IconButton>
     </Tooltip>
   );
 }
-CopySandboxIdButton.propTypes = {
+CopyDebugDetailsButton.propTypes = {
   id: PropTypes.string.isRequired,
 };
 
@@ -180,7 +180,7 @@ function StepIcon({ status, endedOnWarning }) {
       <Iconify
         data-step-icon="failed"
         icon="solar:close-circle-bold"
-        width={14}
+        width={13}
         sx={{ color: "status.danger.fg" }}
       />
     );
@@ -190,7 +190,7 @@ function StepIcon({ status, endedOnWarning }) {
       <Iconify
         data-step-icon="warning"
         icon="solar:danger-triangle-bold"
-        width={14}
+        width={13}
         sx={{ color: "status.warning.fg" }}
       />
     );
@@ -199,7 +199,7 @@ function StepIcon({ status, endedOnWarning }) {
     <Iconify
       data-step-icon="done"
       icon="solar:check-circle-bold"
-      width={14}
+      width={13}
       sx={{ color: "status.success.fg" }}
     />
   );
@@ -307,6 +307,28 @@ SandboxLineSkeleton.propTypes = { minHeight: PropTypes.number };
 
 /* The sandbox in one line, outcome first: how it ended, how long, when, how
    big, when it was removed; its ID to copy at the end. */
+// A step's lines while they load: time, level, then the message.
+function StepLinesSkeleton() {
+  return ["70%", "45%", "60%"].map((message) => (
+    <Box
+      key={message}
+      data-testid="step-lines-loading"
+      sx={{
+        display: "grid",
+        gridTemplateColumns: "64px 52px minmax(0, 1fr)",
+        columnGap: 1.25,
+        alignItems: "center",
+        px: 1.5,
+        height: 20,
+      }}
+    >
+      <Bar width={52} />
+      <Bar width={32} />
+      <Bar width={message} />
+    </Box>
+  ));
+}
+
 function SandboxLine({
   sandbox: sb,
   live,
@@ -389,25 +411,7 @@ function SandboxLine({
       >
         {facts.join("  ·  ")}
       </Typography>
-      {Boolean(sb.id) && (
-        <Stack direction="row" alignItems="center" spacing={0.5}>
-          <Typography sx={{ typography: "s3", color: "text.tertiary" }}>
-            Sandbox
-          </Typography>
-          <Box
-            component="span"
-            sx={{
-              fontFamily: MONO,
-              fontSize: 12,
-              color: "text.secondary",
-              pl: 0.25,
-            }}
-          >
-            {sb.id}
-          </Box>
-          <CopySandboxIdButton id={sb.id} />
-        </Stack>
-      )}
+      {Boolean(sb.id) && <CopyDebugDetailsButton id={sb.id} />}
     </Stack>
   );
 }
@@ -441,8 +445,8 @@ function LogLine({ line, at, highlight, lineRef }) {
         px: 1.5,
         py: "1px",
         fontFamily: MONO,
-        fontSize: 12,
-        lineHeight: "18px",
+        fontSize: 11,
+        lineHeight: "16px",
         bgcolor: highlight
           ? "action.selected"
           : line.level === "error"
@@ -514,6 +518,9 @@ export default function LogViewer({
   const [level, setLevel] = useState("all");
   const [source, setSource] = useState("all");
   const [open, setOpen] = useState(() => new Set());
+  // Steps the reader opened before their lines had loaded.
+  const [wanted, setWanted] = useState(() => new Set());
+  const [askedCursor, setAskedCursor] = useState(null);
   const [lit, setLit] = useState(focusLineId);
   const [downloadError, setDownloadError] = useState(null);
   // `retrying` is also true on a background poll; Try again spins only for its
@@ -639,7 +646,11 @@ export default function LogViewer({
   useEffect(() => {
     const switched = prevLogKeyRef.current !== logKey;
     prevLogKeyRef.current = logKey;
-    if (switched) setDownloadError(null);
+    if (switched) {
+      setDownloadError(null);
+      setWanted(new Set());
+      setAskedCursor(null);
+    }
     setOpen((prev) => {
       const next = switched ? new Set() : new Set(prev);
       if (failedStepIds) {
@@ -688,6 +699,24 @@ export default function LogViewer({
       box.scrollTop = box.scrollHeight;
     }
   }, [lineCount, log?.live, filtering, lit]);
+
+  /* An opened step with no lines yet pages on until it has some or the log runs out.
+     Each page is asked for once, so a failed page waits for Load more. */
+  const cursor = log?.nextCursor ?? null;
+  const awaitingLines = rawSteps.some(
+    (s) => wanted.has(s.id) && open.has(s.id) && !s.lines?.length,
+  );
+  useEffect(() => {
+    if (!awaitingLines || cursor == null || !onLoadMore || loadingMore) return;
+    if (askedCursor === cursor) return;
+    setAskedCursor(cursor);
+    onLoadMore();
+  }, [awaitingLines, cursor, onLoadMore, loadingMore, askedCursor]);
+  const loadLines = (id) => {
+    want(id);
+    setAskedCursor(cursor);
+    onLoadMore();
+  };
 
   // A 404 means there is no log to load: say so, with nothing to retry.
   const loadFailed = Boolean(error) && error?.statusCode !== 404;
@@ -750,13 +779,18 @@ export default function LogViewer({
     );
   }
 
-  const toggle = (id) =>
+  const want = (id) => setWanted((prev) => new Set(prev).add(id));
+  const toggle = (id) => {
+    // A step whose lines are on a later page fetches them once the reader opens it.
+    if (!open.has(id) && !rawSteps.find((s) => s.id === id)?.lines?.length)
+      want(id);
     setOpen((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+  };
 
   const jumpToError = () => {
     if (!firstError) return;
@@ -870,7 +904,7 @@ export default function LogViewer({
                 aria-label="First error"
                 sx={ICON_BTN_SX}
               >
-                <Iconify icon="solar:danger-circle-linear" width={16} />
+                <Iconify icon="solar:danger-circle-linear" width={14} />
               </IconButton>
             </span>
           </Tooltip>
@@ -884,7 +918,7 @@ export default function LogViewer({
               aria-label="Download"
               sx={ICON_BTN_SX}
             >
-              <Iconify icon="solar:download-minimalistic-linear" width={16} />
+              <Iconify icon="solar:download-minimalistic-linear" width={14} />
             </IconButton>
           </Tooltip>
         </Stack>
@@ -935,7 +969,7 @@ export default function LogViewer({
             color="inherit"
             disabled={!firstError}
             onClick={jumpToError}
-            startIcon={<Iconify icon="solar:danger-circle-linear" width={14} />}
+            startIcon={<Iconify icon="solar:danger-circle-linear" width={13} />}
           >
             First error
           </Button>
@@ -950,7 +984,7 @@ export default function LogViewer({
               disabled={skeleton}
               onClick={handleDownload}
               startIcon={
-                <Iconify icon="solar:download-minimalistic-linear" width={14} />
+                <Iconify icon="solar:download-minimalistic-linear" width={13} />
               }
             >
               Download
@@ -977,7 +1011,7 @@ export default function LogViewer({
             onClick={() => setDownloadError(null)}
             sx={{ color: "status.danger.fg" }}
           >
-            <Iconify icon="mingcute:close-line" width={14} />
+            <Iconify icon="solar:close-linear" width={13} />
           </IconButton>
         </Stack>
       )}
@@ -1047,7 +1081,7 @@ export default function LogViewer({
               >
                 <Iconify
                   icon="solar:alt-arrow-right-linear"
-                  width={12}
+                  width={11}
                   sx={{
                     color: "text.disabled",
                     transform: isOpen ? "rotate(90deg)" : "none",
@@ -1091,7 +1125,7 @@ export default function LogViewer({
                   title={s.summary || undefined}
                   sx={{
                     fontFamily: MONO,
-                    fontSize: 12,
+                    fontSize: 11,
                     color: summaryColor,
                     visibility: isOpen ? "hidden" : "visible",
                   }}
@@ -1191,7 +1225,7 @@ export default function LogViewer({
                     <Typography
                       sx={{
                         fontFamily: MONO,
-                        fontSize: 12,
+                        fontSize: 11,
                         color: "text.disabled",
                         px: 1.5,
                         pt: 0.5,
@@ -1200,6 +1234,40 @@ export default function LogViewer({
                       waiting for output…
                     </Typography>
                   )}
+                  {/* Its lines are on a later page, or there are none. */}
+                  {!filtering &&
+                    s.status !== "running" &&
+                    !s.lines?.length &&
+                    (cursor == null ? (
+                      <Typography
+                        sx={{
+                          typography: "s2",
+                          color: "text.tertiary",
+                          px: 1.5,
+                          pt: 1,
+                        }}
+                      >
+                        No lines were logged for this step.
+                      </Typography>
+                    ) : wanted.has(s.id) &&
+                      onLoadMore &&
+                      (loadingMore || askedCursor !== cursor) ? (
+                      <Box sx={{ pt: 0.5 }}>
+                        <StepLinesSkeleton />
+                      </Box>
+                    ) : (
+                      onLoadMore && (
+                        <Box sx={{ px: 1, pt: 0.5 }}>
+                          <Button
+                            size="small"
+                            variant="text"
+                            onClick={() => loadLines(s.id)}
+                          >
+                            Load its lines
+                          </Button>
+                        </Box>
+                      )
+                    ))}
                 </Box>
               </Collapse>
             </Box>
@@ -1209,7 +1277,7 @@ export default function LogViewer({
           <Typography
             sx={{
               fontFamily: MONO,
-              fontSize: 12,
+              fontSize: 11,
               color: "text.disabled",
               px: 1.5,
               py: 1.5,

@@ -37,7 +37,10 @@
  */
 .clean-data-table.ag-grid-cursor-paused .ag-loading-icon,
 .clean-data-table.ag-grid-cursor-paused .ag-loading-text,
-.clean-data-table.ag-grid-cursor-paused .ag-skeleton-container {
+.clean-data-table.ag-grid-cursor-paused .ag-skeleton-container,
+.clean-data-table.ag-grid-read-error .ag-loading-icon,
+.clean-data-table.ag-grid-read-error .ag-loading-text,
+.clean-data-table.ag-grid-read-error .ag-skeleton-container {
   visibility: hidden;
 }
 
@@ -57,7 +60,7 @@
   text-overflow: ellipsis;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .json-display-string {

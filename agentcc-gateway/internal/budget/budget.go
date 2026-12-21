@@ -1,28 +1,50 @@
 package budget
 
 import (
-	"github.com/futureagi/agentcc-gateway/internal/models"
+	"fmt"
 	"log/slog"
+	"math"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
+const defaultBudgetHoldTTL = 5 * time.Minute
+
 // Tracker manages hierarchical budget tracking across org, team, user, key, and tag levels.
-// Thread-safe: each budget level has its own mutex.
+// Thread-safe: each budget level has its own mutex, and reserveMu serializes
+// multi-level atomic pre-flight reservations.
 type Tracker struct {
 	durable       GlobalBudgetBackend
 	warnThreshold float64
 	defaultPeriod string
+	reserveMu     sync.Mutex
+	holdSeq       atomic.Uint64
+	holdTTL       time.Duration
 
 	org   *levelBudget
 	teams map[string]*levelBudget
 	users map[string]*levelBudget
 	keys  map[string]*levelBudget
 	tags  map[string]*levelBudget
+}
+
+// SetHoldTTL configures the TTL applied to shared cross-replica budget holds.
+func (t *Tracker) SetHoldTTL(ttl time.Duration) {
+	t.holdTTL = ttl
+}
+
+func (t *Tracker) holdTTLDuration() time.Duration {
+	if t.holdTTL > 0 {
+		return t.holdTTL
+	}
+	return defaultBudgetHoldTTL
 }
 
 // levelBudget pairs a budget configuration with a runtime counter.
@@ -34,13 +56,69 @@ type levelBudget struct {
 	counter  counter
 }
 
-// counter tracks spend within a period. Protected by its own mutex.
+// counter tracks spend and active in-flight holds within a period.
+// Protected by its own mutex.
 type counter struct {
 	mu          sync.Mutex
 	totalSpend  float64
 	modelSpend  map[string]float64
+	heldTotal   float64
+	heldModel   map[string]float64
 	periodStart time.Time
 	requests    int64
+}
+
+// Reservation represents an active in-flight pre-flight hold across one or more
+// hard budget levels. Call Release once the request settles, errors, or cancels.
+type Reservation struct {
+	once         sync.Once
+	holds        []heldLevel
+	durable      GlobalBudgetHoldBackend
+	durableHolds []durableHoldSpec
+	amount       float64
+	model        string
+}
+
+type heldLevel struct {
+	lb    *levelBudget
+	level string
+	key   string
+}
+
+type durableHoldSpec struct {
+	level  string
+	key    string
+	period string
+	model  string
+	holdID string
+}
+
+// Release idempotently releases this reservation's in-flight budget holds.
+func (r *Reservation) Release() {
+	if r == nil {
+		return
+	}
+	r.once.Do(func() {
+		for _, h := range r.holds {
+			h.lb.counter.mu.Lock()
+			h.lb.counter.heldTotal -= r.amount
+			if h.lb.counter.heldTotal < 1e-12 {
+				h.lb.counter.heldTotal = 0
+			}
+			if r.model != "" && h.lb.counter.heldModel != nil {
+				h.lb.counter.heldModel[r.model] -= r.amount
+				if h.lb.counter.heldModel[r.model] < 1e-12 {
+					delete(h.lb.counter.heldModel, r.model)
+				}
+			}
+			h.lb.counter.mu.Unlock()
+		}
+		if r.durable != nil {
+			for _, dh := range r.durableHolds {
+				r.durable.ReleaseHold("", dh.level, dh.key, dh.period, dh.model, dh.holdID)
+			}
+		}
+	})
 }
 
 // CheckResult contains the result of a budget check.
@@ -50,6 +128,14 @@ type CheckResult struct {
 	Warnings  []string // Levels that exceeded warn threshold
 	BlockedBy string   // Level:key that blocked (empty if allowed)
 	BlockMsg  string   // Human-readable block message
+
+	// The level that blocked, as contract K1 names it ("org", "team:<id>",
+	// "user:<id>", "key:<id>", "tag:<name>"), its period (daily, weekly,
+	// monthly or total) and that period's start (UTC).
+	BlockedLevel       string
+	BlockedPeriod      string
+	BlockedPeriodStart time.Time
+
 	// StoreUnavailable reports that the shared ledger could not be read and
 	// at least one level was checked against this replica's local counter.
 	// Ordinary requests proceed on that fallback; durable video fails closed.
@@ -102,10 +188,7 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 	if lc.Hard != nil {
 		hard = *lc.Hard
 	}
-	perModel := make(map[string]float64)
-	for m, v := range lc.PerModel {
-		perModel[m] = v
-	}
+	perModel := CanonicalPerModel(lc.PerModel)
 	return &levelBudget{
 		period:   period,
 		limit:    lc.Limit,
@@ -113,12 +196,198 @@ func newLevelBudget(lc config.BudgetLevelConfig, defaultPeriod string) *levelBud
 		perModel: perModel,
 		counter: counter{
 			modelSpend: make(map[string]float64),
+			heldModel:  make(map[string]float64),
 		},
+	}
+}
+
+// ReserveBudget atomically checks all applicable budgets (including active
+// in-flight holds) and, when allowed and estimatedCost > 0, reserves
+// estimatedCost against every matching hard budget level so concurrent bursts
+// cannot bypass hard caps. Callers must call Reservation.Release() on completion,
+// cancellation, or error.
+func (t *Tracker) ReserveBudget(team, user, keyName, model string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
+	return t.ReserveBudgetUsers(team, []string{user}, keyName, model, tags, estimatedCost)
+}
+
+// ReserveBudgetUsers is ReserveBudget for a request with several users.
+func (t *Tracker) ReserveBudgetUsers(team string, users []string, keyName, model string, tags map[string]string, estimatedCost float64) (CheckResult, *Reservation) {
+	invalidEstimate := math.IsNaN(estimatedCost) || math.IsInf(estimatedCost, 0) || estimatedCost < 0
+	if invalidEstimate {
+		estimatedCost = 0
+	}
+	now := time.Now().UTC()
+	result := CheckResult{Allowed: true, Remaining: -1}
+
+	type target struct {
+		lb    *levelBudget
+		level string
+		key   string
+	}
+	var targets []target
+	if t.org != nil {
+		targets = append(targets, target{t.org, "org", "org"})
+	}
+	if team != "" {
+		if lb, ok := t.teams[team]; ok {
+			targets = append(targets, target{lb, "team", team})
+		}
+	}
+	for _, user := range distinctUsers(users) {
+		if lb, ok := t.users[user]; ok {
+			targets = append(targets, target{lb, "user", user})
+		}
+	}
+	if keyName != "" {
+		if lb, ok := t.keys[keyName]; ok {
+			targets = append(targets, target{lb, "key", keyName})
+		}
+	}
+	if len(tags) > 0 {
+		tagKeys := make([]string, 0, len(tags))
+		for k, v := range tags {
+			tagKeys = append(tagKeys, k+":"+v)
+		}
+		sort.Strings(tagKeys)
+		for _, tag := range tagKeys {
+			if lb, ok := t.tags[tag]; ok {
+				targets = append(targets, target{lb, "tag", tag})
+			}
+		}
+	}
+
+	// Never skip hard budget holds on malformed (NaN/Inf/negative) estimates:
+	// fail closed whenever any matching hard budget applies.
+	if invalidEstimate {
+		for _, tgt := range targets {
+			hasLimit := tgt.lb.limit > 0 || (model != "" && tgt.lb.perModel[model] > 0)
+			if tgt.lb.hard && hasLimit {
+				result.Allowed = false
+				result.Remaining = 0
+				result.BlockedBy = tgt.level + ":" + tgt.key
+				result.BlockMsg = "budget check rejected: invalid cost estimate"
+				result.setBlockedLevel(tgt.level, tgt.key, tgt.lb.period, now)
+				return result, nil
+			}
+		}
+	}
+
+	t.reserveMu.Lock()
+	defer t.reserveMu.Unlock()
+
+	// Read durable ledger while holding reserveMu so concurrent callers on this
+	// replica never evaluate against stale spend snapshots.
+	type durableSnapshot struct {
+		total  float64
+		models map[string]float64
+		ok     bool
+	}
+	snaps := make([]durableSnapshot, len(targets))
+	if t.durable != nil {
+		for i, tgt := range targets {
+			k := tgt.key
+			if tgt.level == "org" {
+				k = ""
+			}
+			sh, sm, ok := t.durable.GetSpend("", "global_"+tgt.level, k, tgt.lb.period)
+			snaps[i] = durableSnapshot{total: sh, models: sm, ok: ok}
+		}
+	}
+
+	var holds []heldLevel
+	for i, tgt := range targets {
+		lb := tgt.lb
+		total, modelSpend, unavailable := t.effectiveSpendFromSnapshot(lb, snaps[i].total, snaps[i].models, snaps[i].ok, now)
+		if unavailable {
+			result.StoreUnavailable = true
+		}
+		t.evaluateLevel(lb, tgt.level, tgt.key, model, now, total, modelSpend, estimatedCost, &result)
+		if lb.hard {
+			holds = append(holds, heldLevel{lb: lb, level: tgt.level, key: tgt.key})
+		}
+	}
+
+	if !result.Allowed || estimatedCost <= 0 || len(holds) == 0 {
+		return result, nil
+	}
+
+	// If the durable backend supports atomic cross-replica holds, reserve in
+	// Redis across all hard targets before accepting; roll back on any refusal.
+	var durableHolder GlobalBudgetHoldBackend
+	var durableHolds []durableHoldSpec
+	if dh, ok := t.durable.(GlobalBudgetHoldBackend); ok {
+		durableHolder = dh
+		holdID := fmt.Sprintf("bh-%d-%d", now.UnixNano(), t.holdSeq.Add(1))
+		ttl := t.holdTTLDuration()
+		for _, h := range holds {
+			k := h.key
+			if h.level == "org" {
+				k = ""
+			}
+			var modelLimit float64
+			if model != "" {
+				modelLimit = h.lb.perModel[model]
+			}
+			if h.lb.limit <= 0 && modelLimit <= 0 {
+				continue
+			}
+			_, allowed, ok := dh.ReserveHold("", "global_"+h.level, k, h.lb.period, model, holdID, estimatedCost, h.lb.limit, modelLimit, ttl)
+			if !ok {
+				result.StoreUnavailable = true
+				continue
+			}
+			if !allowed {
+				for _, placed := range durableHolds {
+					dh.ReleaseHold("", placed.level, placed.key, placed.period, placed.model, placed.holdID)
+				}
+				result.Allowed = false
+				result.Remaining = 0
+				result.BlockedBy = h.level + ":" + h.key
+				result.BlockMsg = "budget exceeded: " + h.level + " '" + h.key + "' concurrent multi-replica limit reached"
+				result.setBlockedLevel(h.level, h.key, h.lb.period, now)
+				return result, nil
+			}
+			durableHolds = append(durableHolds, durableHoldSpec{
+				level:  "global_" + h.level,
+				key:    k,
+				period: h.lb.period,
+				model:  model,
+				holdID: holdID,
+			})
+		}
+	}
+
+	// Atomically place the in-flight hold on every matching hard budget level.
+	for _, h := range holds {
+		h.lb.counter.mu.Lock()
+		h.lb.counter.maybeReset(h.lb.period, now)
+		h.lb.counter.heldTotal += estimatedCost
+		if model != "" {
+			if h.lb.counter.heldModel == nil {
+				h.lb.counter.heldModel = make(map[string]float64)
+			}
+			h.lb.counter.heldModel[model] += estimatedCost
+		}
+		h.lb.counter.mu.Unlock()
+	}
+
+	return result, &Reservation{
+		holds:        holds,
+		durable:      durableHolder,
+		durableHolds: durableHolds,
+		amount:       estimatedCost,
+		model:        model,
 	}
 }
 
 // CheckBudget verifies all applicable budgets for a request.
 func (t *Tracker) CheckBudget(team, user, keyName, model string, tags map[string]string) CheckResult {
+	return t.CheckBudgetUsers(team, []string{user}, keyName, model, tags)
+}
+
+// CheckBudgetUsers is CheckBudget for a request with several users (the
+// request's user and the key's owner): each user's budget applies.
+func (t *Tracker) CheckBudgetUsers(team string, users []string, keyName, model string, tags map[string]string) CheckResult {
 	now := time.Now().UTC()
 	result := CheckResult{Allowed: true, Remaining: -1}
 
@@ -129,7 +398,7 @@ func (t *Tracker) CheckBudget(team, user, keyName, model string, tags map[string
 			t.checkLevel(lb, "team", team, model, now, &result)
 		}
 	}
-	if user != "" {
+	for _, user := range distinctUsers(users) {
 		if lb, ok := t.users[user]; ok {
 			t.checkLevel(lb, "user", user, model, now, &result)
 		}
@@ -154,12 +423,17 @@ func (t *Tracker) checkLevel(lb *levelBudget, level, key, model string, now time
 		return
 	}
 
-	// Check total budget. The shared ledger, when attached, is read without
-	// holding the level lock; a failed read falls back to the local counter.
-	total, modelSpend, unavailable := t.spend(lb, level, key, now)
+	// Check total budget including active in-flight holds. The shared ledger,
+	// when attached, is read without holding the level lock; a failed read
+	// falls back to the local counter.
+	total, modelSpend, unavailable := t.effectiveSpend(lb, level, key, now)
 	if unavailable {
 		result.StoreUnavailable = true
 	}
+	t.evaluateLevel(lb, level, key, model, now, total, modelSpend, 0, result)
+}
+
+func (t *Tracker) evaluateLevel(lb *levelBudget, level, key, model string, now time.Time, total float64, modelSpend map[string]float64, estimatedCost float64, result *CheckResult) {
 	remaining := lb.limit - total
 	if remaining < 0 {
 		remaining = 0
@@ -175,20 +449,22 @@ func (t *Tracker) checkLevel(lb *levelBudget, level, key, model string, now time
 		result.Warnings = append(result.Warnings, level+":"+key)
 	}
 
-	// Check hard/soft cap on total.
-	if lb.limit > 0 && total >= lb.limit {
+	// Check hard/soft cap on total (including estimatedCost for pre-flight holds).
+	if lb.limit > 0 && (total >= lb.limit || (estimatedCost > 0 && total+estimatedCost > lb.limit)) {
 		if lb.hard {
 			result.Allowed = false
 			result.BlockedBy = level + ":" + key
 			result.BlockMsg = "budget exceeded: " + level + " '" + key + "' has spent $" +
 				formatUSD(total) + " of $" + formatUSD(lb.limit) + " " + lb.period + " limit"
+			result.setBlockedLevel(level, key, lb.period, now)
 		}
 	}
 
 	// Check per-model budget.
 	if model != "" {
-		if modelLimit, ok := lb.perModel[model]; ok && modelLimit > 0 {
-			spent := modelSpend[model]
+		cm := CanonicalModel(model)
+		if modelLimit, ok := lb.perModel[cm]; ok && modelLimit > 0 {
+			spent := modelSpend[cm]
 			modelRemaining := modelLimit - spent
 			if modelRemaining < 0 {
 				modelRemaining = 0
@@ -196,14 +472,15 @@ func (t *Tracker) checkLevel(lb *levelBudget, level, key, model string, now time
 			if modelRemaining < result.Remaining || result.Remaining < 0 {
 				result.Remaining = modelRemaining
 			}
-			if spent >= modelLimit && lb.hard {
+			if (spent >= modelLimit || (estimatedCost > 0 && spent+estimatedCost > modelLimit)) && lb.hard {
 				result.Allowed = false
-				result.BlockedBy = level + ":" + key + ":model:" + model
+				result.BlockedBy = level + ":" + key + ":model:" + cm
 				result.BlockMsg = "budget exceeded: " + level + " '" + key + "' has spent $" +
-					formatUSD(spent) + " of $" + formatUSD(modelLimit) + " " + lb.period + " limit on model '" + model + "'"
+					formatUSD(spent) + " of $" + formatUSD(modelLimit) + " " + lb.period + " limit on model '" + cm + "'"
+				result.setBlockedLevel(level, key, lb.period, now)
 			}
 			if spent >= modelLimit*t.warnThreshold {
-				result.Warnings = append(result.Warnings, level+":"+key+":model:"+model)
+				result.Warnings = append(result.Warnings, level+":"+key+":model:"+cm)
 			}
 		}
 	}
@@ -211,40 +488,83 @@ func (t *Tracker) checkLevel(lb *levelBudget, level, key, model string, now time
 
 // RecordSpend records actual cost against all applicable budgets.
 func (t *Tracker) RecordSpend(team, user, keyName, model string, tags map[string]string, cost float64) {
+	t.RecordSpendUsers(team, []string{user}, keyName, model, tags, cost)
+}
+
+// RecordSpendUsers is RecordSpend for a request with several users: each
+// user's budget is charged once.
+func (t *Tracker) RecordSpendUsers(team string, users []string, keyName, model string, tags map[string]string, cost float64) {
+	t.RecordSpendUsersRouted(team, users, keyName, model, "", tags, cost)
+}
+
+// RecordSpendUsersRouted is RecordSpendUsers for a request a routing
+// override sent to routed in place of requested, the model it named
+// (OME-1005; routed is "" when no override renamed it). Each level books the
+// per-model spend under BookingModel's choice for its per-model caps; the
+// total is charged once either way.
+func (t *Tracker) RecordSpendUsersRouted(team string, users []string, keyName, requested, routed string, tags map[string]string, cost float64) {
 	if cost <= 0 {
 		return
 	}
 
 	now := time.Now().UTC()
+	record := func(lb *levelBudget, level, key string) {
+		if lb == nil {
+			return
+		}
+		t.recordLevel(lb, level, key, BookingModel(lb.perModel, requested, routed), cost, now)
+	}
 
-	t.recordLevel(t.org, "org", "", model, cost, now)
+	record(t.org, "org", "")
 	if team != "" {
 		if lb, ok := t.teams[team]; ok {
-			t.recordLevel(lb, "team", team, model, cost, now)
+			record(lb, "team", team)
 		}
 	}
-	if user != "" {
+	for _, user := range distinctUsers(users) {
 		if lb, ok := t.users[user]; ok {
-			t.recordLevel(lb, "user", user, model, cost, now)
+			record(lb, "user", user)
 		}
 	}
 	if keyName != "" {
 		if lb, ok := t.keys[keyName]; ok {
-			t.recordLevel(lb, "key", keyName, model, cost, now)
+			record(lb, "key", keyName)
 		}
 	}
 	for k, v := range tags {
 		tag := k + ":" + v
 		if lb, ok := t.tags[tag]; ok {
-			t.recordLevel(lb, "tag", tag, model, cost, now)
+			record(lb, "tag", tag)
 		}
 	}
+}
+
+// BookingModel is the model a budget level with the per-model caps perModel
+// books a request's per-model spend under (OME-1005). A request a routing
+// override sent to routed in place of requested is booked under routed, the
+// model it spent on, whose cap it must count against; except at a level that
+// caps requested and not routed, which keeps counting it under requested, so
+// a cap on the name the caller asked for (a public name routed to a
+// deployment name, say) still fills as it did before. With no override
+// (routed "" or requested) it is requested.
+func BookingModel(perModel map[string]float64, requested, routed string) string {
+	reqC := CanonicalModel(requested)
+	routC := CanonicalModel(routed)
+	if routC == "" || routC == reqC {
+		return reqC
+	}
+	pm := CanonicalPerModel(perModel)
+	if pm[reqC] > 0 && pm[routC] <= 0 {
+		return reqC
+	}
+	return routC
 }
 
 func (t *Tracker) recordLevel(lb *levelBudget, level, key, model string, cost float64, now time.Time) {
 	if lb == nil {
 		return
 	}
+	model = CanonicalModel(model)
 
 	// The local counter always records this replica's spend, so checks have a
 	// meaningful fallback whenever the shared ledger cannot be read.
@@ -327,9 +647,40 @@ func PeriodStart(period string, now time.Time) time.Time {
 	}
 }
 
-// CanonicalPeriod returns the period a configured name is tracked as in the
-// shared ledger. "" and unrecognised names are monthly, exactly as PeriodStart
-// treats them.
+func formatUSD(v float64) string {
+	return strconv.FormatFloat(v, 'f', 2, 64)
+}
+
+// CanonicalModel strips a leading provider prefix ("openai/gpt-4o" -> "gpt-4o")
+// so provider-prefixed and bare model names share one per-model limit and counter.
+func CanonicalModel(model string) string {
+	// Preserve Bedrock ARNs ("bedrock/arn:..." / "arn:...") verbatim so
+	// multiple slashes in ARNs are never stripped across repeated calls.
+	if strings.Contains(model, "arn:") {
+		return model
+	}
+	if idx := strings.Index(model, "/"); idx > 0 {
+		return model[idx+1:]
+	}
+	return model
+}
+
+// CanonicalPerModel returns a copy of per-model limits keyed by canonical model
+// id, keeping the lower positive limit when multiple keys collapse to one id.
+func CanonicalPerModel(in map[string]float64) map[string]float64 {
+	out := make(map[string]float64, len(in))
+	for m, v := range in {
+		c := CanonicalModel(m)
+		if cur, ok := out[c]; ok && cur > 0 && (v <= 0 || cur <= v) {
+			continue
+		}
+		out[c] = v
+	}
+	return out
+}
+
+// CanonicalPeriod maps recognized period names to themselves and unknown/empty
+// names to "monthly".
 func CanonicalPeriod(p string) string {
 	switch p {
 	case "daily", "weekly", "monthly", "total":
@@ -338,9 +689,6 @@ func CanonicalPeriod(p string) string {
 	return "monthly"
 }
 
-// warnedPeriods holds each unrecognised period name already logged. Period
-// names come from configuration, so at most maxWarnedPeriods distinct names are
-// remembered and each logged name is cut to maxLoggedPeriodLen bytes.
 var (
 	warnedPeriods      sync.Map
 	warnedPeriodsCount atomic.Int64
@@ -351,11 +699,10 @@ const (
 	maxLoggedPeriodLen = 64
 )
 
-// unknownPeriodObserver is called for every use of an unrecognised name.
 var unknownPeriodObserver atomic.Pointer[func(level string)]
 
-// SetUnknownPeriodObserver registers fn to be called, with the scope level,
-// each time an unrecognised period name is resolved. A nil fn removes it.
+// SetUnknownPeriodObserver registers fn to be called with the scope level each
+// time an unrecognised period name is resolved. A nil fn removes it.
 func SetUnknownPeriodObserver(fn func(level string)) {
 	if fn == nil {
 		unknownPeriodObserver.Store(nil)
@@ -365,8 +712,7 @@ func SetUnknownPeriodObserver(fn func(level string)) {
 }
 
 // NoteUnknownPeriod reports a non-empty period name that CanonicalPeriod does
-// not recognise. The observer sees every use; the warning is logged once per
-// distinct name and carries only the name and the scope level.
+// not recognise.
 func NoteUnknownPeriod(period, level string) {
 	if period == "" || CanonicalPeriod(period) == period {
 		return
@@ -386,8 +732,4 @@ func NoteUnknownPeriod(period, level string) {
 		name = name[:maxLoggedPeriodLen]
 	}
 	slog.Warn("budget: unrecognised period treated as monthly", "period", name, "level", level)
-}
-
-func formatUSD(v float64) string {
-	return strconv.FormatFloat(v, 'f', 2, 64)
 }

@@ -5,7 +5,6 @@ This module contains shared utility functions for KB operations,
 used by both views and tasks.
 """
 
-import os
 import time
 
 import structlog
@@ -13,8 +12,8 @@ from django.db import transaction
 
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
-from tfc.utils.storage import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import get_object_url, get_storage_client
+from tfc.utils.private_storage import stat_private_object
+from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
 
@@ -85,15 +84,18 @@ def ingest_kb_files_impl(file_metadata, kb_id, org_id):
             object_key = f"knowledge-base/{kb_id}/{s3_file_name}"
 
             try:
-                # Check if file exists in S3
-                minio_client.stat_object(UPLOAD_BUCKET_NAME, object_key)
+                # Check if file exists in private storage (with legacy fallback)
+                stat_private_object(object_key, client=minio_client)
 
-                # File exists, build URL
-                url = get_object_url(UPLOAD_BUCKET_NAME, object_key)
-
-                file_urls[file_id] = url
+                # Pass the object key directly rather than an unsigned object URL;
+                # KBIndexer downloads the object via the authenticated storage client.
+                file_urls[file_id] = object_key
                 pending_files.remove(file_id)
-                logger.info(f"File {file_id} found in S3: {object_key}")
+                logger.info(
+                    "kb_file_found_in_storage",
+                    file_id=file_id,
+                    object_key=object_key,
+                )
 
             except Exception as e:
                 # Log non-404 errors for debugging
@@ -162,6 +164,35 @@ def schedule_kb_ingestion_on_commit(file_metadata, kb_id, org_id):
             args=(metadata, kb_id_str, org_id_str),
             queue="default",
             task_id=workflow_id,
+        )
+
+    transaction.on_commit(_start_ingestion)
+
+
+def schedule_dataset_kb_ingestion_on_commit(dataset_id, column_ids, kb_id, org_id):
+    """
+    Schedule KB ingestion from an existing dataset's rows to run after
+    transaction commits. Mirrors schedule_kb_ingestion_on_commit, but the
+    source is dataset rows/columns instead of uploaded files, so there is
+    no S3 upload to poll for first.
+
+    Args:
+        dataset_id: Source Dataset ID
+        column_ids: Ordered list of Column IDs whose cell values become
+            document content, in the order they should be concatenated
+        kb_id: Knowledge Base ID
+        org_id: Organization ID
+    """
+    dataset_id_str = str(dataset_id)
+    column_ids_str = [str(c) for c in column_ids]
+    kb_id_str = str(kb_id)
+    org_id_str = str(org_id)
+
+    def _start_ingestion():
+        from model_hub.tasks.develop_dataset import ingest_dataset_rows_to_kb
+
+        ingest_dataset_rows_to_kb.delay(
+            dataset_id_str, column_ids_str, kb_id_str, org_id_str
         )
 
     transaction.on_commit(_start_ingestion)

@@ -70,13 +70,13 @@ def ready(monkeypatch):
         object_key="ready/suite",
         manifest=_manifest(20),
     )
-    # A save under a tenant scope fills in its organization; the seed command runs with none,
-    # so a ready release belongs to no organization.
+    # A save under a tenant scope fills in its organization and workspace; the seed command
+    # runs with none, so a ready release belongs to no organization or workspace.
     HarnessEnvironmentRelease.no_workspace_objects.filter(id=environment.id).update(
-        organization=None
+        organization=None, workspace=None
     )
     HarnessSuiteRelease.no_workspace_objects.filter(id=suite.id).update(
-        organization=None
+        organization=None, workspace=None
     )
     return HarnessSuiteRelease.no_workspace_objects.select_related("environment").get(
         id=suite.id

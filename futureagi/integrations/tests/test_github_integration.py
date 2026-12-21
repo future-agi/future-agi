@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import uuid
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -10,12 +11,14 @@ import pytest
 from django.core.cache import cache
 from django.db import IntegrityError
 from django.urls import resolve
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from integrations.models import (
     ConnectionStatus,
+    GitHubInstallRequest,
     IntegrationConnection,
     IntegrationPlatform,
 )
@@ -285,12 +288,16 @@ class TestGitHubInstall:
 
         assert (
             _callback(
-                api_client, state, client=signed_in_client, setup_action="request"
+                api_client,
+                state,
+                client=signed_in_client,
+                setup_action="request",
+                code="code",
             )
             == "requested"
         )
         assert not IntegrationConnection.no_workspace_objects.exists()
-        assert github.calls == []
+        assert github.count("/user/installations") == 0
 
     def test_a_state_is_used_once(
         self, api_client, signed_in_client, organization, workspace, user, github
@@ -602,7 +609,11 @@ class TestGitHubInstall:
         state = _state(organization, workspace, user)
 
         requested = _callback(
-            api_client, state, client=signed_in_client, setup_action="request"
+            api_client,
+            state,
+            client=signed_in_client,
+            setup_action="request",
+            code="code",
         )
         reused = _callback(
             api_client,
@@ -678,6 +689,50 @@ class TestGitHubInstall:
 
         _handoff(api_client, state, code="code", installation_id="42")
 
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert github.calls == []
+
+    @pytest.mark.parametrize(
+        ("setup_action", "heading"),
+        [
+            ("install", b"Future AGI is installed on GitHub"),
+            ("update", b"Your GitHub App settings are saved"),
+        ],
+    )
+    def test_an_owner_acting_on_github_lands_on_a_page_without_signing_in(
+        self, api_client, github, setup_action, heading
+    ):
+        response = api_client.get(
+            "/integrations/github/callback/",
+            {"code": "code", "setup_action": setup_action, "installation_id": "42"},
+        )
+
+        assert response.status_code == 200
+        assert heading in response.content
+        assert (
+            b'href="https://app.example.com/dashboard/settings/integrations"'
+            in response.content
+        )
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert github.calls == []
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            {"setup_action": "install", "installation_id": "abc"},
+            {"setup_action": "request"},
+            {},
+        ],
+    )
+    def test_any_other_return_without_state_is_an_error(
+        self, api_client, github, query
+    ):
+        response = api_client.get(
+            "/integrations/github/callback/", {"code": "code", **query}
+        )
+
+        assert response.status_code == 302
+        assert parse_qs(urlparse(response["Location"]).query) == {"github": ["error"]}
         assert not IntegrationConnection.no_workspace_objects.exists()
         assert github.calls == []
 
@@ -1267,6 +1322,220 @@ class TestInstallationEvents:
         assert response.status_code == 204
         github_connection.refresh_from_db()
         assert not github_connection.deleted
+
+
+REQUESTER_ID = 2002
+
+
+def _kept(github_user_id=REQUESTER_ID):
+    return GitHubInstallRequest.objects.filter(github_user_id=github_user_id).first()
+
+
+def _approved(client, requester_id=REQUESTER_ID, delivery=None):
+    body = {"action": "created", "installation": {"id": 42}}
+    if requester_id is not None:
+        body["requester"] = {"id": requester_id, "login": "member"}
+    return _webhook(client, "installation", body, delivery=delivery)
+
+
+@pytest.mark.django_db
+class TestRequestedInstall:
+    @pytest.fixture
+    def requested(
+        self, api_client, signed_in_client, organization, workspace, user, github
+    ):
+        github.viewer_id = REQUESTER_ID
+        github.membership = {"state": "active", "role": "member"}
+        state = _state(organization, workspace, user)
+        outcome = _callback(
+            api_client,
+            state,
+            client=signed_in_client,
+            setup_action="request",
+            code="code",
+        )
+        assert outcome == "requested"
+        return github
+
+    def test_the_owners_approval_connects_the_organization_that_asked(
+        self, client, organization, requested
+    ):
+        response = _approved(client)
+
+        assert response.status_code == 204
+        connection = IntegrationConnection.no_workspace_objects.get(
+            organization=organization, platform=IntegrationPlatform.GITHUB
+        )
+        assert connection.external_project_name == "42"
+        assert connection.display_name == "acme"
+        assert connection.status == ConnectionStatus.ACTIVE
+        assert _kept() is None
+
+    def test_the_organization_sees_its_request_until_the_approval_connects_it(
+        self, client, signed_in_client, requested
+    ):
+        before = signed_in_client.get("/integrations/github/install/request/")
+        _approved(client)
+        after = signed_in_client.get("/integrations/github/install/request/")
+
+        assert before.status_code == 200
+        assert before.json()["result"]["requested"] is True
+        assert before.json()["result"]["requested_at"]
+        assert after.json()["result"] == {"requested": False, "requested_at": None}
+
+    def test_a_canceled_request_is_gone_and_a_later_approval_connects_nothing(
+        self, client, signed_in_client, requested
+    ):
+        canceled = signed_in_client.delete("/integrations/github/install/request/")
+        after = signed_in_client.get("/integrations/github/install/request/")
+        _approved(client)
+
+        assert canceled.status_code == 200
+        assert after.json()["result"]["requested"] is False
+        assert not IntegrationConnection.no_workspace_objects.exists()
+
+    def test_an_organization_that_asked_nothing_sees_no_request(self, signed_in_client):
+        response = signed_in_client.get("/integrations/github/install/request/")
+
+        assert response.status_code == 200
+        assert response.json()["result"] == {"requested": False, "requested_at": None}
+
+    def test_the_request_is_kept_without_the_github_token(
+        self, organization, user, requested
+    ):
+        kept = _kept()
+
+        assert kept.organization_id == organization.id
+        assert kept.requested_by_id == user.id
+        assert requested.count("/applications/") == 1
+
+    def test_an_approval_for_someone_else_connects_nothing(self, client, requested):
+        _approved(client, requester_id=9999)
+
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert _kept() is not None
+
+    def test_an_install_nobody_requested_connects_nothing(self, client, requested):
+        _approved(client, requester_id=None)
+
+        assert not IntegrationConnection.no_workspace_objects.exists()
+
+    def test_a_requester_who_lost_admin_access_connects_nothing(
+        self, client, requested
+    ):
+        with patch(
+            "integrations.services.github_app.can_manage_org_github",
+            return_value=False,
+        ):
+            _approved(client)
+
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert _kept() is None
+
+    def test_a_redelivery_of_an_unreadable_approval_connects(self, client, requested):
+        delivery = str(uuid.uuid4())
+        with patch(
+            "integrations.services.github_app._installation_account",
+            side_effect=GitHubAppError("github_unreachable", "GitHub down"),
+        ):
+            failed = _approved(client, delivery=delivery)
+        assert not IntegrationConnection.no_workspace_objects.exists()
+
+        redelivered = _approved(client, delivery=delivery)
+
+        assert failed.status_code == 503
+        assert redelivered.status_code == 204
+        assert IntegrationConnection.no_workspace_objects.filter(
+            external_project_name="42"
+        ).exists()
+
+    def test_a_request_without_a_code_is_an_error_and_not_kept(
+        self, api_client, signed_in_client, organization, workspace, user, github
+    ):
+        state = _state(organization, workspace, user)
+
+        outcome = _callback(
+            api_client, state, client=signed_in_client, setup_action="request"
+        )
+
+        assert outcome == "error"
+        assert not GitHubInstallRequest.objects.exists()
+        assert github.calls == []
+
+    def test_a_github_user_that_cannot_be_read_is_an_error_and_not_kept(
+        self, api_client, signed_in_client, organization, workspace, user, github
+    ):
+        github.viewer_id = None
+        state = _state(organization, workspace, user)
+
+        outcome = _callback(
+            api_client,
+            state,
+            client=signed_in_client,
+            setup_action="request",
+            code="code",
+        )
+
+        assert outcome == "error"
+        assert not GitHubInstallRequest.objects.exists()
+        assert github.count("/applications/") == 1
+
+    def test_a_cancel_clears_every_requester_of_the_organization(
+        self,
+        api_client,
+        client,
+        signed_in_client,
+        organization,
+        workspace,
+        user,
+        requested,
+    ):
+        requested.viewer_id = 3003
+        state = _state(organization, workspace, user)
+        assert (
+            _callback(
+                api_client,
+                state,
+                client=signed_in_client,
+                setup_action="request",
+                code="code",
+            )
+            == "requested"
+        )
+
+        signed_in_client.delete("/integrations/github/install/request/")
+        _approved(client, requester_id=REQUESTER_ID)
+        _approved(client, requester_id=3003)
+
+        assert not IntegrationConnection.no_workspace_objects.exists()
+        assert not GitHubInstallRequest.objects.exists()
+
+    def test_a_request_older_than_14_days_is_gone_and_connects_nothing(
+        self, client, signed_in_client, requested
+    ):
+        GitHubInstallRequest.objects.update(
+            requested_at=timezone.now() - timedelta(days=15)
+        )
+
+        status = signed_in_client.get("/integrations/github/install/request/")
+        _approved(client)
+
+        assert status.json()["result"] == {"requested": False, "requested_at": None}
+        assert not IntegrationConnection.no_workspace_objects.exists()
+
+    def test_a_request_from_another_organization_takes_over_the_github_user(
+        self, organization, user, requested
+    ):
+        other = Organization.objects.create(name="Other Org")
+
+        github_app._remember_request(
+            github_user_id=REQUESTER_ID, user=user, organization=other, workspace=None
+        )
+
+        assert github_app.pending_install_request(organization) is None
+        assert github_app.pending_install_request(other)
+        assert GitHubInstallRequest.objects.count() == 1
+        assert _kept().organization_id == other.id
 
 
 @pytest.mark.django_db

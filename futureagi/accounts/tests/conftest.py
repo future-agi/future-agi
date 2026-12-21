@@ -28,6 +28,8 @@ from unittest.mock import patch
 
 import pytest
 
+from accounts.tests.waitlist_fixtures import gated_org, waitlist_on  # noqa: F401
+
 
 @pytest.fixture(autouse=True)
 def _allow_custom_role_gate_for_accounts_tests(monkeypatch):
@@ -76,6 +78,20 @@ def _bypass_plan_entitlement_check_for_accounts_tests():
         yield
 
 
+@pytest.fixture(autouse=True)
+def deliver_reset_mail_inline(monkeypatch):
+    """Exercise link issuance/confirmation without a live Temporal server."""
+    from accounts.services import password_reset
+    from tfc.temporal.drop_in import get_activity_by_name
+
+    task = password_reset.send_password_reset_email
+    deliver = get_activity_by_name(task.name)["func"]
+    # Use the registered handler on the test's open DB transaction; only a
+    # real worker owns the connection that it closes between activities.
+    monkeypatch.setattr(task, "apply_async", lambda *, args, **options: deliver(*args))
+    monkeypatch.setattr(password_reset, "track_mixpanel_event", lambda *args: None)
+
+
 # A monitor with two alert recipients, for the unsubscribe tests (TH-9836).
 @pytest.fixture
 def monitor(db, organization, workspace):
@@ -114,6 +130,12 @@ def listed_example_provider(monkeypatch: pytest.MonkeyPatch) -> None:
         "SHARED_MAIL_PROVIDER_DOMAINS",
         email.SHARED_MAIL_PROVIDER_DOMAINS | {"provider.example.invalid"},
     )
+
+
+@pytest.fixture(autouse=True)
+def _captcha_off_by_default(monkeypatch):
+    # Account-flow tests do not need a provider. Policy tests enable it explicitly.
+    monkeypatch.setattr("accounts.views.signup.RECAPTCHA_ENABLED", False)
 
 
 @pytest.fixture(autouse=True)

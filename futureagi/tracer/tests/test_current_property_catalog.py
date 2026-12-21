@@ -229,6 +229,40 @@ def test_exact_custom_key_identity_reader_and_cursor_boundaries(key):
     assert values_executor.calls[0][1]["attribute_key"] == key
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "fi.skill.files_read",
+        "fi.skill.files_read.name",
+        "fi.skill.files_read.x",
+        "fi.skill",
+        "fi",
+    ],
+)
+def test_observed_values_of_skill_file_evidence_keys_are_refused(key):
+    from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
+
+    executor = Executor([{"attribute_type": "string"}], [value_row("ok")])
+    with pytest.raises(ValueError) as refused:
+        PropertyCatalogValueReader(executor, catalog_database="test_index").read_page(
+            scope=SCOPE,
+            query={"property_id": "custom_attribute:" + key, "source": "traces"},
+            page_size=1,
+        )
+    assert str(refused.value) == RESERVED_KEY_MESSAGE
+    assert executor.calls == []
+    # A neighbouring name is an ordinary key.
+    PropertyCatalogValueReader(executor, catalog_database="test_index").read_page(
+        scope=SCOPE,
+        query={
+            "property_id": "custom_attribute:fi.skill.files_reader",
+            "source": "traces",
+        },
+        page_size=1,
+    )
+    assert executor.calls[0][1]["attribute_key"] == "fi.skill.files_reader"
+
+
 def test_custom_key_cursor_bound_is_derived_but_native_ids_stay_strict():
     assert len(EXACT_ATTRIBUTE_KEYS[2].encode()) == 4096
     assert len(EXACT_ATTRIBUTE_KEYS[2].casefold().encode()) > 4096
@@ -799,6 +833,7 @@ def test_all_dataset_types_current_roles_parent_deletion_and_workspace_isolation
 
 
 def test_current_api_values_and_deleted_project_scope(current_tenant):
+    from model_hub.models.choices import OwnerChoices
     from model_hub.models.evals_metric import EvalTemplate
     from tracer.models.custom_eval_config import CustomEvalConfig
     from tracer.models.project import Project
@@ -809,6 +844,7 @@ def test_current_api_values_and_deleted_project_scope(current_tenant):
         name="native_api",
         organization=t.organization,
         workspace=t.workspace,
+        owner=OwnerChoices.USER.value,
         config={"output": "choices"},
         choices=["first"],
     )
@@ -2127,7 +2163,10 @@ def test_catalog_serves_an_allowed_url_outside_the_value_sample(
     seen[url] = (oldest, oldest)
     catalog_sources.index(scope, seen)
 
-    pages = _read_all(catalog_sources.reader(organization), scope, page_size=50)
+    def new_reader():
+        return catalog_sources.reader(organization)
+
+    pages = _read_all(new_reader(), scope, page_size=50, new_reader=new_reader)
 
     served = _served(pages)
     assert url in served and len(set(served)) == len(served) == 200
@@ -2258,12 +2297,12 @@ def test_catalog_cursor_after_a_withheld_value_reads_as_after_a_served_one(
     catalog_sources.index(
         served_scope, {first_kept: (_AT, _AT), second_kept: (_AT, _AT)}
     )
-    reader = catalog_sources.reader(organization)
-
-    after_withheld = reader.read_page(
+    after_withheld = catalog_sources.reader(organization).read_page(
         scope=withheld_scope, query=_URL_QUERY, page_size=1
     )
-    after_served = reader.read_page(scope=served_scope, query=_URL_QUERY, page_size=1)
+    after_served = catalog_sources.reader(organization).read_page(
+        scope=served_scope, query=_URL_QUERY, page_size=1
+    )
 
     assert after_withheld.values == () and after_withheld.has_more
     assert [value.value for value in after_served.values] == [first_kept]
@@ -2522,7 +2561,11 @@ def test_catalog_decides_each_url_again_on_every_read(
     trace = uuid4().hex
     catalog_sources.span(project, trace, at=_AT, value=url)
     catalog_sources.index(scope, {url: (_AT, _AT)})
-    reader = catalog_sources.reader(organization)
+    # One reader for both reads, on purpose: its read budget is given room for
+    # two reads, as each request's reader has room for one.
+    reader = catalog_sources.reader(
+        organization, deadline=read_budget.ReadDeadline.start(20_000)
+    )
     assert _served(_read_all(reader, scope)) == [url]
 
     # Another span of the same trace now links a call whose run keeps no
@@ -2547,12 +2590,14 @@ def test_catalog_verifies_a_fixed_number_of_urls_per_read_and_continues_by_curso
     for url in urls:
         catalog_sources.span(project, uuid4().hex, at=_AT, value=url)
     catalog_sources.index(scope, dict.fromkeys([*urls, "plain"], (_AT, _AT)))
-    reader = catalog_sources.reader(organization)
 
     pages = []
     cursor = None
     for _ in range(10):
         catalog_sources.sent.clear()
+        # Each page is read by a reader of its own, as each request builds one:
+        # a reader's read budget is one request's.
+        reader = catalog_sources.reader(organization)
         page = reader.read_page(
             scope=scope, query=_URL_QUERY, page_size=10, cursor_token=cursor
         )
@@ -2830,6 +2875,7 @@ def test_catalog_source_statement_reaches_the_store_with_its_own_settings(
         value="attrs_string[%(sv_key)s]",
         held="mapContains(attrs_string, %(sv_key)s)",
         traces=limit,
+        resource_mark=simulation_recordings.recording_resource_path_sql(),
     )
     # Its own settings, sent verbatim, as the evidence statements send theirs.
     expected = simulation_recordings.evidence_statement_settings(limit)

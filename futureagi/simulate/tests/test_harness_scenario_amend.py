@@ -2,6 +2,7 @@
 
 import sys
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -260,6 +261,19 @@ class TestScenarioNumbersSurviveADeletion:
         index_scenarios(job, suite)
         index_scenarios(job, [suite[0]], prune=True)
         assert set(self._numbers(job)) == {"one"}
+
+    def test_an_amend_to_an_empty_suite_removes_every_scenario(self, user, workspace):
+        from simulate.services.harness_scenarios import index_scenarios
+
+        suite = [{"name": name, "tests": "t"} for name in ("one", "two")]
+        job = _job(user, workspace, suite)
+        index_scenarios(job, suite)
+        # A poll that reads no scenarios yet removes none.
+        index_scenarios(job, [])
+        assert set(self._numbers(job)) == {"one", "two"}
+
+        assert index_scenarios(job, [], prune=True) == 0
+        assert self._numbers(job) == {}
 
     def test_a_new_scenario_takes_the_next_free_number(self, user, workspace):
         from simulate.services.harness_scenarios import index_scenarios
@@ -537,6 +551,25 @@ def test_a_scenario_with_no_attack_reads_as_no_attack_on_every_attack_axis():
     assert level_label("prompt_injection") == "Injected instruction"
 
 
+@contextmanager
+def _modules_set(entries):
+    """Put `entries` in sys.modules, then restore only those keys.
+
+    patch.dict(sys.modules) restores the whole dict, dropping modules first imported
+    in the block (urls, views) that Django's cached resolver still uses.
+    """
+    saved = {name: sys.modules[name] for name in entries if name in sys.modules}
+    sys.modules.update(entries)
+    try:
+        yield
+    finally:
+        for name in entries:
+            if name in saved:
+                sys.modules[name] = saved[name]
+            else:
+                sys.modules.pop(name, None)
+
+
 def _gate_refusing(name):
     """The harness gates, failing `name` as a scenario written under older rules would."""
     import importlib.util
@@ -558,7 +591,7 @@ def _gate_refusing(name):
             present = False
         if not present:
             modules[parent] = types.ModuleType(parent)
-    return patch.dict(sys.modules, modules)
+    return _modules_set(modules)
 
 
 def _amend_with_gate(user, job, refusing, changes):
@@ -608,7 +641,7 @@ def test_an_edit_that_breaks_the_gates_is_still_refused(user, workspace):
 def _amend_without_harness(user, job, changes):
     """Amend as the web backend does, where the harness package is not installed."""
     with (
-        patch.dict(sys.modules, {"fi.alk.harness.scenario": None}),
+        _modules_set({"fi.alk.harness.scenario": None}),
         patch(
             "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
             return_value=False,
@@ -710,6 +743,70 @@ def test_an_archive_that_cannot_take_the_edit_leaves_everything_unchanged(
     )
     assert [one["name"] for one in output.data] == ["one", "two"]
     pushed.assert_not_called()
+
+
+def test_dropping_every_scenario_leaves_the_environment_with_none(user, workspace):
+    from simulate.models import HostedHarnessScenario
+    from simulate.services.harness_environment import scenario_count
+    from simulate.services.harness_scenarios import index_scenarios
+
+    job = _job(user, workspace, SUITE)
+    index_scenarios(job, SUITE)
+    live = HostedHarnessScenario.no_workspace_objects.filter(job=job)
+    assert live.count() == 2
+    with (
+        patch(
+            "simulate.services.hosted_harness_gateway.push_scenarios_into_live_sandbox",
+            return_value=False,
+        ),
+        patch(
+            "simulate.services.hosted_harness_gateway.rewrite_authoring_scenarios",
+            return_value=None,
+        ),
+    ):
+        response = _post(
+            user,
+            job,
+            [{"op": "drop", "scenario": "one"}, {"op": "drop", "scenario": "two"}],
+        )
+    assert response.status_code == 200, response.content
+    receipts = response.json()["receipts"]
+    assert [one["outcome"] for one in receipts] == ["applied", "applied"]
+    assert not live.exists()
+    job.refresh_from_db()
+    assert scenario_count(job) == 0
+
+
+def test_adding_to_a_suite_an_edit_emptied_starts_from_none(user, workspace):
+    from simulate.services.harness_scenarios import index_scenarios
+
+    job = _job(user, workspace, SUITE)
+    index_scenarios(job, SUITE)
+    # An edit removed every scenario; the count the build asked for stays at two.
+    index_scenarios(job, [], prune=True)
+    job.state = HostedHarnessJob.State.COMPLETED
+    job.payload = {**job.payload, "metadata": {"authoring_object_key": "authoring/a"}}
+    job.save(update_fields=["state", "payload"])
+    with (
+        patch(
+            "simulate.services.harness_usage.require_harness_authoring",
+            return_value=None,
+        ),
+        patch(
+            "simulate.services.harness_provider.HostedHarnessProvider.rerun_saved",
+            return_value={},
+        ) as rerun,
+    ):
+        response = _client(user, job).post(
+            f"/simulate/api/harness-jobs/{job.id}/extend/",
+            {"count": 3},
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    rerun.assert_called_once()
+    job.refresh_from_db()
+    assert job.payload["metadata"]["scenario_extend"]["target_count"] == 3
+    assert job.scenario_count == 3
 
 
 def _run_of(environment):

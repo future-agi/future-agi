@@ -15,6 +15,7 @@ LLM instrumentation uses traceAI (https://github.com/future-agi/traceAI).
 """
 
 import re
+from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -331,14 +332,44 @@ def instrument_botocore() -> bool:
     )
 
 
+def _aiohttp_request_hook(span, params) -> None:
+    """Hook to redact URL attributes and improve aiohttp span naming."""
+    try:
+        method = _decode_http_value(getattr(params, "method", None)) or "HTTP"
+        url = _decode_http_value(getattr(params, "url", None))
+        _sanitize_http_client_span(span, method, url)
+    except Exception as exc:  # noqa: BLE001 - hook must not break HTTP calls
+        logger.debug("aiohttp_request_hook_failed", error=str(exc))
+
+
 def instrument_aiohttp() -> bool:
     """Instrument aiohttp for async HTTP client tracing."""
-    return _instrument_library(
-        "aiohttp",
-        "opentelemetry.instrumentation.aiohttp_client",
-        "AioHttpClientInstrumentor",
-        use_tracer_provider=True,
-    )
+    try:
+        from opentelemetry import trace
+        from opentelemetry.instrumentation.aiohttp_client import (
+            AioHttpClientInstrumentor,
+        )
+
+        if AioHttpClientInstrumentor().is_instrumented_by_opentelemetry:
+            logger.debug("aiohttp already instrumented, skipping")
+            return True
+
+        tracer_provider = trace.get_tracer_provider()
+        AioHttpClientInstrumentor().instrument(
+            tracer_provider=tracer_provider,
+            url_filter=_http_client_url_filter,
+            request_hook=_aiohttp_request_hook,
+        )
+
+        logger.info("instrumented", library="aiohttp")
+        return True
+
+    except ImportError as e:
+        logger.warning("instrumentation_unavailable", library="aiohttp", error=str(e))
+        return False
+    except Exception as e:  # noqa: BLE001 - optional instrumentation boundary
+        logger.error("instrumentation_failed", library="aiohttp", error=str(e))
+        return False
 
 
 # =============================================================================
@@ -1092,20 +1123,102 @@ def instrument_celery(
         return False
 
 
-def _requests_request_hook(span, request) -> None:
-    """Hook to improve requests span naming on request start."""
+def _decode_http_value(value: Any) -> str:
+    """Convert an HTTP method or URL component from bytes/object to str."""
+    if isinstance(value, (bytes, bytearray)):
+        return value.decode("utf-8", errors="replace")
+    if value is None:
+        return ""
+    return str(value)
+
+
+def _extract_httpx_url(raw_url: Any) -> str:
+    """Normalize an httpx RequestInfo.url (URL, str, bytes, or 4-tuple) to str."""
+    if raw_url is None:
+        return ""
+    if isinstance(raw_url, tuple) and len(raw_url) == 4:
+        scheme_raw, host_raw, port, target_raw = raw_url
+        scheme = _decode_http_value(scheme_raw)
+        host = _decode_http_value(host_raw)
+        target = _decode_http_value(target_raw) or "/"
+        if not target.startswith("/"):
+            target = f"/{target}"
+        if ":" in host and not host.startswith("["):
+            authority = f"[{host}]"
+        else:
+            authority = host
+        has_custom_port = port is not None and (
+            (scheme == "http" and port != 80)
+            or (scheme == "https" and port != 443)
+            or scheme not in ("http", "https")
+        )
+        if has_custom_port:
+            authority = f"{authority}:{port}"
+        return f"{scheme}://{authority}{target}"
+    return _decode_http_value(raw_url)
+
+
+def _http_client_url_filter(url: Any) -> str:
+    """Sanitize outbound HTTP client URLs before OTel populates span attributes."""
     try:
-        if not span.is_recording():
-            return
+        from tfc.utils.redaction import redact_http_client_url_for_current_scope
 
-        method = request.method or "HTTP"
-        url = str(request.url) if request.url else ""
+        return redact_http_client_url_for_current_scope(_decode_http_value(url))
+    except Exception as exc:  # noqa: BLE001 - fail closed on HTTP client URL filter
+        logger.debug("http_client_url_filter_failed", error=str(exc))
+        return ""
 
-        from .naming import get_http_client_span_name
 
-        span_name = get_http_client_span_name(method, url)
-        span.update_name(span_name)
+def _sanitize_http_client_span(span: Any, method: str, raw_url: str) -> None:
+    """Redact URL attributes and update the span name on an HTTP client span."""
+    if not span.is_recording():
+        return
 
+    from urllib.parse import urlsplit
+
+    from tfc.utils.redaction import redact_http_client_url_for_current_scope
+
+    from .naming import get_http_client_span_name
+
+    attrs = getattr(span, "attributes", None)
+    attr_map: Mapping[str, Any] = attrs if isinstance(attrs, Mapping) else {}
+    source_url = raw_url
+    if not source_url:
+        for attr_name in ("url.full", "http.url"):
+            candidate = attr_map.get(attr_name)
+            if isinstance(candidate, str) and candidate:
+                source_url = candidate
+                break
+
+    sanitized_url = redact_http_client_url_for_current_scope(source_url)
+
+    updated_full_url = False
+    for attr_name in ("http.url", "url.full"):
+        if attr_name in attr_map:
+            span.set_attribute(attr_name, sanitized_url)
+            updated_full_url = True
+    if not updated_full_url and sanitized_url and not attr_map:
+        span.set_attribute("http.url", sanitized_url)
+
+    parsed = urlsplit(sanitized_url)
+    path = parsed.path or "/"
+    if "url.path" in attr_map:
+        span.set_attribute("url.path", path)
+    if "url.query" in attr_map:
+        span.set_attribute("url.query", parsed.query)
+    if "http.target" in attr_map:
+        target = f"{path}?{parsed.query}" if parsed.query else path
+        span.set_attribute("http.target", target)
+
+    span.update_name(get_http_client_span_name(method or "HTTP", sanitized_url))
+
+
+def _requests_request_hook(span, request) -> None:
+    """Hook to redact URL attributes and improve requests span naming."""
+    try:
+        method = _decode_http_value(getattr(request, "method", None)) or "HTTP"
+        url = _decode_http_value(getattr(request, "url", None))
+        _sanitize_http_client_span(span, method, url)
     except Exception:
         pass
 
@@ -1165,21 +1278,18 @@ def instrument_requests() -> bool:
 
 
 def _httpx_request_hook(span, request) -> None:
-    """Hook to improve httpx span naming on request start."""
+    """Hook to redact URL attributes and improve httpx span naming."""
     try:
-        if not span.is_recording():
-            return
-
-        method = str(request.method) if request.method else "HTTP"
-        url = str(request.url) if request.url else ""
-
-        from .naming import get_http_client_span_name
-
-        span_name = get_http_client_span_name(method, url)
-        span.update_name(span_name)
-
+        method = _decode_http_value(getattr(request, "method", None)) or "HTTP"
+        url = _extract_httpx_url(getattr(request, "url", None))
+        _sanitize_http_client_span(span, method, url)
     except Exception:
         pass
+
+
+async def _httpx_async_request_hook(span, request) -> None:
+    """Async hook to redact URL attributes and improve httpx span naming."""
+    _httpx_request_hook(span, request)
 
 
 def _httpx_response_hook(span, request, response) -> None:
@@ -1192,6 +1302,11 @@ def _httpx_response_hook(span, request, response) -> None:
 
     except Exception:
         pass
+
+
+async def _httpx_async_response_hook(span, request, response) -> None:
+    """Async hook to capture httpx response details."""
+    _httpx_response_hook(span, request, response)
 
 
 def instrument_httpx() -> bool:
@@ -1222,6 +1337,8 @@ def instrument_httpx() -> bool:
             tracer_provider=tracer_provider,
             request_hook=_httpx_request_hook,
             response_hook=_httpx_response_hook,
+            async_request_hook=_httpx_async_request_hook,
+            async_response_hook=_httpx_async_response_hook,
         )
 
         logger.info("instrumented", library="httpx")
@@ -1526,6 +1643,33 @@ def instrument_redis() -> bool:
         return False
 
 
+def _urllib3_request_hook(span, pool, request_info) -> None:
+    """Hook to redact URL attributes and improve urllib3 span naming."""
+    try:
+        method = _decode_http_value(getattr(request_info, "method", None)) or "HTTP"
+        raw_url = _decode_http_value(getattr(request_info, "url", None))
+        if raw_url and "://" not in raw_url:
+            scheme = _decode_http_value(getattr(pool, "scheme", None)) or "http"
+            host = _decode_http_value(getattr(pool, "host", None)) or "unknown"
+            port = getattr(pool, "port", None)
+            if ":" in host and not host.startswith("["):
+                authority = f"[{host}]"
+            else:
+                authority = host
+            has_custom_port = port is not None and (
+                (scheme == "http" and port != 80)
+                or (scheme == "https" and port != 443)
+                or scheme not in ("http", "https")
+            )
+            if has_custom_port:
+                authority = f"{authority}:{port}"
+            path = raw_url if raw_url.startswith("/") else f"/{raw_url}"
+            raw_url = f"{scheme}://{authority}{path}"
+        _sanitize_http_client_span(span, method, raw_url)
+    except Exception as exc:  # noqa: BLE001 - hook must not break HTTP calls
+        logger.debug("urllib3_request_hook_failed", error=str(exc))
+
+
 def instrument_urllib3() -> bool:
     """
     Instrument urllib3 for HTTP client tracing.
@@ -1545,7 +1689,11 @@ def instrument_urllib3() -> bool:
             return True
 
         tracer_provider = trace.get_tracer_provider()
-        URLLib3Instrumentor().instrument(tracer_provider=tracer_provider)
+        URLLib3Instrumentor().instrument(
+            tracer_provider=tracer_provider,
+            url_filter=_http_client_url_filter,
+            request_hook=_urllib3_request_hook,
+        )
 
         logger.info("instrumented", library="urllib3")
         return True
@@ -1866,3 +2014,15 @@ def uninstrument_all() -> None:
         HTTPXClientInstrumentor().uninstrument()
     except Exception:
         pass
+
+    for module_name, class_name in (
+        ("opentelemetry.instrumentation.urllib3", "URLLib3Instrumentor"),
+        ("opentelemetry.instrumentation.aiohttp_client", "AioHttpClientInstrumentor"),
+    ):
+        try:
+            import importlib
+
+            mod = importlib.import_module(module_name)
+            getattr(mod, class_name)().uninstrument()
+        except Exception as exc:  # noqa: BLE001 - best-effort teardown
+            logger.debug("uninstrument_failed", name=class_name, error=str(exc))

@@ -1040,7 +1040,7 @@ CASES: list[Any] = [
 
 ALL_SURFACES = tuple(SURFACES)
 # The trace row list and the trace comparison serve Postgres trace rows: where
-# the organization has no call, and a row's own metadata names no link or mark,
+# the organization has no run, and a row's own metadata names no link or mark,
 # the spans of their traces are not read.
 HEADER_SURFACES = ("trace_row_list", "trace_comparison")
 READ_SURFACES = tuple(name for name in ALL_SURFACES if name not in HEADER_SURFACES)
@@ -1095,9 +1095,14 @@ CHANGES: dict[str, tuple[tuple[str, ...], str]] = {
         TRACE_WIDE_ROW_SURFACES,
         LINK_ON_A_CHILD_SPAN,
     ),
-    "org-without-calls.mark-only": (READ_SURFACES, MARK_WITHOUT_CALL),
+    "org-without-calls.call-id-of-no-call": (
+        HEADER_SURFACES,
+        "the organization has a run, so the trace rows' spans are read and the "
+        "call id names no call of it",
+    ),
+    "org-without-calls.mark-only": (ALL_SURFACES, MARK_WITHOUT_CALL),
     "org-without-calls.run-reference-without-recordings": (
-        READ_SURFACES,
+        ALL_SURFACES,
         MARK_WITHOUT_CALL,
     ),
     "org-unknown.mark-only": (RECORDED_WHERE_UNKNOWN, MARK_WITHOUT_CALL),
@@ -1252,12 +1257,8 @@ def test_base_fixture_verdicts_are_at_least_as_strict_as_the_base(
                 problems.append(f"{name}: {count} URLs, base served {literal_count}")
             problems.extend(_strict_problems(name, served[name]))
     assert not problems, problems
-    # The keep side and its withholding twin are both on the page. Where the
-    # organization has no call, the trace row list and the trace comparison do
-    # not read the spans of their traces (see HEADER_SURFACES), so no fixture
-    # is withheld there, as on the base.
+    # The keep side and its withholding twin are both on the page. The
+    # organization of ``org-without-calls`` has a run, so the trace row list and
+    # the trace comparison read the spans of their traces there too.
     assert kept > 0
-    if state == WITHOUT_CALLS and surface in HEADER_SURFACES:
-        assert withheld == 0
-    else:
-        assert withheld > 0
+    assert withheld > 0

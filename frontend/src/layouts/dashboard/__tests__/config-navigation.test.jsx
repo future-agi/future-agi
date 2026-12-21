@@ -9,6 +9,7 @@ import { useNavData } from "../config-navigation";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import { useActiveLink } from "src/routes/hooks/use-active-link";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
+import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
 
 const authState = { user: null };
 
@@ -20,7 +21,10 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceRole: null }),
 }));
 
-vi.mock("src/utils/axios", () => ({ default: { get: vi.fn() } }));
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn() },
+}));
 
 let queryClient;
 afterEach(() => {
@@ -46,7 +50,7 @@ function renderNavigation(capabilities = { metrics_enabled: true }) {
 
 function simulateItems(capabilities) {
   const { result } = renderNavigation(capabilities);
-  return result.current.find((s) => s.subheader === "Simulate").items;
+  return result.current.find((s) => s.subheader === "Environments").items;
 }
 
 function simulateTitles(capabilities) {
@@ -62,6 +66,13 @@ describe("Simulate menu", () => {
   beforeEach(() => {
     authState.user = { organization_role: "Owner" };
     axios.get.mockReset();
+  });
+
+  it("labels the section Environments, not the retired Simulate name", () => {
+    const { result } = renderNavigation(WITH_EPOCHS);
+    const subheaders = result.current.map((s) => s.subheader);
+    expect(subheaders).toContain("Environments");
+    expect(subheaders).not.toContain("Simulate");
   });
 
   it("keeps Evals in Build and places Metrics directly above Dashboards in Observe", () => {
@@ -187,15 +198,16 @@ describe("Simulate menu", () => {
     await waitFor(() => expect(titles()).not.toContain("Metrics"));
   });
 
-  it("shows only Environment to an org restricted to Environments", () => {
+  it("shows only Environments and RL training to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles()).toEqual(["Environment"]);
+    expect(simulateTitles()).toEqual(["Environments", "RL training"]);
   });
 
-  it("lists Epochs right after Environment, opening the Epochs page", () => {
+  it("lists Epochs right after Environments, opening the Epochs page", () => {
     expect(simulateTitles(WITH_EPOCHS)).toEqual([
-      "Environment",
+      "Environments",
       "Epochs",
+      "RL training",
       "Scenarios",
       "Run Simulation",
     ]);
@@ -207,7 +219,11 @@ describe("Simulate menu", () => {
 
   it("shows Epochs to an org restricted to Environments", () => {
     authState.user.restrict_simulate_to_environments = true;
-    expect(simulateTitles(WITH_EPOCHS)).toEqual(["Environment", "Epochs"]);
+    expect(simulateTitles(WITH_EPOCHS)).toEqual([
+      "Environments",
+      "Epochs",
+      "RL training",
+    ]);
   });
 
   it.each([
@@ -222,7 +238,8 @@ describe("Simulate menu", () => {
     (flag) => {
       authState.user.restrict_simulate_to_environments = flag;
       expect(simulateTitles()).toEqual([
-        "Environment",
+        "Environments",
+        "RL training",
         "Scenarios",
         "Run Simulation",
       ]);
@@ -259,6 +276,7 @@ describe("Insights hub nav item", () => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
   });
 
   it("is hidden while the insightsHub flag is off", () => {
@@ -284,6 +302,37 @@ describe("Insights hub nav item", () => {
     expect(hubItem(result).icon.props.icon).toBe("solar:chart-2-linear");
     expect(hubItem(result).info).toBeUndefined();
   });
+
+  it.each([
+    [false, "Ask and Reports for every project"],
+    [true, "Topics, Ask and Reports for every project"],
+  ])(
+    "says what the hub holds in a tooltip, not a caption (topicsTab %s)",
+    (topics, tooltip) => {
+      setInsightsHubOverride(true);
+      setTopicsTabOverride(topics);
+      const { result } = renderNavigation(HUB_ALLOWED);
+      expect(hubItem(result).tooltip).toBe(tooltip);
+      expect(hubItem(result).caption).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["on", true, ["Insights"]],
+    ["off", false, []],
+  ])(
+    "gives a tooltip to the hub item only (insightsHub flag %s)",
+    (_label, hubOn, expected) => {
+      setInsightsHubOverride(hubOn);
+      setTopicsTabOverride(true);
+      const { result } = renderNavigation(HUB_ALLOWED);
+      const withTooltip = result.current
+        .flatMap((section) => section.items)
+        .filter((item) => item.tooltip)
+        .map((item) => item.title);
+      expect(withTooltip).toEqual(expected);
+    },
+  );
 
   it("lights up on hub pages only, never with Tracing", () => {
     setInsightsHubOverride(true);

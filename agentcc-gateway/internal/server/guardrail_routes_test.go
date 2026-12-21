@@ -29,18 +29,18 @@ import (
 // awsKey is the AWS documentation's example key, which Secret Detection finds.
 const awsKey = "AKIAIOSFODNN7EXAMPLE"
 
-// dialectUpstream answers in OpenAI, Responses, Anthropic and GenAI format,
+// guardrailDialectUpstream answers in OpenAI, Responses, Anthropic and GenAI format,
 // streamed or not, with reply as the text, and counts the generation calls
 // it gets.
-type dialectUpstream struct {
+type guardrailDialectUpstream struct {
 	reply string
 	mu    sync.Mutex
 	calls int
 }
 
-func (u *dialectUpstream) served() int { u.mu.Lock(); defer u.mu.Unlock(); return u.calls }
+func (u *guardrailDialectUpstream) served() int { u.mu.Lock(); defer u.mu.Unlock(); return u.calls }
 
-func (u *dialectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (u *guardrailDialectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	if r.Method != http.MethodPost { // the server lists models at start
 		fmt.Fprint(w, `{"data":[],"models":[]}`)
@@ -146,7 +146,7 @@ func TestInputGuardrailBlocksOnEveryRoute(t *testing.T) {
 	for _, rt := range guardedRoutes {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s stream=%v", rt.name, stream), func(t *testing.T) {
-				up := &dialectUpstream{reply: "ok"}
+				up := &guardrailDialectUpstream{reply: "ok"}
 				upSrv := httptest.NewServer(up)
 				defer upSrv.Close()
 				srv := guardrailServer(t, upSrv, "pre")
@@ -168,7 +168,7 @@ func TestInputGuardrailBlocksOnEveryRoute(t *testing.T) {
 }
 
 func TestNativeGenAIRefusesUninspectableToolSchema(t *testing.T) {
-	up := &dialectUpstream{reply: "ok"}
+	up := &guardrailDialectUpstream{reply: "ok"}
 	upstream := httptest.NewServer(up)
 	defer upstream.Close()
 	org := &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{
@@ -213,7 +213,7 @@ func TestNativeGenAIRefusesUninspectableToolSchema(t *testing.T) {
 func TestOutputGuardrailRefusesANonStreamedResponseOnEveryRoute(t *testing.T) {
 	for _, rt := range guardedRoutes {
 		t.Run(rt.name, func(t *testing.T) {
-			up := &dialectUpstream{reply: "your key is " + awsKey}
+			up := &guardrailDialectUpstream{reply: "your key is " + awsKey}
 			upSrv := httptest.NewServer(up)
 			defer upSrv.Close()
 			srv := guardrailServer(t, upSrv, "post")
@@ -238,7 +238,7 @@ func TestOutputGuardrailRefusesANonStreamedResponseOnEveryRoute(t *testing.T) {
 // before the guardrail ran, so the same request was then served the blocked
 // response from the cache, without calling the upstream again.
 func TestBlockedResponseIsNotCached(t *testing.T) {
-	up := &dialectUpstream{reply: "your key is " + awsKey}
+	up := &guardrailDialectUpstream{reply: "your key is " + awsKey}
 	upSrv := httptest.NewServer(up)
 	defer upSrv.Close()
 	cfg := config.DefaultConfig()
@@ -303,7 +303,7 @@ func TestKeyGuardrailPolicyRoutes(t *testing.T) {
 	for _, rt := range guardedRoutes {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s stream=%v", rt.name, stream), func(t *testing.T) {
-				up := &dialectUpstream{reply: "safe reply"}
+				up := &guardrailDialectUpstream{reply: "safe reply"}
 				upstream := httptest.NewServer(up)
 				defer upstream.Close()
 				cfg := config.DefaultConfig()
@@ -345,10 +345,9 @@ func TestKeyGuardrailPolicyRoutes(t *testing.T) {
 				}
 				policy.Mode = "monitor"
 				monitor := send("sk-agentcc-policy-a")
-				for name, values := range monitor.Header() {
-					if strings.HasPrefix(strings.ToLower(name), "x-agentcc-guardrail-") && strings.Join(values, ",") != other.Header().Get(name) {
-						t.Fatalf("monitor changed header %s: %v", name, values)
-					}
+				// Contract K3 emits X-Agentcc-Guardrail-Action: log on monitor hits without blocking or mutating the body.
+				if got := monitor.Header().Get("X-Agentcc-Guardrail-Action"); got != "" && got != "log" {
+					t.Fatalf("monitor unexpected X-Agentcc-Guardrail-Action: %q", got)
 				}
 				if monitor.Code != 200 || monitor.Header().Get("x-agentcc-guardrail-triggered") != "" || withoutCreated(monitor.Body.String()) != withoutCreated(other.Body.String()) {
 					t.Fatalf("monitor status=%d header=%q body=%s other=%s", monitor.Code, monitor.Header().Get("x-agentcc-guardrail-triggered"), monitor.Body.String(), other.Body.String())

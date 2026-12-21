@@ -84,8 +84,8 @@ export default function NavSection() {
           startIcon={
             <Iconify
               icon="solar:alt-arrow-left-linear"
-              width="16px"
-              height="16px"
+              width="14px"
+              height="14px"
               sx={{ color: "text.primary" }}
             />
           }
@@ -94,6 +94,8 @@ export default function NavSection() {
         </Button>
         <CustomTooltip show title="Add New Prompt" arrow size="small">
           <IconButton
+            type="button"
+            aria-label="Add New Prompt"
             size="small"
             sx={{
               border: "1px solid",
@@ -103,7 +105,7 @@ export default function NavSection() {
             onClick={handleWritePrompt}
           >
             <ShowComponent condition={!isLoadingCreate}>
-              <Iconify icon="solar:add-linear" width="16px" height="16px" />
+              <Iconify icon="solar:add-linear" width="14px" height="14px" />
             </ShowComponent>
             <ShowComponent condition={isLoadingCreate}>
               <CircularProgress size={16} sx={{ color: "text.primary" }} />

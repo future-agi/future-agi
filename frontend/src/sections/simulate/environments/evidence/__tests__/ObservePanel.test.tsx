@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axios from "src/utils/axios";
+import { EVIDENCE_REQUEST_TIMEOUT_MS } from "src/api/simulate-environments/evidenceImports";
 import {
   ENV,
   ENVS,
@@ -37,7 +38,7 @@ const { default: ObservePanel } = await import("../ObservePanel");
 // draft, and nothing leaves the drawer.
 
 const AGENT = "/simulate/agent-definitions/agent-1/";
-const EDIT = "/simulate/agent-definitions/agent-1/edit/";
+const EDIT = `/simulate/api/harness-environments/${ENV.id}/observability/`;
 const SESSIONS = "/tracer/trace-session/list_sessions/";
 const PEEK = `${ENVS}evidence-sources/peek/`;
 const ENV_PATH = `/dashboard/simulate/environments/${ENV.id}`;
@@ -161,6 +162,8 @@ describe("ObservePanel", () => {
     expect(opened).toHaveTextContent("Starting state: not recorded");
     expect(get).toHaveBeenCalledWith(PEEK, {
       params: { project_id: PROJECT, kind: "session", id: "s1aaaaaa-0000" },
+      signal: expect.any(AbortSignal),
+      timeout: EVIDENCE_REQUEST_TIMEOUT_MS,
     });
     const link = within(opened).getByRole("link", {
       name: "Open in Observe ↗",

@@ -4,7 +4,6 @@ import {
   Box,
   Button,
   Checkbox,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -12,6 +11,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import AttributeInventoryControls from "./AttributeInventoryControls";
@@ -177,7 +177,7 @@ const CustomColumnDialog = ({
   }, [checked, existingCustomIds]);
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -186,7 +186,7 @@ const CustomColumnDialog = ({
     >
       <DialogTitle sx={{ pb: 1 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <Iconify icon="solar:columns-3-linear" width={20} />
+          <Iconify icon="solar:columns-3-linear" width={18} />
           <Typography variant="subtitle1" fontWeight={600}>
             Custom Columns
           </Typography>
@@ -210,7 +210,7 @@ const CustomColumnDialog = ({
             startAdornment: (
               <Iconify
                 icon="solar:magnifier-linear"
-                width={16}
+                width={14}
                 sx={{ mr: 0.5, color: "text.disabled" }}
               />
             ),
@@ -248,7 +248,7 @@ const CustomColumnDialog = ({
                     />
                   }
                   label={
-                    <Typography variant="body2" sx={{ fontSize: 13 }}>
+                    <Typography variant="body2" sx={{ fontSize: 12 }}>
                       {column.name}
                     </Typography>
                   }
@@ -288,7 +288,7 @@ const CustomColumnDialog = ({
                     />
                   }
                   label={
-                    <Typography variant="body2" sx={{ fontSize: 12 }}>
+                    <Typography variant="body2" sx={{ fontSize: 11 }}>
                       {key}
                     </Typography>
                   }
@@ -327,7 +327,7 @@ const CustomColumnDialog = ({
           Apply
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

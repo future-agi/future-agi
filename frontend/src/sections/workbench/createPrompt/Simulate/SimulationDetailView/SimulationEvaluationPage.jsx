@@ -22,6 +22,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { useSimulationDetailContext } from "./context/SimulationDetailContext";
 import { useSimulationExecutionsGridStoreShallow } from "./states";
 import CustomTooltip from "src/components/tooltip";
+import { getEvalRunErrorMessage } from "src/sections/evals/evalRunError";
 
 const SimulationEvaluationPage = ({
   onClose,
@@ -48,6 +49,7 @@ const SimulationEvaluationPage = ({
   const [openConfirmDialog, setOpenConfirmDialog] = useState(false);
   const [openConfirmRunEvaluations, setOpenConfirmRunEvaluations] =
     useState(false);
+  const [selectedEvalIds, setSelectedEvalIds] = useState([]);
 
   const { mutate: deleteEval, isPending: isDeleting } = useMutation({
     mutationFn: (evalId) =>
@@ -93,7 +95,7 @@ const SimulationEvaluationPage = ({
     },
     onError: (error) => {
       enqueueSnackbar(
-        error?.response?.data?.error || "Failed to run evaluations",
+        getEvalRunErrorMessage(error, "Failed to run evaluations"),
         { variant: "error" },
       );
     },
@@ -113,6 +115,14 @@ const SimulationEvaluationPage = ({
       })),
     [simulation],
   );
+
+  // Run only the checked evals; with none checked, run them all.
+  const evalsToConfirm = useMemo(() => {
+    const checked = evals.filter((evalItem) =>
+      selectedEvalIds.includes(evalItem.id),
+    );
+    return checked.length > 0 ? checked : evals;
+  }, [evals, selectedEvalIds]);
 
   const handleDeleteEval = (evalId) => {
     setOpenConfirmDialog(evalId);
@@ -145,17 +155,17 @@ const SimulationEvaluationPage = ({
         alignItems="center"
         mb={0.5}
       >
-        <Typography fontSize={16} fontWeight={600}>
+        <Typography fontSize={14} fontWeight={600}>
           All Evaluations
         </Typography>
         <IconButton onClick={onClose} sx={{ p: 0.5, color: "text.primary" }}>
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Box>
       <Typography
         variant="caption"
         color="text.secondary"
-        sx={{ fontSize: "12px", mb: 2 }}
+        sx={{ fontSize: "11px", mb: 2 }}
       >
         Newly added evaluations will be applied in new test run
       </Typography>
@@ -185,16 +195,16 @@ const SimulationEvaluationPage = ({
             borderColor="divider"
             borderRadius={1}
           >
-            <Typography fontSize={12} fontWeight={600} mb={0.5}>
+            <Typography fontSize={11} fontWeight={600} mb={0.5}>
               No evaluations added
             </Typography>
-            <Typography fontSize={12} color="text.secondary" mb={2}>
+            <Typography fontSize={11} color="text.secondary" mb={2}>
               Add evaluations to measure simulation quality
             </Typography>
             <Button
               size="small"
               variant="contained"
-              startIcon={<Iconify icon="solar:add-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={handleAddEvaluationClick}
             >
               Add Evaluation
@@ -209,6 +219,8 @@ const SimulationEvaluationPage = ({
             onEditEvalClick={(evalItem) => onEditEvaluation?.(evalItem)}
             onDeleteEvalClick={(evalItem) => handleDeleteEval(evalItem.id)}
             showRun={false}
+            selectable
+            onSelectionChange={setSelectedEvalIds}
           />
         </ShowComponent>
       </Box>
@@ -244,7 +256,7 @@ const SimulationEvaluationPage = ({
             <Typography
               variant="caption"
               color="text.secondary"
-              sx={{ fontSize: "12px" }}
+              sx={{ fontSize: "11px" }}
             >
               Enable Tool Call Evaluation (tool calls during the chat will be
               evaluated)
@@ -253,11 +265,7 @@ const SimulationEvaluationPage = ({
           labelPlacement="end"
         />
         <Box sx={{ display: "flex", justifyContent: "flex-end", gap: 1 }}>
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={onClose}
-          >
+          <Button variant="outlined" size="small" onClick={onClose}>
             Cancel
           </Button>
           <CustomTooltip
@@ -279,7 +287,7 @@ const SimulationEvaluationPage = ({
                 }
                 onClick={() => setOpenConfirmRunEvaluations(true)}
                 startIcon={
-                  <Iconify icon="solar:play-circle-linear" width={16} />
+                  <Iconify icon="solar:play-circle-linear" width={14} />
                 }
               >
                 Run Evaluation
@@ -292,7 +300,7 @@ const SimulationEvaluationPage = ({
       <ConfirmRunEvaluations
         open={openConfirmRunEvaluations}
         onClose={() => setOpenConfirmRunEvaluations(false)}
-        selectedUserEvalList={evals}
+        selectedUserEvalList={evalsToConfirm}
         loading={isRunningEvals}
         onConfirm={(evalsToRun) => {
           runEvals({

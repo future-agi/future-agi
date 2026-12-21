@@ -1,0 +1,46 @@
+# Runpod's hosted MCP server (streamable HTTP). The docs offer Sign in with Runpod (OAuth) and an API key sent as a Bearer header; this provider uses the key. Pages cited (saved under /tmp/b19pages/runpod/):
+#   https://docs.runpod.io/get-started/mcp-servers.md
+#     sha256 7637b274d6d4ceaab192ce163e7181a8fc791b34934391ea215715e227cdc182  (2026-11-21)
+# The key is sent as a header at a fixed vendor address.
+schema: "connector-manifest/v1#provider"
+app: runpod
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.runpod.io/
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Runpod API key
+      help: "Create an API key in the Runpod console and supply it without the Bearer prefix. Pods and endpoints the agent starts are billed to your account; prefer a restricted key."
+      helpUrl: https://docs.runpod.io/get-started/mcp-servers.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.runpod.io/get-started/mcp-servers.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://docs.runpod.io/get-started/mcp-servers.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.runpod.io/get-started/mcp-servers.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://docs.runpod.io/get-started/mcp-servers.md
+    fetchedAt: 2026-11-21

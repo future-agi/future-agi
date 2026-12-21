@@ -26,7 +26,7 @@ own result row limit elsewhere; the span export's pages share the request's
 lookups. The trace lists and the voice-call list, and their CSV exports,
 decide each row's trace by every span of it too: a row whose trace links a
 withheld call only on a span other than its root is served in strict mode,
-with no URL at all.
+with no URL at all. No list row carries an attachment reference, on any trace.
 
 These tests seed the real ClickHouse ``spans`` table of the test database.
 """
@@ -50,7 +50,7 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     RECORDING_LEVELS,
     STEREO_URL,
 )
-from simulate.models import HostedHarnessJob
+from simulate.models import HostedHarnessJob, RunTest
 from simulate.models.test_execution import CallExecution
 from tracer.services.simulation_visibility import (
     SIMULATION_FILTER_INCLUDE,
@@ -62,8 +62,10 @@ from tracer.tests.test_simulation_call_recordings import (
     OTHER_KEY,
     RECORDING_URL,
     ROOT_ONLY_URL,
+    assert_no_attachment_reference,
     linked_attributes,
     linked_call,
+    with_attachment_references,
 )
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
@@ -301,6 +303,26 @@ def test_a_list_keeps_the_recording_where_kept(
     rows = LISTS[surface](auth_client, seeded)
 
     assert rows["linked"]["conversation.recording.stereo"] == STEREO_URL
+
+
+@pytest.mark.parametrize("surface", list(LISTS))
+@pytest.mark.parametrize("level", ["full", *NO_RECORDING_LEVELS])
+def test_a_list_serves_no_attachment_reference_on_any_trace(
+    auth_client, seeded, organization, workspace, level, surface
+):
+    # Attachments are served by the detail reads and the attachment routes
+    # only; a list row carries no reference, whatever its trace keeps.
+    call = linked_call(organization, workspace, level)
+    seeded.add("linked", with_attachment_references(linked_attributes(call.id)))
+    seeded.add("unlinked", with_attachment_references({"call.status": "ended"}))
+
+    rows = LISTS[surface](auth_client, seeded)
+
+    for name in ("linked", "unlinked"):
+        assert_no_attachment_reference(rows[name])
+        assert rows[name].get("call.status") == "ended"
+    if level == "full":
+        assert rows["linked"]["conversation.recording.stereo"] == STEREO_URL
 
 
 @pytest.mark.parametrize("surface", list(LISTS))
@@ -1644,17 +1666,31 @@ def test_an_unlinked_page_asks_one_provider_lookup_however_many_rows(
         rows = voice_list(auth_client, seeded)
 
     assert len(rows) == 3
-    # Whether the organization has any simulation call, asked once for the
-    # page (it has none, and no row names one, so no trace of the page is
-    # read), and one provider-id lookup for the whole page, both on the call
-    # table; nothing is found, so no level is asked.
+    # Whether the organization has any simulation run, asked once for the
+    # page on the run table and, as it has none, on the hosted job table
+    # (it has none there either, and no row names one, so no trace of the
+    # page is read), and one provider-id lookup for the whole page on the
+    # call table; nothing is found, so no level is asked.
+    run_checks = [
+        query
+        for query in captured.captured_queries
+        if RunTest._meta.db_table in query["sql"]
+        and CallExecution._meta.db_table not in query["sql"]
+    ]
+    assert len(run_checks) == 1
     lookups = _lookup_queries(captured)
-    assert len(lookups) == 2
-    for lookup in lookups:
+    job_checks = [
+        lookup for lookup in lookups if HostedHarnessJob._meta.db_table in lookup["sql"]
+    ]
+    assert len(job_checks) == 1
+    assert CallExecution._meta.db_table not in job_checks[0]["sql"]
+    provider_lookups = [lookup for lookup in lookups if lookup not in job_checks]
+    assert len(provider_lookups) == 1
+    for lookup in provider_lookups:
         assert CallExecution._meta.db_table in lookup["sql"]
         assert HostedHarnessJob._meta.db_table not in lookup["sql"]
     [provider_lookup] = [
-        lookup for lookup in lookups if "customer_call_id" in lookup["sql"]
+        lookup for lookup in provider_lookups if "customer_call_id" in lookup["sql"]
     ]
     assert "service_provider_call_id" in provider_lookup["sql"]
     for row in rows.values():

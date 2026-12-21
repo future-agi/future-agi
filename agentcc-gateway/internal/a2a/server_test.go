@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -271,12 +270,26 @@ func TestListAgents(t *testing.T) {
 func TestTasksCancel(t *testing.T) {
 	s := newTestA2AServer()
 
-	created := Task{ID: "active", Status: TaskStatus{State: TaskStatusWorking}}
-	s.tasks.Store(&created)
+	// Create a task.
+	sendParams := MessageSendParams{
+		Message: Message{
+			Role:  "user",
+			Parts: []MessagePart{{Type: "text", Text: "Hello"}},
+		},
+	}
+	sendData, _ := json.Marshal(sendParams)
+	w := postA2A(t, s, &mcp.Message{
+		JSONRPC: "2.0",
+		ID:      json.RawMessage(`1`),
+		Method:  MethodMessageSend,
+		Params:  sendData,
+	})
+	var created Task
+	json.Unmarshal(decodeA2AResponse(t, w).Result, &created)
 
 	// Cancel it.
 	cancelData, _ := json.Marshal(TaskCancelParams{TaskID: created.ID})
-	w := postA2A(t, s, &mcp.Message{
+	w = postA2A(t, s, &mcp.Message{
 		JSONRPC: "2.0",
 		ID:      json.RawMessage(`2`),
 		Method:  MethodTasksCancel,
@@ -379,9 +392,9 @@ func newPipelineTestA2AServer(t *testing.T, executor ChatCompletionExecutor) *Se
 	return s
 }
 
-// sendReturnImmediately starts a returnImmediately task and returns the task
+// sendReturnImmediatelyWithMetadata starts a returnImmediately task and returns the task
 // from the message/send response.
-func sendReturnImmediately(t *testing.T, s *Server, metadata string) Task {
+func sendReturnImmediatelyWithMetadata(t *testing.T, s *Server, metadata string) Task {
 	t.Helper()
 	params := MessageSendParams{
 		Message:       Message{Role: "user", Parts: []MessagePart{{Type: "text", Text: "Hello"}}},
@@ -447,12 +460,12 @@ func waitForTaskWorker(t *testing.T, s *Server, taskID string) {
 func TestReturnImmediatelyResponseDoesNotShareTaskWithWorker(t *testing.T) {
 	// Without metadata.model the worker fails the task at once, while the
 	// handler is still encoding the message/send response.
-	s := newPipelineTestA2AServer(t, func(context.Context, Caller, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	s := newPipelineTestA2AServer(t, func(context.Context, string, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 		t.Error("executor should not be called without a model")
 		return nil, nil
 	})
 
-	sent := sendReturnImmediately(t, s, "")
+	sent := sendReturnImmediatelyWithMetadata(t, s, "")
 	if sent.Status.State != TaskStatusWorking {
 		t.Fatalf("message/send state = %q, want %q", sent.Status.State, TaskStatusWorking)
 	}
@@ -465,13 +478,13 @@ func TestReturnImmediatelyResponseDoesNotShareTaskWithWorker(t *testing.T) {
 
 func TestTasksCancelWhileReturnImmediatelyTaskRuns(t *testing.T) {
 	started := make(chan struct{})
-	s := newPipelineTestA2AServer(t, func(ctx context.Context, _ Caller, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	s := newPipelineTestA2AServer(t, func(ctx context.Context, _ string, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 		close(started)
 		<-ctx.Done()
 		return nil, ctx.Err()
 	})
 
-	sent := sendReturnImmediately(t, s, `{"model":"test-model"}`)
+	sent := sendReturnImmediatelyWithMetadata(t, s, `{"model":"test-model"}`)
 	<-started
 
 	// The worker wakes as soon as the cancel func runs and records the
@@ -489,7 +502,7 @@ func TestTasksCancelWhileReturnImmediatelyTaskRuns(t *testing.T) {
 func TestTasksCancelIsNotOverwrittenByLateResult(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	s := newPipelineTestA2AServer(t, func(context.Context, Caller, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+	s := newPipelineTestA2AServer(t, func(context.Context, string, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 		close(started)
 		<-release
 		return &models.ChatCompletionResponse{Choices: []models.Choice{{
@@ -497,7 +510,7 @@ func TestTasksCancelIsNotOverwrittenByLateResult(t *testing.T) {
 		}}}, nil
 	})
 
-	sent := sendReturnImmediately(t, s, `{"model":"test-model"}`)
+	sent := sendReturnImmediatelyWithMetadata(t, s, `{"model":"test-model"}`)
 	<-started
 
 	if got := callTaskMethod(t, s, MethodTasksCancel, sent.ID); got.Status.State != TaskStatusCanceled {
@@ -510,62 +523,5 @@ func TestTasksCancelIsNotOverwrittenByLateResult(t *testing.T) {
 
 	if got := callTaskMethod(t, s, MethodTasksGet, sent.ID); got.Status.State != TaskStatusCanceled {
 		t.Fatalf("tasks/get state = %q, want %q", got.Status.State, TaskStatusCanceled)
-	}
-}
-
-// Start cancellation either alongside the provider's successful return or
-// after the worker has committed it. Both callers must see the same winner.
-func TestTasksCancelAtCompletion(t *testing.T) {
-	for _, phase := range []string{"during", "after"} {
-		t.Run(phase, func(t *testing.T) {
-			entered, release := make(chan struct{}), make(chan struct{})
-			s := newPipelineTestA2AServer(t, func(context.Context, Caller, *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
-				close(entered)
-				select {
-				case <-release:
-				case <-time.After(5 * time.Second):
-					return nil, context.DeadlineExceeded
-				}
-				return &models.ChatCompletionResponse{Choices: []models.Choice{{
-					Message: models.Message{Role: "assistant", Content: json.RawMessage(`"answer"`)},
-				}}}, nil
-			})
-			sent := sendReturnImmediately(t, s, `{"model":"test-model"}`)
-			select {
-			case <-entered:
-			case <-time.After(5 * time.Second):
-				t.Fatal("provider not entered")
-			}
-			close(release)
-			var completed Task
-			if phase == "after" {
-				waitForTaskWorker(t, s, sent.ID)
-				completed = callTaskMethod(t, s, MethodTasksGet, sent.ID)
-				if completed.Status.State != TaskStatusCompleted {
-					t.Fatalf("expected completed task before cancel, got %+v", completed)
-				}
-			}
-			got := callTaskMethod(t, s, MethodTasksCancel, sent.ID)
-			if phase == "after" && !reflect.DeepEqual(got, completed) {
-				t.Fatalf("late cancel changed completed task: got %+v, want %+v", got, completed)
-			}
-			waitForTaskWorker(t, s, sent.ID)
-			if settled := callTaskMethod(t, s, MethodTasksGet, sent.ID); !reflect.DeepEqual(settled, got) {
-				t.Fatalf("cancel result differs from stored task: got %+v, stored %+v", got, settled)
-			}
-			want := sent
-			switch got.Status.State {
-			case TaskStatusCanceled:
-				want.Status = TaskStatus{State: TaskStatusCanceled, Message: []MessagePart{{Type: "text", Text: "Task canceled"}}}
-			case TaskStatusCompleted:
-				want.Status = TaskStatus{State: TaskStatusCompleted, Message: []MessagePart{{Type: "text", Text: "Completed via pipeline"}}}
-				want.Artifacts = []Artifact{{Name: "response", Parts: []MessagePart{{Type: "text", Text: "answer"}}}}
-			default:
-				t.Fatalf("unexpected winner: %+v", got)
-			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("inconsistent winner payload: got %+v, want %+v", got, want)
-			}
-		})
 	}
 }

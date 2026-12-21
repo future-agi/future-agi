@@ -1363,27 +1363,35 @@ export function changedFiles(base, cwd) {
 
 // ---------------------------------------------------------------- command
 
-function main(argv) {
+export function runJourneyCheck(argv, cwd = process.cwd()) {
+  const out = [];
+  const errOut = [];
+  const finish = (code) => ({
+    code,
+    stdout: out.length ? `${out.join("\n")}\n` : "",
+    stderr: errOut.length ? `${errOut.join("\n")}\n` : "",
+  });
   if (!ts) {
-    console.error(
+    errOut.push(
       "journey-check: cannot load typescript; run `yarn install` in e2e/",
     );
-    return 2;
+    return finish(2);
   }
   let base = "origin/dev";
   const files = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--base") base = argv[++i];
     else if (argv[i].startsWith("-")) {
-      console.error(`unknown option ${argv[i]}`);
-      return 2;
-    } else files.push({ file: path.resolve(argv[i]), changed: null });
+      errOut.push(`unknown option ${argv[i]}`);
+      return finish(2);
+    } else files.push({ file: path.resolve(cwd, argv[i]), changed: null });
   }
   const seen = new Set();
   const all = [];
   let targets;
+  modules.clear();
   try {
-    targets = files.length ? files : changedFiles(base, process.cwd());
+    targets = files.length ? files : changedFiles(base, cwd);
     for (const t of targets)
       for (const h of checkFile(t.file, t.changed)) {
         const key = `${h.file}:${h.line}:${h.rule}`;
@@ -1392,19 +1400,28 @@ function main(argv) {
         all.push(h);
       }
   } catch (err) {
-    console.error(`journey-check: ${String(err.message).split("\n")[0]}`);
-    return 2;
+    errOut.push(`journey-check: ${String(err.message).split("\n")[0]}`);
+    return finish(2);
+  } finally {
+    modules.clear();
   }
-  const rel = (f) => path.relative(process.cwd(), f);
+  const rel = (f) => path.relative(cwd, f);
   for (const a of all.filter((h) => h.marked))
-    console.log(`allowed  ${rel(a.file)}:${a.line}  ${a.rule}  ${a.text}`);
+    out.push(`allowed  ${rel(a.file)}:${a.line}  ${a.rule}  ${a.text}`);
   const found = all.filter((h) => !h.marked);
   for (const f of found)
-    console.log(`FOUND    ${rel(f.file)}:${f.line}  ${f.rule}  ${f.text}`);
-  console.log(
+    out.push(`FOUND    ${rel(f.file)}:${f.line}  ${f.rule}  ${f.text}`);
+  out.push(
     `journey-check: ${targets.length} file(s), ${found.length} finding(s), ${all.length - found.length} marked exception(s)`,
   );
-  return found.length ? 1 : 0;
+  return finish(found.length ? 1 : 0);
+}
+
+function main(argv) {
+  const result = runJourneyCheck(argv, process.cwd());
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  return result.code;
 }
 
 // Run as a command, also through a linked path (/var is /private/var on macOS): compare real paths,

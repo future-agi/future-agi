@@ -506,17 +506,18 @@ def ch_eval_output_rows(ch_schema):
         f"CREATE TABLE {_EVAL_TRACE_TABLE}",
     )
     client.command(trace_ddl)
+    # Keep all attempts in one in-window bucket, including later reruns.
+    seeded_at = client.command("SELECT toUnixTimestamp(now() - INTERVAL 1 HOUR)")
     trace_values = ", ".join(
-        f"(toUUID('{trace_id}'), toUUID('{project_id}'), now64(6), 0, {offset + 1})"
+        f"(toUUID('{trace_id}'), toUUID('{project_id}'), "
+        f"toDateTime(%(seeded_at)s), 0, {offset + 1})"
         for offset, trace_id in enumerate(trace_ids.values())
     )
     client.command(
         f"INSERT INTO {_EVAL_TRACE_TABLE} "
-        f"(id, project_id, created_at, is_deleted, _version) VALUES {trace_values}"
+        f"(id, project_id, created_at, is_deleted, _version) VALUES {trace_values}",
+        parameters={"seeded_at": seeded_at},
     )
-
-    # Backdated so clock skew against the CH container can't push rows past "now".
-    seeded_at = "now64(6) - toIntervalHour(1)"
 
     def _seed(source_id, shapes, first_id, recorded_project=project_id):
         for offset, (label, payload, _score, _has_number) in enumerate(shapes):
@@ -532,12 +533,13 @@ def ch_eval_output_rows(ch_schema):
                      reference_id, config, source, source_id,
                      created_at, updated_at,
                      _peerdb_synced_at, _peerdb_is_deleted, _peerdb_version)
+                WITH toDateTime(%(seeded_at)s) AS seed_time
                 SELECT {first_id + offset}, generateUUIDv4(),
                        toUUID('{organization_id}'), toUUID('{workspace_id}'),
                        'success', '{label}', toJSONString('{literal}'),
-                       'tracer', '{source_id}',
-                       {seeded_at}, {seeded_at}, {seeded_at}, 0, 1
-                """
+                       'tracer', '{source_id}', seed_time, seed_time, seed_time, 0, 1
+                """,
+                parameters={"seeded_at": seeded_at},
             )
 
     _seed(all_shapes_source_id, EVAL_OUTPUT_SHAPES, 1)
@@ -549,6 +551,7 @@ def ch_eval_output_rows(ch_schema):
         "workspace_id": workspace_id,
         "project_id": project_id,
         "trace_ids": trace_ids,
+        "seeded_at": seeded_at,
         "seed": _seed,
         "all_shapes_source_id": all_shapes_source_id,
         "scored_shapes_source_id": scored_shapes_source_id,
@@ -981,7 +984,9 @@ class TestEvalScoreMaterialization:
         client.command(
             f"INSERT INTO {_EVAL_TRACE_TABLE} "
             "(id, project_id, created_at, is_deleted, _version) "
-            f"VALUES (toUUID('{shared_trace}'), toUUID('{second}'), now64(6), 0, 1)"
+            f"VALUES (toUUID('{shared_trace}'), toUUID('{second}'), "
+            "toDateTime(%(seeded_at)s), 0, 1)",
+            parameters={"seeded_at": fixture["seeded_at"]},
         )
         seed = fixture["seed"]
         seed(main, shared, 201, first)
@@ -1038,6 +1043,12 @@ class TestEvalScoreMaterialization:
         # companion picks its latest attempt the same way: unstamped 207 is
         # newer than stamped 206, so the label is not taken from 206.
         seed(main, legacy, 210, first)
+        instants = client.command(
+            f"SELECT uniqExact(created_at) FROM {_EVAL_TABLE} "
+            "WHERE source_id IN %(sources)s",
+            parameters={"sources": (main, companion)},
+        )
+        assert instants == 1
         assert_buckets(f"{first} / (not set)")
 
     def test_backfill_leaves_the_score_index_agreeing_with_the_rows(

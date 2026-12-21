@@ -22,10 +22,13 @@ SKIP_ATTR_PREFIXES = (
 
 # Heavy content columns fetched in the Phase-1b query, with null-safe defaults.
 # Mutable defaults use a factory so merged rows never share one instance.
-_CONTENT_SCALAR_DEFAULTS: dict[str, str] = {
+_CONTENT_SCALAR_DEFAULTS: dict[str, Any] = {
     "input": "",
     "output": "",
     "attributes_extra": "{}",
+    # Whether a resource path of the span is a simulation mark or link key;
+    # a row with no content read has no flag set.
+    "has_resource_mark": 0,
 }
 _CONTENT_FACTORY_DEFAULTS: dict[str, Any] = {
     "attrs_string": dict,
@@ -98,9 +101,14 @@ def flatten_span_attributes_into_entry(
     payloads are skipped/truncated. ``attrs``, when given, are the row's
     attributes as the caller serves them (``merged_row_span_attributes``,
     then any withholding); otherwise they are merged from the row here.
+    Attachment references are never surfaced as columns
+    (``without_attachment_attributes``).
     """
+    from simulate.utils.recording_visibility import without_attachment_attributes
+
     if attrs is None:
         attrs = merged_row_span_attributes(row)
+    attrs = without_attachment_attributes(attrs)
     # Span-list rows use canonical identity keys. Their optional detail aliases
     # must not be fabricated from custom attributes: a conflicting `id`, for
     # example, makes the client's exact physical reference unverifiable.

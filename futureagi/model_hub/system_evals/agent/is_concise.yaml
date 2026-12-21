@@ -1,5 +1,6 @@
 eval_id: 83
 name: is_concise
+display_name: "Is Concise"
 description: Measures whether the answer is brief and to the point, avoiding redundancy.
 criteria: "You are evaluating whether the output is concise and free from unnecessary verbosity.\n\n## Criteria\n\n1. Redundancy:\
   \ Check for repeated points restated in different words, or the user's question echoed back before answering.\n   - Pass:\

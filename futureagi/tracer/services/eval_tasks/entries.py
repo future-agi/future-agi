@@ -9,11 +9,14 @@ via the per-target_type unique indexes (``bulk_create(ignore_conflicts=True)``).
 from __future__ import annotations
 
 import contextvars
+import json
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import structlog
 from django.db import transaction
@@ -29,6 +32,7 @@ from tracer.selectors.eval_tasks.row_resolver import (
 )
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.eval_tasks.config_hash import resolved_config_hash
+from tracer.services.eval_tasks.selection_failure import SelectionFailure
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -47,10 +51,6 @@ _TARGET_TYPE = {
 
 _MATERIALIZE_BATCH = 5_000
 _FK_CHUNK = 1000
-_SAFE_AMBIGUOUS_SPAN_MESSAGE = (
-    "Evaluation task row selection could not safely distinguish one or more "
-    "spans. Narrow the filters and retry."
-)
 
 # Set to the materialized entry's id while the engine runs one entry; the eval
 # core's result write then lands on that entry instead of creating a new row.
@@ -68,6 +68,26 @@ _engine_task_selection: contextvars.ContextVar[dict[str, Any] | None] = (
 # landing on the re-claimed row under the abandoned run's config hash.
 _engine_entry_epoch: contextvars.ContextVar[datetime | None] = contextvars.ContextVar(
     "eval_engine_entry_epoch", default=None
+)
+
+
+@dataclass
+class MaterializeTally:
+    """Counts kept across every ``materialize_pending`` call in one block.
+
+    ``skipped`` is the number of desired row ids that produced no entry: rows
+    whose span/root could not be found, or every row when the task has no
+    evals.
+    """
+
+    skipped: int = 0
+    sampled_created: int = 0
+
+
+# Set by ``tallying_materialize`` so a reconcile pass can report its counts
+# without changing ``materialize_pending``'s signature or return value.
+_materialize_tally: contextvars.ContextVar[MaterializeTally | None] = (
+    contextvars.ContextVar("eval_materialize_tally", default=None)
 )
 
 # Identity / FK / lifecycle columns the materialized entry already owns — the
@@ -131,10 +151,110 @@ def running_entry_epoch(epoch: datetime) -> Iterator[None]:
         _engine_entry_epoch.reset(token)
 
 
+@contextmanager
+def tallying_materialize() -> Iterator[MaterializeTally]:
+    """Within this block, ``materialize_pending`` adds its counts to the
+    yielded tally."""
+    tally = MaterializeTally()
+    token = _materialize_tally.set(tally)
+    try:
+        yield tally
+    finally:
+        _materialize_tally.reset(token)
+
+
 def in_engine_write_mode() -> bool:
     """True while the eval-task engine is running one entry — result writes
     should update that entry rather than create a new EvalLogger row."""
     return _engine_entry_id.get() is not None
+
+
+def _measure_eval_result_bytes(payload: dict[str, Any]) -> int:
+    """Estimate persisted UTF-8 byte footprint of an EvalLogger result row."""
+    measured_keys = (
+        "eval_type_id",
+        "output_metadata",
+        "result",
+        "reason",
+        "output",
+        "eval_name",
+    )
+    total = 128  # Fixed row/index overhead matching ee billing_v2_views measurement
+    for key in measured_keys:
+        val = payload.get(key)
+        if val is None:
+            continue
+        if isinstance(val, (bytes, bytearray)):
+            total += len(val)
+        elif isinstance(val, str):
+            total += len(val.encode("utf-8"))
+        else:
+            total += len(json.dumps(val, default=str).encode("utf-8"))
+    return max(128, total)
+
+
+def _resolve_eval_org_id(
+    row: EvalLogger | None, logger_kwargs: dict[str, Any]
+) -> str | None:
+    org_id = logger_kwargs.get("organization_id") or getattr(
+        row, "organization_id", None
+    )
+    if org_id:
+        return str(org_id)
+    for attr in ("project", "custom_eval_config", "span", "trace", "session"):
+        obj = logger_kwargs.get(attr) or (
+            getattr(row, attr, None) if row is not None else None
+        )
+        if obj is not None:
+            nested_org = getattr(obj, "organization_id", None)
+            if nested_org:
+                return str(nested_org)
+            nested_proj = getattr(obj, "project", None)
+            if nested_proj is not None and getattr(
+                nested_proj, "organization_id", None
+            ):
+                return str(nested_proj.organization_id)
+    return None
+
+
+def _emit_eval_result_bytes(
+    row: EvalLogger | None, logger_kwargs: dict[str, Any]
+) -> None:
+    """Emit eval_result_bytes telemetry for extended retention billing ."""
+    if logger_kwargs.get("error") or logger_kwargs.get("skipped_reason"):
+        return
+    org_id = _resolve_eval_org_id(row, logger_kwargs)
+    if not org_id:
+        return
+    try:
+        from ee.usage.schemas.event_types import V2BillingEventType
+        from ee.usage.schemas.events import UsageEvent
+        from ee.usage.services.emitter import emit
+    except ImportError:
+        return
+    byte_size = _measure_eval_result_bytes(logger_kwargs)
+    row_id = str(getattr(row, "id", "") or logger_kwargs.get("id") or "")
+    event_id = (
+        str(uuid5(NAMESPACE_URL, f"eval-result-bytes:{org_id}:{row_id}"))
+        if row_id
+        else str(uuid4())
+    )
+    try:
+        emit(
+            UsageEvent(
+                event_id=event_id,
+                org_id=org_id,
+                event_type=V2BillingEventType.EVAL_RESULT_BYTES.value,
+                amount=byte_size,
+                properties={
+                    "source": "eval_tasks",
+                    "eval_logger_id": row_id,
+                    "bytes": byte_size,
+                },
+            )
+        )
+    except Exception:
+        logger.debug("eval_result_bytes_emit_failed", org_id=org_id, exc_info=True)
 
 
 def persist_eval_result(logger_kwargs: dict[str, Any]) -> EvalLogger | None:
@@ -144,7 +264,9 @@ def persist_eval_result(logger_kwargs: dict[str, Any]) -> EvalLogger | None:
     create a new EvalLogger row (legacy cron behavior)."""
     entry_id = _engine_entry_id.get()
     if entry_id is None:
-        return EvalLogger.objects.create(**logger_kwargs)
+        created = EvalLogger.objects.create(**logger_kwargs)
+        _emit_eval_result_bytes(created, logger_kwargs)
+        return created
     valid = {f.name for f in EvalLogger._meta.concrete_fields}
     fields = {
         k: v for k, v in logger_kwargs.items() if k in valid and k not in _RESULT_SKIP
@@ -171,7 +293,9 @@ def persist_eval_result(logger_kwargs: dict[str, Any]) -> EvalLogger | None:
         return None
     # Primary: the entry was materialized and claimed moments ago, and the
     # caller hands this row to the error localizer.
-    return EvalLogger.objects.using("default").filter(**fence).first()
+    updated = EvalLogger.objects.using("default").filter(**fence).first()
+    _emit_eval_result_bytes(updated, {**logger_kwargs, **fields})
+    return updated
 
 
 def serialize_trace_witnesses(
@@ -209,8 +333,11 @@ def materialize_pending(
     ``ceiling`` (the reconcile pass's frozen now) upper-bounds the continuous
     arrival window so a slow pass can't leave rows above the next cursor.
     """
+    tally = _materialize_tally.get()
     evals = list(task.evals.all())
     if not evals:
+        if tally is not None and resolved_row_ids is not None:
+            tally.skipped += sum(1 for _ in resolved_row_ids)
         return 0
     hashes = {cfg.id: resolved_config_hash(cfg) for cfg in evals}
     target_type = _TARGET_TYPE[task.row_type]
@@ -239,6 +366,8 @@ def materialize_pending(
                 fks = fk_by_id.get(identity)
                 if fks is None:
                     # e.g. a trace with no root span, or a span gone from CH.
+                    if tally is not None:
+                        tally.skipped += 1
                     continue
                 for cfg in evals:
                     entry_fields = dict(fks)
@@ -270,6 +399,14 @@ def materialize_pending(
             if rows:
                 EvalLogger.objects.bulk_create(rows, ignore_conflicts=True)
                 submitted += len(rows)
+                if tally is not None and sampling_metadata is not None:
+                    # Each attempted insert has a fresh UUID. Only the UUIDs
+                    # present on this connection were inserted by this batch.
+                    tally.sampled_created += (
+                        EvalLogger.objects.using("default")
+                        .filter(pk__in=[row.pk for row in rows])
+                        .count()
+                    )
             if target_type == EvalTargetType.TRACE and witnesses_by_trace:
                 _refresh_waiting_trace_witnesses(
                     task,
@@ -453,14 +590,15 @@ def mark_terminal(
     error: bool | None = None,
     error_message: str | None = None,
     skipped_reason: str | None = None,
+    output_metadata: dict[str, Any] | None = None,
     epoch: datetime | None = None,
 ) -> bool:
     """Record an entry's terminal state (status + the hash that produced it).
 
     No-op (returns False) if the entry was soft-deleted mid-run — a Delete &
-    rerun landing while it ran. error / error_message / skipped_reason are set
-    only when passed, so a result already written by the evaluator isn't
-    clobbered.
+    rerun landing while it ran. error / error_message / skipped_reason /
+    output_metadata are set only when passed, so a result already written by
+    the evaluator isn't clobbered.
 
     ``epoch`` is the claim the caller owns; it defaults to the running-entry
     epoch in scope (``running_entry_epoch``). A caller outside that scope that
@@ -477,6 +615,8 @@ def mark_terminal(
         fields["error_message"] = error_message
     if skipped_reason is not None:
         fields["skipped_reason"] = skipped_reason
+    if output_metadata is not None:
+        fields["output_metadata"] = output_metadata
     # Fence on RUNNING *and* on the claim: after the reaper requeued the entry
     # and another worker re-claimed it the row is RUNNING again, so RUNNING
     # alone would let the abandoned run's write through.
@@ -558,7 +698,7 @@ def _resolve_entry_fks(
                     # EvalLogger stores only observation_span_id. If another
                     # trace in this project reuses the OTel ID, materializing
                     # either row would make the eventual target arbitrary.
-                    raise EvalTaskSelectionRejected(_SAFE_AMBIGUOUS_SPAN_MESSAGE)
+                    raise EvalTaskSelectionRejected(SelectionFailure.AMBIGUOUS_SPAN)
             fks.update(
                 {
                     str(span["id"]): {

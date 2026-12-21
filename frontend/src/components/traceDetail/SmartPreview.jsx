@@ -52,6 +52,46 @@ const SmartPreview = ({
   const isEmbedding = type === "embedding";
   const isGuardrail = type === "guardrail";
   const isError = status === "ERROR";
+  const cleanErrTitle = span?.error_feed?.clean_error_title;
+  const cleanErrMessage = span?.error_feed?.clean_error_message;
+
+  // Format OpenAI Responses API [{"role":"...","content":[{"text":"..."}]}] arrays for readable preview.
+  const readableInput = useMemo(() => {
+    if (typeof input !== "string") return input;
+    const trimmed = input.trim();
+    if (!trimmed.startsWith("[")) return input;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length > 0 &&
+        parsed.every(
+          (m) =>
+            m &&
+            typeof m === "object" &&
+            (Array.isArray(m.content) || typeof m.text === "string"),
+        )
+      ) {
+        const blocks = parsed
+          .map((m) => {
+            const roleHeading = m.role ? `**${String(m.role)}**\n` : "";
+            if (Array.isArray(m.content)) {
+              const text = m.content
+                .map((c) => (typeof c === "string" ? c : c?.text || ""))
+                .filter(Boolean)
+                .join("\n");
+              return text ? `${roleHeading}${text}` : "";
+            }
+            return m.text ? `${roleHeading}${m.text}` : "";
+          })
+          .filter(Boolean);
+        if (blocks.length > 0) return blocks.join("\n\n");
+      }
+    } catch {
+      // Keep original input string when not valid JSON.
+    }
+    return input;
+  }, [input]);
 
   // Extract LLM messages from span_attributes (OpenInference / GenAI format)
   // This is what the old drawer's DrawerRightRenderer did via getLlmData()
@@ -82,7 +122,12 @@ const SmartPreview = ({
   if (viewMode === "json") {
     return (
       <Stack spacing={1.5}>
-        {isError && <ErrorBanner message={statusMessage} />}
+        {(isError || cleanErrMessage) && (
+          <ErrorBanner
+            title={cleanErrTitle}
+            message={cleanErrMessage || statusMessage}
+          />
+        )}
         <JsonPreviewBlock
           span={span}
           input={input}
@@ -99,7 +144,12 @@ const SmartPreview = ({
   if (viewMode === "chat" && isLLM && hasMessages) {
     return (
       <Stack spacing={1.5}>
-        {isError && <ErrorBanner message={statusMessage} />}
+        {(isError || cleanErrMessage) && (
+          <ErrorBanner
+            title={cleanErrTitle}
+            message={cleanErrMessage || statusMessage}
+          />
+        )}
         <ChatMessageView
           input={input}
           output={output}
@@ -126,7 +176,12 @@ const SmartPreview = ({
   // Markdown mode with smart rendering
   return (
     <Stack spacing={1.5}>
-      {isError && <ErrorBanner message={statusMessage} />}
+      {(isError || cleanErrMessage) && (
+        <ErrorBanner
+          title={cleanErrTitle}
+          message={cleanErrMessage || statusMessage}
+        />
+      )}
 
       {/* LLM with messages → auto-detect and show chat view */}
       {isLLM && hasMessages ? (
@@ -155,7 +210,7 @@ const SmartPreview = ({
           )}
           <ContentCard
             title="Input"
-            content={input}
+            content={readableInput}
             viewMode={viewMode}
             searchQuery={searchQuery}
           />
@@ -203,7 +258,7 @@ const SmartPreview = ({
           )}
           <ContentCard
             title="Input"
-            content={input}
+            content={readableInput}
             viewMode={viewMode}
             searchQuery={searchQuery}
           />
@@ -230,7 +285,7 @@ const SmartPreview = ({
         /* Agent/Chain span — smart preview extracting key info */
         <AgentPreview
           span={span}
-          input={input}
+          input={readableInput}
           output={output}
           model={model}
           provider={provider}
@@ -248,7 +303,7 @@ const SmartPreview = ({
         <>
           <ContentCard
             title="Input"
-            content={input}
+            content={readableInput}
             viewMode={viewMode}
             searchQuery={searchQuery}
           />
@@ -274,21 +329,21 @@ const SmartPreview = ({
 };
 
 // ── Error Banner ──
-const ErrorBanner = ({ message }) => (
+const ErrorBanner = ({ title, message }) => (
   <Alert
     severity="error"
     sx={{ "& .MuiAlert-message": { overflow: "hidden" } }}
   >
-    <Typography sx={{ fontSize: 12, fontWeight: 600, mb: message ? 0.25 : 0 }}>
-      Error
+    <Typography sx={{ fontSize: 11, fontWeight: 600, mb: message ? 0.25 : 0 }}>
+      {title || "Error"}
     </Typography>
     {message && (
       <Typography
         sx={{
-          fontSize: 12,
+          fontSize: 11,
           whiteSpace: "pre-wrap",
-          wordBreak: "break-all",
-          maxHeight: 120,
+          wordBreak: "break-word",
+          maxHeight: 140,
           overflow: "auto",
         }}
       >
@@ -298,7 +353,7 @@ const ErrorBanner = ({ message }) => (
   </Alert>
 );
 
-ErrorBanner.propTypes = { message: PropTypes.string };
+ErrorBanner.propTypes = { title: PropTypes.string, message: PropTypes.string };
 
 // ── Model Header ──
 const ModelHeader = ({ model, provider, providerLogo, tokens, cost }) => (
@@ -335,26 +390,26 @@ const ModelHeader = ({ model, provider, providerLogo, tokens, cost }) => (
       ) : (
         <Iconify
           icon="solar:brain-linear"
-          width={14}
+          width={13}
           sx={{ color: "text.secondary" }}
         />
       )}
-      <Typography sx={{ fontSize: 12, fontWeight: 600, color: "text.primary" }}>
+      <Typography sx={{ fontSize: 11, fontWeight: 600, color: "text.primary" }}>
         {model}
       </Typography>
       {provider && (
-        <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+        <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
           ({provider})
         </Typography>
       )}
     </Box>
     {tokens != null && tokens > 0 && (
-      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
         {formatTokenCount(tokens)} tokens
       </Typography>
     )}
     {cost != null && cost > 0 && (
-      <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+      <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
         {formatCost(cost)}
       </Typography>
     )}
@@ -399,7 +454,7 @@ const ToolPreview = ({
       >
         <Iconify
           icon="solar:toolbox-linear"
-          width={14}
+          width={13}
           sx={{ color: "status.warning.fg" }}
         />
         <Typography
@@ -409,7 +464,7 @@ const ToolPreview = ({
         </Typography>
       </Box>
       {latency != null && (
-        <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+        <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
           {formatLatency(latency)}
         </Typography>
       )}
@@ -500,7 +555,7 @@ const RetrieverPreview = ({
                 >
                   <Typography
                     sx={{
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: 600,
                       color: "status.success.fg",
                     }}
@@ -509,7 +564,7 @@ const RetrieverPreview = ({
                   </Typography>
                   {doc.score != null && (
                     <Typography
-                      sx={{ fontSize: 12, color: "status.success.fg" }}
+                      sx={{ fontSize: 11, color: "status.success.fg" }}
                     >
                       Score:{" "}
                       {typeof doc.score === "number"
@@ -520,7 +575,7 @@ const RetrieverPreview = ({
                 </Box>
                 <Typography
                   sx={{
-                    fontSize: 12,
+                    fontSize: 11,
                     color: "text.primary",
                     whiteSpace: "pre-wrap",
                     maxHeight: 80,
@@ -535,7 +590,7 @@ const RetrieverPreview = ({
               </Box>
             ))}
             {docs.length > 10 && (
-              <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+              <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
                 +{docs.length - 10} more documents
               </Typography>
             )}
@@ -604,12 +659,12 @@ const GuardrailPreview = ({
                 ? "solar:shield-check-linear"
                 : "solar:shield-warning-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: passed ? "accent.pass" : "accent.fail" }}
           />
           <Typography
             sx={{
-              fontSize: 12,
+              fontSize: 11,
               fontWeight: 600,
               color: passed ? "accent.pass" : "accent.fail",
             }}
@@ -780,11 +835,11 @@ const AgentPreview = ({
         >
           <Iconify
             icon="solar:bot-linear"
-            width={14}
+            width={13}
             sx={{ color: "accent.agent" }}
           />
           <Typography
-            sx={{ fontSize: 12, fontWeight: 600, color: "accent.agent" }}
+            sx={{ fontSize: 11, fontWeight: 600, color: "accent.agent" }}
           >
             {agentName}
           </Typography>
@@ -813,29 +868,29 @@ const AgentPreview = ({
             ) : (
               <Iconify
                 icon="solar:brain-linear"
-                width={14}
+                width={13}
                 sx={{ color: "text.secondary" }}
               />
             )}
             <Typography
-              sx={{ fontSize: 12, fontWeight: 500, color: "text.primary" }}
+              sx={{ fontSize: 11, fontWeight: 500, color: "text.primary" }}
             >
               {model}
             </Typography>
           </Box>
         )}
         {tokens > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatTokenCount(tokens)} tokens
           </Typography>
         )}
         {cost > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatCost(cost)}
           </Typography>
         )}
         {latency > 0 && (
-          <Typography sx={{ fontSize: 12, color: "text.secondary" }}>
+          <Typography sx={{ fontSize: 11, color: "text.secondary" }}>
             {formatLatency(latency)}
           </Typography>
         )}
@@ -860,16 +915,16 @@ const AgentPreview = ({
             >
               <Iconify
                 icon="solar:toolbox-linear"
-                width={12}
+                width={11}
                 sx={{ color: "status.warning.fg" }}
               />
-              <Typography sx={{ fontSize: 12, color: "status.warning.fg" }}>
+              <Typography sx={{ fontSize: 11, color: "status.warning.fg" }}>
                 {agentConfig.tools} tools
               </Typography>
             </Box>
           )}
           {agentConfig.model && (
-            <Typography sx={{ fontSize: 12, color: "text.disabled" }}>
+            <Typography sx={{ fontSize: 11, color: "text.disabled" }}>
               Model: {agentConfig.model}
             </Typography>
           )}

@@ -1,0 +1,683 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.plain.com/docs/api-reference",
+    "sha256": "b79f75e00588471d8e27a7409a11e55faca3fe05955bc76f710c7bbe5e4fcaff"
+  },
+  "tools": [
+    {
+      "name": "list_plain_threads",
+      "title": "List Plain plain threads",
+      "description": "Retrieve a paginated list of plain threads from Plain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum plain threads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_plain_thread",
+      "title": "Get Plain plain thread",
+      "description": "Fetch full details for one Plain plain thread by thread_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/threads/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Plain plain thread identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_plain_thread",
+      "title": "Create Plain plain thread",
+      "description": "Create a new plain thread record in Plain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/threads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Support thread title"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Priority 0-3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "title",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_plain_thread",
+      "title": "Update Plain plain thread",
+      "description": "Update fields on an existing Plain plain thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/threads/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Plain plain thread identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Support thread title"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Customer ID"
+          },
+          "priority": {
+            "type": "integer",
+            "description": "Priority 0-3"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_plain_thread",
+      "title": "Delete Plain plain thread",
+      "description": "Permanently delete a plain thread from Plain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/threads/{thread_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Plain plain thread identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_plain_customers",
+      "title": "List Plain plain customers",
+      "description": "Retrieve a paginated list of plain customers from Plain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum plain customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_plain_customer",
+      "title": "Get Plain plain customer",
+      "description": "Fetch full details for one Plain plain customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Plain plain customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_plain_customer",
+      "title": "Create Plain plain customer",
+      "description": "Create a new plain customer record in Plain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Customer full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "email",
+          "full_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_plain_customer",
+      "title": "Update Plain plain customer",
+      "description": "Update fields on an existing Plain plain customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Plain plain customer identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Customer email"
+          },
+          "full_name": {
+            "type": "string",
+            "description": "Customer full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_support_tiers",
+      "title": "List Plain support tiers",
+      "description": "Retrieve a paginated list of support tiers from Plain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum support tiers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_support_tier",
+      "title": "Get Plain support tier",
+      "description": "Fetch full details for one Plain support tier by tier_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tiers/{tier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tier_id": {
+            "type": "string",
+            "description": "Plain support tier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "tier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_support_tier",
+      "title": "Create Plain support tier",
+      "description": "Create a new support tier record in Plain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tiers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SLA support tier e.g. Enterprise"
+          },
+          "first_response_sec": {
+            "type": "integer",
+            "description": "First response SLA seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_support_tier",
+      "title": "Update Plain support tier",
+      "description": "Update fields on an existing Plain support tier.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tiers/{tier_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tier_id": {
+            "type": "string",
+            "description": "Plain support tier identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SLA support tier e.g. Enterprise"
+          },
+          "first_response_sec": {
+            "type": "integer",
+            "description": "First response SLA seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "tier_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_label_types",
+      "title": "List Plain label types",
+      "description": "Retrieve a paginated list of label types from Plain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/label-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum label types per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_label_type",
+      "title": "Get Plain label type",
+      "description": "Fetch full details for one Plain label type by label_type_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/label-types/{label_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_type_id": {
+            "type": "string",
+            "description": "Plain label type identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "label_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_label_type",
+      "title": "Create Plain label type",
+      "description": "Create a new label type record in Plain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/label-types"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Thread classification label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_label_type",
+      "title": "Delete Plain label type",
+      "description": "Permanently delete a label type from Plain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/label-types/{label_type_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label_type_id": {
+            "type": "string",
+            "description": "Plain label type identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "label_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reply_plain_thread",
+      "title": "Reply to Plain B2B thread",
+      "description": "Send a support reply into a customer's Slack Connect, email, or chat thread.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/threads/{thread_id}/reply"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          },
+          "text_content": {
+            "type": "string",
+            "description": "Reply message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "thread_id",
+          "text_content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_plain_thread_done",
+      "title": "Mark Plain thread done",
+      "description": "Resolve a Plain support thread and stop its active SLA clock.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/threads/{thread_id}/done"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "thread_id": {
+            "type": "string",
+            "description": "Thread ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://core-api.uk.plain.com",
+        "required": [
+          "thread_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

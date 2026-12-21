@@ -275,6 +275,18 @@ class NumericSimilarity(FunctionEvaluator):
         )
 
 
+class SymbolicMath(FunctionEvaluator):
+    def __init__(self, display_name: str | None = None):
+        """
+        Initialize the SymbolicMath function evaluator.
+        """
+        super().__init__(
+            function_name=FunctionEvalTypeId.SYMBOLIC_MATH.value,
+            function_arguments={},
+            display_name=display_name,
+        )
+
+
 class EmbeddingSimilarity(FunctionEvaluator):
     def __init__(self, display_name: str | None = None):
         """
@@ -546,13 +558,25 @@ class OneLine(FunctionEvaluator):
 
 
 class CustomCodeEval(FunctionEvaluator):
-    def __init__(self, code: str, display_name: str | None = None):
+    def __init__(
+        self,
+        code: str,
+        display_name: str | None = None,
+        *,
+        language: str | None = None,
+        code_provenance: str | None = None,
+    ):
         """
         Initialize the Custom code evaluator.
 
         Args:
             code (str): The custom code to be executed.
+            display_name (str | None): Optional display name.
+            language (str | None): Explicit language ('python' or 'javascript').
+            code_provenance (str | None): Selected-code provenance.
         """
+        self._language = language
+        self._code_provenance = code_provenance
         super().__init__(
             function_name=FunctionEvalTypeId.CUSTOM_CODE_EVAL.value,
             function_arguments={
@@ -560,6 +584,18 @@ class CustomCodeEval(FunctionEvaluator):
             },
             display_name=display_name,
         )
+
+    def _invoke_operator(self, operator, **kwargs):
+        from .functions import custom_code_eval
+
+        if operator is custom_code_eval:
+            return operator(
+                code=self._function_arguments["code"],
+                language=self._language,
+                _code_provenance=self._code_provenance,
+                _input_data=kwargs,
+            )
+        return super()._invoke_operator(operator, **kwargs)
 
 
 class JsonSchema(FunctionEvaluator):
@@ -962,6 +998,28 @@ class RegexPiiDetection(FunctionEvaluator):
         """Initialize the RegexPiiDetection evaluator. Regex-based PII detection."""
         super().__init__(
             function_name=FunctionEvalTypeId.REGEX_PII_DETECTION.value,
+            function_arguments={"detect_types": detect_types},
+            display_name=display_name,
+        )
+
+
+class SecretKeyDetection(FunctionEvaluator):
+    def __init__(
+        self, detect_types: list[str] | None = None, display_name: str | None = None
+    ):
+        super().__init__(
+            function_name=FunctionEvalTypeId.SECRET_KEY_DETECTION.value,
+            function_arguments={"detect_types": detect_types},
+            display_name=display_name,
+        )
+
+
+class PromptInjectionDetection(FunctionEvaluator):
+    def __init__(
+        self, detect_types: list[str] | None = None, display_name: str | None = None
+    ):
+        super().__init__(
+            function_name=FunctionEvalTypeId.PROMPT_INJECTION_DETECTION.value,
             function_arguments={"detect_types": detect_types},
             display_name=display_name,
         )

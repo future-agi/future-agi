@@ -6,7 +6,8 @@ a row says nothing about the prompt being tried, so it must neither score nor
 stop the run: an error out of ``evaluate`` used to fail the trial into a
 retryable error, and every retry graded and charged the other rows again.
 Only a baseline (the whole dataset) where nothing at all was measured stops
-the run, and it stops for good.
+the run, and it stops for good. If a row's model call failed instead, the
+stop is that failure, which the run activity retries.
 """
 
 from unittest.mock import AsyncMock, Mock
@@ -71,7 +72,7 @@ def optimise(monkeypatch):
     from ee.agenthub.fix_your_agent import fix_your_agent
     from ee.agenthub.fix_your_agent.direct_evaluator import DirectEvaluator
 
-    seen = {"graded": [], "passes": 0, "trials": []}
+    seen = {"graded": [], "passes": 0, "trials": [], "results": []}
 
     def judge(**kwargs):
         question = kwargs["mappings"]["question"]
@@ -84,7 +85,9 @@ def optimise(monkeypatch):
 
     def counted(self, inputs):
         seen["passes"] += 1
-        return real_evaluate(self, inputs)
+        results = real_evaluate(self, inputs)
+        seen["results"].append(results)
+        return results
 
     monkeypatch.setattr("model_hub.views.utils.evals.run_eval_func", judge)
     monkeypatch.setattr(
@@ -170,3 +173,59 @@ def test_a_pass_with_nothing_measured_stops_for_good(optimise):
     terminal = terminal_evaluation_denial(stopped.value)
     assert terminal.non_retryable is True
     assert str(_refusal()) in str(terminal)
+
+
+def test_rows_refused_whole_as_too_large_still_stop_for_good(optimise, monkeypatch):
+    from ee.agenthub.fix_your_agent.direct_evaluator import DirectEvaluator
+    from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
+    from tfc.utils.evaluation_denials import NothingMeasured
+
+    # Refused before anything is sent: each row is left out as a whole.
+    refuse = Mock(side_effect=_refusal())
+    monkeypatch.setattr(DirectEvaluator, "_fill_template", refuse)
+
+    with pytest.raises(NothingMeasured) as stopped:
+        optimise(_rows("row one", "row three"))
+
+    (baseline,) = optimise.seen["results"]
+    codes = [row.metadata["not_measured_code"] for row in baseline]
+    assert codes == ["input_too_large_not_sent", "input_too_large_not_sent"]
+    assert optimise.seen["graded"] == []
+    assert optimise.seen["trials"] == []
+    assert stopped.value.code == "input_too_large_not_sent"
+    assert str(_refusal()) in str(stopped.value)
+    assert terminal_evaluation_denial(stopped.value).non_retryable is True
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [("row one", "row three"), (TOO_LARGE, "row one")],
+    ids=["every-call-failed", "first-row-too-large"],
+)
+def test_a_baseline_whose_model_calls_failed_stops_to_be_retried(
+    optimise, monkeypatch, rows
+):
+    from ee.agenthub.fix_your_agent.direct_evaluator import (
+        DirectEvaluator,
+        ExecutionModelCallFailed,
+    )
+    from tfc.utils.evaluation_denials import EvaluationDenied
+
+    async def provider_down(self, prompt):
+        if TOO_LARGE in prompt:
+            return "an answer"
+        raise ExecutionModelCallFailed("model call failed: Timeout: provider down")
+
+    monkeypatch.setattr(DirectEvaluator, "_call_llm_async", provider_down)
+
+    with pytest.raises(ExecutionModelCallFailed) as stopped:
+        optimise(_rows(*rows))
+
+    assert stopped.value.code == "model_call_failed"
+    assert "provider down" in str(stopped.value)
+    # Both run activities make only an EvaluationDenied terminal, so this one
+    # is left to the activity's retry policy.
+    assert not isinstance(stopped.value, EvaluationDenied)
+    # Raised from the baseline: no empty baseline stands in, no trial runs.
+    assert optimise.seen["passes"] == 1
+    assert optimise.seen["trials"] == []

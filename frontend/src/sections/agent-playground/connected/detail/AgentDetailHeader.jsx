@@ -20,6 +20,7 @@ import UploadVersionDialog from "./UploadVersionDialog";
 import { newVersionAction } from "./newVersionAction";
 import AgentMoreMenu from "./AgentMoreMenu";
 import { LineSkeleton, Pill } from "./bits";
+import { noCodeChangesLabel } from "./versionLabels";
 import {
   MONO,
   ago,
@@ -47,7 +48,7 @@ function SourceBadge({ source }) {
           <PlatformLogo id={source} name={label} />
         ) : (
           SOURCE_ICONS[source] && (
-            <Iconify icon={SOURCE_ICONS[source]} width={14} />
+            <Iconify icon={SOURCE_ICONS[source]} width={13} />
           )
         )}
         {logo?.type === "wordmark" ? null : label}
@@ -58,12 +59,8 @@ function SourceBadge({ source }) {
 
 SourceBadge.propTypes = { source: PropTypes.string.isRequired };
 
-const environmentsText = (count) => {
-  if (count === 0) return "No environment yet";
-  return `${count} environment${count === 1 ? "" : "s"}`;
-};
-
-function NewVersionButton({ agent }) {
+// `onMade` gets the id of a version this button actually created.
+export function NewVersionButton({ agent, onMade }) {
   const { enqueueSnackbar } = useSnackbar();
   const { role } = useAuthContext();
   const canEdit = !!RolePermission.SIMULATION_AGENT[PERMISSIONS.UPDATE][role];
@@ -76,12 +73,20 @@ function NewVersionButton({ agent }) {
       { kind: "sync" },
       {
         onSuccess: (data) => {
+          if (!data.up_to_date) onMade?.(data.version.id);
           const label = data.version.version_name_display;
           const current = isProviderSource(agent.source)
             ? `${label} already matches what's on ${sourceLabel(agent.source)}`
             : `${label} is already at the latest commit`;
+          const unchanged = noCodeChangesLabel(
+            data.version.no_code_changes_from,
+          );
           enqueueSnackbar(
-            data.up_to_date ? current : `${label} created; it is being checked`,
+            data.up_to_date
+              ? current
+              : `${label} created; it is being checked${
+                  unchanged ? `. ${unchanged}` : ""
+                }`,
             { variant: data.up_to_date ? "info" : "success" },
           );
         },
@@ -101,7 +106,7 @@ function NewVersionButton({ agent }) {
       size="small"
       color="inherit"
       disabled={disabled}
-      startIcon={<Iconify icon={next.icon} width={16} />}
+      startIcon={<Iconify icon={next.icon} width={14} />}
       onClick={() => (next.kind === "sync" ? sync() : setAdding(true))}
     >
       {next.label}
@@ -122,19 +127,32 @@ function NewVersionButton({ agent }) {
           agent={agent}
           open
           onClose={() => setAdding(false)}
+          onMade={onMade}
         />
       )}
       {adding && next.kind === "manual" && (
-        <AddVersionDialog agent={agent} open onClose={() => setAdding(false)} />
+        <AddVersionDialog
+          agent={agent}
+          open
+          onClose={() => setAdding(false)}
+          onMade={onMade}
+        />
       )}
       {adding && next.kind === "edit" && (
-        <SyncAgentDialog agent={agent} onClose={() => setAdding(false)} />
+        <SyncAgentDialog
+          agent={agent}
+          onClose={() => setAdding(false)}
+          onMade={onMade}
+        />
       )}
     </>
   );
 }
 
-NewVersionButton.propTypes = { agent: PropTypes.object.isRequired };
+NewVersionButton.propTypes = {
+  agent: PropTypes.object.isRequired,
+  onMade: PropTypes.func,
+};
 
 function SyncedAt({ checkedAt, intervalSeconds }) {
   const tip = syncTooltip(intervalSeconds);
@@ -160,15 +178,11 @@ SyncedAt.propTypes = {
 
 /**
  * Back, name and source pill; then where the agent lives · when it was
- * connected · how many environments test it. On the right: the version the
+ * connected · when it last synced. The environment count lives on the
+ * Environments tab. On the right: the version the
  * page shows, how a new version arrives (coming soon) and the More menu.
  */
-export default function AgentDetailHeader({
-  agent,
-  onBack,
-  onOpenEnvironments,
-  action,
-}) {
+export default function AgentDetailHeader({ agent, onBack, action }) {
   const navigate = useNavigate();
   const isCode = agent.agentKind === "source";
   const { source, managedBy, managedByEnvironment } = agent;
@@ -181,7 +195,6 @@ export default function AgentDetailHeader({
       agent.livekitAgentName ||
       agent.livekitUrl ||
       null;
-  const envs = environmentsText(agent.environmentCount);
   const pieces = [
     where && (
       <Box component="span" key="where" sx={{ fontFamily: MONO }}>
@@ -196,25 +209,6 @@ export default function AgentDetailHeader({
         intervalSeconds={agent.sourceCheckIntervalSeconds}
       />
     ),
-    envs &&
-      (onOpenEnvironments && agent.environmentCount ? (
-        <Box
-          component="span"
-          key="envs"
-          role="link"
-          tabIndex={0}
-          onClick={onOpenEnvironments}
-          onKeyDown={(e) => e.key === "Enter" && onOpenEnvironments()}
-          sx={{
-            cursor: "pointer",
-            "&:hover": { color: "text.primary", textDecoration: "underline" },
-          }}
-        >
-          {envs}
-        </Box>
-      ) : (
-        envs
-      )),
     managedByEnvironment && !managedBy && (
       <Box component="span" key="managed" data-testid="agent-managed-by">
         Managed by an environment
@@ -243,7 +237,7 @@ export default function AgentDetailHeader({
     <PageHeader
       back={
         <IconButton size="small" onClick={onBack} aria-label="Back">
-          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={18} />
         </IconButton>
       }
       title={agent.name}
@@ -273,7 +267,6 @@ export default function AgentDetailHeader({
 AgentDetailHeader.propTypes = {
   agent: PropTypes.object.isRequired,
   onBack: PropTypes.func.isRequired,
-  onOpenEnvironments: PropTypes.func,
   action: PropTypes.node,
 };
 
@@ -284,7 +277,7 @@ export function AgentDetailHeaderSkeleton({ onBack }) {
       <PageHeader
         back={
           <IconButton size="small" onClick={onBack} aria-label="Back">
-            <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+            <Iconify icon="solar:alt-arrow-left-linear" width={18} />
           </IconButton>
         }
         title={

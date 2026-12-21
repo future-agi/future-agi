@@ -11,9 +11,11 @@ import {
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ErrorState from "src/components/error-state";
 import { useAgentScanLogs } from "src/api/simulate-environments/sandboxLogs";
+import { normalizeSubfolder } from "src/api/simulate-environments/preflightPayload";
 import { LogsDrawer } from "src/sections/simulate/components/logs";
 import Field from "src/sections/simulate/environments/components/Field";
 import CodeEnvValues from "src/sections/simulate/environments/buildDrawer/forms/CodeEnvValues";
+import { Field as FormField } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
 import { TextLink } from "./connectBits";
 import { frameworkLabel } from "./frameworkLabels";
 import { MONO } from "./connectStyles";
@@ -21,16 +23,44 @@ import { MONO } from "./connectStyles";
 const SEARCH_FROM = 6;
 
 const searchText = (agent) =>
-  [agent.name, frameworkLabel(agent.framework), agent.subfolder, agent.entry]
+  [
+    agent.name,
+    frameworkLabel(agent.framework, agent.entry),
+    agent.subfolder,
+    agent.entry,
+  ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
 
+const UNCOUNTED_TOOL_FRAMEWORKS = new Set([
+  "unknown",
+  "none",
+  "other",
+  "custom_loop",
+]);
+
+const hasUncountedTools = (agent) => {
+  const tools = agent?.estimates?.tools;
+  if (tools == null || agent?.estimates?.tools_counted === false) return true;
+  if (tools !== 0) return false;
+  const frameworkName = agent?.framework?.name;
+  return (
+    !frameworkName ||
+    UNCOUNTED_TOOL_FRAMEWORKS.has(frameworkName) ||
+    agent.confidence === "low"
+  );
+};
+
 const estimateLine = (agent) => {
   const parts = [];
-  if (agent.estimates) {
+  if (agent?.estimates) {
     const { tools, prompt_files: prompts } = agent.estimates;
-    parts.push(`about ${tools} tool${tools === 1 ? "" : "s"}`);
+    if (hasUncountedTools(agent)) {
+      parts.push("tools not counted yet");
+    } else {
+      parts.push(`about ${tools} tool${tools === 1 ? "" : "s"}`);
+    }
     if (prompts != null)
       parts.push(`${prompts} prompt file${prompts === 1 ? "" : "s"}`);
   }
@@ -86,6 +116,7 @@ export function FoundAgents({
       retrying={Boolean(scanLogQuery.isFetching)}
       title={scanLog?.title || "Code scan"}
       subtitle={logSubtitle}
+      backLabel="Back to connect agent"
       emptyText="No sandbox log recorded for this scan yet."
       onDownload={scanLog ? scanLogQuery.download : undefined}
       onLoadMore={scanLogQuery.hasMore ? scanLogQuery.loadMore : undefined}
@@ -222,7 +253,7 @@ export function FoundAgents({
                       <Typography
                         sx={{ typography: "s3", color: "text.secondary" }}
                       >
-                        {frameworkLabel(agent.framework)}
+                        {frameworkLabel(agent.framework, agent.entry)}
                       </Typography>
                     </Stack>
                     <Typography
@@ -283,8 +314,17 @@ FoundAgents.propTypes = {
   onRetry: PropTypes.func,
 };
 
-/** A folder the scan missed, named by hand. */
-export function ManualAgent({ subfolder, onSubfolder, onBack, error = null }) {
+/** A folder the scan missed, named by hand, and the file that starts it. */
+export function ManualAgent({
+  subfolder,
+  onSubfolder,
+  onBack,
+  error = null,
+  entry = "",
+  onEntry,
+  entryError = null,
+}) {
+  const folder = normalizeSubfolder(subfolder);
   return (
     <Stack spacing={1}>
       <Field
@@ -296,6 +336,17 @@ export function ManualAgent({ subfolder, onSubfolder, onBack, error = null }) {
         helper="Relative to the repository root."
         error={error}
       />
+      {onEntry && (
+        <Field
+          label="Entry file"
+          mono
+          placeholder={folder ? `${folder}/main.py` : "main.py"}
+          value={entry}
+          onChange={onEntry}
+          helper="Optional. The file that starts the agent, relative to the repository root."
+          error={entryError}
+        />
+      )}
       <TextLink onClick={onBack} sx={{ alignSelf: "flex-start" }}>
         Back to the agents we found
       </TextLink>
@@ -307,6 +358,9 @@ ManualAgent.propTypes = {
   onSubfolder: PropTypes.func.isRequired,
   onBack: PropTypes.func.isRequired,
   error: PropTypes.node,
+  entry: PropTypes.string,
+  onEntry: PropTypes.func,
+  entryError: PropTypes.node,
 };
 
 /**
@@ -317,10 +371,19 @@ export function AgentDetails({
   name,
   onName,
   envNames,
+  requiredEnvNames = [],
+  missingEnvNames = [],
+  rejectedEnvNames = [],
+  choiceGroups = [],
+  requiredChoices = [],
   values,
   onValue,
   extra,
   onExtra,
+  secretFiles = [],
+  onSecretFiles,
+  credentialFileMissing = false,
+  envSources = {},
 }) {
   const onValues = (next) => {
     Object.entries(next).forEach(([envName, value]) => {
@@ -331,8 +394,8 @@ export function AgentDetails({
       .forEach((envName) => onValue(envName, ""));
   };
   return (
-    <Stack spacing={1.5}>
-      <Field
+    <Stack spacing={1.75}>
+      <FormField
         label="Name"
         required
         value={name}
@@ -341,10 +404,19 @@ export function AgentDetails({
       />
       <CodeEnvValues
         names={envNames}
+        requiredNames={requiredEnvNames}
+        missingNames={missingEnvNames}
+        rejectedNames={rejectedEnvNames}
+        choiceGroups={choiceGroups}
+        requiredChoices={requiredChoices}
         values={values}
         onValues={onValues}
         extra={extra}
         onExtra={onExtra}
+        secretFiles={secretFiles}
+        onSecretFiles={onSecretFiles}
+        credentialFileMissing={credentialFileMissing}
+        envSources={envSources}
       />
     </Stack>
   );
@@ -353,8 +425,19 @@ AgentDetails.propTypes = {
   name: PropTypes.string.isRequired,
   onName: PropTypes.func.isRequired,
   envNames: PropTypes.arrayOf(PropTypes.string).isRequired,
+  requiredEnvNames: PropTypes.arrayOf(PropTypes.string),
+  missingEnvNames: PropTypes.arrayOf(PropTypes.string),
+  rejectedEnvNames: PropTypes.arrayOf(PropTypes.string),
+  choiceGroups: PropTypes.array,
+  requiredChoices: PropTypes.array,
   values: PropTypes.object.isRequired,
   onValue: PropTypes.func.isRequired,
   extra: PropTypes.arrayOf(PropTypes.string).isRequired,
   onExtra: PropTypes.func.isRequired,
+  secretFiles: PropTypes.array,
+  onSecretFiles: PropTypes.func,
+  credentialFileMissing: PropTypes.bool,
+  envSources: PropTypes.objectOf(
+    PropTypes.oneOfType([PropTypes.string, PropTypes.arrayOf(PropTypes.string)]),
+  ),
 };

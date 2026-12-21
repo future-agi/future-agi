@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
+  Button,
   Chip,
   Divider,
   IconButton,
@@ -347,7 +348,11 @@ function inferFrameRole(shot, matchedStep) {
   return null;
 }
 
-export default function VisualReplayPane({ visualEvidence, turns = [] }) {
+export default function VisualReplayPane({
+  visualEvidence,
+  turns = [],
+  onOpenProviderReplay = null,
+}) {
   const videoRef = useRef(null);
   const seekingFromStepRef = useRef(false);
   const ignoreTimeUpdateUntilRef = useRef(0);
@@ -463,6 +468,34 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
   const worksByLabel =
     visualEvidence.works_by === "screen" ? "Screen" : "Page";
   const guards = visualEvidence.cua_guards || null;
+  const isBotChallenge =
+    guards?.measurement_status === "bot_challenge" ||
+    guards?.bot_challenge_detected === true ||
+    visualEvidence?.surface_measurement_status === "bot_challenge" ||
+    visualEvidence?.measurement_status === "bot_challenge";
+  const botChallengeStep =
+    guards?.bot_challenge_step ?? visualEvidence?.bot_challenge_step ?? null;
+  const remoteBrowser = visualEvidence?.remote_browser || null;
+  const providerReplayRef =
+    typeof remoteBrowser?.replay_ref === "string" &&
+    remoteBrowser.replay_ref.trim()
+      ? remoteBrowser.replay_ref.trim()
+      : null;
+  const providerViewerUrl = isSafeMediaUrl(remoteBrowser?.viewer_url)
+    ? remoteBrowser.viewer_url
+    : null;
+  const canOpenProviderReplay = Boolean(
+    providerReplayRef &&
+      (typeof onOpenProviderReplay === "function" || providerViewerUrl),
+  );
+  const handleOpenProviderReplay = () => {
+    if (!providerReplayRef) return;
+    if (typeof onOpenProviderReplay === "function") {
+      onOpenProviderReplay(providerReplayRef);
+    } else if (providerViewerUrl) {
+      window.open(providerViewerUrl, "_blank", "noopener,noreferrer");
+    }
+  };
   const actionCounts = visualEvidence.action_counts || {};
   const videoUrl = isSafeMediaUrl(visualEvidence.video_url) ? visualEvidence.video_url : null;
   const nonBeforeShots = orderedShots.filter(
@@ -739,7 +772,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                   size="small"
                   variant="outlined"
                   data-testid="replay-persona-chip"
-                  icon={<Iconify icon="solar:user-circle-linear" width={14} />}
+                  icon={<Iconify icon="solar:user-circle-linear" width={13} />}
                   label={
                     persona.role ? `${persona.name} · ${persona.role}` : persona.name
                   }
@@ -778,6 +811,16 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
           ) : null}
         </Box>
       )}
+      {isBotChallenge && (
+        <Alert
+          severity="warning"
+          data-testid="visual-replay-bot-challenge-banner"
+        >
+          {typeof botChallengeStep === "number"
+            ? `Unmeasured — bot challenge at step ${botChallengeStep}`
+            : "Unmeasured — bot challenge detected"}
+        </Alert>
+      )}
       {/* Browser / Screen Replay Frame */}
       <Box
         sx={{
@@ -812,7 +855,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                 flex: 1,
                 minWidth: 0,
                 fontFamily: "monospace",
-                fontSize: 12,
+                fontSize: 11,
                 color: "grey.300",
                 bgcolor: "grey.900",
                 px: 1.25,
@@ -831,7 +874,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
               onClick={() => navigator.clipboard?.writeText(currentUrl)}
               sx={{ color: "grey.400", p: 0.25 }}
             >
-              <Iconify icon="solar:copy-linear" width={14} />
+              <Iconify icon="solar:copy-linear" width={13} />
             </IconButton>
           </Tooltip>
           {headlessActions.length > 0 && (
@@ -902,6 +945,28 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
               data-testid="replay-rlds-chip"
               label={rldsLabelParts.join(" · ")}
             />
+          )}
+          {canOpenProviderReplay && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<Iconify icon="solar:play-circle-linear" width={13} />}
+              onClick={handleOpenProviderReplay}
+              data-testid="provider-replay-button"
+              sx={{
+                color: "grey.100",
+                borderColor: "grey.600",
+                py: 0.25,
+                px: 1,
+                flexShrink: 0,
+                "&:hover": {
+                  borderColor: "grey.400",
+                  bgcolor: "action.hover",
+                },
+              }}
+            >
+              Provider replay
+            </Button>
           )}
         </Stack>
 
@@ -1016,7 +1081,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                         borderRadius: 0.75,
                         bgcolor: "rgba(2,6,23,0.85)",
                         color: "grey.200",
-                        fontSize: 11,
+                        fontSize: 10,
                         lineHeight: 1.45,
                         overflowX: "auto",
                         maxHeight: 180,
@@ -1036,7 +1101,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                         borderRadius: 0.75,
                         bgcolor: "rgba(244,63,94,0.12)",
                         color: "error.light",
-                        fontSize: 11,
+                        fontSize: 10,
                         lineHeight: 1.4,
                         overflowX: "auto",
                         maxHeight: 120,
@@ -1055,7 +1120,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                         borderRadius: 0.75,
                         bgcolor: "rgba(16,185,129,0.12)",
                         color: "success.light",
-                        fontSize: 11,
+                        fontSize: 10,
                         lineHeight: 1.4,
                         overflowX: "auto",
                         maxHeight: 160,
@@ -1074,7 +1139,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                         borderRadius: 0.75,
                         bgcolor: "rgba(2,6,23,0.75)",
                         color: "grey.300",
-                        fontSize: 11,
+                        fontSize: 10,
                         overflowX: "auto",
                         maxHeight: 120,
                         whiteSpace: "pre-wrap",
@@ -1147,7 +1212,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
             />
           ) : (
             <Stack alignItems="center" spacing={1} sx={{ color: "grey.400", py: 6 }}>
-              <Iconify icon="solar:videocamera-record-linear" width={28} />
+              <Iconify icon="solar:videocamera-record-linear" width={25} />
               <Typography variant="caption">
                 No video or keyframe captured for this step
               </Typography>
@@ -1201,7 +1266,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
           >
             <Iconify
               icon={playing ? "solar:pause-bold" : "solar:play-bold"}
-              width={16}
+              width={14}
             />
           </IconButton>
 
@@ -1229,7 +1294,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                     data-testid="replay-prev-step"
                     sx={{ color: "grey.200", p: 0.25, "&.Mui-disabled": { color: "grey.600" } }}
                   >
-                    <Iconify icon="solar:alt-arrow-left-linear" width={16} />
+                    <Iconify icon="solar:alt-arrow-left-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -1243,7 +1308,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                     data-testid="replay-next-step"
                     sx={{ color: "grey.200", p: 0.25, "&.Mui-disabled": { color: "grey.600" } }}
                   >
-                    <Iconify icon="solar:alt-arrow-right-linear" width={16} />
+                    <Iconify icon="solar:alt-arrow-right-linear" width={14} />
                   </IconButton>
                 </span>
               </Tooltip>
@@ -1600,6 +1665,42 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
               color={guards.stuck_loop_detected ? "warning" : "default"}
               label={`Stuck loop: ${guards.stuck_loop_detected ? "Detected" : "No"}`}
             />
+            {guards.write_blocked_count != null && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={guards.write_blocked_count > 0 ? "warning" : "default"}
+                data-testid="guard-chip-write-blocked"
+                label={`Write blocked: ${guards.write_blocked_count}`}
+              />
+            )}
+            {guards.ssrf_blocked_count != null && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color={guards.ssrf_blocked_count > 0 ? "error" : "default"}
+                data-testid="guard-chip-ssrf-blocked"
+                label={`SSRF blocked: ${guards.ssrf_blocked_count}`}
+              />
+            )}
+            {guards.subresource_dropped_count != null && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color="default"
+                data-testid="guard-chip-subresource-dropped"
+                label={`Subresource dropped: ${guards.subresource_dropped_count}`}
+              />
+            )}
+            {guards.telemetry_blocked_count != null && (
+              <Chip
+                size="small"
+                variant="outlined"
+                color="default"
+                data-testid="guard-chip-telemetry-blocked"
+                label={`Telemetry blocked: ${guards.telemetry_blocked_count}`}
+              />
+            )}
           </Stack>
           {Array.isArray(guards.cua_sublayers) && guards.cua_sublayers.length > 0 && (
             <Alert severity="warning" sx={{ mt: 1, py: 0.25 }}>
@@ -1685,7 +1786,7 @@ export default function VisualReplayPane({ visualEvidence, turns = [] }) {
                 <Typography
                   variant="body2"
                   noWrap
-                  sx={{ flex: 1, fontFamily: "monospace", fontSize: 12 }}
+                  sx={{ flex: 1, fontFamily: "monospace", fontSize: 11 }}
                 >
                   {stepLabel(step)}
                 </Typography>
@@ -1795,6 +1896,16 @@ VisualReplayPane.propTypes = {
     allowed_sites: PropTypes.arrayOf(PropTypes.string),
     action_counts: PropTypes.object,
     headless_actions: PropTypes.arrayOf(PropTypes.object),
+    remote_browser: PropTypes.shape({
+      provider: PropTypes.string,
+      session_id: PropTypes.string,
+      replay_ref: PropTypes.string,
+      viewer_url: PropTypes.string,
+    }),
+    surface_measurement_status: PropTypes.string,
+    measurement_status: PropTypes.string,
+    bot_challenge_step: PropTypes.number,
   }),
   turns: PropTypes.arrayOf(PropTypes.object),
+  onOpenProviderReplay: PropTypes.func,
 };

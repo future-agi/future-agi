@@ -16,6 +16,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, NamedTuple
 
+from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from temporalio.exceptions import ApplicationError
 
@@ -24,7 +25,9 @@ from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Cell, Column, Dataset
 from tfc.routers import force_primary
+from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 from tracer.models.project import Project
+from tracer.services.clickhouse.v2.span_reader import ConflictingSpanOwnerError
 
 SCOPE_VERSION = 1
 DENIED_ERROR_TYPE = "DatasetExportDenied"
@@ -39,10 +42,16 @@ class _Scope(NamedTuple):
 def workspace_scope_q(field_name: str, workspace: Any, organization: Any) -> Q:
     """Rows of ``workspace`` through ``field_name``; no filter without one.
 
+    Without a workspace, a request that reads no workspace rows gets no row;
+    anywhere else (the export worker, an Admin or Owner who resolved none)
+    the organization filter is the whole scope.
+
     A default workspace also sees the organization's other default workspaces
     and rows with no workspace.
     """
     if not workspace:
+        if withholds_workspace_rows():
+            return no_rows_q()
         return Q()
 
     if getattr(workspace, "is_default", False):
@@ -125,12 +134,47 @@ def _actor_holds_scope(
     return bool(user.can_write_to_workspace(workspace))
 
 
-def _lock_dataset_then_project(dataset_id: Any, project_id: Any) -> None:
-    # Every chunk locks in this order: the dataset first, then the project.
+def _lock_export_scope_rows(
+    dataset_id: Any,
+    project_id: Any,
+    *,
+    organization_id: uuid.UUID,
+    workspace_id: uuid.UUID | None,
+    user_id: uuid.UUID,
+) -> None:
+    # Every chunk locks in a fixed order: dataset, project, the actor's
+    # organization membership, then workspace and workspace membership (when
+    # scoped) — matching ``WorkspaceManagementView.delete`` (which locks
+    # OrganizationMembership before Workspace) so concurrent workspace
+    # deactivation or membership revocation serializes without deadlocking.
+    from accounts.models.organization_membership import OrganizationMembership
+    from accounts.models.workspace import WorkspaceMembership
+
     datasets = Dataset.no_workspace_objects.using("default")
     projects = Project.no_workspace_objects.using("default")
     list(datasets.select_for_update(no_key=True).filter(pk=dataset_id).values("pk"))
     list(projects.select_for_update(no_key=True).filter(pk=project_id).values("pk"))
+    org_memberships = OrganizationMembership._base_manager.using("default")
+    list(
+        org_memberships.select_for_update(no_key=True)
+        .filter(user_id=user_id, organization_id=organization_id)
+        .order_by("pk")
+        .values("pk")
+    )
+    if workspace_id is not None:
+        workspaces = Workspace.no_workspace_objects.using("default")
+        list(
+            workspaces.select_for_update(no_key=True)
+            .filter(pk=workspace_id)
+            .values("pk")
+        )
+        ws_memberships = WorkspaceMembership._base_manager.using("default")
+        list(
+            ws_memberships.select_for_update(no_key=True)
+            .filter(user_id=user_id, workspace_id=workspace_id)
+            .order_by("pk")
+            .values("pk")
+        )
 
 
 def verify_export_scope(
@@ -151,9 +195,11 @@ def verify_export_scope(
     the organization and inside the scope's workspace rule. A payload with no
     scope is refused: no scope is derived from the dataset in its place.
 
-    With ``lock`` (inside the caller's transaction) the dataset row and then
-    the project row are locked FOR NO KEY UPDATE before the check, so neither
-    can leave the scope before the caller's writes commit.
+    With ``lock`` (inside the caller's transaction) the dataset, project,
+    organization membership, and (when workspace-scoped) workspace and
+    workspace membership rows are locked FOR NO KEY UPDATE in canonical order
+    before the check, so neither the target nor the actor's membership can
+    leave the scope before the caller's writes commit.
     """
     parsed = _parse_scope(scope, org_id)
     if parsed is None:
@@ -163,7 +209,13 @@ def verify_export_scope(
     organization_id, workspace_id, user_id = parsed
 
     if lock:
-        _lock_dataset_then_project(dataset_id, project_id)
+        _lock_export_scope_rows(
+            dataset_id,
+            project_id,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+        )
 
     with force_primary():
         organizations = Organization.objects.using("default")
@@ -192,31 +244,28 @@ def verify_export_scope(
 
 
 def is_export_refusal(error: BaseException) -> bool:
-    """Whether ``error`` is the refusal ``verify_export_scope`` raises."""
-    return isinstance(error, ApplicationError) and error.type == DENIED_ERROR_TYPE
+    """Whether ``error`` is a non-retryable export refusal."""
+    return (
+        isinstance(error, ApplicationError) and error.type == DENIED_ERROR_TYPE
+    ) or isinstance(error, ConflictingSpanOwnerError)
 
 
 def mark_refused_export_columns_failed(
     column_span_mapping_data: Any, *, dataset_id: Any, org_id: Any
 ) -> int:
-    """Set the Failed status on the columns a refused export maps span fields
-    into that hold no rows yet, so the refusal shows on the dataset. Returns
-    how many changed.
+    """Set the Failed status on the columns a refused export owns, so the
+    refusal shows on the dataset. Returns how many changed.
 
-    A column holds a row once it has a live cell, whatever that cell's status,
-    on a live row: an export writes each row with its cells in one
-    transaction. Every column the export created starts with none, as does an
-    existing column no row has reached, so those are marked. A column that
-    already holds rows, from an earlier export or any other writer, keeps its
-    status; so does a column this export created that an earlier chunk of the
-    same export has already filled. The refusal then shows only in the job's
-    failure (``refused_export_failure``).
+    When mappings carry ``created_by_export``, only columns flagged as created
+    by this export (``created_by_export is True``) are marked Failed, even if
+    an earlier chunk of the same export already populated cells in them;
+    pre-existing columns (``created_by_export is False``) are left unchanged.
 
-    Only the status of those columns changes, only from Completed, and only
-    for columns of the payload's dataset in the payload's organization. An
-    existing dataset's other columns, and a column in any other state (such
-    as one another job is running), are left alone. No row or cell is
-    written, and a payload whose ids do not parse changes nothing.
+    For legacy payloads that omit ``created_by_export``, falls back to marking
+    mapped Completed columns that hold no live rows yet.
+
+    The update runs under the dataset row's ``FOR NO KEY UPDATE`` lock so a
+    concurrent valid export cannot observe an unlocked status flip.
     """
     dataset_pk = _as_uuid(dataset_id)
     organization_pk = _as_uuid(org_id)
@@ -224,25 +273,49 @@ def mark_refused_export_columns_failed(
         return 0
     if not isinstance(column_span_mapping_data, list):
         return 0
-    column_pks = {
-        _as_uuid(mapping.get("column_id"))
+    dict_mappings = [
+        mapping
         for mapping in column_span_mapping_data
         if isinstance(mapping, dict) and mapping.get("span_field")
-    }
+    ]
+    if not dict_mappings:
+        return 0
+    has_ownership_flags = any(
+        "created_by_export" in mapping for mapping in dict_mappings
+    )
+    if has_ownership_flags:
+        column_pks = {
+            _as_uuid(mapping.get("column_id"))
+            for mapping in dict_mappings
+            if mapping.get("created_by_export") is True
+        }
+    else:
+        column_pks = {_as_uuid(mapping.get("column_id")) for mapping in dict_mappings}
     column_pks.discard(None)
     if not column_pks:
         return 0
-    holds_a_row = Cell.no_workspace_objects.filter(
-        column_id=OuterRef("pk"), row__deleted=False
-    )
-    columns = Column.no_workspace_objects.using("default").filter(
-        ~Exists(holds_a_row),
-        pk__in=column_pks,
-        dataset_id=dataset_pk,
-        dataset__organization_id=organization_pk,
-        status=StatusType.COMPLETED.value,
-    )
-    return columns.update(status=StatusType.FAILED.value)
+
+    with transaction.atomic(using="default"):
+        list(
+            Dataset.no_workspace_objects.using("default")
+            .select_for_update(no_key=True)
+            .filter(pk=dataset_pk, organization_id=organization_pk)
+            .values("pk")
+        )
+        filters: list[Any] = []
+        if not has_ownership_flags:
+            holds_a_row = Cell.no_workspace_objects.filter(
+                column_id=OuterRef("pk"), row__deleted=False
+            )
+            filters.append(~Exists(holds_a_row))
+        columns = Column.no_workspace_objects.using("default").filter(
+            *filters,
+            pk__in=column_pks,
+            dataset_id=dataset_pk,
+            dataset__organization_id=organization_pk,
+            status=StatusType.COMPLETED.value,
+        )
+        return columns.update(status=StatusType.FAILED.value)
 
 
 def refused_export_failure(
@@ -254,9 +327,12 @@ def refused_export_failure(
     target dataset and how many of its mapped columns were marked Failed
     (None when that mark could not be written). Ids and a count only, never a
     span or cell value; a dataset id that does not parse is recorded as None."""
-    details = error.details if isinstance(error, ApplicationError) else ()
-    first = details[0] if details else None
-    reason = first.get("reason") if isinstance(first, dict) else None
+    if isinstance(error, ConflictingSpanOwnerError):
+        reason: Any = "conflicting_span_owner"
+    else:
+        details = error.details if isinstance(error, ApplicationError) else ()
+        first = details[0] if details else None
+        reason = first.get("reason") if isinstance(first, dict) else None
     dataset_pk = _as_uuid(dataset_id)
     return _denied(
         str(reason),

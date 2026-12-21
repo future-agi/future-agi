@@ -53,7 +53,7 @@ function RerunOption({ icon, title, description, blocked, onSelect }) {
         },
       }}
     >
-      <Iconify icon={icon} width={16} sx={{ mt: "2px", flexShrink: 0 }} />
+      <Iconify icon={icon} width={14} sx={{ mt: "2px", flexShrink: 0 }} />
       <Box sx={{ minWidth: 0 }}>
         <Typography sx={{ typography: "s2", fontWeight: 600 }}>
           {title}
@@ -75,14 +75,15 @@ RerunOption.propTypes = {
 
 /**
  * What the run table shows once calls are ticked: how many, Clear, and the
- * Re-run menu. The calls can be made again inside this run, or their
- * scenarios run as a new simulation, each repeated `trials` times. Given
+ * Re-run menu. The calls can be made again inside this run, graded again
+ * inside this run (evals only, no new calls), or their scenarios run as a new
+ * simulation, each repeated `trials` times. Given
  * `onAsk`, it can also ask a question about the ticked calls.
  *
  * `resolveSelection` returns `{ keys, callIds }`: the scenarios and calls
  * behind the selection. It is read when the menu opens: for "all matching
  * calls" that means reading the calls the table never loaded, so the menu
- * waits for it before offering either re-run.
+ * waits for it before offering any re-run.
  */
 export default function RerunSelectionBar({
   selectedCalls,
@@ -94,6 +95,7 @@ export default function RerunSelectionBar({
   resolveSelection,
   onRerun,
   onRerunInRun = null,
+  onRerunEvalsInRun = null,
   onAsk = null,
   askDisabledReason = null,
   selectionKey = null,
@@ -174,6 +176,11 @@ export default function RerunSelectionBar({
     closeMenu();
     onRerunInRun(callIds);
   };
+  const regradeInRun = () => {
+    if (!ready) return;
+    closeMenu();
+    onRerunEvalsInRun(callIds);
+  };
 
   return (
     <Stack direction="row" alignItems="center" spacing={1} useFlexGap>
@@ -210,7 +217,7 @@ export default function RerunSelectionBar({
               disabled={!!askDisabledReason || asking}
               onClick={ask}
               startIcon={
-                <Iconify icon="solar:question-circle-linear" width={15} />
+                <Iconify icon="solar:question-circle-linear" width={14} />
               }
               sx={rerunButtonSx}
             >
@@ -242,8 +249,8 @@ export default function RerunSelectionBar({
             onClick={openMenu}
             aria-haspopup="menu"
             aria-expanded={!!anchor}
-            startIcon={<Iconify icon="solar:refresh-linear" width={15} />}
-            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={12} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={11} />}
             sx={rerunButtonSx}
           >
             {allMatching || scenarioCount == null
@@ -286,7 +293,7 @@ export default function RerunSelectionBar({
                   : `Re-run ${plural(scenarios, "scenario")}`}
             </Typography>
             {failed && (
-              <Button size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
+              <Button variant="outlined" size="small" onClick={readSelection} sx={{ minWidth: 0 }}>
                 Try again
               </Button>
             )}
@@ -300,6 +307,19 @@ export default function RerunSelectionBar({
                 description={`Makes ${ready ? `these ${plural(callIds.length, "call")}` : "the calls"} again inside this run. Their new results replace the old ones.`}
                 blocked={!ready}
                 onSelect={startInRun}
+              />
+              {!onRerunEvalsInRun && <Divider />}
+            </>
+          )}
+
+          {onRerunEvalsInRun && (
+            <>
+              <RerunOption
+                icon="solar:checklist-minimalistic-bold"
+                title="Re-run evals"
+                description={`Grades ${ready ? `these ${plural(callIds.length, "call")}` : "the calls"} again inside this run. No new calls are made.`}
+                blocked={!ready}
+                onSelect={regradeInRun}
               />
               <Divider />
             </>
@@ -379,6 +399,8 @@ RerunSelectionBar.propTypes = {
   resolveSelection: PropTypes.func.isRequired,
   onRerun: PropTypes.func.isRequired,
   onRerunInRun: PropTypes.func,
+  // Given, the ticked calls can be graded again inside this run.
+  onRerunEvalsInRun: PropTypes.func,
   // Given, the bar offers "Ask a question" about the ticked calls.
   onAsk: PropTypes.func,
   askDisabledReason: PropTypes.string,

@@ -17,10 +17,10 @@ from deploy.update.contracts import ReasonCode  # noqa: E402
 
 
 class DownloadTests(UpdaterCase):
-    def setup_download(self):
+    def setup_download(self, manifest=None):
         from deploy.update.download import Downloader
-        self.prepared = replace(prepare(default_v2(TARGET)), plan=self.plan())
-        manifest = default_v2(TARGET)
+        if manifest is None:
+            manifest = default_v2(TARGET)
         for item in self.plan()['components']:
             manifest['components'][item['component']]['image'] = item['target_image']
             manifest['components'][item['component']]['digest'] = item['target_digest']
@@ -113,10 +113,33 @@ class DownloadTests(UpdaterCase):
             self.downloader.download(replace(self.prepared, plan=plan))
         self.assertEqual(self.compose_calls(), [])
 
-    def test_production_download_does_not_stage_or_initialize(self):
-        self.build(mode='production')
-        self.setup_download()
-        receipt = self.downloader.download(self.prepared)
+    def test_production_download_after_removing_the_overlap_entry(self):
+        from deploy.update.envfile import example_keys
+        from deploy.update.install import VERSION_VARIABLES
+        from deploy.update.manifest import deployment_hashes
+        from deploy.update.plan import build_plan
+        from deploy.update.settings import load_settings
+        from deploy.update.trust import Verification
+
+        relative = "deploy/.env.production.example"
+        values = dict.fromkeys(example_keys(ROOT / relative), "fixture")
+        values.pop("AGENTCC_ADMIN_TOKEN_PREVIOUS", None)
+        values.update(dict.fromkeys(VERSION_VARIABLES, "v1.0.0"))
+        self.build(mode="production", values=values)
+        (self.root / relative).write_bytes((ROOT / relative).read_bytes())
+        manifest = default_v2(TARGET)
+        manifest["minimum_version"] = self.current
+        manifest["deployment"]["files"] = deployment_hashes(self.root, [relative])
+        self.setup_download(manifest)
+        plan = build_plan(
+            manifest,
+            Verification(True, method="keyless", signer="release-update-manifest.yml",
+                         tool="cosign"),
+            self.inst,
+            load_settings(self.root, {"FUTURE_AGI_UPDATE_POLICY": "minor"}, environ={}),
+        )
+        self.assertEqual(plan["missing_env_keys"], [])
+        receipt = self.downloader.download(replace(self.prepared, plan=plan))
         self.assertEqual(self.env_bytes(), self.original)
         self.assertTrue(receipt.images)
         self.assertTrue(all(call[0] == 'pull' for call in self.compose_calls()))

@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -168,8 +169,27 @@ class _ReaderCM:
             return {}
         if self._span.parent_span_id:  # roots only
             return {}
+        if project_ids is not None and str(self._span.project_id) not in {
+            str(p) for p in project_ids
+        }:
+            return {}
         pid = str(self._span.project_id) if self._span.project_id else None
         return {str(self._span.trace_id): (str(self._span.id), pid)}
+
+    def scope_by_ids(self, span_ids, *, project_ids=None):
+        ids = {str(s) for s in span_ids}
+        if self._span is None or str(self._span.id) not in ids:
+            return {}
+        if project_ids is not None and str(self._span.project_id) not in {
+            str(p) for p in project_ids
+        }:
+            return {}
+        return {
+            str(self._span.id): SimpleNamespace(
+                project_id=str(self._span.project_id),
+                trace_id=str(self._span.trace_id),
+            )
+        }
 
     def list_by_trace(self, trace_id, *, project_id=None):
         if self._span is None:
@@ -657,6 +677,59 @@ def test_collector_session_cross_project_denied(organization, workspace):
 
 
 @pytest.mark.django_db
+def test_collector_session_read_is_scoped_to_the_organization(organization, workspace):
+    """The CH session read is scoped to the org's live projects: a superset of
+    the PG tenant gate, which still runs on the result."""
+    from accounts.models.organization import Organization
+
+    project = _make_project(organization=organization, workspace=workspace)
+    deleted_project = _make_project(organization=organization, workspace=workspace)
+    Project.all_objects.filter(id=deleted_project.id).update(deleted=True)
+    other_org = Organization.objects.create(name="Other Org Session Scope")
+    other_project = _make_project(organization=other_org, workspace=None)
+    session_id = str(uuid.uuid4())
+    fields = {
+        session_id: {
+            "external_session_id": "ext-scoped",
+            "first_seen": None,
+            "project_id": str(project.id),
+            "bookmarked": False,
+            "display_name": None,
+        }
+    }
+
+    with mock.patch(SESSION_FIELDS_PATH, return_value=fields) as read:
+        resolved = helpers.resolve_source_object(
+            QueueItemSourceType.TRACE_SESSION.value,
+            session_id,
+            organization=organization,
+            workspace=workspace,
+        )
+
+    assert resolved is not None
+    assert str(resolved.project_id) == str(project.id)
+    read.assert_called_once()
+    assert read.call_args.args[0] == [session_id]
+    scope = set(read.call_args.kwargs["project_ids"])
+    assert str(project.id) in scope
+    assert str(deleted_project.id) not in scope
+    assert str(other_project.id) not in scope
+    assert "project_id" not in read.call_args.kwargs
+
+
+@pytest.mark.django_db
+def test_collector_session_without_organization_skips_the_unscoped_read():
+    """No organization: the tenant gate admits nothing, so no CH read runs."""
+    with mock.patch(SESSION_FIELDS_PATH) as read:
+        resolved = helpers.resolve_source_object(
+            QueueItemSourceType.TRACE_SESSION.value, str(uuid.uuid4())
+        )
+
+    assert resolved is None
+    read.assert_not_called()
+
+
+@pytest.mark.django_db
 def test_collector_session_content_renders_from_ch(organization, workspace, user):
     """Content of a collector session returns name/project_id/created_at from CH,
     NOT the deleted sentinel."""
@@ -1069,9 +1142,13 @@ def test_collector_trace_preview_renders_from_ch(organization, workspace, user):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_collector_trace_content_renders_from_ch(organization, workspace, user):
     """Content of a collector trace returns type=trace with the CH-resolved
-    root_span_id (the non-voice render focus) and the root span's fields."""
+    root_span_id (the non-voice render focus) and the root span's fields.
+
+    Trace content is also decided by the recording gate, which reads the
+    evidence of the trace; the store holds rows that name no call."""
     project = _make_project(organization=organization, workspace=workspace)
     queue = _queue(
         organization=organization, workspace=workspace, user=user, project=project
@@ -1262,10 +1339,14 @@ def test_for_items_read_count_is_bounded_by_projects_not_items():
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_trace_content_includes_project_source(organization, workspace, user):
     """A trace item in a voice (simulator-source) project carries ``project_source``
     so the FE renders the voice call UI instead of the raw trace tree. FAILS on
-    revert — the CH-native cutover dropped this key and regressed voice calls."""
+    revert — the CH-native cutover dropped this key and regressed voice calls.
+
+    The recording gate reads the evidence of the trace; the store holds rows that
+    name no call."""
     project = _make_project(organization=organization, workspace=workspace)
     project.source = ProjectSourceChoices.SIMULATOR.value
     project.save(update_fields=["source"])
@@ -1292,13 +1373,17 @@ def test_trace_content_includes_project_source(organization, workspace, user):
 
 
 @pytest.mark.django_db
+@pytest.mark.usefixtures("trace_evidence_names_nothing")
 def test_trace_content_project_source_none_when_project_unset(
     organization, workspace, user
 ):
     """A trace item with no denormalized project (NULL soft FK — e.g. a pre-backfill
     row or a CH-outage add) degrades to ``project_source=None``. The lookup must
     never raise: ``resolve_source_content`` wraps every branch in one try/except, so
-    a throw would collapse the whole item to the error sentinel."""
+    a throw would collapse the whole item to the error sentinel.
+
+    The recording gate reads the evidence of the trace; the store holds rows that
+    name no call."""
     project = _make_project(organization=organization, workspace=workspace)
     trace_id = str(uuid.uuid4())
     span = _make_chspan(project_id=project.id, trace_id=trace_id, parent_span_id="")

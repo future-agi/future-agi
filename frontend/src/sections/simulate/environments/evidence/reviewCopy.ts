@@ -42,6 +42,8 @@ export const HANDOFF_COPY = {
     `${agent} takes production traffic from ${project} now. Linking this project moves it here, and ${project} stops feeding its environments.`,
   moveAndContinue: "Move the link and continue",
   noAgent: "No agent with an environment can take this project yet.",
+  noAgentBody:
+    "Build an environment for a code agent first, then link this project to that agent.",
   agentsError: "Couldn't load your agents.",
   linkError: "Couldn't link that project",
   close: "Close",
@@ -399,6 +401,7 @@ export const ERROR_FEED_COPY = {
     `Nothing open in ${project} right now. New issues from this project show up here.`,
   noMatch: "No issues match your filters.",
   loadError: "Couldn't load Error Feed issues.",
+  timeoutDetail: "The request timed out. Try again.",
   situationsError: "Couldn't load this issue's situations.",
   reproduceNote:
     "Picked situations are drafted as regression scenarios and can be checked 3 times on today's agent before you add them. Names, numbers, emails and addresses are redacted before anything is saved.",
@@ -422,6 +425,8 @@ export const FAILING_CASES_COPY = {
     "Every evaluated scenario passed in this run. Pick an earlier run or add scenarios from another source.",
   noMatch: "No failing cases match your search.",
   loadError: "Couldn't load failing cases.",
+  timeoutDetail: "The request timed out. Try again.",
+  loadingCases: "Loading failing cases…",
   variationNote:
     "Each failing case becomes targeted variations with a different caller, wording and starting records, keeping the same goal and checks. You can check each variation on today's agent (1 trial each) before adding.",
   continueWith: (n: number) =>
@@ -429,4 +434,10 @@ export const FAILING_CASES_COPY = {
   openRun: (runNumber: number) => `Open Run #${runNumber} ↗`,
   selectAll: "Select all",
   clear: "Clear",
+};
+
+export const isRequestTimeout = (error: unknown) => {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { transportCode?: string; code?: string };
+  return err.transportCode === "ECONNABORTED" || err.code === "ECONNABORTED";
 };

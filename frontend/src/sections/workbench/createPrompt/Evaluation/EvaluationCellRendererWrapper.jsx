@@ -146,7 +146,8 @@ const EvaluationCellRendererWrapper = (params) => {
   const modelDetail = cellParams?.col?.model_detail;
   const modelType = modelDetail?.type;
 
-  const originType = column?.colDef?.originType;
+  const originType =
+    column?.colDef?.context?.originType ?? column?.colDef?.originType;
   const headerParams = column?.colDef?.headerComponentParams;
   const templateVersion = headerParams?.col?.template_version;
   const handleRun = cellParams?.col?.handleClick;

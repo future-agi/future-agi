@@ -470,12 +470,14 @@ def test_slim_page_renders_the_same_rows_and_columns(run, goals):
     assert by_id[str(calls[0].id)]["sub_goal_results"][1] == {
         "name": "Verifies",
         "passed": None,
+        "verdict": "skipped",
         "subject_kind": "task",
         "display_name": "Verifies",
     }
     assert by_id[str(calls[0].id)]["sub_goal_results"][-1] == {
         "name": "Applies",
         "passed": None,
+        "verdict": "skipped",
         "subject_kind": "task",
         "display_name": "Applies",
         "result": "unmeasured",
@@ -594,8 +596,9 @@ def test_unconfigured_call_provider_payload_fallback_in_python_and_sql(
     # Fetch after clearing the definition's provider so the just-saved
     # assertion cannot see the old related object from the fixture call.
     call = execution.calls.get(pk=calls[0].pk)
+    call.call_metadata = {}
     call.provider_call_data = payload
-    call.save(update_fields=["provider_call_data"])
+    call.save(update_fields=["call_metadata", "provider_call_data"])
     assert call_agent_provider(call) == expected
     call.refresh_from_db()
     assert call_agent_provider(call) == expected

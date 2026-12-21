@@ -5,13 +5,12 @@ import {
   Button,
   Checkbox,
   Chip,
-  Drawer,
   IconButton,
   InputAdornment,
   TextField,
   Typography,
 } from "@mui/material";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
 import {
   useInfiniteAnnotationLabelsList,
@@ -164,7 +163,7 @@ const AddLabelDrawerContent = ({
           Add Labels
         </Typography>
         <IconButton onClick={onClose} size="small">
-          <Iconify icon="solar:close-linear" width={20} />
+          <Iconify icon="solar:close-linear" width={18} />
         </IconButton>
       </Box>
 
@@ -213,7 +212,7 @@ const AddLabelDrawerContent = ({
               <InputAdornment position="start">
                 <Iconify
                   icon="solar:magnifier-linear"
-                  sx={{ color: "text.disabled", width: 16, height: 16 }}
+                  sx={{ color: "text.disabled", width: 14, height: 14 }}
                 />
               </InputAdornment>
             ),
@@ -324,7 +323,7 @@ const AddLabelDrawerContent = ({
         {/* Create new label */}
         <Button
           size="small"
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => setCreateLabelOpen(true)}
           disabled={!defaultQueue?.id}
           sx={{ alignSelf: "flex-start" }}
@@ -378,15 +377,13 @@ const AddLabelDrawer = ({
   agentDefinitionId,
   onLabelsChanged,
 }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="sm"
       open={open}
       onClose={onClose}
-      sx={coveredDrawerSx(covered)}
       PaperProps={{
-        sx: { width: 480, zIndex: 20 },
+        sx: { zIndex: 20 },
       }}
       ModalProps={{
         BackdropProps: {
@@ -403,7 +400,7 @@ const AddLabelDrawer = ({
           onLabelsChanged={onLabelsChanged}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

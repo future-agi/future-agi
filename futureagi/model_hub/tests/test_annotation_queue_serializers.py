@@ -11,6 +11,8 @@ pinpoints exactly which field/rule broke.
 """
 
 import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -19,10 +21,14 @@ from model_hub.serializers.annotation_queues import (
     AddQueueItemSerializer,
     AnnotationQueueListQuerySerializer,
     BulkRemoveItemsSerializer,
+    QueueAddItemsResultSerializer,
     QueueDefaultRequestSerializer,
     QueueExportToDatasetRequestSerializer,
     QueueHardDeleteRequestSerializer,
+    QueueItemListQuerySerializer,
+    QueueItemSerializer,
     QueueLabelRequestSerializer,
+    QueuePairSerializer,
     QueueRemoveMemberRequestSerializer,
     QueueStatusRequestSerializer,
 )
@@ -210,3 +216,100 @@ class TestAnnotationQueueListQuerySerializer:
         s = AnnotationQueueListQuerySerializer(data={"page_size": 0})
         assert not s.is_valid()
         assert "page_size" in s.errors
+
+
+class TestQueueItemListQuerySerializer:
+    def test_accepts_page_size(self):
+        s = QueueItemListQuerySerializer(data={"page_size": 50})
+        assert s.is_valid(), s.errors
+        assert s.validated_data["page_size"] == 50
+
+    def test_rejects_page_size_below_min(self):
+        s = QueueItemListQuerySerializer(data={"page_size": 0})
+        assert not s.is_valid()
+        assert "page_size" in s.errors
+
+
+class TestQueueAddItemsResultSerializer:
+    def test_serializes_structured_error_objects(self):
+        s = QueueAddItemsResultSerializer(
+            data={
+                "added": 0,
+                "duplicates": 0,
+                "errors": [
+                    {
+                        "source_type": "dataset_row",
+                        "source_id": _uuid(),
+                        "code": "not_found",
+                        "error": "Not found: dataset_row=123",
+                    }
+                ],
+                "queue_status": "active",
+            }
+        )
+        assert s.is_valid(), s.errors
+
+
+class TestQueueItemSourceIdAndPairSerializer:
+    def test_queue_item_to_representation_exposes_source_id(self):
+        row_id = uuid.uuid4()
+        span_id = uuid.uuid4()
+        serializer = QueueItemSerializer()
+
+        with patch(
+            "rest_framework.serializers.ModelSerializer.to_representation",
+            return_value={"source_type": "dataset_row"},
+        ):
+            out = serializer.to_representation(
+                SimpleNamespace(source_type="dataset_row", dataset_row_id=row_id)
+            )
+            assert out["source_id"] == str(row_id)
+
+        with patch(
+            "rest_framework.serializers.ModelSerializer.to_representation",
+            return_value={"source_type": "observation_span"},
+        ):
+            out = serializer.to_representation(
+                SimpleNamespace(
+                    source_type="observation_span", observation_span_id=span_id
+                )
+            )
+            assert out["source_id"] == str(span_id)
+
+        with patch(
+            "rest_framework.serializers.ModelSerializer.to_representation",
+            return_value={"source_type": "pairwise"},
+        ):
+            out = serializer.to_representation(SimpleNamespace(source_type="pairwise"))
+            assert out["source_id"] is None
+
+    def test_queue_pair_serializer_accepts_project_id_and_rejects_metadata(self):
+        valid = QueuePairSerializer(
+            data={
+                "source_a": {
+                    "source_type": "observation_span",
+                    "source_id": _uuid(),
+                    "project_id": _uuid(),
+                },
+                "source_b": {
+                    "source_type": "observation_span",
+                    "source_id": _uuid(),
+                },
+            }
+        )
+        assert valid.is_valid(), valid.errors
+
+        with_meta = QueuePairSerializer(
+            data={
+                "source_a": {
+                    "source_type": "observation_span",
+                    "source_id": _uuid(),
+                },
+                "source_b": {
+                    "source_type": "observation_span",
+                    "source_id": _uuid(),
+                },
+                "metadata": {},
+            }
+        )
+        assert not with_meta.is_valid()

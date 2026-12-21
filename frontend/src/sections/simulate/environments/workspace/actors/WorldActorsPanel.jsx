@@ -21,6 +21,7 @@ import ActorLimits from "./ActorLimits";
 import ActorRelations from "./ActorRelations";
 import ActorRow from "./ActorRow";
 import ActorsSkeleton from "./ActorsSkeleton";
+import InScenarios from "./InScenarios";
 import CustomTooltip from "src/components/tooltip";
 import { ACTORS_COPY } from "./actors.constants";
 import { groupsByRole } from "./actorUtils";
@@ -84,7 +85,7 @@ export default function WorldActorsPanel({
           color={variant === "contained" ? "primary" : undefined}
           disabled={edit.isPending || held}
           onClick={addNew}
-          startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           sx={variant === "outlined" ? OUTLINED : { flexShrink: 0 }}
         >
           {C.add}
@@ -141,7 +142,7 @@ export default function WorldActorsPanel({
   const [confirmRemove, setConfirmRemove] = useState(false);
   const remove = (actor) => {
     if (!actor.removable) {
-      setInUse(actor.removal_blocked_by.join(" "));
+      setInUse(actor);
       return;
     }
     setInUse(null);
@@ -210,12 +211,34 @@ export default function WorldActorsPanel({
         )}
         {inUse && (
           <Alert severity="warning" onClose={() => setInUse(null)}>
-            {inUse}
+            {inUse.scenario_names?.length > 0 && (
+              <InScenarios
+                name={inUse.name}
+                names={inUse.scenario_names}
+                then="remove"
+              />
+            )}
+            {/* The backend puts its own in-use sentence first; the line above says it with the names. */}
+            {inUse.removal_blocked_by
+              .slice(inUse.scenario_names?.length > 0 ? 1 : 0)
+              .map((reason) => ` ${reason}`)}
           </Alert>
         )}
         {edit.error && !editing && (
           <Alert severity="error" onClose={() => edit.reset()}>
-            {refusalText(edit.error, C.saveFailed)}
+            {edit.error.scenario_names?.length > 0 &&
+            edit.variables?.op === "delete" ? (
+              <InScenarios
+                name={
+                  cast.find((one) => one.id === edit.variables.actorId)?.name ||
+                  edit.variables.actorId
+                }
+                names={edit.error.scenario_names}
+                then="remove"
+              />
+            ) : (
+              refusalText(edit.error, C.saveFailed)
+            )}
           </Alert>
         )}
       </Stack>

@@ -29,6 +29,7 @@ from tracer.serializers.trace import (
     TraceVoiceCallDetailResponseSerializer,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import (
+    TRACE_DETAIL_DEADLINE_MS,
     TraceDetailNotFound,
     TraceDetailRead,
     TraceDetailReadUnavailable,
@@ -121,7 +122,9 @@ def test_detail_allows_project_in_active_org_not_user_home_org(
         assert kwargs["project_ids"] == [str(project.id)]
         assert kwargs["trace_id"] == trace_id
         assert kwargs["include_annotations"] is False
-        assert kwargs["deadline_ms"] == 6000
+        # The voice call detail's reads share the trace detail's wall; this
+        # fails on a wall of 6000 ms.
+        assert kwargs["deadline_ms"] == TRACE_DETAIL_DEADLINE_MS
         kwargs["eval_config_ids_resolver"](str(project.id))
         return _detail(project.id, trace_id)
 

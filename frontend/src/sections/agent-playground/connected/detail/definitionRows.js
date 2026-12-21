@@ -1,6 +1,10 @@
 import { frameworkLabel } from "../../connect/frameworkLabels";
 import { isLiveKitProvider } from "src/sections/agents/constants";
+import { TOOL_SHAPES_DOCS_HREF } from "src/sections/simulate/environments/workspace/workspace.constants";
 import { humanize, sourceLabel } from "../connectedAgentLabels";
+import { FLOW_NOT_DESCRIBED } from "./agentFlow";
+
+export { TOOL_SHAPES_DOCS_HREF };
 
 // Rows for the Definition cards. Each row is { label, value } or
 // { label, items }; `mono` and `multiline` shape how the value reads.
@@ -179,16 +183,25 @@ export const hostedConfigurationRows = (facts) =>
     { label: "Prompt", value: facts.description, multiline: true },
   ]);
 
+const hasConfiguredEnvName = (configuredEnvNames, setting) => {
+  if (!setting || !configuredEnvNames) return false;
+  for (const name of configuredEnvNames) {
+    if (name === setting) return true;
+  }
+  return false;
+};
+
 /**
  * The Model row. When the code reads its model from a setting, the customer
  * sets that setting, so the name in the code is only its default: the row
- * says which setting sets the model and where the code reads it, and never
+ * says which setting sets the model and where the code reads it, notes when
+ * that exact setting is configured in the version's env values, and never
  * shows the default as the model in use. Any other row shows the model as the
  * reading stored it, under "Model" as before: a reading with no setting may be
  * one stored before settings were recorded, so it can't be said to name the
- * model in use.
+ * model in use or claim an override from unrelated environment variables.
  */
-const modelRow = ({ kind, model, extension }) => {
+const modelRow = ({ kind, model, extension }, configuredEnvNames = null) => {
   const tuning = model
     ? [
         model.temperature != null ? `temperature ${model.temperature}` : null,
@@ -197,16 +210,21 @@ const modelRow = ({ kind, model, extension }) => {
     : [];
   const source = kind === "source" ? extension?.model_source : null;
   if (source?.setting) {
+    const configured = hasConfiguredEnvName(configuredEnvNames, source.setting);
     const where = source.path
       ? ` in ${source.path}${source.line != null ? `:${source.line}` : ""}`
       : "";
     const setBy = `Set by ${source.setting}${where}`;
+    const detail = configured
+      ? model?.name
+        ? `${setBy} (configured in env · default ${model.name})`
+        : `${setBy} (configured in env)`
+      : model?.name
+        ? `${setBy} (default ${model.name})`
+        : setBy;
     return {
       label: "Model",
-      value: join([
-        model?.name ? `${setBy} (default ${model.name})` : setBy,
-        ...tuning,
-      ]),
+      value: join([detail, ...tuning]),
     };
   }
   return {
@@ -215,10 +233,65 @@ const modelRow = ({ kind, model, extension }) => {
   };
 };
 
+/**
+ * The Tracing library row reflects the code reading. Only when no library was
+ * detected and the linked Observe project has received traces do we append a
+ * live hint alongside "None".
+ */
+const tracingLibraryValue = (instrumentation, observeProject) => {
+  const detected = TRACING[instrumentation] ?? humanize(instrumentation);
+  if (
+    (instrumentation == null || instrumentation === "none") &&
+    observeProject?.hasTraces === true
+  ) {
+    return observeProject.name
+      ? `None · traces received in ${observeProject.name}`
+      : "None · traces received in Observe";
+  }
+  return detected;
+};
+
+const toolBindingFlags = (agent) => {
+  const entries = agent?.extension?.tool_binding?.tools;
+  if (!Array.isArray(entries)) return {};
+  const flags = {};
+  for (const entry of entries) {
+    if (
+      entry &&
+      typeof entry.name === "string" &&
+      typeof entry.binding === "string" &&
+      entry.binding &&
+      entry.binding !== "bound"
+    ) {
+      flags[entry.name] = entry;
+    }
+  }
+  return flags;
+};
+
+const toolsRowOf = (agent) => {
+  const flags = toolBindingFlags(agent);
+  const row = {
+    label: `Tools · ${(agent.tools ?? []).length}`,
+    items: (agent.tools ?? []).map((t) => t.name),
+    mono: true,
+  };
+  if (Object.keys(flags).length > 0) {
+    row.flags = flags;
+  }
+  return row;
+};
+
 /** What the SDK stored for a code agent version (the stored Agent). A part the code doesn't describe is left out. */
-export const storedAgentRows = ({ agent }) => {
+export const storedAgentRows = (
+  { agent },
+  { observeProject = null, configuredEnvNames = null } = {},
+) => {
   const { voice, provider_ref: ref } = agent;
   const behaviour = (agent.behaviour ?? []).filter(Boolean);
+  const gaps = (agent.gaps ?? []).filter(
+    (gap) => behaviour.length < 2 || gap !== FLOW_NOT_DESCRIBED,
+  );
   const rows = [
     { label: "Kind", value: humanize(agent.kind) },
     { label: "Type", value: humanize(agent.type) },
@@ -236,7 +309,7 @@ export const storedAgentRows = ({ agent }) => {
     });
   }
   rows.push(
-    modelRow(agent),
+    modelRow(agent, configuredEnvNames),
     {
       label: "Voice",
       value: voice
@@ -258,11 +331,7 @@ export const storedAgentRows = ({ agent }) => {
           value: behaviour[0]?.instructions || null,
           multiline: true,
         },
-    {
-      label: `Tools · ${(agent.tools ?? []).length}`,
-      items: (agent.tools ?? []).map((t) => t.name),
-      mono: true,
-    },
+    toolsRowOf(agent),
     agent.telephony?.length
       ? {
           label: "Telephony",
@@ -271,10 +340,10 @@ export const storedAgentRows = ({ agent }) => {
       : { label: "Telephony", value: null },
     {
       label: "Tracing library",
-      value: TRACING[agent.instrumentation] ?? humanize(agent.instrumentation),
+      value: tracingLibraryValue(agent.instrumentation, observeProject),
     },
-    agent.gaps?.length
-      ? { label: "Gaps", items: agent.gaps.map(sentence) }
+    gaps.length
+      ? { label: "Gaps", items: gaps.map(sentence) }
       : { label: "Gaps", value: "None" },
   );
   return rowsOf(rows);

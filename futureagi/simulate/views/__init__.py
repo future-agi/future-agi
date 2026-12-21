@@ -28,6 +28,7 @@ from .scenarios import (
     DeleteScenarioView,
     EditScenarioView,
     ScenarioDetailView,
+    ScenarioMultiDatasetColumnsView,
     ScenariosListView,
 )
 from .simulator_agent import (
@@ -40,6 +41,7 @@ from .simulator_agent import (
 
 __all__ = [
     "ScenariosListView",
+    "ScenarioMultiDatasetColumnsView",
     "CreateScenarioView",
     "DeleteScenarioView",
     "EditScenarioView",

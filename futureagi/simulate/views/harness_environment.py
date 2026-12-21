@@ -21,6 +21,7 @@ from simulate.models import (
 )
 from simulate.pydantic_schemas.agent_fix_issue import IssueLaunch
 from simulate.selectors.agent_environments import (
+    deduplicate_environment_rows,
     environment_jobs,
     owned_by,
     owned_by_any,
@@ -34,10 +35,12 @@ from simulate.selectors.agent_fix_outside import (
 from simulate.selectors.error_feed_evidence import (
     agent_observe_project,
     error_feed_issues,
+    imported_dataset_rows,
     imported_observe_sources,
     issue_situations,
 )
 from simulate.selectors.evidence_import import (
+    MAX_IMPORTED_IDS,
     SessionTraces,
     environment_evidence_import,
     evidence_dataset,
@@ -156,6 +159,9 @@ from simulate.serializers.harness_environment import (
     HarnessDraftValidateSerializer,
     HarnessEnvironmentAddEvaluationSerializer,
     HarnessEnvironmentAvailableEvalsSerializer,
+    HarnessEnvironmentBuildResumeRequestSerializer,
+    HarnessEnvironmentBuildResumeResponseSerializer,
+    HarnessEnvironmentBuildRetryRequestSerializer,
     HarnessEnvironmentBuildRetrySerializer,
     HarnessEnvironmentDetailQuerySerializer,
     HarnessEnvironmentDetailSerializer,
@@ -164,6 +170,7 @@ from simulate.serializers.harness_environment import (
     HarnessEnvironmentEvalRequirementSerializer,
     HarnessEnvironmentListQuerySerializer,
     HarnessEnvironmentListResponseSerializer,
+    HarnessEnvironmentObservabilityRequestSerializer,
     HarnessEnvironmentRenameSerializer,
     HarnessEnvironmentRunEvaluationQueuedSerializer,
     HarnessEnvironmentRunEvaluationsQueuedSerializer,
@@ -234,6 +241,11 @@ from simulate.serializers.harness_run_report import (
     HarnessRunReportQuerySerializer,
     HarnessRunReportSerializer,
 )
+from simulate.serializers.response.agent_definition import (
+    AgentDefinitionEditResponseSerializer,
+    AgentDefinitionResponseSerializer,
+    ProductionProjectConflictResponseSerializer,
+)
 from simulate.serializers.response.run_test import SimulateEvalConfigResponseSerializer
 from simulate.serializers.sandbox_logs import (
     SandboxLogQuerySerializer,
@@ -268,6 +280,7 @@ from simulate.services.evidence_import import (
 from simulate.services.harness_actor_rules import UPLOAD_MAX_BYTES, ActorLimits
 from simulate.services.harness_actor_validation import Problem
 from simulate.services.harness_environment import (
+    EnvironmentStatusPredicates,
     annotate_for_list,
     environment_detail,
     environment_rows,
@@ -293,7 +306,7 @@ from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     VersionPicks,
-    max_executions_per_run,
+    effective_max_executions_per_run,
 )
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
@@ -304,11 +317,13 @@ from simulate.views.sandbox_logs import (
     sandbox_log_response,
 )
 from tfc.ee_gating import EEFeature, check_ee_feature
+from tfc.routers import primary_required
 from tfc.utils.api_contracts import ManagementAPIAutoSchema, validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     ApiErrorWithDetailsResponseSerializer,
+    ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
 from tfc.utils.errors import format_validation_error
@@ -337,6 +352,11 @@ def _limits_refused(errors: dict) -> Response:
         editor_problems(HarnessActorLimitsSerializer(), limits)
     )
     return Response(refused.as_dict(), status=status.HTTP_400_BAD_REQUEST)
+
+
+# A read of the dataset rows an environment already holds, refused: the same
+# whichever of the two was not found, so it never says which one exists.
+IMPORTED_ROWS_NOT_FOUND = "Environment or dataset not found"
 
 
 def _changes_problems(errors: dict) -> list[Problem] | None:
@@ -435,12 +455,12 @@ def _selected_keys(
     )
 
 
-def _selection_report(job, picks, *, keys, exclude, trials):
+def _selection_report(job, picks, *, keys, exclude, trials, audience: str = "customer"):
     from simulate.services.harness_readiness import resolve_pairing, selection_report
 
     pairing = resolve_pairing(job, **picks)
     keys = _selected_keys(pairing, keys=keys, exclude=exclude)
-    return selection_report(pairing, keys=keys, trials=trials)
+    return selection_report(pairing, keys=keys, trials=trials, audience=audience)
 
 
 def _held_back_from(request, job, suite_version_id=None) -> tuple[str, ...]:
@@ -1233,6 +1253,154 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
         )
 
+    @viewer_denied("change observability")
+    @primary_required
+    @validated_request(
+        request_serializer=HarnessEnvironmentObservabilityRequestSerializer,
+        responses={
+            200: AgentDefinitionEditResponseSerializer,
+            400: ApiErrorWithDetailsResponseSerializer,
+            404: ApiErrorWithDetailsResponseSerializer,
+            409: ProductionProjectConflictResponseSerializer,
+        },
+        request_methods=["PUT"],
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_observability",
+    )
+    @action(detail=True, methods=["put"], url_path="observability")
+    def observability(self, request, pk=None):
+        """Toggle observability or link a tracing project for this environment's own agent."""
+        from django.db import transaction
+
+        from simulate.services.harness_environment import (
+            resolve_environment_agent_id,
+        )
+        from simulate.services.hosted_harness import HostedHarnessError
+        from simulate.services.production_project import (
+            ProductionProjectConflict,
+            ProductionProjectError,
+            apply_production_project_selection,
+            conflict_body,
+            extract_project_selection,
+            lock_org_project_links,
+            lock_project_row,
+        )
+        from simulate.views.agent_definition import lock_request_agent
+        from tfc.routers import force_primary
+        from tracer.services.observability_switch import (
+            ObservabilityProjectError,
+            ObservabilityRefused,
+            observability_is_on,
+            set_agent_observability,
+        )
+        from tracer.services.observability_switch import (
+            refusal_body as obs_refusal_body,
+        )
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        agent_id = resolve_environment_agent_id(job)
+        if agent_id is None:
+            return self._not_found()
+
+        validated = dict(request.validated_data)
+        project_selection = extract_project_selection(validated, request.data)
+        request_org = (
+            getattr(request, "organization", None) or request.user.organization
+        )
+        try:
+            with force_primary(), transaction.atomic():
+                if (
+                    project_selection.has_any
+                    or validated.get("observability_enabled") is True
+                ):
+                    lock_org_project_links(request_org.pk)
+                    if project_selection.project_id is not None:
+                        lock_project_row(request_org.pk, project_selection.project_id)
+                agent, workspace = lock_request_agent(request, agent_id, editing=True)
+                if validated.get("observability_enabled") is False:
+                    set_agent_observability(
+                        agent_definition=agent,
+                        enabled=False,
+                        user_id=str(request.user.id),
+                        organization=agent.organization,
+                        workspace=agent.workspace,
+                    )
+                if project_selection.has_any:
+                    apply_production_project_selection(
+                        agent_definition=agent,
+                        selection=project_selection,
+                        workspace=workspace,
+                        user_id=str(request.user.id),
+                        existing_agent=False,
+                        allow_environment_owned=True,
+                    )
+                if validated.get("observability_enabled") is True:
+                    set_agent_observability(
+                        agent_definition=agent,
+                        enabled=True,
+                        user_id=str(request.user.id),
+                        organization=agent.organization,
+                        workspace=agent.workspace,
+                    )
+                if "observability_enabled" in validated:
+                    state = observability_is_on(agent)
+                    pks = {
+                        v.pk
+                        for v in (agent.active_version, agent.latest_version)
+                        if v is not None
+                    }
+                    locked_versions = (
+                        AgentVersion.no_workspace_objects.select_for_update()
+                        .filter(pk__in=pks)
+                        .order_by("pk")
+                    )
+                    for v_pk, raw in locked_versions.values_list(
+                        "pk", "configuration_snapshot"
+                    ):
+                        snapshot = dict(raw) if isinstance(raw, dict) else {}
+                        snapshot["observability_enabled"] = state
+                        AgentVersion.no_workspace_objects.filter(pk=v_pk).update(
+                            configuration_snapshot=snapshot
+                        )
+            return Response(
+                {
+                    "message": "Agent observability updated successfully",
+                    "agent": AgentDefinitionResponseSerializer(agent).data,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except HostedHarnessError as exc:
+            return Response(
+                build_error_envelope(
+                    exc.message,
+                    status_code=exc.status_code,
+                    code=exc.code,
+                ),
+                status=exc.status_code,
+            )
+        except AgentDefinition.DoesNotExist:
+            return self._not_found()
+        except ObservabilityRefused as error:
+            return Response(obs_refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
+        except ObservabilityProjectError as error:
+            return Response(
+                build_error_envelope(
+                    str(error), status_code=status.HTTP_400_BAD_REQUEST
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except ProductionProjectConflict as error:
+            return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
+        except ProductionProjectError as error:
+            return Response(
+                build_error_envelope(
+                    str(error), status_code=status.HTTP_400_BAD_REQUEST
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
     @viewer_denied("change actors")
     @validated_request(
         request_serializer=HarnessActorUnresolvedAcceptSerializer,
@@ -1917,7 +2085,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             job,
             op=body["op"],
             kind=body["kind"],
-            item_id=body["id"],
+            item_id=body.get("id") or "",
             text=body.get("text"),
             user=request.user,
         )
@@ -2021,12 +2189,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
 
     @viewer_denied("start the build again")
     @validated_request(
-        request_serializer=EmptyRequestSerializer,
+        request_serializer=HarnessEnvironmentBuildRetryRequestSerializer,
         responses={202: HarnessEnvironmentBuildRetrySerializer},
         operation_id="simulate_api_harness-environments_build_retry",
         operation_description=(
-            "Start a stopped build again from its approved design. A build that "
-            "already froze its world and scenarios resumes at the release checks."
+            "Start a stopped build again from the last completed step (or from the "
+            "beginning when start_over=true). A build with a saved checkpoint resumes "
+            "at world, scenarios, validation, or checks rather than restarting from step 1."
         ),
     )
     @action(detail=True, methods=["post"], url_path="build/retry")
@@ -2042,12 +2211,52 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             user=request.user,
             base_url=_public_base_url(request),
             request=request,
+            start_over=request.validated_data["start_over"],
         )
         return Response(
             {
                 "environment_id": str(job.id),
                 "state": job.state,
                 "resume_from": resume_from,
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    @viewer_denied("resume the build")
+    @validated_request(
+        request_serializer=HarnessEnvironmentBuildResumeRequestSerializer,
+        responses={202: HarnessEnvironmentBuildResumeResponseSerializer},
+        operation_id="simulate_api_harness-environments_build_resume",
+        operation_description=(
+            "Validate supplied missing inputs (including live credential probes), "
+            "create a new AgentVersion when agent credentials or config change, and "
+            "resume a paused or stopped build from the exact stopped stage."
+        ),
+    )
+    @action(detail=True, methods=["post"], url_path="build/resume")
+    def resume_build(self, request, pk=None):
+        from simulate.services.harness_build_retry import resume_build_with_inputs
+        from simulate.services.hosted_harness_ingress import _public_base_url
+
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        job, resume_from, applied = resume_build_with_inputs(
+            job,
+            inputs=request.validated_data,
+            user=request.user,
+            base_url=_public_base_url(request),
+            request=request,
+            start_over=request.validated_data["start_over"],
+        )
+        return Response(
+            {
+                "environment_id": str(job.id),
+                "state": job.state,
+                "resume_from": resume_from,
+                "new_agent_version_id": applied.new_agent_version_id,
+                "new_agent_version_number": applied.new_agent_version_number,
+                "probes": applied.probes,
             },
             status=status.HTTP_202_ACCEPTED,
         )
@@ -2174,22 +2383,23 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         a person added, as evidence for this environment's tests; returns what
         each holds and lacks, and what redaction replaces. Nothing is drafted or
         run."""
-        from django.db import transaction
-
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
-        if coding_agent_reader(request) is not None:
+        restricted = coding_agent_reader(request) is not None
+        if restricted:
             # Its cases must join the cases shown to it (import_readable), which
             # needs a suite version: refused before anything is imported or marked.
             preview_required_held_back(job)
         traces = SessionTraces(job.id)
-        with transaction.atomic():
-            # The import and the cases its reply shows are stored together: one
-            # refused because Observe cannot say which session a trace is in
-            # (import_readable) stores neither.
-            evidence_import, evidence = self._created_import(request, job)
-            readable = import_readable(request, job, evidence_import, traces=traces)
+        # Resolve Observe session-trace ties before creating the import (outside
+        # its environment row lock): if Observe cannot answer, refuse with 503
+        # storing and marking nothing, and never keep the row lock open through
+        # import_readable.
+        evidence_import, evidence = self._created_import(
+            request, job, preload_traces=traces if restricted else None
+        )
+        readable = import_readable(request, job, evidence_import, traces=traces)
         return Response(
             EvidenceImportSerializer(
                 import_bundle(
@@ -2199,7 +2409,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             status=status.HTTP_201_CREATED,
         )
 
-    def _created_import(self, request, job) -> tuple[EvidenceImport, dict | None]:
+    def _created_import(
+        self, request, job, *, preload_traces: SessionTraces | None = None
+    ) -> tuple[EvidenceImport, dict | None]:
         """The import a create asks for, with the evidence it was made from when it
         read any (None for transcripts, which are stored)."""
         body = request.validated_data
@@ -2210,6 +2422,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             tags=body["tags"],
         )
         if body["source_kind"] == EvidenceImport.SourceKind.TRANSCRIPT:
+            if preload_traces is not None:
+                preload_traces.preload()
             evidence_import = create_transcript_import(
                 environment=job,
                 transcripts=[
@@ -2229,6 +2443,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             dataset = evidence_dataset(datasets, job, body["dataset_id"])
             if dataset is None:
                 raise NotFound("Dataset not found in this environment's workspace")
+            if preload_traces is not None:
+                preload_traces.preload()
             return create_dataset_import(
                 environment=job,
                 dataset=dataset,
@@ -2255,6 +2471,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             run = run_job.test_execution if run_job is not None else None
             if run is None:
                 raise NotFound("Run not found in this environment")
+            if preload_traces is not None:
+                preload_traces.preload()
             return create_failing_case_import(
                 environment=job,
                 run=run,
@@ -2271,17 +2489,29 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             )
             if project is None:
                 raise NotFound("Project not found in this environment's workspace")
+            picks = [
+                ErrorFeedPick(
+                    cluster_id=one["cluster_id"],
+                    source_id=one["source_id"],
+                    unit=one.get("unit", "trace"),
+                )
+                for one in body["picks"]
+            ]
+            if preload_traces is not None:
+                session_unit = EvidenceImport.SourceKind.SESSION.value
+                preload_traces.preload(
+                    project_id=project.id,
+                    sessions=[
+                        pick.source_id for pick in picks if pick.unit == session_unit
+                    ],
+                    traces=[
+                        pick.source_id for pick in picks if pick.unit != session_unit
+                    ],
+                )
             return create_error_feed_import(
                 environment=job,
                 project=project,
-                picks=[
-                    ErrorFeedPick(
-                        cluster_id=one["cluster_id"],
-                        source_id=one["source_id"],
-                        unit=one.get("unit", "trace"),
-                    )
-                    for one in body["picks"]
-                ],
+                picks=picks,
                 user=request.user,
                 reproduce=body.get("reproduce", True),
                 settings=settings,
@@ -2292,21 +2522,29 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         if project is None:
             raise NotFound("Project not found in this environment's workspace")
         selection = body.get("selection")
+        source_ids = (
+            selected_sources(
+                project,
+                body["source_kind"],
+                selection,
+                user=request.user,
+                workspace=getattr(request, "workspace", None),
+            )
+            if selection is not None
+            else [str(source_id) for source_id in body["ids"]]
+        )
+        if preload_traces is not None:
+            is_session = body["source_kind"] == EvidenceImport.SourceKind.SESSION
+            preload_traces.preload(
+                project_id=project.id,
+                sessions=source_ids if is_session else (),
+                traces=() if is_session else source_ids,
+            )
         return create_evidence_import(
             environment=job,
             project=project,
             source_kind=body["source_kind"],
-            source_ids=(
-                selected_sources(
-                    project,
-                    body["source_kind"],
-                    selection,
-                    user=request.user,
-                    workspace=getattr(request, "workspace", None),
-                )
-                if selection is not None
-                else [str(source_id) for source_id in body["ids"]]
-            ),
+            source_ids=source_ids,
             user=request.user,
             settings=settings,
             selection=selection,
@@ -2626,6 +2864,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             return self._not_found()
         body = dict(request.validated_data)
         case_ids = [str(one) for one in body.pop("case_ids")]
+        if body.pop("notify_me", False):
+            body["notify_user_ids"] = [str(request.user.id)]
         evidence_import = _editable_import(job, identifier)
         launch = IssueLaunch.model_validate(body)
         traces = _asked(request, job, evidence_import)
@@ -2776,11 +3016,14 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
     )
     @action(detail=True, methods=["get"], url_path="evidence-sources/imported")
     def imported_evidence_sources(self, request, pk=None):
-        """Which Observe source IDs are already added or drafted in this environment."""
+        """Which Observe source IDs, or rows of a dataset, are already added or
+        drafted in this environment."""
         job = self._job(request, pk)
+        query = request.validated_query_data
+        if "dataset_id" in query:
+            return self._imported_dataset_rows(request, job, query["dataset_id"])
         if job is None:
             return self._not_found()
-        query = request.validated_query_data
         project = evidence_project(
             project_queryset_for_request(request), job, query["project_id"]
         )
@@ -2788,11 +3031,40 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             raise NotFound("Project not found in this environment's workspace")
         raw_ids = [
             one.strip() for one in (query.get("ids") or "").split(",") if one.strip()
-        ][:100]
+        ]
         return Response(
             ImportedSourcesResponseSerializer(
-                {"statuses": imported_observe_sources(job, project, raw_ids)}
+                {
+                    "statuses": imported_observe_sources(
+                        job, project, raw_ids[:MAX_IMPORTED_IDS]
+                    ),
+                    "truncated": len(raw_ids) > MAX_IMPORTED_IDS,
+                    "limit": MAX_IMPORTED_IDS,
+                }
             ).data
+        )
+
+    def _imported_dataset_rows(self, request, job, dataset_id) -> Response:
+        """The rows of a dataset already added or drafted in ``job``. The
+        environment and the dataset are each found in the caller's organization
+        and workspace before any case is read, and either one missing is the same
+        404: it never says which of the two exists."""
+        dataset: Dataset | None = None
+        if job is not None:
+            # The datasets the caller may read, scoped as Observe's projects are.
+            datasets = Dataset.no_workspace_objects.filter(
+                project_workspace_scope_q(request, project_prefix=""), deleted=False
+            )
+            dataset = evidence_dataset(datasets, job, dataset_id)
+        if job is None or dataset is None:
+            return Response(
+                build_error_envelope(
+                    IMPORTED_ROWS_NOT_FOUND, status_code=status.HTTP_404_NOT_FOUND
+                ),
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            ImportedSourcesResponseSerializer(imported_dataset_rows(job, dataset)).data
         )
 
     @validated_request(
@@ -2890,6 +3162,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 identifier,
                 answer=request.validated_data["answer"],
                 user=request.user,
+                request=request,
             )
         )
 
@@ -2941,8 +3214,17 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         keys = query.pop("keys", None)
         exclude = query.pop("exclude_keys", None)
         trials = query.pop("trials")
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         return Response(
-            _selection_report(job, query, keys=keys, exclude=exclude, trials=trials)
+            _selection_report(
+                job,
+                query,
+                keys=keys,
+                exclude=exclude,
+                trials=trials,
+                audience=viewer_audience(request),
+            )
         )
 
     @validated_request(
@@ -2961,8 +3243,17 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         keys = body.pop("scenario_ids", None)
         exclude = body.pop("exclude_scenario_ids", None)
         trials = body.pop("trials")
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         return Response(
-            _selection_report(job, body, keys=keys, exclude=exclude, trials=trials)
+            _selection_report(
+                job,
+                body,
+                keys=keys,
+                exclude=exclude,
+                trials=trials,
+                audience=viewer_audience(request),
+            )
         )
 
     # Only this POST carries read filters; other environment actions still require writes.
@@ -3123,12 +3414,16 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         selected = plan["scenario_keys"] if "scenario_keys" in plan else scenario_keys
         if selected is None:
             selected = all_run_keys(job, picks=picks, hidden=hidden)
+        calls = len(selected) * query["trials"]
+        plan_payload = {**(job.payload or {}), "scenario_count": calls}
         return Response(
             {
                 **plan,
                 "trials": query["trials"],
-                "calls": len(selected) * query["trials"],
-                "max_executions": max_executions_per_run(),
+                "calls": calls,
+                "max_executions": effective_max_executions_per_run(
+                    plan_payload, environment=job
+                ),
             }
         )
 
@@ -3215,9 +3510,23 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 }
             )
         )
+        from simulate.services.sandbox_admission import batch_capacity_queue_summaries
+
         resumes = resume_states(runs)
         connected = connected_call_counts([run.id for run in runs])
         costs = run_cost_summaries(runs)
+        waiting_jobs = {
+            run.id: str(run.hosted_harness_job.id)
+            for run in runs
+            if getattr(run, "hosted_harness_job", None) is not None
+            and run.hosted_harness_job.state
+            == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+        }
+        queue_by_job = (
+            batch_capacity_queue_summaries(waiting_jobs.values())
+            if waiting_jobs
+            else {}
+        )
         for index, (run, line) in enumerate(zip(runs, page["runs"], strict=True)):
             line["execution"] = {
                 **_execution_payload(
@@ -3228,6 +3537,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     resume=resumes[run.id],
                     connected_calls=connected[str(run.id)],
                     cost=costs[run.id],
+                    capacity_queue=queue_by_job.get(waiting_jobs.get(run.id, "")),
                 ),
                 **line.pop("scenario_totals"),
             }
@@ -3245,11 +3555,13 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         query = request.validated_query_data
-        scoped = self._scoped_jobs(request, designs=True)
+        scoped = deduplicate_environment_rows(self._scoped_jobs(request, designs=True))
         # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
         # avoid joins, subqueries and JSONB detoasting on non-page rows.
+        predicates = EnvironmentStatusPredicates()
         filtered = filter_for_list(
             scoped,
+            predicates=predicates,
             search=query.get("search"),
             status=query.get("status"),
             agent_type=query.get("agent_type"),
@@ -3273,7 +3585,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 job.id: job
                 for job in with_version_contract(
                     annotate_for_list(
-                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids),
+                        predicates=predicates,
                     )
                 )
             }
@@ -3285,7 +3598,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         else:
             page = []
         response = paginator.get_paginated_response(environment_rows(page))
-        response.data["status_counts"] = status_counts(scoped)
+        response.data["status_counts"] = status_counts(scoped, predicates=predicates)
         return response
 
     @validated_request(
@@ -3306,10 +3619,18 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 {"detail": "Environment not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         version = request.validated_query_data["contract_version"]
+        hidden = _held_back_from(request, job)
         detail = detail_without(
-            environment_detail(job, contract_version=version),
-            _held_back_from(request, job),
+            environment_detail(
+                job,
+                contract_version=version,
+                audience=viewer_audience(request),
+                hidden_scenarios=hidden,
+            ),
+            hidden,
         )
         if version == 2:
             return Response(HarnessEnvironmentDetailV2Serializer(detail).data)
@@ -3375,7 +3696,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         # changed.
         job.content_updated_at = timezone.now()
         job.save(update_fields=["name", "content_updated_at", "updated_at"])
-        return Response(environment_detail(job))
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        return Response(environment_detail(job, audience=viewer_audience(request)))
 
     @viewer_denied("delete an environment")
     @swagger_auto_schema(responses={204: "Deleted", 409: HarnessLockRefusalSerializer})
@@ -3589,7 +3912,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 {"detail": str(refused)}, status=status.HTTP_400_BAD_REQUEST
             )
         _touch_content(job)
-        return Response(environment_detail(job), status=status.HTTP_201_CREATED)
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        return Response(
+            environment_detail(job, audience=viewer_audience(request)),
+            status=status.HTTP_201_CREATED,
+        )
 
     @viewer_denied("add evaluations to a run")
     @validated_request(
@@ -3999,12 +4327,17 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
         _touch_content(job)
-        return Response(environment_detail(job))
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        return Response(environment_detail(job, audience=viewer_audience(request)))
 
     @viewer_denied("edit evaluations")
     @validated_request(
         request_serializer=HarnessEnvironmentEvalEditSerializer,
-        responses={200: SimulateEvalConfigResponseSerializer},
+        responses={
+            200: SimulateEvalConfigResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
+        },
         request_methods=["PATCH"],
         reject_unknown_fields=True,
         operation_id="simulate_api_harness-environments_edit_evaluation",
@@ -4021,23 +4354,24 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         checks and their sentences are the same, but nothing here grades:
         grading a run again is ``runs/{id}/evaluations/run``.
 
-        A row the harness fills is refused whatever the body says. It keeps an
-        empty mapping on purpose, and later harness runs write into it by its
-        fixed id, so for the same reason an edit may not leave a row without
-        inputs of its own. Every refusal comes before the row is saved.
+        A harness-managed column is refused with 409 whatever the body says.
+        A mapped eval may not have all of its inputs cleared. Every refusal
+        comes before the row is saved.
         """
         from django.db import transaction
 
         from simulate.models.eval_config import SimulateEvalConfig
         from simulate.serializers.run_test import SimulateEvalConfigSimpleSerializer
         from simulate.services.eval_config_edit import (
+            HARNESS_RESULT_COLUMN,
             EvalConfigEditRefused,
+            harness_column_refusal,
             has_own_mapping,
+            keeps_own_mapping,
             update_eval_config,
         )
         from simulate.services.harness_evals import (
             EvalSelectionRefused,
-            is_harness_run_test,
             require_recording_if_mapped,
         )
 
@@ -4060,13 +4394,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
         name = config.name or "This evaluation"
-        if is_harness_run_test(job.run_test_id) and not has_own_mapping(config):
+        harness_refusal = harness_column_refusal(config)
+        if harness_refusal is not None:
             return Response(
                 build_error_envelope(
-                    f"{name} is set by the harness and can't be edited here.",
-                    status_code=status.HTTP_400_BAD_REQUEST,
+                    harness_refusal,
+                    status_code=status.HTTP_409_CONFLICT,
+                    code=HARNESS_RESULT_COLUMN,
                 ),
-                status=status.HTTP_400_BAD_REQUEST,
+                status=status.HTTP_409_CONFLICT,
             )
         if not request.validated_data:
             return Response(
@@ -4076,9 +4412,12 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        def keeps_its_inputs(edited):
-            if not has_own_mapping(edited):
-                raise EvalConfigEditRefused(f"{name} needs at least one input mapped")
+        had_mapping = has_own_mapping(config)
+        keep_mapping = keeps_own_mapping(name) if had_mapping else None
+
+        def before_save(edited):
+            if keep_mapping is not None:
+                keep_mapping(edited)
             if "mapping" in request.validated_data:
                 require_recording_if_mapped(name, edited.mapping, job.artifact_level)
 
@@ -4089,7 +4428,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                     request.validated_data,
                     organization=request_organization(request),
                     workspace=request_workspace(request),
-                    before_save=keeps_its_inputs,
+                    before_save=before_save,
                 )
                 _touch_content(job)
         except (EvalConfigEditRefused, EvalSelectionRefused) as refused:
@@ -4164,7 +4503,9 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
             # Unconditional, like the add and the remove: one rule for the
             # list's clock beats a special case for a no-op request.
             _touch_content(job)
-        return Response(environment_detail(job))
+        from simulate.services.harness_failure_attribution import viewer_audience
+
+        return Response(environment_detail(job, audience=viewer_audience(request)))
 
     @validated_request(
         query_serializer=SandboxLogQuerySerializer,
@@ -4184,8 +4525,15 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         job = self._job(request, pk, designs=True, adaptations=True)
         if job is None or job.verify_of_id is not None:
             return self._not_found()
+        from simulate.services.harness_failure_attribution import viewer_audience
+
         filters, download = filters_from_request(request)
-        payload = build_job_sandbox_logs(job, scope="build", filters=filters)
+        payload = build_job_sandbox_logs(
+            job,
+            scope="build",
+            filters=filters,
+            audience=viewer_audience(request),
+        )
         return sandbox_log_response(
             request,
             payload,

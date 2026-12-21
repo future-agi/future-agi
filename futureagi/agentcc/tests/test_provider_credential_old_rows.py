@@ -24,7 +24,11 @@ from agentcc.serializers.provider_credential import (
     MASKED_PLACEHOLDER,
     normalized_api_path_prefix,
 )
-from agentcc.services.config_push import _assemble_providers
+from agentcc.services.config_push import (
+    _assemble_providers,
+    clear_last_bulk_sync,
+    remember_last_bulk_sync,
+)
 from integrations.services.credentials import CredentialManager
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
@@ -200,11 +204,17 @@ def dns(provider_dns):
 
 
 @pytest.fixture(autouse=True)
-def gateway():
+def gateway(organization):
     """The gateway client config_push sends to, recording every push."""
     client = MagicMock()
-    with patch("agentcc.services.config_push.get_gateway_client", return_value=client):
-        yield client
+    remember_last_bulk_sync([organization.id])
+    try:
+        with patch(
+            "agentcc.services.config_push.get_gateway_client", return_value=client
+        ):
+            yield client
+    finally:
+        clear_last_bulk_sync()
 
 
 @pytest.fixture(autouse=True)
@@ -422,6 +432,27 @@ def test_gateway_config_read_gives_no_weight(auth_client, organization, extra_co
     _, entry = _config_entry(auth_client, ROWS["no_stored_prefix"]["provider_name"])
 
     assert "weight" not in entry
+
+
+def test_generated_gateway_config_provider_contract_omits_weight():
+    import re
+    from pathlib import Path
+
+    schemas_path = (
+        Path(__file__).resolve().parents[3]
+        / "frontend"
+        / "src"
+        / "generated"
+        / "api-contracts"
+        / "api.schemas.ts"
+    )
+    schemas_text = schemas_path.read_text(encoding="utf-8")
+    match = re.search(
+        r"export interface GatewayConfigProviderApi \{([^}]*)\}",
+        schemas_text,
+    )
+    assert match is not None, "GatewayConfigProviderApi interface not found"
+    assert re.search(r"^\s*weight\??\s*:", match.group(1), re.MULTILINE) is None
 
 
 # ----------------------------------------------------------------------------

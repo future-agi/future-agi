@@ -15,13 +15,14 @@ scores are comparable with every other lock of it.
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any, TypedDict
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import structlog
 from django.db import transaction
@@ -45,6 +46,11 @@ from simulate.selectors.environment_documents import registration_key
 from simulate.services.harness_releases import composition_of
 from simulate.services.harness_tool_reach import blocked_tools
 from simulate.services.harness_versioning.drafts import require_no_rebuild
+from simulate.services.harness_versioning.pair_exclusions import (
+    pair_excluded_keys,
+    pair_exclusions,
+    refuse_excluded_scenarios,
+)
 from simulate.services.harness_versioning.ready_splits import (
     ready_root,
     release_splits,
@@ -55,6 +61,7 @@ from simulate.services.harness_versioning.versions import (
     actors_enabled,
     default_pair,
     lock_environment,
+    pair_default_since,
 )
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -117,8 +124,30 @@ def _order(seed: str, value: str) -> str:
     return sha256(f"{seed}:{value}".encode()).hexdigest()
 
 
+_VARIATION_TOKEN = re.compile(
+    r"^(?P<parent>.+?)(?:[-_]var[0-9]+(?:[-_][0-9]+)?|[-_]fix[0-9a-f]{8}[-_]v[0-9]+)$"
+)
+
+
 def _category(use_case: Any) -> str:
     return str(use_case or "").strip().casefold()
+
+
+def _inherited_variation_split(
+    key: str,
+    splits_by_key: Mapping[str, str],
+) -> str | None:
+    """Return an ancestor scenario's split for a promoted variation key, if any."""
+    token = registration_key(key)
+    while token:
+        match = _VARIATION_TOKEN.fullmatch(token)
+        if match is None:
+            return None
+        parent = match.group("parent")
+        if parent in splits_by_key:
+            return splits_by_key[parent]
+        token = parent
+    return None
 
 
 def default_run_pins(job: HostedHarnessJob) -> ResolvedPins | None:
@@ -136,6 +165,15 @@ def default_run_pins(job: HostedHarnessJob) -> ResolvedPins | None:
         ) from refused
 
 
+def _alignment_unscorable(job: HostedHarnessJob) -> frozenset[str]:
+    composition = composition_of(job) or {}
+    return frozenset(
+        registration_key(str(one["scenario_key"]))
+        for one in (composition.get("alignment") or {}).get("unscorable") or []
+        if one.get("scenario_key")
+    )
+
+
 def production_bound(
     job: HostedHarnessJob, pins: ResolvedPins | None
 ) -> frozenset[str]:
@@ -147,18 +185,40 @@ def production_bound(
     actors are on: off, no tool reaches production, and the read stays off the
     contract and the suite documents. ``pins`` are the default run's, from
     default_run_pins."""
-    composition = composition_of(job) or {}
-    unscorable = frozenset(
-        registration_key(str(one["scenario_key"]))
-        for one in (composition.get("alignment") or {}).get("unscorable") or []
-        if one.get("scenario_key")
-    )
+    unscorable = _alignment_unscorable(job)
     if not actors_enabled():
         return unscorable
     return unscorable | frozenset(
         registration_key(scenario["key"])
         for entry in blocked_tools(job, pins)
         for scenario in entry["scenarios"]
+    )
+
+
+def unservable(job: HostedHarnessJob, pair: Any) -> frozenset[str]:
+    """The keys of the pair's scenarios a trainer's sandbox will not serve, as the build's
+    sealed bundle lists them (kept as written without a reference that ran, not proved, or
+    needing a tool a trainer can't drive). A lock splits only what can be played: an
+    unserved train task can't be opened, and an unserved test task is never graded, so it
+    would hold every held-out score under its coverage floor. Empty when the bundle lists
+    none or says nothing, so such a pair locks as before."""
+    from simulate.services import rl_built
+
+    return frozenset(
+        registration_key(key)
+        for key in rl_built.pair_unserved(job, pair.environment, pair.suite)
+    )
+
+
+def pair_excluded(
+    job: HostedHarnessJob, pair: Any, pins: ResolvedPins | None = None
+) -> frozenset[str]:
+    """The normalized keys of scenarios excluded by the pair's sealed exclusions record."""
+    return pair_excluded_keys(
+        job,
+        environment_version=pair.environment,
+        suite_version=pair.suite,
+        pins=pins,
     )
 
 
@@ -280,6 +340,19 @@ def plan_splits(
     split.
     """
     tasks = list(tasks)
+    assigned_by_key = {
+        registration_key(task.key): assigned[task.scenario_id]
+        for task in tasks
+        if task.scenario_id in assigned and registration_key(task.key)
+    }
+    inherited: dict[UUID, str] = {}
+    for task in tasks:
+        if task.scenario_id in assigned:
+            continue
+        parent_split = _inherited_variation_split(task.key, assigned_by_key)
+        if parent_split is not None:
+            inherited[task.scenario_id] = parent_split
+    effective = {**assigned, **inherited}
     named: dict[str, int] = defaultdict(int)
     for task in tasks:
         named[task.category] += 1
@@ -293,12 +366,12 @@ def plan_splits(
     new: dict[str, list[Task]] = {}
     for name, members in by_group.items():
         kept = [
-            assigned[task.scenario_id]
+            effective[task.scenario_id]
             for task in members
-            if task.scenario_id in assigned
+            if task.scenario_id in effective
         ]
         new[name] = sorted(
-            (task for task in members if task.scenario_id not in assigned),
+            (task for task in members if task.scenario_id not in effective),
             key=lambda task: _order(seed, task.key),
         )
         kept_test[name] = kept.count(TaskSplit.TEST)
@@ -311,7 +384,7 @@ def plan_splits(
         target,
         seed,
     )
-    assign: dict[UUID, str] = {}
+    assign: dict[UUID, str] = dict(inherited)
     for name, members in new.items():
         for index, task in enumerate(members):
             assign[task.scenario_id] = (
@@ -469,7 +542,20 @@ def select_split(
         .order_by("number")
         .values_list("scenario_id", "scenario_key", "content__name")
     )
-    blocked = _blocked_members(members, production_bound(environment, pins))
+    exclusions = pair_exclusions(
+        environment,
+        environment_version=environment_version,
+        suite_version=suite_version,
+        pins=pins,
+    )
+    if scenario_keys:
+        refuse_excluded_scenarios(scenario_keys, exclusions)
+    excluded_keys = frozenset(
+        token for key in exclusions for token in (key, registration_key(key)) if token
+    )
+    blocked = _blocked_members(
+        members, production_bound(environment, pins) | excluded_keys
+    )
     keys = [
         key
         for scenario_id, key, _ in members
@@ -686,6 +772,34 @@ def _ready_plan(
     )
 
 
+_ADD_SCENARIOS_CAP = 50
+
+
+def _add_scenarios_needed(tasks: list[Task], seed: str) -> int | None:
+    """Smallest number of train-eligible scenarios to add so the real planner yields
+    at least ``MIN_TEST_TASKS`` test tasks, capped at ``_ADD_SCENARIOS_CAP``."""
+    assigned = _assigned(tasks)
+    chosen = _chosen(tasks, assigned)
+    placeholders: list[Task] = []
+    for k in range(1, _ADD_SCENARIOS_CAP + 1):
+        placeholders.append(
+            Task(
+                uuid5(NAMESPACE_URL, f"rl-add-scenarios-placeholder:{k}"),
+                f"__placeholder_{k}",
+                "",
+            )
+        )
+        plan = plan_splits(tasks + placeholders, assigned, seed)
+        if chosen:
+            splits = {**plan.splits, **chosen}
+            test_count = list(splits.values()).count(TaskSplit.TEST)
+        else:
+            test_count = plan.test
+        if test_count >= MIN_TEST_TASKS:
+            return k
+    return None
+
+
 def _plan_lock(
     job: HostedHarnessJob, pair: DefaultPair | None
 ) -> tuple[SplitPlan, ReadyLine | None]:
@@ -716,10 +830,26 @@ def _plan_lock(
             status_code=409,
         )
     pins = default_run_pins(job)
+    blocked = production_bound(job, pins)
+    excluded = pair_excluded(job, pair, pins)
+    unserved = unservable(job, pair)
     tasks = scorable_tasks(
         pair.suite.id,
         environment_version_id=pair.environment.id,
-        blocked=production_bound(job, pins),
+        blocked=blocked | excluded | unserved,
+    )
+    # How many scenarios the sandbox leaves out, for a refusal that says why so few are left.
+    left_out = (
+        len(
+            scorable_tasks(
+                pair.suite.id,
+                environment_version_id=pair.environment.id,
+                blocked=blocked | excluded,
+            )
+        )
+        - len(tasks)
+        if unserved
+        else 0
     )
     line = ready_line(job)
     if line is None:
@@ -751,19 +881,67 @@ def _plan_lock(
             f" with this agent, and a test split needs at least {MIN_TEST_TASKS}, so it"
             " can't be locked.",
             status_code=422,
-            details={"train": plan.train, "test": plan.test},
+            details={
+                "train": plan.train,
+                "test": plan.test,
+                "min_test_tasks": MIN_TEST_TASKS,
+            },
         )
     if plan.test < MIN_TEST_TASKS:
+        if left_out:
+            refusal_message = (
+                f"A trainer's sandbox can serve only {len(tasks)} of these scenarios"
+                f" ({left_out} can't be served), which leaves {plan.test} for the test"
+                f" split, and it needs at least {MIN_TEST_TASKS}. Add scenarios, or fix"
+                " the ones that can't be served, to lock."
+            )
+        else:
+            unscorable_keys = _alignment_unscorable(job)
+            all_unscorable_by_binding = (
+                not tasks
+                and bool(unscorable_keys)
+                and bool(
+                    scorable_tasks(
+                        pair.suite.id,
+                        environment_version_id=pair.environment.id,
+                        blocked=blocked - unscorable_keys,
+                    )
+                )
+            )
+            if all_unscorable_by_binding:
+                refusal_message = (
+                    "None of this environment's scenarios can be scored with the"
+                    " current agent binding, so it can't be locked. Update the agent"
+                    " binding so scenarios can be scored, then try again."
+                )
+            else:
+                refusal_message = (
+                    f"Add scenarios to lock: a test split needs at least"
+                    f" {MIN_TEST_TASKS}."
+                )
         raise HostedHarnessError(
             "lock_too_few_test",
-            f"Add scenarios to lock: a test split needs at least {MIN_TEST_TASKS}.",
+            refusal_message,
             status_code=422,
-            details={"train": plan.train, "test": plan.test},
+            details={
+                "train": plan.train,
+                "test": plan.test,
+                "min_test_tasks": MIN_TEST_TASKS,
+                "runnable": len(tasks),
+                "unservable": left_out,
+                "add_scenarios": _add_scenarios_needed(tasks, str(job.id)),
+            },
         )
     if plan.train == 0:
         raise HostedHarnessError(
             "lock_too_few_train",
-            "Add scenarios to lock: the train split needs at least one.",
+            (
+                f"A trainer's sandbox can serve only {len(tasks)} of these scenarios"
+                f" ({left_out} can't be served), which leaves none to train on. Add"
+                " scenarios, or fix the ones that can't be served, to lock."
+                if left_out
+                else "Add scenarios to lock: the train split needs at least one."
+            ),
             status_code=422,
             details={"train": plan.train, "test": plan.test},
         )
@@ -803,6 +981,7 @@ def lock_version(
             # The pair the caller saw, which the checks above proved is the default.
             environment_version_id=environment_version_id,
             suite_version_id=suite_version_id,
+            agent_version_id=locked.agent_version_id,
             label=_next_label(locked, now),
             locked_at=now,
             locked_by=user if getattr(user, "is_authenticated", False) else None,
@@ -1135,6 +1314,40 @@ def lock_preview(job: HostedHarnessJob) -> LockPreview:
     return preview
 
 
+class LockDrift(TypedDict):
+    """Whether a lock's environment has moved on since it was locked."""
+
+    stale: bool
+    changed_at: str | None
+
+
+def lock_drift(
+    lock: HarnessLockedVersion,
+    environment: HostedHarnessJob,
+    current: DefaultPair | None,
+) -> LockDrift:
+    """Stale when ``current``, the environment's default_pair (the environment and suite
+    versions a lock freezes), is no longer the pair ``lock`` froze: a new scenario version
+    or a new environment version. A rename or any other edit that leaves the pair alone is
+    not a change, and neither is an environment with no default pair to compare. The caller
+    reads ``current`` once for every lock of the environment.
+
+    ``changed_at`` is when the current pair became the default, as the environment's pair
+    log records it, else the environment's last content change (an environment started
+    from a prebuilt one keeps no pair log); null when neither is after the lock. The pair
+    log re-stamps a pair when its default agent changes, so ``changed_at`` then reads the
+    agent change rather than the version move; ``stale`` is unaffected."""
+    if current is None or (
+        current.environment.id == lock.environment_version_id
+        and current.suite.id == lock.suite_version_id
+    ):
+        return LockDrift(stale=False, changed_at=None)
+    changed = pair_default_since(environment, current) or environment.content_updated_at
+    if changed is None or changed <= lock.locked_at:
+        return LockDrift(stale=True, changed_at=None)
+    return LockDrift(stale=True, changed_at=changed.isoformat())
+
+
 class SplitBoardTask(TypedDict):
     """One task of the default pair and the split it has or would get."""
 
@@ -1165,11 +1378,19 @@ def _board_names(suite_version_id: UUID) -> dict[UUID, str]:
     }
 
 
-def _board_tasks(job: HostedHarnessJob, pair: DefaultPair) -> list[Task]:
+def _board_tasks(
+    job: HostedHarnessJob, pair: DefaultPair, *, servable_only: bool = True
+) -> list[Task]:
+    """The tasks a lock of the pair would split. ``servable_only`` False keeps the ones a
+    trainer's sandbox can't serve: a lock made before they were left out still holds them."""
+    pins = default_run_pins(job)
+    blocked = production_bound(job, pins)
+    if servable_only:
+        blocked = blocked | pair_excluded(job, pair, pins) | unservable(job, pair)
     return scorable_tasks(
         pair.suite.id,
         environment_version_id=pair.environment.id,
-        blocked=production_bound(job, default_run_pins(job)),
+        blocked=blocked,
     )
 
 
@@ -1182,8 +1403,9 @@ def split_board(job: HostedHarnessJob) -> SplitBoard:
     require_versioning()
     pair = _ready_pair(job, default_pair(job))
     names = _board_names(pair.suite.id)
-    tasks = _board_tasks(job, pair)
     current = _locked_version(pair.environment.id, pair.suite.id)
+    # A locked pair shows its roster as it was locked.
+    tasks = _board_tasks(job, pair, servable_only=current is None)
     if current is not None:
         members = locked_version_members(current.id)
         rows = [

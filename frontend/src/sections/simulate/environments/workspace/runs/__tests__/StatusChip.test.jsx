@@ -57,4 +57,14 @@ describe("StatusChip", () => {
     renderChip({ status: "finished" });
     expect(screen.queryByTestId("square-dot")).not.toBeInTheDocument();
   });
+
+  it("renders waiting_for_capacity with custom queue position label", () => {
+    renderChip({
+      status: "waiting_for_capacity",
+      label: "Waiting for capacity · 3rd in line",
+    });
+    expect(
+      screen.getByText("Waiting for capacity · 3rd in line"),
+    ).toBeInTheDocument();
+  });
 });

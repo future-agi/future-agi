@@ -5,8 +5,9 @@ import {
   AGENT_NODE_HEIGHT,
   AGENT_NODE_WIDTH,
   LAYOUT_NODESEP,
-  STOP_GAP_LR,
-  STOP_GAP_TB,
+  SENTINEL_HEIGHT,
+  SENTINEL_WIDTH,
+  layoutRanksep,
 } from "../agentGraphLayout";
 import {
   OBSERVED_ARC_CLEARANCE,
@@ -65,15 +66,19 @@ const GRAPH = {
   ],
 };
 
-// Per direction: the rank axis and the cross axis, the node box along each,
-// Stop's expected gap and the room the arcs are sized for.
+// Per direction: the rank axis and the cross axis, the AgentNode box along
+// each, the Start / Stop box along the rank axis (SENTINEL_*), the gap
+// placeStop leaves before Stop and the room the arcs are sized for. The gap
+// is one ranksep (layoutRanksep, agentGraphLayout.ts:22-23): 50 px in TB
+// (LAYOUT_RANKSEP_TB, :17) and 80 px in LR (LAYOUT_RANKSEP_LR, :16).
 const LAYOUTS = {
   TB: {
     main: "y",
     cross: "x",
     mainSize: AGENT_NODE_HEIGHT,
     crossSize: AGENT_NODE_WIDTH,
-    stopGap: STOP_GAP_TB,
+    sentinelSize: SENTINEL_HEIGHT,
+    ranksep: layoutRanksep("TB"),
     room: OBSERVED_TB_ARC_ROOM,
   },
   LR: {
@@ -81,7 +86,8 @@ const LAYOUTS = {
     cross: "y",
     mainSize: AGENT_NODE_WIDTH,
     crossSize: AGENT_NODE_HEIGHT,
-    stopGap: STOP_GAP_LR,
+    sentinelSize: SENTINEL_WIDTH,
+    ranksep: layoutRanksep("LR"),
     room: OBSERVED_LR_ARC_ROOM,
   },
 };
@@ -91,23 +97,31 @@ const layOut = (direction) =>
     buildFlowData(GRAPH, direction).nodes.map((n) => [n.id, n.position]),
   );
 
-// The handles React Flow hands an edge between two laid-out AgentNodes,
-// taken at the edges of the layout box.
+// buildFlowData returns dagre's box centres (AgentGraph.jsx:747-756) and
+// React Flow centres each node on its position (NODE_ORIGIN [0.5, 0.5],
+// AgentGraph.jsx:668 and :1291), so a box runs half its size either side of
+// the position along each axis.
+const near = (position, axis, size) => position[axis] - size / 2;
+const far = (position, axis, size) => position[axis] + size / 2;
+
+// The handles React Flow hands an edge between two laid-out AgentNodes: the
+// middle of the source's bottom (TB) or right (LR) side, and the middle of
+// the target's top or left side (AgentNode handles, AgentGraph.jsx:504-517).
 const handles = (direction, source, target) =>
   direction === "TB"
     ? {
-        sourceX: source.x + AGENT_NODE_WIDTH / 2,
-        sourceY: source.y + AGENT_NODE_HEIGHT,
-        targetX: target.x + AGENT_NODE_WIDTH / 2,
-        targetY: target.y,
+        sourceX: source.x,
+        sourceY: source.y + AGENT_NODE_HEIGHT / 2,
+        targetX: target.x,
+        targetY: target.y - AGENT_NODE_HEIGHT / 2,
         sourcePosition: Position.Bottom,
         isSelfLoop: false,
       }
     : {
-        sourceX: source.x + AGENT_NODE_WIDTH,
-        sourceY: source.y + AGENT_NODE_HEIGHT / 2,
-        targetX: target.x,
-        targetY: target.y + AGENT_NODE_HEIGHT / 2,
+        sourceX: source.x + AGENT_NODE_WIDTH / 2,
+        sourceY: source.y,
+        targetX: target.x - AGENT_NODE_WIDTH / 2,
+        targetY: target.y,
         sourcePosition: Position.Right,
         isSelfLoop: false,
       };
@@ -124,16 +138,33 @@ describe("the room past a row that the observed-order arcs assume", () => {
   it.each(["TB", "LR"])(
     "%s: Stop and the next rank sit at least that far past the row",
     (direction) => {
-      const { main, cross, mainSize, crossSize, stopGap, room } =
+      const { main, cross, mainSize, crossSize, sentinelSize, ranksep, room } =
         LAYOUTS[direction];
       const at = layOut(direction);
-      const rowEnd = at["tool:a"][main] + mainSize;
 
+      // Positions are centres. Every gap below compares two positions, so it
+      // holds under any shift of the whole drawing; this anchor is what pins
+      // centres. dagre's translateGraph moves the drawing so its nearest box
+      // edge sits at the graph margin, 0 here (layoutGraph sets no marginx or
+      // marginy, AgentGraph.jsx:721-726), and Start is alone on the first
+      // rank, so Start's box begins at 0 on the rank axis. This rests on
+      // dagre's own behaviour, not on code in this repo; CI is the proof. The
+      // old top-left placement moved every node back by half an AgentNode
+      // (AGENT_NODE_HEIGHT / 2 in TB, AGENT_NODE_WIDTH / 2 in LR), which puts
+      // this edge at -22 px in TB and -70 px in LR.
+      expect(near(at.__start__, main, sentinelSize)).toBeCloseTo(0);
+
+      const rowEnd = far(at["tool:a"], main, mainSize);
+      const stopStart = near(at.__end__, main, sentinelSize);
       expect(at["tool:b"][main]).toBe(at["tool:a"][main]);
-      expect(at.__end__[main] - rowEnd).toBe(stopGap);
-      expect(at.__end__[main] - rowEnd).toBeGreaterThanOrEqual(room);
-      const rootEnd = at["agent:root"][main] + mainSize;
-      expect(at["tool:a"][main] - rootEnd).toBeGreaterThanOrEqual(room);
+      // placeStop centres Stop one ranksep plus half its own box past the
+      // row's far edge (AgentGraph.jsx:689-691), so its box starts one
+      // ranksep past the row.
+      expect(stopStart - rowEnd).toBeCloseTo(ranksep);
+      expect(stopStart - rowEnd).toBeGreaterThanOrEqual(room);
+      const rootEnd = far(at["agent:root"], main, mainSize);
+      const rowStart = near(at["tool:a"], main, mainSize);
+      expect(rowStart - rootEnd).toBeGreaterThanOrEqual(room);
       // The geometry tests take this as the smallest sibling spacing.
       const spacing = Math.abs(at["tool:b"][cross] - at["tool:a"][cross]);
       expect(spacing).toBeGreaterThanOrEqual(crossSize + LAYOUT_NODESEP);
@@ -143,7 +174,7 @@ describe("the room past a row that the observed-order arcs assume", () => {
   it.each(["TB", "LR"])(
     "%s: A->B and B->A labels between the siblings stay apart and short of Stop",
     (direction) => {
-      const { main } = LAYOUTS[direction];
+      const { main, sentinelSize } = LAYOUTS[direction];
       const at = layOut(direction);
       const label = (source, target) => {
         const input = handles(direction, at[source], at[target]);
@@ -153,8 +184,9 @@ describe("the room past a row that the observed-order arcs assume", () => {
       const back = label("tool:b", "tool:a");
 
       expect(boxesIntersect(forward, back)).toBe(false);
-      // The far edge of each label, plus the clearance, stops short of Stop.
-      const stopEdge = at.__end__[main];
+      // The far edge of each label, plus the clearance, stops short of the
+      // near edge of Stop's box (Stop's position is its centre).
+      const stopEdge = near(at.__end__, main, sentinelSize);
       [forward, back].forEach((box) => {
         expect(box[main][1] + OBSERVED_ARC_CLEARANCE).toBeLessThan(stopEdge);
       });
@@ -169,10 +201,14 @@ describe("the room past a row that the observed-order arcs assume", () => {
         const input = handles(direction, at[source], at[target]);
         return labelBox(observedOrderEdgePath(input));
       };
-      const nodeBox = (id) => ({
-        x: [at[id].x, at[id].x + AGENT_NODE_WIDTH],
-        y: [at[id].y, at[id].y + AGENT_NODE_HEIGHT],
-      });
+      // The AgentNode layout box, centred on the node's position.
+      const nodeBox = (id) => {
+        const { x, y } = at[id];
+        return {
+          x: [x - AGENT_NODE_WIDTH / 2, x + AGENT_NODE_WIDTH / 2],
+          y: [y - AGENT_NODE_HEIGHT / 2, y + AGENT_NODE_HEIGHT / 2],
+        };
+      };
       const nodes = [nodeBox("tool:a"), nodeBox("tool:b")];
 
       [label("tool:a", "tool:b"), label("tool:b", "tool:a")].forEach((box) => {

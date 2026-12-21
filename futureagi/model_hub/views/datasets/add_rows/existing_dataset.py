@@ -16,10 +16,12 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportedResponseSerializer,
 )
+from model_hub.views.utils.dataset_limit import dataset_row_add_refusal
+from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.base_viewset import no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 
 try:
     from ee.usage.utils.usage_entries import (
@@ -40,7 +42,8 @@ def _request_organization(request):
 def _request_workspace_filter(request, field_name="workspace"):
     workspace = getattr(request, "workspace", None)
     if not workspace:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
 
     if getattr(workspace, "is_default", False):
         return (
@@ -82,6 +85,7 @@ class AddRowsFromExistingView(APIView):
             data = request.validated_data
             source_dataset_id = data.get("source_dataset_id")
             column_mapping = data.get("column_mapping")
+            num_rows = data.get("num_rows")
 
             if source_dataset_id == dataset_id:
                 return self._gm.bad_request(
@@ -170,6 +174,10 @@ class AddRowsFromExistingView(APIView):
             new_rows_count = Row.objects.filter(
                 dataset=source_dataset, deleted=False
             ).count()
+            # Without num_rows every source row is imported; with it, only the
+            # first num_rows by order.
+            if num_rows is not None:
+                new_rows_count = min(new_rows_count, num_rows)
             if log_and_deduct_cost_for_resource_request is not None:
                 call_log_row = log_and_deduct_cost_for_resource_request(
                     getattr(request, "organization", None) or request.user.organization,
@@ -177,11 +185,11 @@ class AddRowsFromExistingView(APIView):
                     config={"total_rows": new_rows_count + existing_rows_count},
                     workspace=request.workspace,
                 )
-                if (
-                    call_log_row is None
-                    or call_log_row.status == APICallStatusChoices.RESOURCE_LIMIT.value
-                ):
-                    return self._gm.too_many_requests(ROW_LIMIT_REACHED_MESSAGE)
+                row_refusal = dataset_row_add_refusal(
+                    call_log_row, ROW_LIMIT_REACHED_MESSAGE
+                )
+                if row_refusal is not None:
+                    return row_refusal
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
             # --- Row Limit Check End ---
@@ -208,8 +216,8 @@ class AddRowsFromExistingView(APIView):
             batch_size = 1000
             current_order = max_order + 1
 
-            for i in range(0, source_rows.count(), batch_size):
-                batch_rows = source_rows[i : i + batch_size]
+            for i in range(0, new_rows_count, batch_size):
+                batch_rows = source_rows[i : min(i + batch_size, new_rows_count)]
                 new_rows = []
                 new_cells = []
                 row_id_mapping = {}
@@ -273,7 +281,7 @@ class AddRowsFromExistingView(APIView):
             return self._gm.success_response(
                 {
                     "message": "Rows Imported successfully",
-                    "rows_added": source_rows.count(),
+                    "rows_added": new_rows_count,
                 }
             )
 

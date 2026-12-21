@@ -164,7 +164,7 @@ def test_custom_prompt_evaluator_with_disagreeing_model_fields_is_refused_before
     eval_class = Mock(name="CustomPromptEvaluator")
     with (
         patch(
-            "evaluations.engine.instance._get_credentials",
+            "evaluations.engine.instance._get_credentials_and_model",
             side_effect=AssertionError("a key was looked up"),
         ),
         pytest.raises(conflict_error()) as exc_info,
@@ -406,6 +406,7 @@ def test_a_configured_decision_model_still_builds_the_decision_evaluator(
 # its evaluator (None: it picks none). The refusal must be the very next line,
 # on that same value. A branch the test can't name, or a new one, fails here.
 BRANCHES = {
+    "ToolCallErrorRecovery": None,
     "CustomCodeEval": None,
     "AgentEvaluator": (
         'config["model"] = model or eval_template.config.get("model")',

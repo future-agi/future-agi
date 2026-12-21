@@ -1,6 +1,6 @@
 import { ROW_HEIGHT } from "src/theme/sizes";
 import React, { useMemo } from "react";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import { Box, IconButton, useTheme } from "@mui/material";
 import PropTypes from "prop-types";
@@ -89,8 +89,8 @@ const InvoiceHistoryTable = ({ userData }) => {
           >
             <Icon
               icon="solar:download-minimalistic-linear"
-              width={16}
-              height={16}
+              width={14}
+              height={14}
             />
           </IconButton>
         ),

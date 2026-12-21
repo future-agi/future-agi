@@ -12,7 +12,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import {
@@ -27,7 +27,7 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import "src/styles/clean-data-table.css";
 import CreateRuleDialog from "./create-rule-dialog";
-import { TRIGGER_FREQUENCY_OPTIONS } from "../constants";
+import { SOURCE_OPTIONS, TRIGGER_FREQUENCY_OPTIONS } from "../constants";
 import EditRuleDialog from "./edit-rule-dialog";
 
 // ---------------------------------------------------------------------------
@@ -71,10 +71,16 @@ function NameCellRenderer({ data }) {
 
 function SourceCellRenderer({ data }) {
   if (!data) return null;
+  // Same labels as the Source type options in the Add Rule dialog; a stored
+  // value with no label shows as stored.
+  const sourceOption = SOURCE_OPTIONS.find(
+    (option) => option.value === data.source_type,
+  );
+  const label = sourceOption?.label ?? data.source_type;
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
       <Typography variant="body2" color="text.secondary">
-        {data.source_type}
+        {label}
       </Typography>
     </Box>
   );
@@ -117,6 +123,15 @@ function TriggersCellRenderer({ data }) {
   );
 }
 
+function RoutedCountCellRenderer({ data }) {
+  if (!data) return null;
+  return (
+    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+      <Typography variant="body2">{data.routed_count ?? 0}</Typography>
+    </Box>
+  );
+}
+
 function LastTriggeredCellRenderer({ data }) {
   if (!data) return null;
   const date = data.last_triggered_at;
@@ -150,13 +165,21 @@ function ActionsCellRenderer({ data, context }) {
             startIcon={
               <Iconify
                 icon={isRunning ? "svg-spinners:180-ring" : "solar:play-linear"}
-                width={16}
+                width={14}
               />
             }
             onClick={(e) => {
               if (isRunning) return;
               e.stopPropagation();
-              evaluateRule({ queueId: context?.queueId, ruleId: data?.id });
+              evaluateRule({
+                queueId: context?.queueId,
+                ruleId: data?.id,
+                rule: {
+                  destination: data?.destination,
+                  dataset: data?.dataset,
+                  queue: data?.queue ?? context?.queueId,
+                },
+              });
             }}
             disabled={runDisabled}
             sx={{
@@ -176,12 +199,13 @@ function ActionsCellRenderer({ data, context }) {
         className="row-hover-action"
         size="small"
         color="error"
+        aria-label="Delete rule"
         onClick={(e) => {
           e.stopPropagation();
           context?.onDeleteConfirm(data);
         }}
       >
-        <Iconify icon="solar:close-linear" width={16} />
+        <Iconify icon="solar:close-linear" width={14} />
       </IconButton>
     </Box>
   );
@@ -243,6 +267,14 @@ export default function AutomationRulesTab({ queueId, queue }) {
         cellRenderer: isLoading ? SkeletonCell : TriggerFrequencyCellRenderer,
       },
       {
+        field: "routed_count",
+        headerName: "Items routed",
+        cellStyle: { fontVariantNumeric: "tabular-nums" },
+        flex: 0.8,
+        minWidth: 120,
+        cellRenderer: isLoading ? SkeletonCell : RoutedCountCellRenderer,
+      },
+      {
         field: "trigger_count",
         cellStyle: { fontVariantNumeric: "tabular-nums" },
         headerName: "Triggers",
@@ -259,6 +291,10 @@ export default function AutomationRulesTab({ queueId, queue }) {
       },
       {
         field: "actions",
+        // Rows update in place (getRowId), and the grid only redraws a cell
+        // whose value changed. Run Now depends on `enabled`, so this cell's
+        // value is `enabled`, and switching a rule redraws its Run Now.
+        valueGetter: (params) => params.data?.enabled,
         headerName: "",
         flex: 1.2,
         minWidth: 160,
@@ -330,7 +366,7 @@ export default function AutomationRulesTab({ queueId, queue }) {
         <Button
           variant="contained"
           color="primary"
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => setCreateOpen(true)}
         >
           Add Rule

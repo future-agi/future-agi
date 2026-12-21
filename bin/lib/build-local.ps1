@@ -33,3 +33,26 @@ function Build-LocalImages {
     )
   }
 }
+
+# The code-evaluation sandbox, tagged `local`. The stack runs it as a non-root
+# user on a read-only root filesystem, settings a published executor of another
+# release may not support. Its Dockerfile builds FROM the base image it pins
+# (ARG CODE_EXECUTOR_BASE); a pin that is neither on this host nor published yet
+# is built first, under that tag, from Dockerfile.base.
+function Build-LocalCodeExecutor {
+  $base = $null
+  foreach ($line in @(Get-Content -LiteralPath 'futureagi/code-executor/Dockerfile' -ErrorAction SilentlyContinue)) {
+    if ($line -cmatch '^ARG CODE_EXECUTOR_BASE=(.*)$') { $base = $matches[1]; break }
+  }
+  if ([string]::IsNullOrEmpty($base)) {
+    Die 'futureagi/code-executor/Dockerfile pins no CODE_EXECUTOR_BASE, so the code executor cannot be built from this checkout.'
+  }
+  Invoke-Probe { docker image inspect $base } | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Invoke-Probe { docker manifest inspect $base } | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+      Build-Image $base @('-f', 'futureagi/code-executor/Dockerfile.base', 'futureagi/code-executor')
+    }
+  }
+  Build-Image 'futureagi/code-executor:local' @('futureagi/code-executor')
+}

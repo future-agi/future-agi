@@ -64,7 +64,7 @@ export default function AgentDetailLayout() {
     return (
       <Box sx={{ p: 2 }}>
         <IconButton size="small" onClick={back} aria-label="Back">
-          <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+          <Iconify icon="solar:alt-arrow-left-linear" width={18} />
         </IconButton>
         <ErrorState
           title="Couldn't load this agent"
@@ -107,11 +107,6 @@ export default function AgentDetailLayout() {
           <AgentDetailHeader
             agent={agent}
             onBack={back}
-            onOpenEnvironments={() =>
-              navigate(
-                `${agentDetailPath(agentId, "environments")}${tabSearch}`,
-              )
-            }
             action={
               versionId ? (
                 <AgentVersionSelect

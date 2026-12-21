@@ -302,7 +302,8 @@ describe("AgentReadingState", () => {
       ...version("failed"),
       check_failure: {
         code: "agent_reading_call_limit",
-        message: "We stopped reading this agent because it was taking too many steps.",
+        message:
+          "We stopped reading this agent because it was taking too many steps.",
         retryable: false,
         calls: 61,
         limit: 60,
@@ -318,5 +319,42 @@ describe("AgentReadingState", () => {
       { versionId: "v1" },
       expect.any(Object),
     );
+  });
+
+  it("shows the Looks right banner only when foundCheck is required and v1 passed", () => {
+    const needsCheck = {
+      id: "agent-1",
+      foundCheck: { required: true, doneAt: null },
+    };
+    state.list = listOf(version("passed"));
+    const client = new QueryClient();
+    const view = render(
+      <QueryClientProvider client={client}>
+        <AgentReadingState agent={needsCheck} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId("agent-found-check")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Looks right" }),
+    ).toBeInTheDocument();
+
+    for (const status of ["legacy", null]) {
+      state.list = listOf(version(status));
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <AgentReadingState agent={needsCheck} />
+        </QueryClientProvider>,
+      );
+      expect(screen.queryByTestId("agent-found-check")).toBeNull();
+    }
+
+    state.list = listOf(version("passed"));
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <AgentReadingState agent={agent} />
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByTestId("agent-found-check")).toBeNull();
   });
 });

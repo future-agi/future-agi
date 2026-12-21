@@ -1,15 +1,18 @@
 package anthropic
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/futureagi/agentcc-gateway/internal/anthropicfmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
 // --- Anthropic native types ---
@@ -17,7 +20,7 @@ import (
 type anthropicRequest struct {
 	Model         string                 `json:"model"`
 	Messages      []anthropicMessage     `json:"messages"`
-	System        string                 `json:"system,omitempty"`
+	System        any                    `json:"system,omitempty"`
 	MaxTokens     int                    `json:"max_tokens"`
 	Temperature   *float64               `json:"temperature,omitempty"`
 	TopP          *float64               `json:"top_p,omitempty"`
@@ -43,16 +46,17 @@ type anthropicMessage struct {
 }
 
 type anthropicContentBlock struct {
-	Type      string          `json:"type"`
-	Text      string          `json:"text,omitempty"`
-	ID        string          `json:"id,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	Input     json.RawMessage `json:"input,omitempty"`
-	ToolUseID string          `json:"tool_use_id,omitempty"`
-	Content   json.RawMessage `json:"content,omitempty"`
-	Source    *imageSource    `json:"source,omitempty"`
-	Thinking  string          `json:"thinking,omitempty"`
-	Citations json.RawMessage `json:"citations,omitempty"`
+	Type         string          `json:"type"`
+	Text         string          `json:"text,omitempty"`
+	ID           string          `json:"id,omitempty"`
+	Name         string          `json:"name,omitempty"`
+	Input        json.RawMessage `json:"input,omitempty"`
+	ToolUseID    string          `json:"tool_use_id,omitempty"`
+	Content      json.RawMessage `json:"content,omitempty"`
+	Source       *imageSource    `json:"source,omitempty"`
+	Thinking     string          `json:"thinking,omitempty"`
+	Citations    json.RawMessage `json:"citations,omitempty"`
+	CacheControl json.RawMessage `json:"cache_control,omitempty"`
 }
 
 type imageSource struct {
@@ -83,11 +87,39 @@ type anthropicResponse struct {
 	Role       string                  `json:"role"`
 	Content    []anthropicContentBlock `json:"content"`
 	StopReason string                  `json:"stop_reason"`
-	Usage      anthropicUsage          `json:"usage"`
+	Usage      *anthropicUsage         `json:"usage"`
 }
 
-type anthropicUsage = anthropicfmt.Usage
-type anthropicServerTool = models.ServerToolUsage
+type anthropicUsage struct {
+	// InputTokens counts only the input after the last cache breakpoint; the
+	// cache reads and writes are counted apart.
+	InputTokens              *int                 `json:"input_tokens"`
+	CacheReadInputTokens     int                  `json:"cache_read_input_tokens,omitempty"`
+	CacheCreationInputTokens int                  `json:"cache_creation_input_tokens,omitempty"`
+	OutputTokens             *int                 `json:"output_tokens"`
+	ServerToolUse            *anthropicServerTool `json:"server_tool_use,omitempty"`
+}
+
+// toUsage maps Anthropic's usage to the OpenAI shape: prompt tokens count
+// every input token, cache reads and writes included, as OpenAI's do, and
+// the reads and writes go in prompt_tokens_details as cached_tokens and
+// cache_write_tokens.
+func (u *anthropicUsage) toUsage() *models.Usage {
+	if u == nil {
+		return nil
+	}
+	prompt := models.AddTokenCount(u.InputTokens, u.CacheReadInputTokens+u.CacheCreationInputTokens)
+	usage := models.NewUsage(prompt, u.OutputTokens)
+	usage.ServerToolUse = serverToolUsage(u.ServerToolUse)
+	usage.PromptDetails.CachedTokens = u.CacheReadInputTokens
+	usage.PromptDetails.CacheWriteTokens = u.CacheCreationInputTokens
+	usage.MergeDetails()
+	return usage
+}
+
+type anthropicServerTool struct {
+	WebSearchRequests int `json:"web_search_requests,omitempty"`
+}
 
 // anthropicCitation is one web_search_result_location entry on a text block.
 type anthropicCitation struct {
@@ -142,12 +174,27 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	}
 
 	// Extract system messages and convert remaining messages.
-	var systemParts []string
+	var systemStrings []string
+	var systemBlocks []anthropicContentBlock
+	hasSystemCacheControl := false
 	for _, msg := range req.Messages {
 		if msg.Role == "system" {
-			text := extractTextContent(msg.Content)
-			if text != "" {
-				systemParts = append(systemParts, text)
+			parts := extractTextParts(msg.Content)
+			if len(parts) > 0 {
+				joined := joinTextParts(parts)
+				if joined != "" {
+					systemStrings = append(systemStrings, joined)
+				}
+				for _, part := range parts {
+					if len(part.CacheControl) > 0 {
+						hasSystemCacheControl = true
+					}
+					systemBlocks = append(systemBlocks, anthropicContentBlock{
+						Type:         "text",
+						Text:         part.Text,
+						CacheControl: part.CacheControl,
+					})
+				}
 			}
 			continue
 		}
@@ -159,12 +206,10 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		ar.Messages = append(ar.Messages, am)
 	}
 
-	if len(systemParts) > 0 {
-		system := systemParts[0]
-		for i := 1; i < len(systemParts); i++ {
-			system += "\n\n" + systemParts[i]
-		}
-		ar.System = system
+	if hasSystemCacheControl {
+		ar.System = systemBlocks
+	} else if len(systemStrings) > 0 {
+		ar.System = strings.Join(systemStrings, "\n\n")
 	}
 
 	allowed, err := models.ParseAllowedToolsChoice(req.ToolChoice)
@@ -189,7 +234,6 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		if t.AllowedCallers != nil && len(t.AllowedCallers) == 0 {
 			return nil, models.ErrToolRefusal("invalid_tool_policy", "allowed_callers must not be empty")
 		}
-
 		if t.Type == "function" {
 			encoded, err := json.Marshal(anthropicTool{
 				Name:           t.Function.Name,
@@ -267,9 +311,11 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 			Type:      "tool_result",
 			ToolUseID: msg.ToolCallID,
 		}
-		text := extractTextContent(msg.Content)
-		if text != "" {
-			block.Content = json.RawMessage(fmt.Sprintf(`[{"type":"text","text":%s}]`, mustMarshal(text)))
+		if parts := extractTextParts(msg.Content); len(parts) > 0 {
+			if blocks := textBlocksPreservingCacheControl(parts); len(blocks) > 0 {
+				raw, _ := json.Marshal(blocks)
+				block.Content = raw
+			}
 		}
 		content, _ := json.Marshal([]anthropicContentBlock{block})
 		am.Content = content
@@ -281,12 +327,8 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 		var blocks []anthropicContentBlock
 
 		// Add text content if present.
-		text := extractTextContent(msg.Content)
-		if text != "" {
-			blocks = append(blocks, anthropicContentBlock{
-				Type: "text",
-				Text: text,
-			})
+		if parts := extractTextParts(msg.Content); len(parts) > 0 {
+			blocks = append(blocks, textBlocksPreservingCacheControl(parts)...)
 		}
 
 		// Add tool use blocks.
@@ -316,10 +358,13 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 	if blocks := translateVisionContent(msg.Content); blocks != nil {
 		content, _ := json.Marshal(blocks)
 		am.Content = content
-	} else if text := extractTextContent(msg.Content); text != "" {
-		blocks := []anthropicContentBlock{{Type: "text", Text: text}}
-		content, _ := json.Marshal(blocks)
-		am.Content = content
+	} else if parts := extractTextParts(msg.Content); len(parts) > 0 {
+		if blocks := textBlocksPreservingCacheControl(parts); len(blocks) > 0 {
+			content, _ := json.Marshal(blocks)
+			am.Content = content
+		} else {
+			am.Content = msg.Content
+		}
 	} else {
 		// Content might already be structured — pass through as-is.
 		am.Content = msg.Content
@@ -332,16 +377,24 @@ func translateMessage(msg models.Message) (anthropicMessage, error) {
 // OpenAI: [{"type":"text","text":"..."}, {"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}]
 // OpenAI: [{"type":"input_audio","input_audio":{"data":"<base64>","format":"wav"}}]
 // OpenAI: [{"type":"file","file":{"file_id":"https://example.com/video.mp4","format":"video/mp4"}}]
+// OpenAI: [{"type":"file","file":{"file_data":"data:application/pdf;base64,...","filename":"..."}}]
 // Anthropic: [{"type":"text","text":"..."}, {"type":"image","source":{"type":"base64","media_type":"image/png","data":"..."}}]
+//
+//	[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"..."}}]
+//
+// A file part whose file_data is an inline data: URI for a PDF or an image maps
+// onto an Anthropic base64 document or image block (see inlineFileBlock). Any
+// other file part keeps the file_id handling.
 func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 	if len(content) == 0 {
 		return nil
 	}
 
 	var parts []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL *struct {
+		Type         string          `json:"type"`
+		Text         string          `json:"text"`
+		CacheControl json.RawMessage `json:"cache_control,omitempty"`
+		ImageURL     *struct {
 			URL    string `json:"url"`
 			Detail string `json:"detail,omitempty"`
 		} `json:"image_url"`
@@ -350,8 +403,9 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			Format string `json:"format"`
 		} `json:"input_audio"`
 		File *struct {
-			FileID string `json:"file_id"`
-			Format string `json:"format"`
+			FileID   string `json:"file_id"`
+			FileData string `json:"file_data"`
+			Format   string `json:"format"`
 		} `json:"file"`
 	}
 	if err := json.Unmarshal(content, &parts); err != nil {
@@ -374,15 +428,17 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 
 	var blocks []anthropicContentBlock
 	for _, p := range parts {
+		cc := normalizeCacheControl(p.CacheControl)
 		switch p.Type {
 		case "text":
-			blocks = append(blocks, anthropicContentBlock{Type: "text", Text: p.Text})
+			blocks = append(blocks, anthropicContentBlock{Type: "text", Text: p.Text, CacheControl: cc})
 		case "image_url":
 			if p.ImageURL == nil {
 				continue
 			}
 			block := convertImageToAnthropic(p.ImageURL.URL)
 			if block != nil {
+				block.CacheControl = cc
 				blocks = append(blocks, *block)
 			}
 		case "input_audio":
@@ -394,7 +450,15 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 			}
 			continue
 		case "file":
-			if p.File == nil || p.File.FileID == "" {
+			if p.File == nil {
+				continue
+			}
+			if block := inlineFileBlock(p.File.FileData, p.File.Format); block != nil {
+				block.CacheControl = cc
+				blocks = append(blocks, *block)
+				continue
+			}
+			if p.File.FileID == "" {
 				continue
 			}
 			// file_id holds the URL; format holds the MIME type (e.g. "video/mp4").
@@ -405,10 +469,59 @@ func translateVisionContent(content json.RawMessage) []anthropicContentBlock {
 					Type: "url",
 					URL:  p.File.FileID,
 				},
+				CacheControl: cc,
 			})
 		}
 	}
 	return blocks
+}
+
+// inlineFileBlock maps a file part's inline file_data onto an Anthropic base64
+// source block: application/pdf becomes a document block and an image/* type
+// an image block. The media type comes from the data: URI, then the part's
+// format, then application/pdf. It returns nil when file_data is not a data:
+// URI with data, or names another media type, so the part keeps the file_id
+// handling.
+func isValidBase64Data(data string) bool {
+	if data == "" {
+		return false
+	}
+	_, err := io.Copy(io.Discard, base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)))
+	return err == nil
+}
+
+func inlineFileBlock(fileData, format string) *anthropicContentBlock {
+	if len(fileData) < 5 || !strings.EqualFold(fileData[:5], "data:") {
+		return nil
+	}
+	mediaType, data := parseDataURI(fileData)
+	if !isValidBase64Data(data) {
+		return nil
+	}
+	mediaType = strings.ToLower(strings.TrimSpace(mediaType))
+	if mediaType == "" {
+		mediaType = strings.ToLower(strings.TrimSpace(format))
+	}
+	if mediaType == "" {
+		mediaType = "application/pdf"
+	}
+	var blockType string
+	switch mediaType {
+	case "application/pdf":
+		blockType = "document"
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		blockType = "image"
+	default:
+		return nil
+	}
+	return &anthropicContentBlock{
+		Type: blockType,
+		Source: &imageSource{
+			Type:      "base64",
+			MediaType: mediaType,
+			Data:      data,
+		},
+	}
 }
 
 // convertImageToAnthropic converts an image URL (data URI or HTTP URL) to Anthropic image block.
@@ -442,7 +555,10 @@ func convertImageToAnthropic(imageURL string) *anthropicContentBlock {
 // parseDataURI extracts media type and base64 data from a data URI.
 func parseDataURI(uri string) (mediaType, data string) {
 	// data:image/png;base64,iVBOR...
-	after := strings.TrimPrefix(uri, "data:")
+	if len(uri) < 5 || !strings.EqualFold(uri[:5], "data:") {
+		return "", ""
+	}
+	after := uri[5:]
 	semicolonIdx := strings.Index(after, ";")
 	if semicolonIdx < 0 {
 		return "", ""
@@ -450,8 +566,8 @@ func parseDataURI(uri string) (mediaType, data string) {
 	mediaType = after[:semicolonIdx]
 
 	rest := after[semicolonIdx+1:]
-	if strings.HasPrefix(rest, "base64,") {
-		data = strings.TrimPrefix(rest, "base64,")
+	if len(rest) >= 7 && strings.EqualFold(rest[:7], "base64,") {
+		data = rest[7:]
 	}
 	return mediaType, data
 }
@@ -477,12 +593,11 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 	}
 
 	// Try as object. OpenAI form: {"type":"function","function":{"name":"X"}}.
-	// Anthropic-native forms, sent by older SDKs: {"type":"auto"}, {"type":"none"},
-	// {"type":"any"} (required) and {"type":"tool","name":"X"}.
+	// Anthropic-native forms: {"type":"auto"}, {"type":"none"}, {"type":"any"}, {"type":"tool","name":"X"}.
 	var obj struct {
-		Type                   string `json:"type"`
-		Name                   string `json:"name"`
-		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
 		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
@@ -490,34 +605,29 @@ func translateToolChoice(raw json.RawMessage) (*anthropicToolChoice, error) {
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, fmt.Errorf("unsupported tool_choice")
 	}
-	// A flat and a nested name that disagree select no function.
 	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
 		return nil, fmt.Errorf("unsupported tool_choice")
 	}
-	// A native object may carry disable_parallel_tool_use; keep it (a "none" choice calls no tool).
 	switch obj.Type {
 	case "function":
 		if obj.Function.Name != "" {
 			return &anthropicToolChoice{Type: "tool", Name: obj.Function.Name}, nil
 		}
-		// Responses-style flat form: {"type":"function","name":"X"}.
 		if obj.Name != "" {
 			return &anthropicToolChoice{Type: "tool", Name: obj.Name}, nil
 		}
 	case "tool":
 		if obj.Name != "" {
-			return &anthropicToolChoice{Type: "tool", Name: obj.Name, DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+			return &anthropicToolChoice{Type: "tool", Name: obj.Name, DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 		}
 	case "auto":
-		return &anthropicToolChoice{Type: "auto", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+		return &anthropicToolChoice{Type: "auto", DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 	case "none":
 		return &anthropicToolChoice{Type: "none"}, nil
 	case "any":
-		return &anthropicToolChoice{Type: "any", DisableParallelToolUse: obj.DisableParallelToolUse}, nil
+		return &anthropicToolChoice{Type: "any", DisableParallelToolUse: bool(obj.DisableParallelToolUse)}, nil
 	}
 
-	// Never drop an unrecognised choice: that would turn a forced tool call into an optional one.
-	// The error text is constant so the 400 does not reflect request content.
 	return nil, fmt.Errorf("unsupported tool_choice")
 }
 
@@ -657,7 +767,7 @@ func translateResponse(resp *anthropicResponse) *models.ChatCompletionResponse {
 				FinishReason: mapStopReason(resp.StopReason),
 			},
 		},
-		Usage: resp.Usage.Canonical(),
+		Usage: resp.Usage.toUsage(),
 	}
 }
 
@@ -685,7 +795,8 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 	}
 	var cites []anthropicCitation
 	if err := json.Unmarshal(block.Citations, &cites); err != nil {
-		slog.Warn("anthropic: could not decode citations, dropping them", models.ErrorTypeAttr(err))
+		slog.Warn("anthropic: could not decode citations, dropping them",
+			models.ErrorTypeAttr(err))
 		return nil
 	}
 	out := make([]urlCitation, 0, len(cites))
@@ -710,6 +821,13 @@ func citationsForBlock(block anthropicContentBlock, offset int) []urlCitation {
 	return out
 }
 
+func serverToolUsage(u *anthropicServerTool) *models.ServerToolUsage {
+	if u == nil || u.WebSearchRequests == 0 {
+		return nil
+	}
+	return &models.ServerToolUsage{WebSearchRequests: u.WebSearchRequests}
+}
+
 func mapStopReason(reason string) string {
 	switch reason {
 	case "end_turn":
@@ -730,22 +848,30 @@ func mapStopReason(reason string) string {
 	}
 }
 
-func parseAnthropicError(status int, body []byte) *models.APIError {
+func parseAnthropicError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp anthropicErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		// An answer with no error type (an OpenAI-shaped body, say) is
+		// coded by its HTTP status: "provider_" alone names nothing.
+		code := "provider_" + privacy.RedactCredentials(errResp.Error.Type, common.ProviderRedacted)
+		if errResp.Error.Type == "" {
+			code = fmt.Sprintf("provider_%d", status)
+		}
 		return &models.APIError{
-			Status:  mapAnthropicStatus(status, errResp.Error.Type),
-			Type:    mapAnthropicErrorType(errResp.Error.Type),
-			Code:    "provider_" + errResp.Error.Type,
-			Message: errResp.Error.Message,
+			Status:         mapAnthropicStatus(status, errResp.Error.Type),
+			Type:           mapAnthropicErrorType(errResp.Error.Type),
+			Code:           code,
+			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			ProviderStatus: status,
 		}
 	}
 
-	msg := string(body)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
+	// Redact before the cut: a cut inside a URL or token can leave part of a
+	// credential that no longer reads as one.
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("anthropic error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	return e
 }
 
 func mapAnthropicStatus(httpStatus int, errorType string) int {
@@ -789,30 +915,97 @@ func mapAnthropicErrorType(errorType string) string {
 
 // --- Helpers ---
 
+type textContentPart struct {
+	Text         string
+	CacheControl json.RawMessage
+}
+
+func normalizeCacheControl(raw json.RawMessage) json.RawMessage {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil
+	}
+	return json.RawMessage(trimmed)
+}
+
+func extractTextParts(content json.RawMessage) []textContentPart {
+	if len(content) == 0 {
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(content, &s); err == nil {
+		if s == "" {
+			return nil
+		}
+		return []textContentPart{{Text: s}}
+	}
+	var parts []struct {
+		Type         string          `json:"type"`
+		Text         string          `json:"text"`
+		CacheControl json.RawMessage `json:"cache_control,omitempty"`
+	}
+	if err := json.Unmarshal(content, &parts); err == nil {
+		var out []textContentPart
+		for _, p := range parts {
+			if p.Type == "text" {
+				cc := normalizeCacheControl(p.CacheControl)
+				if p.Text == "" && len(cc) == 0 {
+					continue
+				}
+				out = append(out, textContentPart{Text: p.Text, CacheControl: cc})
+			}
+		}
+		return out
+	}
+	return nil
+}
+
+func joinTextParts(parts []textContentPart) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	texts := make([]string, len(parts))
+	for i, p := range parts {
+		texts[i] = p.Text
+	}
+	return strings.Join(texts, "")
+}
+
+func textBlocksPreservingCacheControl(parts []textContentPart) []anthropicContentBlock {
+	hasCacheControl := false
+	for _, p := range parts {
+		if len(p.CacheControl) > 0 {
+			hasCacheControl = true
+			break
+		}
+	}
+	if !hasCacheControl {
+		joined := joinTextParts(parts)
+		if joined == "" {
+			return nil
+		}
+		return []anthropicContentBlock{{Type: "text", Text: joined}}
+	}
+	blocks := make([]anthropicContentBlock, 0, len(parts))
+	for _, p := range parts {
+		blocks = append(blocks, anthropicContentBlock{
+			Type:         "text",
+			Text:         p.Text,
+			CacheControl: p.CacheControl,
+		})
+	}
+	return blocks
+}
+
 func extractTextContent(content json.RawMessage) string {
 	if len(content) == 0 {
 		return ""
 	}
-	// Try as string.
 	var s string
 	if err := json.Unmarshal(content, &s); err == nil {
 		return s
 	}
-	// Try as array of content parts — concatenate all text blocks.
-	var parts []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	if err := json.Unmarshal(content, &parts); err == nil {
-		var texts []string
-		for _, p := range parts {
-			if p.Type == "text" {
-				texts = append(texts, p.Text)
-			}
-		}
-		return strings.Join(texts, "")
-	}
-	return ""
+	return joinTextParts(extractTextParts(content))
 }
 
 func mustMarshal(v interface{}) string {
