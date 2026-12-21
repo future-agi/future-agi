@@ -251,8 +251,7 @@ def test_custom_attribute_sample_is_typed_too_broad_refusal(monkeypatch):
     assert error.value.status_code == 422
     assert error.value.code == "ai_filter_grounding_too_broad"
     assert error.value.public_message == (
-        "AI value grounding needs a more specific value. Refine the query "
-        "and retry."
+        "AI value grounding needs a more specific value. Refine the query and retry."
     )
 
 
@@ -398,8 +397,7 @@ def test_system_metric_sample_is_typed_too_broad_refusal(monkeypatch):
     assert error.value.status_code == 422
     assert error.value.code == "ai_filter_grounding_too_broad"
     assert error.value.public_message == (
-        "More than 100 values match for 'model'. "
-        "Use a more specific name and retry."
+        "More than 100 values match for 'model'. Use a more specific name and retry."
     )
 
 
@@ -461,8 +459,7 @@ def test_unknown_system_metric_does_not_construct_service(monkeypatch):
     assert error.value.status_code == 422
     assert error.value.code == "ai_filter_grounding_too_broad"
     assert error.value.public_message == (
-        "AI value grounding needs a more specific value. Refine the query "
-        "and retry."
+        "AI value grounding needs a more specific value. Refine the query and retry."
     )
     assert construct.called is False
 
