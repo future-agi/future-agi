@@ -512,7 +512,7 @@ func (f *fakeRedisClient) TxPipelined(ctx context.Context, fn func(redis.Pipelin
 }
 
 func (f *fakeRedisClient) EvalSha(ctx context.Context, sha1 string, keys []string, args ...interface{}) *redis.Cmd {
-	return f.Eval(ctx, "", keys, args...)
+	return f.Eval(ctx, sha1, keys, args...)
 }
 
 func (f *fakeRedisClient) SMembers(ctx context.Context, key string) *redis.StringSliceCmd {
@@ -609,6 +609,18 @@ func (f *fakeRedisClient) Eval(ctx context.Context, script string, keys []string
 		delete(f.hashes[legacyHash], acctID)
 		return redis.NewCmdResult([]any{"ok", ""}, nil)
 	}
+	if len(keys) == 1 {
+		// Emulate updatePendingIfExistsLua atomically while preserving expiry (KEEPTTL).
+		pendingKey := keys[0]
+		e, ok := f.kv[pendingKey]
+		if !ok || (!e.expiry.IsZero() && time.Now().After(e.expiry)) {
+			delete(f.kv, pendingKey)
+			return redis.NewCmdResult(int64(0), nil)
+		}
+		e.val = stringVal(args[0])
+		f.kv[pendingKey] = e
+		return redis.NewCmdResult(int64(1), nil)
+	}
 	// Emulate consumePendingLua atomically.
 	pendingKey := keys[0]
 	indexKey := keys[1]
@@ -627,8 +639,11 @@ func (f *fakeRedisClient) Eval(ctx context.Context, script string, keys []string
 	if obj.WorkspaceID != wantWS || (obj.OwnerUserID != "" && obj.OwnerUserID != wantUser) {
 		return redis.NewCmdResult([]any{"forbidden", ""}, nil)
 	}
-	delete(f.kv, pendingKey)
-	delete(f.zsets[indexKey], state)
+	isPeek := script == peekPendingLua.Hash() || (strings.Contains(script, "GET") && !strings.Contains(script, "DEL"))
+	if !isPeek {
+		delete(f.kv, pendingKey)
+		delete(f.zsets[indexKey], state)
+	}
 	return redis.NewCmdResult([]any{"ok", e.val}, nil)
 }
 

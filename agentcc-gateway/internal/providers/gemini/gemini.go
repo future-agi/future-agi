@@ -29,6 +29,7 @@ type Provider struct {
 	baseURL       string
 	apiKey        string
 	vertexAI      bool
+	oauthBearer   bool
 	tokenProvider *gauth.TokenProvider
 	httpClient    *http.Client
 	slots         *admission.Limiter
@@ -69,10 +70,11 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	}
 
 	p := &Provider{
-		id:       id,
-		baseURL:  baseURL,
-		apiKey:   cfg.APIKey,
-		vertexAI: vertexAI,
+		id:          id,
+		baseURL:     baseURL,
+		apiKey:      cfg.APIKey,
+		vertexAI:    vertexAI,
+		oauthBearer: cfg.OAuthBearer,
 		httpClient: &http.Client{
 			Transport:     transport,
 			Timeout:       timeout,
@@ -240,7 +242,10 @@ func keepCredentialInOrigin(req *http.Request, via []*http.Request) error {
 // to anyone who can read either. The native pass-through path has always used
 // this header; everything else used to append ?key= and leak it.
 func (p *Provider) setAPIKey(req *http.Request) {
-	if p.vertexAI {
+	if p.vertexAI || p.oauthBearer {
+		if p.oauthBearer {
+			req.Header.Del("x-goog-api-key")
+		}
 		if tok := p.bearerToken(); tok != "" {
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
@@ -447,6 +452,9 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	httpReq.Header.Set("Content-Type", "application/json")
 	p.setAPIKey(httpReq)
 	for k, v := range p.headers {
+		if p.oauthBearer && strings.EqualFold(k, "x-goog-api-key") {
+			continue
+		}
 		httpReq.Header.Set(k, v)
 	}
 	sentSecret := sentToken(httpReq)
@@ -577,6 +585,9 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 		httpReq.Header.Set("Accept", "text/event-stream")
 		p.setAPIKey(httpReq)
 		for k, v := range p.headers {
+			if p.oauthBearer && strings.EqualFold(k, "x-goog-api-key") {
+				continue
+			}
 			httpReq.Header.Set(k, v)
 		}
 		sentSecret := sentToken(httpReq)
