@@ -8629,7 +8629,7 @@ class GetEvalsListView(APIView):
                     "evaluators",
                     queryset=Evaluator.objects.select_related("user").filter(
                         user__isnull=False
-                    )[:1],
+                    ),
                     to_attr="_prefetched_evaluators",
                 ),
                 Prefetch(
