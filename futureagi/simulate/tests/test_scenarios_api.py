@@ -17,6 +17,7 @@ from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import OperationalError
 from django.utils import timezone
 from rest_framework import status
 
@@ -1671,6 +1672,9 @@ class TestAddScenarioRowsDispatchFailure:
         """If the start call fails after the workflow began, a cell it filled stays filled."""
         scenario.dataset = dataset_with_rows
         scenario.save()
+        old_cells = set(
+            Cell.objects.filter(dataset=dataset_with_rows).values_list("id", flat=True)
+        )
 
         def start_then_fail(**kwargs):
             filled = Cell.objects.filter(row_id__in=kwargs["row_ids"]).first()
@@ -1689,10 +1693,153 @@ class TestAddScenarioRowsDispatchFailure:
                 format="json",
             )
 
-        assert response.status_code != status.HTTP_202_ACCEPTED
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        new_cells = Cell.objects.filter(dataset=dataset_with_rows, value="generated")
+        assert new_cells.count() == 1
+        assert new_cells.get().status == CellStatus.PASS.value
+        # The other new cells (10 rows x 2 columns, minus the filled one) ended
+        still_open = Cell.objects.filter(dataset=dataset_with_rows).exclude(
+            id__in=old_cells | {new_cells.get().id}
+        )
+        assert still_open.count() == 10 * 2 - 1
+        assert set(still_open.values_list("status", flat=True)) == {
+            CellStatus.ERROR.value
+        }
+
+    def test_a_workflow_that_finished_meanwhile_keeps_the_columns_it_completed(
+        self, auth_client, scenario, dataset_with_rows
+    ):
+        """Another add-rows was running; it finishes while this start is still waiting."""
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        columns = Column.objects.filter(dataset=dataset_with_rows)
+        columns.update(status=StatusType.RUNNING.value)
+
+        def other_workflow_finishes_then_start_fails(**kwargs):
+            columns.update(status=StatusType.COMPLETED.value)
+            raise RuntimeError("temporal down")
+
+        with patch(
+            "simulate.views.scenarios.start_add_scenario_rows_workflow_sync",
+            side_effect=other_workflow_finishes_then_start_fails,
+        ):
+            response = auth_client.post(
+                f"/simulate/scenarios/{scenario.id}/add-rows/",
+                {"num_rows": 10, "description": "more"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert set(columns.values_list("status", flat=True)) == {
+            StatusType.COMPLETED.value
+        }
+
+    def test_a_column_that_failed_meanwhile_stays_failed(
+        self, auth_client, scenario, dataset_with_rows
+    ):
+        """The columns were Completed; another workflow fails them while this start waits."""
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        columns = Column.objects.filter(dataset=dataset_with_rows)
+        columns.update(status=StatusType.COMPLETED.value)
+
+        def other_workflow_fails_then_start_fails(**kwargs):
+            columns.update(status=StatusType.FAILED.value)
+            raise RuntimeError("temporal down")
+
+        with patch(
+            "simulate.views.scenarios.start_add_scenario_rows_workflow_sync",
+            side_effect=other_workflow_fails_then_start_fails,
+        ):
+            response = auth_client.post(
+                f"/simulate/scenarios/{scenario.id}/add-rows/",
+                {"num_rows": 10, "description": "more"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert set(columns.values_list("status", flat=True)) == {
+            StatusType.FAILED.value
+        }
+
+    @pytest.mark.parametrize(
+        "earlier",
+        [
+            (StatusType.COMPLETED.value, StatusType.FAILED.value),
+            (StatusType.RUNNING.value, StatusType.FAILED.value),
+        ],
+    )
+    def test_each_column_gets_back_its_own_earlier_status(
+        self, auth_client, scenario, dataset_with_rows, earlier
+    ):
+        """Columns with different statuses are not flattened to one; Running stays Running."""
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        first, second = Column.objects.filter(dataset=dataset_with_rows).order_by("id")[
+            :2
+        ]
+        Column.objects.filter(id=first.id).update(status=earlier[0])
+        Column.objects.filter(id=second.id).update(status=earlier[1])
+
+        with patch(
+            "simulate.views.scenarios.start_add_scenario_rows_workflow_sync",
+            side_effect=RuntimeError("temporal down"),
+        ):
+            response = auth_client.post(
+                f"/simulate/scenarios/{scenario.id}/add-rows/",
+                {"num_rows": 10, "description": "more"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        assert dict(
+            Column.objects.filter(id__in=[first.id, second.id]).values_list(
+                "id", "status"
+            )
+        ) == {first.id: earlier[0], second.id: earlier[1]}
+
+    def test_a_cleanup_database_error_does_not_replace_the_start_error(
+        self, auth_client, scenario, dataset_with_rows, caplog
+    ):
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        columns_before = dict(
+            Column.objects.filter(dataset=dataset_with_rows).values_list("id", "status")
+        )
+
+        with (
+            patch(
+                "simulate.views.scenarios.start_add_scenario_rows_workflow_sync",
+                side_effect=RuntimeError("temporal down"),
+            ),
+            patch(
+                "simulate.views.scenarios._end_cells_after_failed_start",
+                side_effect=OperationalError("stale connection"),
+            ),
+            caplog.at_level("ERROR", logger="simulate.views.scenarios"),
+        ):
+            response = auth_client.post(
+                f"/simulate/scenarios/{scenario.id}/add-rows/",
+                {"num_rows": 10, "description": "more"},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        body = response.content.decode()
+        assert "temporal down" in body
+        assert "stale connection" not in body
+        # The next cleanup step still ran
         assert (
-            Cell.objects.filter(value="generated", status=CellStatus.PASS.value).count()
-            == 1
+            dict(
+                Column.objects.filter(dataset=dataset_with_rows).values_list(
+                    "id", "status"
+                )
+            )
+            == columns_before
+        )
+        assert any(
+            "Cleanup after a failed workflow start failed" in r.getMessage()
+            for r in caplog.records
         )
 
     def test_a_failed_start_leaves_an_earlier_add_rows_still_running(
@@ -2085,6 +2232,94 @@ class TestAddScenarioColumnsDispatchFailure:
         assert (
             dict(Cell.objects.filter(id__in=old_cells).values_list("id", "status"))
             == old_cells
+        )
+
+    def test_a_workflow_that_finished_meanwhile_keeps_the_columns_it_completed(
+        self, auth_client, scenario, dataset_with_rows
+    ):
+        """If the start reply is lost after the workflow finished, Completed is not undone."""
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        old_columns = set(
+            Column.objects.filter(dataset=dataset_with_rows).values_list(
+                "id", flat=True
+            )
+        )
+
+        def workflow_finishes_then_reply_is_lost(**kwargs):
+            Column.objects.filter(dataset=dataset_with_rows).exclude(
+                id__in=old_columns
+            ).update(status=StatusType.COMPLETED.value)
+            raise RuntimeError("lost the reply")
+
+        with patch(
+            "simulate.views.scenarios.start_add_columns_workflow_sync",
+            side_effect=workflow_finishes_then_reply_is_lost,
+        ):
+            response = auth_client.post(
+                f"/simulate/scenarios/{scenario.id}/add-columns/",
+                {
+                    "columns": [
+                        {"name": "tone", "data_type": "text", "description": "t"}
+                    ]
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        new_columns = Column.objects.filter(dataset=dataset_with_rows).exclude(
+            id__in=old_columns
+        )
+        assert set(new_columns.values_list("status", flat=True)) == {
+            StatusType.COMPLETED.value
+        }
+
+    def test_a_cleanup_database_error_does_not_replace_the_start_error(
+        self, auth_client, scenario, dataset_with_rows, caplog
+    ):
+        scenario.dataset = dataset_with_rows
+        scenario.save()
+        old_columns = set(
+            Column.objects.filter(dataset=dataset_with_rows).values_list(
+                "id", flat=True
+            )
+        )
+
+        with (
+            patch(
+                "simulate.views.scenarios.start_add_columns_workflow_sync",
+                side_effect=RuntimeError("temporal down"),
+            ),
+            patch(
+                "simulate.views.scenarios._end_cells_after_failed_start",
+                side_effect=OperationalError("stale connection"),
+            ),
+            caplog.at_level("ERROR", logger="simulate.views.scenarios"),
+        ):
+            response = auth_client.post(
+                f"/simulate/scenarios/{scenario.id}/add-columns/",
+                {
+                    "columns": [
+                        {"name": "tone", "data_type": "text", "description": "t"}
+                    ]
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+        body = response.content.decode()
+        assert "temporal down" in body
+        assert "stale connection" not in body
+        # The next cleanup step still ran
+        new_columns = Column.objects.filter(dataset=dataset_with_rows).exclude(
+            id__in=old_columns
+        )
+        assert set(new_columns.values_list("status", flat=True)) == {
+            StatusType.FAILED.value
+        }
+        assert any(
+            "Cleanup after a failed workflow start failed" in r.getMessage()
+            for r in caplog.records
         )
 
 

@@ -4,6 +4,7 @@ import traceback
 import uuid
 
 from accounts.models.user import User
+from django.db import Error as DjangoDBError
 from django.db import close_old_connections, models, transaction
 from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.http import Http404
@@ -1010,6 +1011,42 @@ def _end_cells_after_failed_start(dataset, column_ids, row_ids=None):
     cells.update(status=CellStatus.ERROR.value)
 
 
+def _restore_column_statuses(previous_statuses):
+    """Give columns the status they had before the view set them to running.
+
+    A column that was already running keeps running: another workflow owns it. Only
+    columns still marked running are touched, so a workflow that finished in the
+    meantime keeps its Completed or Failed.
+    """
+    by_status = {}
+    for column_id, column_status in previous_statuses:
+        if column_status != StatusType.RUNNING.value:
+            by_status.setdefault(column_status, []).append(column_id)
+    for column_status, column_ids in by_status.items():
+        Column.objects.filter(
+            id__in=column_ids, status=StatusType.RUNNING.value
+        ).update(status=column_status)
+
+
+def _fail_running_columns(column_ids):
+    """Mark new columns Failed, unless a workflow already finished them."""
+    Column.objects.filter(id__in=column_ids, status=StatusType.RUNNING.value).update(
+        status=StatusType.FAILED.value
+    )
+
+
+def _run_cleanup_step(label, step, *args):
+    """Run one cleanup step after a failed start.
+
+    A database error here is logged and does not stop the next step or replace the
+    error the caller is about to re-raise.
+    """
+    try:
+        step(*args)
+    except DjangoDBError:
+        logger.exception("Cleanup after a failed workflow start failed: %s", label)
+
+
 class AddScenarioRowsView(APIView):
     """
     API View to add rows to a scenario dataset
@@ -1103,9 +1140,15 @@ class AddScenarioRowsView(APIView):
             Row.objects.bulk_create(new_rows)
 
             # Bulk create empty cells for all columns
+            # Read the columns once: the cells, the running status and the cleanup
+            # below must all use the same set
+            columns = list(total_columns)
+            column_ids = [col.id for col in columns]
+            previous_column_statuses = [(col.id, col.status) for col in columns]
+
             new_cells = []
             for row_id in new_rows_id:
-                for col in total_columns:
+                for col in columns:
                     new_cells.append(
                         Cell(
                             id=uuid.uuid4(),
@@ -1120,9 +1163,10 @@ class AddScenarioRowsView(APIView):
             # Bulk create cells in a single query
             Cell.objects.bulk_create(new_cells)
 
-            # Remember each column's status, then update them to running in one query
-            previous_column_statuses = list(total_columns.values_list("id", "status"))
-            total_columns.update(status=StatusType.RUNNING.value)
+            # Update the columns to running in one query
+            Column.objects.filter(id__in=column_ids).update(
+                status=StatusType.RUNNING.value
+            )
 
             # Trigger the Temporal workflow to generate the data
             try:
@@ -1136,13 +1180,18 @@ class AddScenarioRowsView(APIView):
             except Exception:
                 # Nothing will fill the new cells: end them, and give the columns
                 # (whose data is untouched) the status they had
-                _end_cells_after_failed_start(
+                _run_cleanup_step(
+                    "end the new cells",
+                    _end_cells_after_failed_start,
                     dataset,
-                    [column_id for column_id, _ in previous_column_statuses],
+                    column_ids,
                     new_rows_id,
                 )
-                for column_id, column_status in previous_column_statuses:
-                    Column.objects.filter(id=column_id).update(status=column_status)
+                _run_cleanup_step(
+                    "restore the column statuses",
+                    _restore_column_statuses,
+                    previous_column_statuses,
+                )
                 raise
 
             return Response(
@@ -1320,9 +1369,14 @@ class AddScenarioColumnsView(APIView):
                 )
             except Exception:
                 # Nothing will fill the new columns: they fail, and so do their cells
-                _end_cells_after_failed_start(dataset, new_column_ids)
-                Column.objects.filter(id__in=new_column_ids).update(
-                    status=StatusType.FAILED.value
+                _run_cleanup_step(
+                    "end the new cells",
+                    _end_cells_after_failed_start,
+                    dataset,
+                    new_column_ids,
+                )
+                _run_cleanup_step(
+                    "fail the new columns", _fail_running_columns, new_column_ids
                 )
                 raise
 
