@@ -27,6 +27,7 @@ from django.db.models import (
     Count,
     F,
     Max,
+    Exists,
     OuterRef,
     Prefetch,
     Q,
@@ -6832,14 +6833,18 @@ class RunTestExecutionsView(APIView):
             # Apply search filter if search query is provided
             if search_query:
                 pattern = rf"(?i){re.escape(search_query)}"
+                base_executions = user_executions().filter(run_test=run_test)
+                calls_match = CallExecution.objects.filter(
+                    test_execution=OuterRef("pk"),
+                    deleted=False,
+                    scenario__name__regex=pattern,
+                )
 
                 direct_q = (
                     models.Q(status__regex=pattern)
                     | models.Q(agent_definition__agent_name__regex=pattern)
                     | models.Q(run_test__name__regex=pattern)
-                    | models.Q(
-                        calls__deleted=False, calls__scenario__name__regex=pattern
-                    )
+                    | models.Q(Exists(calls_match))
                 )
                 version_match = re.fullmatch(r"v?(\d+)", search_query, re.IGNORECASE)
                 if version_match:
@@ -6848,9 +6853,7 @@ class RunTestExecutionsView(APIView):
                     )
 
                 direct_filtered_ids = list(
-                    test_executions.filter(direct_q)
-                    .values_list("id", flat=True)
-                    .distinct()
+                    base_executions.filter(direct_q).values_list("id", flat=True)
                 )
 
                 # Search in scenario names by getting scenario IDs and filtering
@@ -6866,7 +6869,7 @@ class RunTestExecutionsView(APIView):
                 # Also support matching execution IDs and scenario_ids JSON list
                 scenario_filtered_ids = []
                 search_lower = search_query.lower()
-                for execution_id, scenario_ids in test_executions.values_list(
+                for execution_id, scenario_ids in base_executions.values_list(
                     "id", "scenario_ids"
                 ):
                     if search_lower in str(execution_id).lower():
