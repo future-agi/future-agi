@@ -24,6 +24,7 @@ export default function CreateSyntheticDatasetOptionModal({
   onAction,
   isLoading,
   editMode,
+  onStop,
 }) {
   const [optionState, setOptionState] = useState({
     option: "replace_dataset",
@@ -234,14 +235,25 @@ export default function CreateSyntheticDatasetOptionModal({
         }}
       >
         <Stack direction={"row"} gap={1.5} justifyContent={"flex-end"}>
-          <Button
-            disabled={isLoading}
-            variant="outlined"
-            onClick={handleClose}
-            size="small"
-          >
-            Cancel
-          </Button>
+          {isLoading && onStop ? (
+            <Button
+              variant="outlined"
+              color="error"
+              onClick={onStop}
+              size="small"
+            >
+              Cancel request
+            </Button>
+          ) : (
+            <Button
+              disabled={isLoading}
+              variant="outlined"
+              onClick={handleClose}
+              size="small"
+            >
+              Cancel
+            </Button>
+          )}
           <LoadingButton
             disabled={
               isLoading ||
@@ -273,4 +285,5 @@ CreateSyntheticDatasetOptionModal.propTypes = {
   onAction: PropTypes.func,
   isLoading: PropTypes.bool,
   editMode: PropTypes.bool,
+  onStop: PropTypes.func,
 };
