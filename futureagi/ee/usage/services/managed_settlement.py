@@ -74,7 +74,7 @@ import redis
 import structlog
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import InterfaceError, OperationalError, transaction
+from django.db import DataError, InterfaceError, OperationalError, transaction
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -90,6 +90,7 @@ from ee.usage.services.gateway_metered_ledger import (
 from ee.usage.services.managed_credits import (
     SHAPE_TOOL,
     InvalidSettlementRecord,
+    ManagedCreditError,
     _record_int,
     ensure_account_pushed,
     settle_spend,
@@ -148,6 +149,16 @@ DEFAULT_MARKUP_BPS = 0
 _ATTEMPT_SUFFIX = re.compile(r"^(?P<base>.+)\.\d+$")
 # The database is down or the connection was lost: retry the record later.
 _DATABASE_UNAVAILABLE = (OperationalError, InterfaceError)
+# Record-level refusals: malformed or conflicting record payloads that can never
+# succeed on retry. Other DB errors (e.g. IntegrityError, ProgrammingError,
+# InternalError) and unexpected exceptions leave the entry pending.
+_RECORD_REFUSALS = (
+    ManagedCreditError,
+    ValidationError,
+    DataError,
+    OverflowError,
+    ValueError,
+)
 
 
 def outbox_key(org_id: str) -> str:
@@ -379,6 +390,7 @@ class _Run:
         *,
         deadline: float,
         enforce_noeviction: bool | None = None,
+        replace_dead_id: str | None = None,
     ):
         self.client = client
         self.deadline = deadline
@@ -390,6 +402,7 @@ class _Run:
         self.counts = DrainCounts()
         self.markup_bps = expected_markup_bps()
         self._orgs: list[str] | None = None
+        self._replace_dead_id = replace_dead_id
 
     def past_deadline(self) -> bool:
         return time.monotonic() >= self.deadline
@@ -696,9 +709,16 @@ class _Run:
                 outbox_id=entry_id,
             )
             raise
-        except Exception as exc:  # noqa: BLE001 - dead-letter boundary per record
+        except _RECORD_REFUSALS as exc:
             self._dead_letter(org_id, entry_id, fields, _reason(exc), exc=exc)
             return
+        except Exception:
+            logger.exception(
+                "managed_settlement_record_failed",
+                org_id=org_id,
+                outbox_id=entry_id,
+            )
+            raise
         if kind == "void":
             self.counts.voids += 1
             self._ack(org_id, entry_id)
@@ -843,7 +863,10 @@ class _Run:
         pipe.xadd(
             dead_key(org_id), {**fields, DEAD_ERROR: error, DEAD_SOURCE: entry_id}
         )
-        pipe.xack(outbox_key(org_id), GROUP, entry_id)
+        if self._replace_dead_id is not None:
+            pipe.xdel(dead_key(org_id), self._replace_dead_id)
+        else:
+            pipe.xack(outbox_key(org_id), GROUP, entry_id)
         pipe.execute()
         self.counts.dead += 1
 
@@ -926,7 +949,11 @@ def retry_managed_dead_letter(org_id: str, entry_id: str, *, client=None) -> boo
             for key, value in parked.items()
             if key not in (DEAD_ERROR, DEAD_SOURCE)
         }
-        run = _Run(client, deadline=time.monotonic() + RUN_DEADLINE_S)
+        run = _Run(
+            client,
+            deadline=time.monotonic() + RUN_DEADLINE_S,
+            replace_dead_id=entry_id,
+        )
         run._handle(org_id, source_id, fields, replay=True)
         if run.counts.dead:
             return False
@@ -1002,10 +1029,11 @@ def dead_lettered_spend_micros(org_id: str, client=None) -> int:
         now = time.monotonic()
         if cached and cached[0] == stamp and now - cached[2] < _DEAD_SUM_TTL_S:
             return int(cached[1])
-        total, skipped, start = 0, 0, "-"
+        skipped, start = 0, "-"
+        seen: dict[str, int] = {}
         while True:
             page = client.xrange(key, min=start, max="+", count=BATCH)
-            for _, fields in page:
+            for stream_id, fields in page:
                 if (
                     fields.get("kind") != "spend"
                     or fields.get("v") not in ("1", "2")
@@ -1019,10 +1047,14 @@ def dead_lettered_spend_micros(org_id: str, client=None) -> int:
                 if amount is None:
                     skipped += 1
                 else:
-                    total += amount
+                    dedupe_key = _dead_letter_dedupe_key(stream_id, fields)
+                    prev = seen.get(dedupe_key)
+                    if prev is None or amount > prev:
+                        seen[dedupe_key] = amount
             if len(page) < BATCH:
                 break
             start = f"({page[-1][0]}"
+        total = sum(seen.values())
         if skipped:
             logger.warning(
                 "managed_settlement_dead_letter_amount_unparseable",
@@ -1039,6 +1071,21 @@ def dead_lettered_spend_micros(org_id: str, client=None) -> int:
         # The shared pool stays open for the next push.
         if own_client:
             client.close()
+
+
+def _dead_letter_dedupe_key(stream_id: str, fields: dict[str, str]) -> str:
+    """Identity key for deduplicating parked dead-letter spends."""
+    if settlement_shape(fields) == SHAPE_TOOL:
+        key = (fields.get("idempotency_key") or "").strip()
+        if key:
+            return f"tool:{key}"
+    request_id = (fields.get("request_id") or "").strip()
+    if request_id:
+        return f"request:{request_id}"
+    source_id = (fields.get(DEAD_SOURCE) or "").strip()
+    if source_id:
+        return f"outbox:{source_id}"
+    return f"stream:{stream_id}"
 
 
 def _reason(exc: Exception) -> str:
