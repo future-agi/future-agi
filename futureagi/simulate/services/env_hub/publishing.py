@@ -39,18 +39,13 @@ from simulate.models.env_hub import (
     EnvHubVisibility,
     UnknownLicenseSpdx,
 )
-from simulate.serializers.env_hub import CatalogLicenseScope
+from simulate.serializers.env_hub import (
+    CatalogDataSource,
+    CatalogLicenseScope,
+    derive_suite_data_source,
+)
 from simulate.services.env_hub.licenses import LicenseErrorCode, evaluate_licenses
-from simulate.services.harness_releases import (
-    is_public_benchmark_suite,
-    register_release,
-)
-from simulate.services.public_benchmark_runtime import (
-    SOURCE_MODE_BUNDLED_SUITE,
-    SOURCE_MODE_PINNED_ARCHIVE,
-    SOURCE_MODE_UPSTREAM_CHECKOUT,
-    VERIFICATION_MODE_BUNDLED_SUITE,
-)
+from simulate.services.harness_releases import register_release
 
 logger = structlog.get_logger(__name__)
 
@@ -113,17 +108,16 @@ class UnpublishedReason(StrEnum):
     INVALID_CONFIRMATION_DATE = "invalid_confirmation_date"
     LICENSE_NOT_ALLOWED = "license_not_allowed"
     MISSING_LICENSE_NOTICE = "missing_license_notice"
+    MISSING_SEALED_SUITE = "missing_sealed_suite"
 
 
-_RAW_DATA_SOURCE_MAP: Mapping[str, SuiteDataSource] = MappingProxyType(
-    {
-        SuiteDataSource.UPSTREAM_PINNED.value: SuiteDataSource.UPSTREAM_PINNED,
-        "full": SuiteDataSource.UPSTREAM_PINNED,
-        SOURCE_MODE_PINNED_ARCHIVE: SuiteDataSource.UPSTREAM_PINNED,
-        SOURCE_MODE_UPSTREAM_CHECKOUT: SuiteDataSource.UPSTREAM_PINNED,
-        SuiteDataSource.REFERENCE_TASKS.value: SuiteDataSource.REFERENCE_TASKS,
-        SOURCE_MODE_BUNDLED_SUITE: SuiteDataSource.REFERENCE_TASKS,
-    }
+_SUITE_DATA_SOURCE_BY_CATALOG: Mapping[CatalogDataSource, SuiteDataSource] = (
+    MappingProxyType(
+        {
+            CatalogDataSource.FULL: SuiteDataSource.UPSTREAM_PINNED,
+            CatalogDataSource.REFERENCE_TASKS: SuiteDataSource.REFERENCE_TASKS,
+        }
+    )
 )
 
 
@@ -278,9 +272,10 @@ def _parse_confirmation_date(raw: object) -> tuple[date | None, bool]:
 
 
 def load_official_manifest(
-    path: Path = OFFICIAL_MANIFEST_PATH,
+    path: Path | None = None,
 ) -> tuple[OfficialRow, ...]:
     """Load and structurally validate `env_hub_official.json`."""
+    path = path if path is not None else OFFICIAL_MANIFEST_PATH
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -490,26 +485,6 @@ def load_official_manifest(
     return tuple(rows)
 
 
-def _manifest_sources_for_releases(
-    suite_release: HarnessSuiteRelease | None,
-    environment_release: HarnessEnvironmentRelease | None,
-) -> tuple[Mapping[str, Any], ...]:
-    """Return release manifest mappings in the exact precedence order used by serializers/env_hub.py."""
-    sources: list[Mapping[str, Any]] = []
-    for release in (suite_release, environment_release):
-        if release is None or getattr(release, "deleted", False):
-            continue
-        manifest = getattr(release, "manifest", None)
-        if not isinstance(manifest, Mapping):
-            continue
-        sources.append(manifest)
-        for nested_key in ("metadata", "parity"):
-            nested = manifest.get(nested_key)
-            if isinstance(nested, Mapping):
-                sources.append(nested)
-    return tuple(sources)
-
-
 def _split_counts_from_mapping(raw_splits: object) -> dict[str, int]:
     if not isinstance(raw_splits, Mapping) or not raw_splits:
         return {}
@@ -622,29 +597,12 @@ def read_suite_facts(
             certified_at=None,
         )
 
-    manifest_sources = _manifest_sources_for_releases(suite_release, resolved_env)
-    data_source: SuiteDataSource | None = None
-    for source in manifest_sources:
-        for key in ("data_source", "source_mode"):
-            raw_value = source.get(key)
-            if isinstance(raw_value, str) and raw_value in _RAW_DATA_SOURCE_MAP:
-                data_source = _RAW_DATA_SOURCE_MAP[raw_value]
-                break
-        if data_source is not None:
-            break
-
-    if data_source is None:
-        for source in manifest_sources:
-            if source.get("verification_mode") == VERIFICATION_MODE_BUNDLED_SUITE:
-                data_source = SuiteDataSource.REFERENCE_TASKS
-                break
-
-    if data_source is None:
-        data_source = (
-            SuiteDataSource.REFERENCE_TASKS
-            if is_public_benchmark_suite(suite_release)
-            else SuiteDataSource.UPSTREAM_PINNED
-        )
+    catalog_data_source = derive_suite_data_source(suite_release, resolved_env)
+    data_source = (
+        _SUITE_DATA_SOURCE_BY_CATALOG.get(catalog_data_source)
+        if catalog_data_source is not None
+        else None
+    )
 
     lock = HarnessReleaseLock._base_manager.filter(suite=suite_release).first()
     suite_manifest = (
@@ -1172,18 +1130,20 @@ def _upsert_official_version(
 
 def seed_official(
     *,
-    manifest_path: Path = OFFICIAL_MANIFEST_PATH,
+    manifest_path: Path | None = None,
     ready_environments_path: Path | None = None,
     publisher: Publisher | None = None,
 ) -> SeedOfficialResult:
     """Idempotently seed official `@futureagi/*` Environment Hub rows from `env_hub_official.json`.
 
     Refuses to publish any row missing package licence, data licences, `answer_exposure`,
-    `confirmed_by`, `confirmed_on`, or failing licence checks; preserves `REMOVED` and
-    `QUARANTINED` entries; reads `data_source` and `task_count` strictly from sealed suites;
-    and publishes exclusively via `publish_version()`.
+    `confirmed_by`, `confirmed_on`, a sealed suite, or failing licence checks; preserves
+    `REMOVED` and `QUARANTINED` entries; reads `data_source` and `task_count` strictly from
+    sealed suites; and publishes exclusively via `publish_version()`.
     """
-    rows = load_official_manifest(manifest_path)
+    rows = load_official_manifest(
+        manifest_path if manifest_path is not None else OFFICIAL_MANIFEST_PATH
+    )
     official_publisher = (
         publisher if publisher is not None else ensure_official_publisher()
     )
@@ -1221,6 +1181,12 @@ def seed_official(
             result.task_counts[row.name] = suite_facts.task_count
 
             refusal = _evaluate_official_row_gate(row)
+            if refusal is None and (
+                suite_release is None
+                or suite_release.deleted
+                or suite_facts.data_source is None
+            ):
+                refusal = UnpublishedReason.MISSING_SEALED_SUITE
             entry = _upsert_official_entry(
                 official_publisher, row, existing=existing_entry
             )

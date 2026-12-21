@@ -42,6 +42,7 @@ from simulate.serializers.env_hub import (
 )
 from simulate.services import harness_releases as releases
 from simulate.services import ready_environments as ready
+from simulate.services.env_hub import publishing
 from simulate.services.env_hub.licenses import LicenseErrorCode
 from simulate.services.env_hub.publishing import (
     OFFICIAL_MANIFEST_PATH,
@@ -65,6 +66,7 @@ from simulate.services.env_hub.publishing import (
 from simulate.services.public_benchmark_runtime import (
     SOURCE_MODE_BUNDLED_SUITE,
     SOURCE_MODE_PINNED_ARCHIVE,
+    VERIFICATION_MODE_BUNDLED_SUITE,
 )
 from simulate.tests.test_ready_environments import URL as READY_URL
 from simulate.tests.test_ready_environments import _pack, _sealed
@@ -84,6 +86,19 @@ XE21_UNCONFIRMED_NAMES = frozenset(
         "swe-rebench-v2",
         "swe-bench-verified",
         "ctf-security-bench",
+    }
+)
+ALK_REPO_URL = "https://github.com/future-agi/agent-learning-kit"
+MIT_DATA_BENCHMARK_NAMES = frozenset(
+    {
+        "tau-bench-retail",
+        "tau-bench-airline",
+        "tau2-bench",
+        "tau2-bench-retail",
+        "tau2-bench-airline",
+        "tau2-bench-banking-knowledge",
+        "reasoning-core-symbolic",
+        "gsm8k",
     }
 )
 
@@ -182,11 +197,59 @@ def _sample_official_row(**overrides: Any) -> dict[str, Any]:
         ],
         "license_notice": "Copyright Future AGI. Licensed under the Apache License, Version 2.0.",
         "answer_exposure": EnvHubVersion.AnswerExposure.PUBLIC_UPSTREAM.value,
-        "confirmed_by": "Future AGI Engineering",
-        "confirmed_on": "2026-12-21",
+        "confirmed_by": "Jane Doe",
+        "confirmed_on": "2026-12-20",
     }
     row.update(overrides)
     return row
+
+
+def _write_confirmed_official_manifest(tmp_path: Path) -> Path:
+    document = json.loads(OFFICIAL_MANIFEST_PATH.read_text(encoding="utf-8"))
+    for entry in document["entries"]:
+        if entry["name"] not in XE21_UNCONFIRMED_NAMES:
+            entry["confirmed_by"] = "Jane Doe"
+            entry["confirmed_on"] = "2026-12-20"
+    manifest_path = tmp_path / "env_hub_official_confirmed.json"
+    manifest_path.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    return manifest_path
+
+
+def _create_sealed_releases_for_manifest(manifest_path: Path) -> None:
+    for row in load_official_manifest(manifest_path):
+        if row.source_kind == OfficialSourceKind.READY_ENVIRONMENT:
+            _create_system_release_pair(
+                env_name=row.source_name,
+                suite_name=f"{row.source_name}_base",
+            )
+        else:
+            _create_system_release_pair(
+                env_name=row.source_name,
+                suite_name=f"{row.source_name}-suite",
+                env_manifest={
+                    "source": "public_benchmark",
+                    "benchmark_id": row.source_name,
+                    "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
+                },
+                suite_manifest={
+                    "name": f"{row.source_name}-suite",
+                    "source": "public_benchmark",
+                    "benchmark_id": row.source_name,
+                    "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
+                    "scenarios": [
+                        {
+                            "key": "task-1",
+                            "path": "scenarios/task-1",
+                            "origin": "base",
+                        },
+                        {
+                            "key": "task-2",
+                            "path": "scenarios/task-2",
+                            "origin": "base",
+                        },
+                    ],
+                },
+            )
 
 
 def _write_manifest(tmp_path: Path, entries: list[dict[str, Any]]) -> Path:
@@ -317,13 +380,49 @@ def test_committed_official_manifest_has_exact_31_rows_matching_sources_and_name
         assert "task_count" not in raw_entry
         assert "split_counts" not in raw_entry
 
-    # Exactly the 4 XE-21 rows ship unconfirmed; the remaining 27 are confirmed.
-    unconfirmed = {
-        row.name
+    # All 31 shipped rows stay unconfirmed until Legal signoff.
+    for row in rows:
+        assert row.confirmed_by is None
+        assert row.confirmed_on is None
+
+    # Every row whose adapter lives in agent-learning-kit declares Apache-2.0.
+    alk_rows = [
+        row
         for row in rows
-        if row.confirmed_by is None or row.confirmed_on is None or not row.data_licenses
-    }
-    assert unconfirmed == XE21_UNCONFIRMED_NAMES
+        if row.package_license is not None
+        and row.package_license.source_url == ALK_REPO_URL
+    ]
+    assert len(alk_rows) == 31
+    for row in alk_rows:
+        assert row.package_license is not None
+        assert row.package_license.spdx == "Apache-2.0"
+        assert "MIT" not in row.package_license.attribution
+        assert (
+            "Apache-2.0" in row.package_license.attribution
+            or "Apache License, Version 2.0" in row.package_license.attribution
+        )
+    for row in benchmark_rows:
+        assert row.package_license is not None
+        assert "Apache-2.0" in row.package_license.attribution
+
+    # Upstream MIT licence stays in data_licenses while notice covers both Apache-2.0 and MIT.
+    by_name = {row.name: row for row in rows}
+    for name in MIT_DATA_BENCHMARK_NAMES:
+        row = by_name[name]
+        assert [item.spdx for item in row.data_licenses] == ["MIT"]
+        assert "Apache License, Version 2.0" in row.license_notice
+        assert "MIT" in row.license_notice
+
+    # Exactly the 4 XE-21 rows have empty data_licenses; the other 27 include Apache 2.0 notice.
+    missing_data_licenses = {row.name for row in rows if not row.data_licenses}
+    assert missing_data_licenses == XE21_UNCONFIRMED_NAMES
+    raw_by_name = {entry["name"]: entry for entry in raw["entries"]}
+    for row in rows:
+        if row.name in XE21_UNCONFIRMED_NAMES:
+            assert row.license_notice == ""
+            assert raw_by_name[row.name].get("unconfirmed_reason")
+        else:
+            assert "Apache License, Version 2.0" in row.license_notice
 
 
 @pytest.mark.parametrize(
@@ -346,18 +445,57 @@ def test_load_official_manifest_refuses_hand_typed_suite_facts(
 # --- 2. Official seed: XE-21 unconfirmed rows and confirmation/licence gates ----------------
 
 
-def test_seed_official_publishes_27_confirmed_and_leaves_4_xe21_unpublished():
+def test_seed_official_with_shipped_manifest_publishes_zero_rows():
     result = seed_official()
 
-    assert len(result.published) == 27
-    assert set(result.unpublished) == XE21_UNCONFIRMED_NAMES
+    assert result.published == []
+    assert len(result.unpublished) == 31
     assert result.skipped_removed == []
     assert result.skipped_quarantined == []
+
+    missing_data = {
+        name
+        for name, reason in result.unpublished.items()
+        if reason == UnpublishedReason.MISSING_DATA_LICENSES.value
+    }
+    missing_confirmation = {
+        name
+        for name, reason in result.unpublished.items()
+        if reason == UnpublishedReason.MISSING_CONFIRMATION.value
+    }
+    assert missing_data == XE21_UNCONFIRMED_NAMES
+    assert len(missing_confirmation) == 27
+    assert missing_data.isdisjoint(missing_confirmation)
 
     publisher = Publisher.objects.get(handle=OFFICIAL_PUBLISHER_HANDLE)
     assert publisher.tier == Publisher.Tier.OFFICIAL
     assert publisher.kind == Publisher.Kind.ORGANIZATION
+    assert EnvHubEntry.no_workspace_objects.filter(publisher=publisher).count() == 31
+    assert EnvHubVersion.no_workspace_objects.filter(
+        entry__publisher=publisher
+    ).count() == 31
+    assert public_versions().count() == 0
+    assert public_latest_versions().count() == 0
 
+
+def test_seed_official_with_confirmed_fixture_publishes_27_sealed_and_leaves_4_xe21_unpublished(
+    tmp_path,
+):
+    confirmed_manifest = _write_confirmed_official_manifest(tmp_path)
+    _create_sealed_releases_for_manifest(confirmed_manifest)
+
+    result = seed_official(manifest_path=confirmed_manifest)
+
+    assert len(result.published) == 27
+    assert set(result.unpublished) == XE21_UNCONFIRMED_NAMES
+    assert all(
+        reason == UnpublishedReason.MISSING_DATA_LICENSES.value
+        for reason in result.unpublished.values()
+    )
+    assert result.skipped_removed == []
+    assert result.skipped_quarantined == []
+
+    publisher = Publisher.objects.get(handle=OFFICIAL_PUBLISHER_HANDLE)
     assert EnvHubEntry.no_workspace_objects.filter(publisher=publisher).count() == 31
     assert EnvHubVersion.no_workspace_objects.filter(
         entry__publisher=publisher
@@ -372,7 +510,6 @@ def test_seed_official_publishes_27_confirmed_and_leaves_4_xe21_unpublished():
         assert version.published_at is None
         assert not public_versions().filter(entry=entry).exists()
 
-    # The 27 published rows serialize cleanly against futureagi.env-catalog.v1.
     catalog = serialize_catalog(
         public_latest_versions(include_preview=True),
         include_preview=True,
@@ -468,6 +605,7 @@ def test_seed_official_publishes_27_confirmed_and_leaves_4_xe21_unpublished():
 def test_seed_official_refuses_to_publish_incomplete_or_disallowed_rows(
     tmp_path, overrides, expected_reason
 ):
+    _create_system_release_pair(env_name="retail", suite_name="retail_base")
     manifest_path = _write_manifest(tmp_path, [_sample_official_row(**overrides)])
 
     result = seed_official(manifest_path=manifest_path)
@@ -484,10 +622,66 @@ def test_seed_official_refuses_to_publish_incomplete_or_disallowed_rows(
         assert version.published_at is None
 
 
+def test_seed_official_refuses_to_publish_confirmed_row_without_sealed_suite(tmp_path):
+    confirmed_manifest = _write_confirmed_official_manifest(tmp_path)
+    _create_system_release_pair(env_name="hr", suite_name="hr_base")
+    _, deleted_suite = _create_system_release_pair(
+        env_name="banking", suite_name="banking_base"
+    )
+    deleted_suite.deleted = True
+    deleted_suite.save(update_fields=["deleted"])
+    _create_system_release_pair(
+        env_name="retail",
+        suite_name="retail_base",
+        suite_manifest={
+            "name": "retail_base",
+            "source_mode": "unrecognized_mode",
+            "scenarios": [
+                {"key": "task-1", "path": "scenarios/task-1", "origin": "base"}
+            ],
+        },
+    )
+
+    result = seed_official(manifest_path=confirmed_manifest)
+
+    assert result.published == ["hr-operations"]
+    assert result.unpublished["gsm8k"] == UnpublishedReason.MISSING_SEALED_SUITE.value
+    assert result.unpublished["banking"] == UnpublishedReason.MISSING_SEALED_SUITE.value
+    assert result.unpublished["retail"] == UnpublishedReason.MISSING_SEALED_SUITE.value
+    assert result.data_sources["gsm8k"] is None
+    assert result.data_sources["retail"] is None
+
+    for unsealed_name in ("gsm8k", "banking", "retail"):
+        entry = EnvHubEntry.no_workspace_objects.get(
+            publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name=unsealed_name
+        )
+        version = EnvHubVersion.no_workspace_objects.get(entry=entry, version="1.0.0")
+        assert entry.latest_version_id is None
+        assert version.published_at is None
+        assert not public_versions().filter(entry=entry).exists()
+
+    catalog = serialize_catalog(public_latest_versions())
+    assert [entry["name"] for entry in catalog["entries"]] == ["hr-operations"]
+    assert all(
+        entry["name"] != "gsm8k"
+        and not (
+            entry["name"] in {"gsm8k", "banking", "retail"}
+            and (
+                entry["data_source"] == CatalogDataSource.FULL.value
+                or entry["group"] == CatalogGroup.ENVIRONMENTS.value
+            )
+        )
+        for entry in catalog["entries"]
+    )
+
+
 # --- 3. Sealed suite facts: data_source, task_count, and immutable release names -----------
 
 
-def test_seed_official_reads_data_source_and_task_count_from_sealed_suites_without_renaming_releases():
+def test_seed_official_reads_data_source_and_task_count_from_sealed_suites_without_renaming_releases(
+    tmp_path,
+):
+    confirmed_manifest = _write_confirmed_official_manifest(tmp_path)
     hr_env, hr_suite = _create_system_release_pair(
         env_name="hr",
         suite_name="hr_base",
@@ -552,7 +746,13 @@ def test_seed_official_reads_data_source_and_task_count_from_sealed_suites_witho
         },
     )
 
-    result = seed_official()
+    result = seed_official(manifest_path=confirmed_manifest)
+
+    assert set(result.published) == {
+        "hr-operations",
+        "tau-bench-retail",
+        "bfcl-v3-simple",
+    }
 
     # Sealed release names are never changed.
     hr_env.refresh_from_db()
@@ -612,12 +812,70 @@ def test_seed_official_reads_data_source_and_task_count_from_sealed_suites_witho
     assert bfcl_serialized["task_count"] == 5
     assert bfcl_serialized["upstream_task_count"] == 400
 
-    # Unsealed benchmark has None task_count and None data_source (never fabricated).
+    # Unsealed benchmark stays unpublished with None task_count and None data_source.
+    assert result.unpublished["gsm8k"] == UnpublishedReason.MISSING_SEALED_SUITE.value
     assert result.data_sources["gsm8k"] is None
     assert result.task_counts["gsm8k"] is None
     gsm8k_version = EnvHubVersion.no_workspace_objects.get(entry__name="gsm8k")
+    assert gsm8k_version.published_at is None
     assert gsm8k_version.task_count is None
     assert gsm8k_version.split_counts == {}
+
+
+def test_read_suite_facts_and_serialize_catalog_entry_agree_on_bundled_and_public_benchmark_suites(
+    tmp_path,
+):
+    confirmed_manifest = _write_confirmed_official_manifest(tmp_path)
+    bundled_env, bundled_suite = _create_system_release_pair(
+        env_name="retail",
+        suite_name="retail_base",
+        env_manifest={"name": "retail"},
+        suite_manifest={
+            "name": "retail_base",
+            "verification_mode": VERIFICATION_MODE_BUNDLED_SUITE,
+            "scenarios": [
+                {"key": "ref-1", "path": "scenarios/ref-1", "origin": "base"}
+            ],
+        },
+    )
+    benchmark_env, benchmark_suite = _create_system_release_pair(
+        env_name="gsm8k-env",
+        suite_name="gsm8k-suite",
+        env_manifest={
+            "source": "public_benchmark",
+            "benchmark_id": "gsm8k",
+        },
+        suite_manifest={
+            "name": "gsm8k-suite",
+            "source": "public_benchmark",
+            "benchmark_id": "gsm8k",
+            "scenarios": [
+                {"key": "gsm-1", "path": "scenarios/gsm-1", "origin": "base"}
+            ],
+        },
+    )
+
+    assert (
+        read_suite_facts(bundled_suite, bundled_env).data_source
+        == SuiteDataSource.REFERENCE_TASKS
+    )
+    assert (
+        read_suite_facts(benchmark_suite, benchmark_env).data_source
+        == SuiteDataSource.REFERENCE_TASKS
+    )
+
+    result = seed_official(manifest_path=confirmed_manifest)
+
+    assert set(result.published) == {"retail", "gsm8k"}
+    for name in ("retail", "gsm8k"):
+        assert result.data_sources[name] == SuiteDataSource.REFERENCE_TASKS
+        version = EnvHubVersion.no_workspace_objects.select_related(
+            "entry", "entry__publisher", "environment_release", "suite_release"
+        ).get(entry__name=name)
+        serialized = serialize_catalog_entry(version, include_preview=False)
+        assert serialized["data_source"] == CatalogDataSource.REFERENCE_TASKS.value
+        assert serialized["group"] == CatalogGroup.BENCHMARK_PREVIEW.value
+        assert serialized["ors_name"] is None
 
 
 def test_read_suite_facts_handles_none_suite():
@@ -632,8 +890,32 @@ def test_read_suite_facts_handles_none_suite():
 # --- 4. Idempotency & removed entry preservation --------------------------------------------
 
 
-def test_seed_official_is_idempotent_on_repeat_runs():
-    first = seed_official()
+def test_seed_official_is_idempotent_on_repeat_runs(tmp_path):
+    confirmed_manifest = _write_confirmed_official_manifest(tmp_path)
+    _create_system_release_pair(env_name="hr", suite_name="hr_base")
+    _create_system_release_pair(env_name="retail", suite_name="retail_base")
+    _create_system_release_pair(
+        env_name="tau-bench-retail",
+        suite_name="tau-bench-retail-suite",
+        env_manifest={
+            "source": "public_benchmark",
+            "benchmark_id": "tau-bench-retail",
+            "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
+        },
+        suite_manifest={
+            "name": "tau-bench-retail-suite",
+            "source": "public_benchmark",
+            "benchmark_id": "tau-bench-retail",
+            "source_mode": SOURCE_MODE_PINNED_ARCHIVE,
+            "scenarios": [
+                {"key": "task-1", "path": "scenarios/task-1", "origin": "base"}
+            ],
+        },
+    )
+
+    first = seed_official(manifest_path=confirmed_manifest)
+    assert set(first.published) == {"hr-operations", "retail", "tau-bench-retail"}
+
     snapshot_entries = list(
         EnvHubEntry.no_workspace_objects.order_by("name").values(
             "id", "name", "status", "title", "summary", "latest_version_id"
@@ -652,7 +934,7 @@ def test_seed_official_is_idempotent_on_repeat_runs():
         )
     )
 
-    second = seed_official()
+    second = seed_official(manifest_path=confirmed_manifest)
 
     assert first.published == second.published
     assert first.unpublished == second.unpublished
@@ -684,8 +966,15 @@ def test_seed_official_is_idempotent_on_repeat_runs():
     assert Publisher.objects.filter(handle=OFFICIAL_PUBLISHER_HANDLE).count() == 1
 
 
-def test_seed_official_preserves_removed_and_quarantined_entries():
-    seed_official()
+def test_seed_official_preserves_removed_and_quarantined_entries(tmp_path):
+    confirmed_manifest = _write_confirmed_official_manifest(tmp_path)
+    _create_system_release_pair(env_name="retail", suite_name="retail_base")
+    _create_system_release_pair(env_name="banking", suite_name="banking_base")
+    _create_system_release_pair(env_name="hr", suite_name="hr_base")
+
+    first = seed_official(manifest_path=confirmed_manifest)
+    assert set(first.published) == {"retail", "banking", "hr-operations"}
+    assert public_latest_versions().count() == 3
 
     removed_entry = EnvHubEntry.no_workspace_objects.get(
         publisher__handle=OFFICIAL_PUBLISHER_HANDLE, name="retail"
@@ -699,7 +988,7 @@ def test_seed_official_preserves_removed_and_quarantined_entries():
     quarantined_entry.status = EnvHubEntryStatus.QUARANTINED
     quarantined_entry.save(update_fields=["status"])
 
-    second = seed_official()
+    second = seed_official(manifest_path=confirmed_manifest)
 
     assert "retail" in second.skipped_removed
     assert "retail" not in second.published
@@ -714,7 +1003,7 @@ def test_seed_official_preserves_removed_and_quarantined_entries():
     assert not public_versions().filter(entry=quarantined_entry).exists()
     assert public_notice_entry(OFFICIAL_PUBLISHER_HANDLE, "retail") == removed_entry
     assert public_notice_entry(OFFICIAL_PUBLISHER_HANDLE, "banking") == quarantined_entry
-    assert public_latest_versions().count() == 25
+    assert public_latest_versions().count() == 1
 
 
 # --- 5. publish_version() atomicity, semver ordering, and guards ----------------------------
@@ -1040,18 +1329,49 @@ def test_seed_ready_environments_wires_official_hub_seed(tmp_path, monkeypatch):
         return body
 
     monkeypatch.setattr(ready, "download", fake_download)
-    stdout = io.StringIO()
+    stdout_shipped = io.StringIO()
     call_command(
         "seed_ready_environments",
         "--register-only",
         "--list",
         str(pinned),
-        stdout=stdout,
+        stdout=stdout_shipped,
     )
 
-    output = stdout.getvalue()
-    assert "2 registered, 0 already present, 0 locked, 0 failed" in output
-    assert "27 published, 4 unpublished, 0 removed" in output
+    shipped_output = stdout_shipped.getvalue()
+    assert "2 registered, 0 already present, 0 locked, 0 failed" in shipped_output
+    assert "0 published, 31 unpublished, 0 removed" in shipped_output
+    assert public_versions().count() == 0
+
+    confirmed_manifest = _write_confirmed_official_manifest(tmp_path)
+    monkeypatch.setattr(publishing, "OFFICIAL_MANIFEST_PATH", confirmed_manifest)
+    stdout_confirmed = io.StringIO()
+    call_command(
+        "seed_ready_environments",
+        "--register-only",
+        "--list",
+        str(pinned),
+        stdout=stdout_confirmed,
+    )
+
+    confirmed_output = stdout_confirmed.getvalue()
+    assert "0 registered, 2 already present, 0 locked, 0 failed" in confirmed_output
+    assert "2 published, 29 unpublished, 0 removed" in confirmed_output
+    assert set(
+        public_latest_versions().values_list("entry__name", flat=True)
+    ) == {"banking", "hr-operations"}
+
+    seeded = ready.seed(pinned, fetch=fake_download)
+    assert seeded.hub is not None
+    assert set(seeded.hub.published) == {"banking", "hr-operations"}
+    assert len(seeded.hub.unpublished) == 29
+    for name, reason in seeded.hub.unpublished.items():
+        expected_reason = (
+            UnpublishedReason.MISSING_DATA_LICENSES.value
+            if name in XE21_UNCONFIRMED_NAMES
+            else UnpublishedReason.MISSING_SEALED_SUITE.value
+        )
+        assert reason == expected_reason
 
     # hr was mapped to hr-operations in the Hub while keeping hr / hr_base on sealed releases.
     hr_version = EnvHubVersion.no_workspace_objects.select_related(
