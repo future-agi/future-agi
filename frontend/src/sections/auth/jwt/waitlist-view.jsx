@@ -95,6 +95,7 @@ export default function WaitlistView() {
     data: status,
     error: statusError,
     isPending,
+    isFetching,
     refetch,
   } = useQuery({
     queryKey: WAITLIST_STATUS_KEY,
@@ -252,6 +253,8 @@ export default function WaitlistView() {
           <SgButton
             variant="secondary"
             className="sg-touch"
+            busy={isFetching}
+            busyLabel="Retrying…"
             onClick={() => refetch()}
           >
             Retry
@@ -401,8 +404,16 @@ export default function WaitlistView() {
                 <div className="sg-post" data-testid="waitlist-post-preview">
                   {preview}
                 </div>
-                <div className="sg-foot">You can edit it before posting.</div>
+                <div className="sg-foot">
+                  You can edit it on X before posting.
+                </div>
                 {postOnX}
+                <div className="sg-row">
+                  <span className="sg-muted">
+                    Already posted?{" "}
+                    <LinkBtn onClick={openPaste}>Paste your link</LinkBtn>
+                  </span>
+                </div>
                 <div className="sg-foot">{LOVE_LINE}</div>
               </>
             )}
