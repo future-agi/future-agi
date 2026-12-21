@@ -5,6 +5,7 @@ import uuid
 import pytest
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from accounts.models import Organization
 from simulate.models import AgentDefinition, AgentVersion, HostedHarnessJob
@@ -23,6 +24,9 @@ def _make_environment(org: Organization, name: str) -> HostedHarnessJob:
         payload={},
         seed=1,
         scenario_count=1,
+        artifact_level="summary",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now(),
     )
 
 
