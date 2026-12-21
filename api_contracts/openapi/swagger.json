@@ -323889,7 +323889,7 @@
                     "minimum": 1
                 },
                 "held_back_pass_rate": {
-                    "description": "95% range of the trial pass rate, [low, high]; null until it ends.",
+                    "description": "95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).",
                     "type": "array",
                     "items": {
                         "type": "number",
