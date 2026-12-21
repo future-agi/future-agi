@@ -149325,6 +149325,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "400": {
                         "description": "",
                         "schema": {

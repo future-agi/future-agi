@@ -165658,9 +165658,17 @@ export type tracerTopicsConfigUpdateResponse415 = {
   status: 415;
 };
 
+export type tracerTopicsConfigUpdateResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
 export type tracerTopicsConfigUpdateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 409 | 415>;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 409 | 415 | 503
+  >;
 };
 
 export type tracerTopicsConfigUpdateResponseSuccess =
@@ -165674,6 +165682,7 @@ export type tracerTopicsConfigUpdateResponseError = (
   | tracerTopicsConfigUpdateResponse404
   | tracerTopicsConfigUpdateResponse409
   | tracerTopicsConfigUpdateResponse415
+  | tracerTopicsConfigUpdateResponse503
   | tracerTopicsConfigUpdateResponseDefault
 ) & {
   headers: ApiResponseHeaders;
