@@ -684,6 +684,64 @@ def _authoring_ttl_seconds(provider_name: str | None = None) -> int:
     return max(60, int(getattr(settings, "ALK_HOSTED_AUTHORING_TIMEOUT", 3900)))
 
 
+_NON_RETRYABLE_AUTHORING_MARKERS = (
+    "automatic run stopped: environment failed",
+    "No world was saved.",
+    "bundle_secret_material_detected",
+    "bundle_secret_file_forbidden",
+    "generated_runtime_secret_material_detected",
+)
+
+
+def _has_non_retryable_authoring_marker(output: str | None) -> bool:
+    cleaned = (output or "").replace("\x01", "")
+    return any(marker in cleaned for marker in _NON_RETRYABLE_AUTHORING_MARKERS)
+
+
+def _authoring_budget_exhausted(
+    *,
+    elapsed_seconds: float | None,
+    max_duration_seconds: int,
+    exit_code: int | None,
+    output: str | None,
+) -> bool:
+    """Return True when an authoring attempt exhausted its time budget."""
+    if exit_code == 124:
+        return True
+    if (
+        elapsed_seconds is not None
+        and max_duration_seconds > 0
+        and elapsed_seconds >= max_duration_seconds
+    ):
+        return True
+    lowered = (output or "").lower()
+    return (
+        "alk_hosted_authoring_max_duration_seconds" in lowered
+        or "authoring_timed_out" in lowered
+        or "build_timed_out" in lowered
+    )
+
+
+def _should_stop_authoring_retry(
+    exit_code: int | None,
+    output: str | None,
+    *,
+    elapsed_seconds: float | None,
+    max_duration_seconds: int,
+) -> bool:
+    """Return True when retrying authoring cannot clear the failure."""
+    return (
+        exit_code == 78
+        or _has_non_retryable_authoring_marker(output)
+        or _authoring_budget_exhausted(
+            elapsed_seconds=elapsed_seconds,
+            max_duration_seconds=max_duration_seconds,
+            exit_code=exit_code,
+            output=output,
+        )
+    )
+
+
 def _current_chat_workspace(job: HostedHarnessJob, checkpoint: bytes) -> bytes | None:
     """The environment's current files, with the chat's own state from its checkpoint.
 
@@ -7480,16 +7538,16 @@ class HostedHarnessGateway:
             attempts = max(
                 1, int(getattr(settings, "ALK_HOSTED_AUTHORING_ATTEMPTS", 3))
             )
+            max_duration = int(
+                getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
+            )
             # Settings derives this from the authoring budget.
             run_timeout = int(
                 getattr(settings, "ALK_HOSTED_AUTHORING_TIMEOUT", 0)
-                or int(
-                    getattr(settings, "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS", 3600)
-                )
-                + 300
+                or max_duration + 300
             )
             detail = "authoring produced no scenarios"
-            for _ in range(attempts):
+            for attempt_idx in range(1, attempts + 1):
                 if authoring_target_secrets:
                     # The guest consumes and deletes this credential before invoking the model.
                     # If inspection itself fails, authoring retries need a fresh one-shot copy.
@@ -7517,6 +7575,7 @@ class HostedHarnessGateway:
                                 status_code=502,
                                 retryable=True,
                             )
+                attempt_started = time.monotonic()
                 run = sandbox.process.exec(
                     "rm -rf /work/authoring && "
                     "python -m fi.alk.harness.authoring_entrypoint /work/job.json "
@@ -7525,6 +7584,7 @@ class HostedHarnessGateway:
                     env=authoring_env,
                     timeout=run_timeout,
                 )
+                elapsed_seconds = time.monotonic() - attempt_started
                 check = sandbox.process.exec(
                     _SCENARIO_DIRECTORY_COUNT_COMMAND,
                     timeout=30,
@@ -7578,6 +7638,30 @@ class HostedHarnessGateway:
                     )
                 else:
                     detail = str(run.result or detail)[-1000:]
+                    # Only early session drops are cheap to retry. Stop immediately on
+                    # deterministic refusals (for example secret-sealing failures) or
+                    # when the attempt already exhausted the authoring time budget.
+                    if _should_stop_authoring_retry(
+                        run.exit_code,
+                        detail,
+                        elapsed_seconds=elapsed_seconds,
+                        max_duration_seconds=max_duration,
+                    ):
+                        logger.info(
+                            "hosted authoring stopping retries job=%s attempt=%s/%s "
+                            "exit=%s elapsed=%.1fs",
+                            job.id,
+                            attempt_idx,
+                            attempts,
+                            run.exit_code,
+                            elapsed_seconds,
+                        )
+                        raise HostedHarnessError(
+                            "authoring_failed",
+                            detail,
+                            status_code=422,
+                            retryable=False,
+                        )
             else:
                 raise HostedHarnessError(
                     "authoring_failed", detail, status_code=422, retryable=False
@@ -14095,21 +14179,40 @@ class HostedHarnessGateway:
             # retried as an infrastructure crash even when the log explicitly said that no
             # world was saved. Preserve exit 78 for runtime validation and recognize the durable
             # authoring marker for backward-compatible snapshots.
-            authoring_failed = any(
-                marker in (guest_logs or "").replace("\x01", "")
-                for marker in (
-                    "automatic run stopped: environment failed",
-                    "No world was saved.",
+            authoring_failed = _has_non_retryable_authoring_marker(guest_logs)
+            authoring_budget_hit = (
+                job.environment_id is None
+                and _authoring_budget_exhausted(
+                    elapsed_seconds=(
+                        (timezone.now() - attempt.created_at).total_seconds()
+                        if attempt.created_at is not None
+                        else None
+                    ),
+                    max_duration_seconds=int(
+                        getattr(
+                            settings,
+                            "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS",
+                            3600,
+                        )
+                    ),
+                    exit_code=exit_code,
+                    output=guest_logs,
                 )
             )
-            authoring_invalid = exit_code == 78 or authoring_failed
+            authoring_invalid = (
+                exit_code == 78 or authoring_failed or authoring_budget_hit
+            )
             label = (
                 RUNTIME_VALIDATION_FAILED
                 if exit_code == 78
                 else (
                     AUTHORING_FAILED
                     if authoring_failed
-                    else f"guest entrypoint exited {exit_code}"
+                    else (
+                        "environment build reached the authoring time limit"
+                        if authoring_budget_hit
+                        else f"guest entrypoint exited {exit_code}"
+                    )
                 )
             )
             # Kept as a diagnostic: the tested agent runs as the same OS user and can
@@ -14125,7 +14228,7 @@ class HostedHarnessGateway:
                     "validating_environment"
                     if exit_code == 78
                     else "generating_environment"
-                    if authoring_failed
+                    if (authoring_failed or authoring_budget_hit)
                     else "running"
                 ),
                 "code": (
@@ -14133,6 +14236,8 @@ class HostedHarnessGateway:
                     if exit_code == 78
                     else "authoring_failed"
                     if authoring_failed
+                    else "build_timed_out"
+                    if authoring_budget_hit
                     else "guest_crashed"
                 ),
                 "message": f"{label}: {cause}" if cause else label,
