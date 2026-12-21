@@ -58,9 +58,13 @@ function renderDrawer() {
   );
 }
 
-function submitImprovement(text = "Make it concise and structured") {
+function getPromptTextarea() {
   const inputs = screen.getAllByRole("textbox");
-  const textarea = inputs[inputs.length - 1];
+  return inputs[inputs.length - 1];
+}
+
+function submitImprovement(text = "Make it concise and structured") {
+  const textarea = getPromptTextarea();
   fireEvent.change(textarea, { target: { value: text } });
   fireEvent.submit(textarea.closest("form"));
 }
@@ -102,6 +106,11 @@ describe("ImprovePromptDrawer timeout and error recovery", () => {
     expect(
       screen.getByText(/Prompt improvement timed out\. Please try again\./i),
     ).toBeInTheDocument();
+    expect(getPromptTextarea()).not.toBeDisabled();
+    fireEvent.change(getPromptTextarea(), { target: { value: "Retry prompt" } });
+    await act(async () => {
+      await Promise.resolve();
+    });
     expect(improveBtn).not.toBeDisabled();
   });
 
@@ -136,9 +145,13 @@ describe("ImprovePromptDrawer timeout and error recovery", () => {
         ),
       ).toBeInTheDocument();
     });
-    expect(
-      screen.getByRole("button", { name: /^Improve$/i }),
-    ).not.toBeDisabled();
+    expect(getPromptTextarea()).not.toBeDisabled();
+    fireEvent.change(getPromptTextarea(), { target: { value: "Retry prompt" } });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /^Improve$/i }),
+      ).not.toBeDisabled();
+    });
   });
 
   it("recovers with inline error alert on backend error frame and socket onError", async () => {
@@ -168,8 +181,12 @@ describe("ImprovePromptDrawer timeout and error recovery", () => {
       expect(screen.getByText("Provider request timed out")).toBeInTheDocument();
     });
     expect(closeSpy).toHaveBeenCalled();
-    expect(
-      screen.getByRole("button", { name: /^Improve$/i }),
-    ).not.toBeDisabled();
+    expect(getPromptTextarea()).not.toBeDisabled();
+    fireEvent.change(getPromptTextarea(), { target: { value: "Retry prompt" } });
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /^Improve$/i }),
+      ).not.toBeDisabled();
+    });
   });
 });
