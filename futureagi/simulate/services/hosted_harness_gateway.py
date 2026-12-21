@@ -98,6 +98,7 @@ from simulate.services.code_archives import (
     stored_commit_archive,
 )
 from simulate.services.harness_alk_features import alk_features
+from simulate.services.harness_build_overrides import NATIVE_PYTHONS
 from simulate.services.harness_credential_probes import (
     AGENTCC_BASE_ALIASES,
     AGENTCC_DEFAULT_HOST,
@@ -5142,7 +5143,8 @@ _OTEL_EXPORT_NAMES = frozenset(
     {"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"}
 )
 # Customer Future AGI URLs or credentials conflict with traceAI export because
-# simulation_mark.customer_code_environment sets FI_BASE_URL to the collector host.
+# simulation_mark.customer_code_environment sets FI_TRACES_URL and FI_BASE_URL
+# to the collector host (FI_TRACES_URL for newer traceAI, FI_BASE_URL for older).
 _TRACEAI_CUSTOMER_FI_EXACT = frozenset(
     {"FI_BASE_URL", "FI_TRACES_URL", "FI_API_KEY", "FI_SECRET_KEY"}
 )
@@ -5164,7 +5166,7 @@ _QUIET_EXPORT_REASONS = frozenset(
         "not_instrumented",
     }
 )
-_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_BASE_URL$)[A-Z0-9_]*")
+_MARK_NAME = re.compile(r"(OTEL_|FI_SIMULATION_|FI_TRACES_URL$|FI_BASE_URL$)[A-Z0-9_]*")
 # Credentials ride as sandbox secrets; a document that named them would put them in job.json.
 _MARK_FORBIDDEN_NAMES = frozenset(
     {
@@ -6499,6 +6501,21 @@ _PYTHON_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
     "pypi.org",
     "files.pythonhosted.org",
 )
+_PYTHON_DOWNLOAD_EGRESS_DOMAINS: tuple[str, ...] = (
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
+_BUNDLED_PYTHON_MINORS: tuple[tuple[int, int], ...] = tuple(
+    sorted(
+        (int(major), int(minor))
+        for major, minor in (ver.split(".", 1) for ver in NATIVE_PYTHONS)
+    )
+)
+_PYTHON_SPEC_CLAUSE_RE = re.compile(
+    r"^(==|!=|<=|>=|~=|<|>)?\s*(\d+)\.(\d+)(?:\.(\d+|\*))?$"
+)
+_PYTHON_RUNTIME_LANGUAGES: frozenset[str] = frozenset({"python", "python3", "py"})
 _NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
     "registry.npmjs.org",
     "registry.yarnpkg.com",
@@ -6506,6 +6523,96 @@ _NODE_PACKAGE_EGRESS_DOMAINS: tuple[str, ...] = (
 _NODE_RUNTIME_LANGUAGES: frozenset[str] = frozenset(
     {"node", "nodejs", "javascript", "js", "typescript", "ts"}
 )
+
+
+def _bundled_python_satisfies(spec: str) -> bool:
+    """True when at least one bundled Python minor satisfies ``spec``.
+
+    Comparisons are evaluated at the ``(major, minor)`` level only; patch-level
+    pins (for example ``3.12.4`` or ``~=3.12.1``) match the bundled interpreter
+    for that minor rather than checking the exact bundled patch release.
+    """
+    raw = spec.strip()
+    if not raw:
+        return True
+    if raw.endswith("+") and not any(ch in raw for ch in "<>=!~,*"):
+        raw = f">={raw[:-1].strip()}"
+    clauses = [part.strip() for part in raw.split(",") if part.strip()]
+    if not clauses:
+        return True
+    parsed: list[tuple[str, tuple[int, int], str | None]] = []
+    for clause in clauses:
+        match = _PYTHON_SPEC_CLAUSE_RE.fullmatch(clause)
+        if not match:
+            return True
+        op, maj, minor, patch = match.groups()
+        parsed.append((op or "==", (int(maj), int(minor)), patch))
+
+    for candidate in _BUNDLED_PYTHON_MINORS:
+        ok = True
+        for op, target, patch in parsed:
+            if op == "==":
+                ok = candidate == target
+            elif op == "~=":
+                # PEP 440 compatible release: ~=X.Y means >=X.Y, ==X.*;
+                # ~=X.Y.Z means >=X.Y.Z, ==X.Y.* (compared at minor level).
+                if patch and patch != "*":
+                    ok = candidate == target
+                else:
+                    ok = candidate[0] == target[0] and candidate[1] >= target[1]
+            elif op == "!=":
+                ok = candidate != target
+            elif op == ">=":
+                ok = candidate >= target
+            elif op == ">":
+                ok = (
+                    candidate >= target
+                    if patch and patch != "*"
+                    else candidate > target
+                )
+            elif op == "<=":
+                ok = candidate <= target
+            elif op == "<":
+                ok = (
+                    candidate <= target
+                    if patch and patch not in ("*", "0")
+                    else candidate < target
+                )
+            if not ok:
+                break
+        if ok:
+            return True
+    return False
+
+
+def _code_agent_requires_python_download(payload: Mapping[str, Any] | None) -> bool:
+    """True when a Python agent declares a version outside bundled Python minors."""
+    if not isinstance(payload, Mapping):
+        return False
+    if _code_agent_runtime_language(payload) not in _PYTHON_RUNTIME_LANGUAGES:
+        return False
+    metadata = payload.get("metadata")
+    candidates: list[Any] = []
+    if isinstance(metadata, Mapping):
+        code_agent = metadata.get("code_agent")
+        if isinstance(code_agent, Mapping):
+            runtime = code_agent.get("runtime")
+            if isinstance(runtime, Mapping):
+                candidates.append(runtime.get("version"))
+                candidates.append(runtime.get("python_version"))
+        meta_runtime = metadata.get("runtime")
+        if isinstance(meta_runtime, Mapping):
+            candidates.append(meta_runtime.get("version"))
+            candidates.append(meta_runtime.get("python_version"))
+        candidates.append(metadata.get("python_version"))
+    payload_runtime = payload.get("runtime")
+    if isinstance(payload_runtime, Mapping):
+        candidates.append(payload_runtime.get("version"))
+        candidates.append(payload_runtime.get("python_version"))
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            return not _bundled_python_satisfies(raw)
+    return False
 
 
 def _code_agent_runtime_language(payload: Mapping[str, Any] | None) -> str:
@@ -6534,12 +6641,18 @@ def _code_agent_runtime_language(payload: Mapping[str, Any] | None) -> str:
     return "python"
 
 
-def _default_package_install_egress_domains(language: str | None = None) -> list[str]:
+def _default_package_install_egress_domains(
+    language: str | None = None,
+    *,
+    include_python_downloads: bool = False,
+) -> list[str]:
     """Return minimal package index hosts for the detected runtime language."""
     hosts = list(_PYTHON_PACKAGE_EGRESS_DOMAINS)
     normalized = (language or "python").strip().lower()
     if normalized in _NODE_RUNTIME_LANGUAGES:
         hosts.extend(_NODE_PACKAGE_EGRESS_DOMAINS)
+    elif include_python_downloads and normalized in _PYTHON_RUNTIME_LANGUAGES:
+        hosts.extend(_PYTHON_DOWNLOAD_EGRESS_DOMAINS)
     return hosts
 
 
@@ -6601,6 +6714,7 @@ def _authoring_egress_domains(
     job: Any = None,
     language: str | None = None,
     include_source_hosts: bool = True,
+    include_python_downloads: bool | None = None,
 ) -> list[str]:
     """What authoring reaches: the source host, AgentCC and package indexes.
 
@@ -6608,10 +6722,14 @@ def _authoring_egress_domains(
     Daytona caps the domain allow list at 20 entries, so this stays focused and excludes
     call-time media domains (LiveKit/Deepgram) that only the execution sandbox needs.
     """
+    job_payload = getattr(job, "payload", None) if job is not None else None
     resolved_language = language or (
-        _code_agent_runtime_language(getattr(job, "payload", None))
-        if job is not None
-        else "python"
+        _code_agent_runtime_language(job_payload) if job is not None else "python"
+    )
+    needs_python_download = (
+        _code_agent_requires_python_download(job_payload)
+        if include_python_downloads is None
+        else bool(include_python_downloads)
     )
     source_hosts = (
         [
@@ -6624,10 +6742,17 @@ def _authoring_egress_domains(
         if include_source_hosts
         else []
     )
-    default_authoring_egress = [
-        *source_hosts,
-        *_default_package_install_egress_domains(resolved_language),
-    ]
+    default_authoring_egress = list(
+        dict.fromkeys(
+            [
+                *source_hosts,
+                *_default_package_install_egress_domains(
+                    resolved_language,
+                    include_python_downloads=needs_python_download,
+                ),
+            ]
+        )
+    )
     gateway_host = next(
         iter(
             _platform_egress_hosts(
@@ -6664,7 +6789,11 @@ def _authoring_egress_domains(
     return allowed_domains
 
 
-def _package_install_egress_domains(*, language: str | None = None) -> list[str]:
+def _package_install_egress_domains(
+    *,
+    language: str | None = None,
+    include_python_downloads: bool = False,
+) -> list[str]:
     """The package index hosts a code agent's build installs from.
 
     Defaults are derived from the detected runtime language (PyPI for Python; PyPI plus
@@ -6673,7 +6802,9 @@ def _package_install_egress_domains(*, language: str | None = None) -> list[str]
     ``ALK_HOSTED_EXTRA_PACKAGE_EGRESS_DOMAINS`` extends the resolved hosts without
     discarding defaults.
     """
-    defaults = _default_package_install_egress_domains(language)
+    defaults = _default_package_install_egress_domains(
+        language, include_python_downloads=include_python_downloads
+    )
     extra = _extra_package_install_egress_domains()
     configured = getattr(settings, "ALK_HOSTED_PACKAGE_EGRESS_DOMAINS", None)
     if configured is None:
@@ -6730,6 +6861,7 @@ def _with_certify_egress(
     max_domains: int | None,
     language: str | None = None,
     include_source_hosts: bool = True,
+    include_python_downloads: bool = False,
 ) -> set[str]:
     """A cache miss certifies in the run sandbox, so it also needs authoring's egress."""
     authoring_hosts = _authoring_egress_domains(
@@ -6738,6 +6870,7 @@ def _with_certify_egress(
         provider_profile=False,
         language=language,
         include_source_hosts=include_source_hosts,
+        include_python_downloads=include_python_downloads,
     )
     merged = _compact_egress_domains([*allowed_domains, *authoring_hosts])
     if max_domains is not None and len(merged) > max_domains:
@@ -6756,9 +6889,13 @@ def _with_package_install_egress(
     *,
     max_domains: int | None,
     language: str | None = None,
+    include_python_downloads: bool = False,
 ) -> set[str]:
     """A code agent's build installs its packages, so the run needs the index hosts."""
-    package_hosts = _package_install_egress_domains(language=language)
+    package_hosts = _package_install_egress_domains(
+        language=language,
+        include_python_downloads=include_python_downloads,
+    )
     if not package_hosts:
         # A configured override with no valid host leaves the run no index to install
         # from, so the run fails visibly rather than launching without one.
@@ -8237,6 +8374,9 @@ class HostedHarnessGateway:
                     allowed_domains,
                     max_domains=self.client.max_egress_domains,
                     language=_code_agent_runtime_language(payload),
+                    include_python_downloads=_code_agent_requires_python_download(
+                        payload
+                    ),
                 )
             except HostedHarnessError as exc:
                 install_egress_error = exc
@@ -8335,6 +8475,9 @@ class HostedHarnessGateway:
                         max_domains=self.client.max_egress_domains,
                         language=_code_agent_runtime_language(payload),
                         include_source_hosts=_certify_include_source_hosts(payload),
+                        include_python_downloads=_code_agent_requires_python_download(
+                            payload
+                        ),
                     )
                 except HostedHarnessError as exc:
                     certify_egress_error = exc
@@ -10571,6 +10714,64 @@ class HostedHarnessGateway:
                     conversation_id,
                 )
 
+    @staticmethod
+    def _read_chat_sandbox_spend(
+        conversation_id: Any,
+        sandbox: Any,
+        *,
+        provider_ref: str | None = None,
+        job: HostedHarnessJob | None = None,
+        attempt: HostedHarnessAttempt | None = None,
+    ) -> None:
+        """Read the guest's spend ledgers from a chat sandbox before deleting it.
+
+        Attempt-scoped leases delegate to ``_read_harness_spend`` so attempt billing
+        captures the final ledger. Chat-only sandboxes (``attempt is None``) are already
+        billed per turn via ``bill_builder_turn`` (``HostedHarnessBuilderTurnUsage``), so
+        their guest ledgers are stored in the non-billed job-level audit map
+        ``harness_spend.chat_sandbox_ledgers`` keyed by ``sandbox_ref`` rather than
+        folded into billed ``attempts[N]`` totals or stages.
+
+        Never raises: a leaked sandbox costs more than the figure it was holding.
+        """
+        from types import SimpleNamespace
+
+        try:
+            if attempt is not None:
+                _read_harness_spend(attempt, sandbox)
+                return
+            target_job = job
+            if target_job is None:
+                conversation = (
+                    HostedHarnessConversation.no_workspace_objects.select_related("job")
+                    .filter(id=conversation_id)
+                    .first()
+                )
+                target_job = getattr(conversation, "job", None)
+            if target_job is None:
+                return
+            sandbox_ref = str(
+                provider_ref or getattr(sandbox, "id", "") or ""
+            ).strip() or str(conversation_id)
+            target = SimpleNamespace(id=f"chat-{conversation_id}")
+            cli = _read_ledger(target, sandbox, _AUTHORING_SPEND_PATH)
+            builder = _read_ledger(target, sandbox, _BUILDER_SPEND_PATH)
+            if cli is None and builder is None:
+                logger.debug(
+                    "no chat sandbox ledger to read conversation=%s sandbox=%s",
+                    conversation_id,
+                    sandbox_ref,
+                )
+                return
+            _record_chat_sandbox_spend(
+                target_job, sandbox_ref, cli=cli, builder=builder
+            )
+        except Exception:  # noqa: BLE001 - never raises; see _read_harness_spend
+            logger.exception(
+                "chat sandbox spend could not be read conversation=%s",
+                conversation_id,
+            )
+
     def _delete_chat_sandbox(
         self,
         provider_ref: str,
@@ -10601,15 +10802,13 @@ class HostedHarnessGateway:
                 ),
             )
         try:
-            deleted = bool(
-                self.client.delete(
-                    self.client.get(
-                        provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
-                    ),
-                    timeout=120,
-                    wait=True,
-                )
+            sandbox = self.client.get(
+                provider_ref, request_timeout=_PROVIDER_POLL_TIMEOUT_SECONDS
             )
+            self._read_chat_sandbox_spend(
+                conversation_id, sandbox, provider_ref=provider_ref
+            )
+            deleted = bool(self.client.delete(sandbox, timeout=120, wait=True))
         except SandboxNotFoundError:
             deleted = True
         except Exception:
@@ -14645,15 +14844,21 @@ class HostedHarnessGateway:
         ).first()
         if conversation is None:
             return
-        lease = HostedHarnessConversationLease.no_workspace_objects.filter(
-            # A design's chat lives in its attempt's sandbox without being control-only.
-            Q(control_only=True) | Q(attempt__isnull=False),
-            conversation=conversation,
-            state__in=(
-                HostedHarnessConversationLease.State.STARTING,
-                HostedHarnessConversationLease.State.ACTIVE,
-            ),
-        ).first()
+        lease = (
+            HostedHarnessConversationLease.no_workspace_objects.select_related(
+                "attempt"
+            )
+            .filter(
+                # A design's chat lives in its attempt's sandbox without being control-only.
+                Q(control_only=True) | Q(attempt__isnull=False),
+                conversation=conversation,
+                state__in=(
+                    HostedHarnessConversationLease.State.STARTING,
+                    HostedHarnessConversationLease.State.ACTIVE,
+                ),
+            )
+            .first()
+        )
         if lease is None:
             return
         provider_ref = str(lease.provider_ref or "")
@@ -14674,6 +14879,13 @@ class HostedHarnessGateway:
                 return
             else:
                 try:
+                    self._read_chat_sandbox_spend(
+                        conversation.id,
+                        sandbox,
+                        provider_ref=provider_ref,
+                        job=job,
+                        attempt=lease.attempt,
+                    )
                     absent = self.client.delete(sandbox, timeout=120, wait=True)
                     if not absent:
                         try:
@@ -15913,9 +16125,7 @@ def _read_harness_spend(attempt: HostedHarnessAttempt, sandbox) -> None:
         logger.exception("harness ledger could not be recorded attempt=%s", attempt.id)
 
 
-def _read_ledger(
-    attempt: HostedHarnessAttempt, sandbox, path: str
-) -> dict[str, Any] | None:
+def _read_ledger(attempt: Any, sandbox: Any, path: str) -> dict[str, Any] | None:
     """One spend ledger from the sandbox, or None.
 
     No ledger is the ordinary case (an early failure, or an attempt with no builder chat), so
@@ -16062,6 +16272,48 @@ def _ledger_snapshot(ledger: Any) -> dict[str, Any] | None:
     return {"total_usd": total, "unpriced_turns": unpriced, "stages": stages}
 
 
+_STAGE_MONOTONIC_COUNTERS = (
+    "tokens_in",
+    "tokens_out",
+    "tokens_cached",
+    "usd",
+    "turns",
+)
+
+
+def _snapshot_regressed(snapshot: dict[str, Any], kept: dict[str, Any]) -> bool:
+    """Return True when a fresh ledger read shows a reset relative to ``kept``."""
+    if snapshot["total_usd"] < kept["total_usd"]:
+        return True
+    if snapshot["unpriced_turns"] < kept["unpriced_turns"]:
+        return True
+    kept_stages = {
+        stage.get("stage"): stage
+        for stage in kept.get("stages") or []
+        if isinstance(stage, dict)
+    }
+    fresh_stages = {
+        stage.get("stage"): stage
+        for stage in snapshot.get("stages") or []
+        if isinstance(stage, dict)
+    }
+    for stage_name, kept_stage in kept_stages.items():
+        fresh_stage = fresh_stages.get(stage_name)
+        if fresh_stage is None:
+            return True
+        for counter in _STAGE_MONOTONIC_COUNTERS:
+            if counter not in kept_stage:
+                continue
+            try:
+                kept_val = float(kept_stage.get(counter) or 0)
+                fresh_val = float(fresh_stage.get(counter) or 0)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if fresh_val < kept_val:
+                return True
+    return False
+
+
 def _record_harness_spend(
     job: HostedHarnessJob,
     attempt_number: int = 1,
@@ -16101,6 +16353,13 @@ def _record_harness_spend(
             if isinstance(recorded, dict)
             else {}
         )
+        existing_chat_ledgers = (
+            dict(recorded["chat_sandbox_ledgers"])
+            if isinstance(recorded, dict)
+            and isinstance(recorded.get("chat_sandbox_ledgers"), dict)
+            and recorded["chat_sandbox_ledgers"]
+            else None
+        )
         mine = attempts.get(key)
         mine = mine if isinstance(mine, dict) else {}
         held = mine.get("sources")
@@ -16121,11 +16380,14 @@ def _record_harness_spend(
             kept = _ledger_snapshot(sources.get(name))
             if kept is None:
                 sources[name] = snapshot
-            elif authoring_ledger_rank(snapshot) < authoring_ledger_rank(kept):
-                # Fewer stage tokens indicate the in-sandbox process restarted with a
-                # fresh ledger; archive the earlier ledger so it stays billed. Ranking on
-                # token counts keeps the poll pricing-free, and a forged guest total
-                # cannot replace billable stages with an empty ledger.
+            elif authoring_ledger_rank(snapshot) < authoring_ledger_rank(
+                kept
+            ) or _snapshot_regressed(snapshot, kept):
+                # Fewer stage tokens, a lower total, fewer unpriced turns, or regressed
+                # stage counters indicate the in-sandbox process restarted with a fresh
+                # ledger; archive the earlier ledger so its spend and token evidence stay
+                # billed. Ranking on token counts keeps the poll pricing-free, and a forged
+                # guest total cannot replace billable stages with an empty ledger.
                 completed_sources.setdefault(name, []).append(kept)
                 sources[name] = snapshot
             else:
@@ -16156,7 +16418,7 @@ def _record_harness_spend(
         if completed_sources:
             attempt_entry["completed_sources"] = completed_sources
         attempts[key] = attempt_entry
-        updated_spend = {
+        updated_spend: dict[str, Any] = {
             "total_usd": round(
                 sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),
                 6,
@@ -16165,6 +16427,91 @@ def _record_harness_spend(
                 int(one.get("unpriced_turns") or 0) for one in attempts.values()
             ),
             "attempts": attempts,
+        }
+        if existing_chat_ledgers:
+            updated_spend["chat_sandbox_ledgers"] = existing_chat_ledgers
+        if recorded == updated_spend:
+            return False
+        metadata["harness_spend"] = updated_spend
+        payload["metadata"] = metadata
+        locked.payload = payload
+        locked.save(update_fields=["payload", "updated_at"])
+    job.payload = locked.payload
+    job.updated_at = locked.updated_at
+    return True
+
+
+def _record_chat_sandbox_spend(
+    job: HostedHarnessJob,
+    sandbox_ref: str,
+    *,
+    cli: Any = None,
+    builder: Any = None,
+) -> bool:
+    """Persist a chat-only sandbox's guest ledgers in a non-billed job-level audit map.
+
+    Chat-only sandbox turns are already billed once per turn by ``bill_builder_turn``
+    (``HostedHarnessBuilderTurnUsage``). Storing the guest ledger under
+    ``harness_spend.chat_sandbox_ledgers[sandbox_ref]`` keeps the audit snapshot
+    idempotent across retries and attempt numbers without folding it into billed
+    ``attempts[N]`` stages or totals.
+    """
+    from simulate.services.harness_usage import authoring_ledger_rank
+
+    fresh = {
+        name: snapshot
+        for name, ledger in (("cli", cli), ("builder", builder))
+        if (snapshot := _ledger_snapshot(ledger)) is not None
+    }
+    if not fresh:
+        return False
+    ref_key = str(sandbox_ref or "").strip()
+    if not ref_key:
+        return False
+    with transaction.atomic():
+        locked = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+            id=job.id
+        )
+        payload = dict(locked.payload or {})
+        metadata = dict(payload.get("metadata") or {})
+        recorded = metadata.get("harness_spend")
+        attempts = (
+            dict((recorded or {}).get("attempts") or {})
+            if isinstance(recorded, dict)
+            else {}
+        )
+        raw_chat = (
+            recorded.get("chat_sandbox_ledgers") if isinstance(recorded, dict) else None
+        )
+        chat_ledgers = dict(raw_chat) if isinstance(raw_chat, dict) else {}
+        existing = chat_ledgers.get(ref_key)
+        held = existing.get("sources") if isinstance(existing, dict) else None
+        sources = dict(held) if isinstance(held, dict) else {}
+        for name, snapshot in fresh.items():
+            kept = _ledger_snapshot(sources.get(name))
+            if kept is None:
+                sources[name] = snapshot
+            elif authoring_ledger_rank(snapshot) >= authoring_ledger_rank(kept):
+                sources[name] = snapshot
+        combined = _combined_spend(sources.get("cli"), sources.get("builder"))
+        if combined is None:
+            return False
+        chat_ledgers[ref_key] = {
+            "total_usd": round(float(combined.get("total_usd") or 0.0), 6),
+            "unpriced_turns": int(combined.get("unpriced_turns") or 0),
+            "stages": combined.get("stages") or [],
+            "sources": sources,
+        }
+        updated_spend: dict[str, Any] = {
+            "total_usd": round(
+                sum(float(one.get("total_usd") or 0.0) for one in attempts.values()),
+                6,
+            ),
+            "unpriced_turns": sum(
+                int(one.get("unpriced_turns") or 0) for one in attempts.values()
+            ),
+            "attempts": attempts,
+            "chat_sandbox_ledgers": chat_ledgers,
         }
         if recorded == updated_spend:
             return False

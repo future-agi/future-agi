@@ -258587,6 +258587,36 @@
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
+                },
+                "request_id": {
+                    "title": "Request id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject_id": {
+                    "title": "Subject id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "subject_kind": {
+                    "title": "Subject kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "author_id": {
+                    "title": "Author id",
+                    "type": "string",
+                    "minLength": 1
                 }
             },
             "additionalProperties": false
@@ -323859,7 +323889,7 @@
                     "minimum": 1
                 },
                 "held_back_pass_rate": {
-                    "description": "95% range of the trial pass rate, [low, high]; null until it ends.",
+                    "description": "95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).",
                     "type": "array",
                     "items": {
                         "type": "number",

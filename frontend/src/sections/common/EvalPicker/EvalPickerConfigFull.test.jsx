@@ -118,7 +118,7 @@ const {
   stableVersions,
   stableCreateVersion,
   stableCompositeDetail,
-  stableUnionKeys,
+  stableChildInputs,
 } = vi.hoisted(() => ({
   stableEvalDetail: {
     data: {
@@ -137,7 +137,15 @@ const {
   stableVersions: { data: { versions: [] } },
   stableCreateVersion: { mutateAsync: async () => ({}) },
   stableCompositeDetail: { data: null },
-  stableUnionKeys: [],
+  stableChildInputs: {
+    keys: [],
+    required: [],
+    unknown: false,
+    hasData: true,
+    isLoading: false,
+    isError: false,
+    retry: () => {},
+  },
 }));
 
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
@@ -155,7 +163,7 @@ vi.mock("src/sections/evals/hooks/useCompositeEval", () => ({
 }));
 
 vi.mock("src/sections/evals/hooks/useCompositeChildrenKeys", () => ({
-  useCompositeChildrenInputs: () => ({ keys: stableUnionKeys }),
+  useCompositeChildrenInputs: () => stableChildInputs,
 }));
 
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => {
@@ -1236,5 +1244,87 @@ describe("EvalPickerConfigFull — judge model params", () => {
 
     await clickAdd();
     expect(onSave.mock.calls[0][0].model_params).toEqual({ temperature: 0 });
+  });
+});
+
+
+describe("EvalPickerConfigFull — composite child weight visibility", () => {
+  afterEach(() => {
+    stableCompositeDetail.data = null;
+    stableEvalDetail.data.template_type = "single";
+    stableEvalDetail.data.eval_type = "llm";
+  });
+
+  const renderComposite = (compositeDetailData) => {
+    Object.assign(stableEvalDetail.data, {
+      template_type: "composite",
+      eval_type: "composite",
+    });
+    stableCompositeDetail.data = compositeDetailData;
+    return render(
+      <EvalPickerProvider
+        source="task"
+        sourceId="task-1"
+        existingEvals={[]}
+        onEvalAdded={() => {}}
+        onClose={() => {}}
+      >
+        <EvalPickerConfigFull
+          evalData={{
+            id: "tpl-comp-1",
+            templateId: "tpl-comp-1",
+            name: "safety_gate_composite",
+            template_type: "composite",
+            eval_type: "composite",
+          }}
+          onBack={() => {}}
+          onSave={() => {}}
+          isSaving={false}
+        />
+      </EvalPickerProvider>,
+    );
+  };
+
+  it("hides child weight inputs for min (safety gate) aggregation", async () => {
+    renderComposite({
+      aggregation_enabled: true,
+      aggregation_function: "min",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 1 },
+        { child_id: "c2", child_name: "PII Check", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByText("#1 Toxicity")).toBeInTheDocument();
+    expect(screen.getByText("#2 PII Check")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Weight for Toxicity")).toBeNull();
+    expect(screen.queryByLabelText("Weight for PII Check")).toBeNull();
+  });
+
+  it("hides child weight inputs when aggregation is disabled", async () => {
+    renderComposite({
+      aggregation_enabled: false,
+      aggregation_function: "weighted_avg",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByText("#1 Toxicity")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Weight for Toxicity")).toBeNull();
+  });
+
+  it("shows child weight inputs for weighted_avg aggregation", async () => {
+    renderComposite({
+      aggregation_enabled: true,
+      aggregation_function: "weighted_avg",
+      children: [
+        { child_id: "c1", child_name: "Toxicity", eval_type: "llm", weight: 2 },
+        { child_id: "c2", child_name: "PII Check", eval_type: "llm", weight: 1 },
+      ],
+    });
+
+    expect(await screen.findByLabelText("Weight for Toxicity")).toHaveValue(2);
+    expect(screen.getByLabelText("Weight for PII Check")).toHaveValue(1);
   });
 });
