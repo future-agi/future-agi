@@ -3,6 +3,7 @@ import {
   walkPaths,
   expandPaths,
   resolvePath,
+  unavailableSideForPath,
   sortSpansForMapping,
 } from "./rowPathWalker";
 
@@ -358,5 +359,56 @@ describe("JSON-stringified span attributes (_resolve_attr parity)", () => {
     expect(resolvePath(detail, "plain.nested")).toEqual({
       status: "missing",
     });
+  });
+
+  it("does not JSON-parse top-level Trace string fields outside span_attributes", () => {
+    const traceRow = {
+      input: JSON.stringify({ prompt: "trace-only" }),
+      output: JSON.stringify({ answer: "99" }),
+    };
+    expect(resolvePath(traceRow, "input.prompt")).toEqual({
+      status: "missing",
+    });
+    expect(resolvePath(traceRow, "output.answer")).toEqual({
+      status: "missing",
+    });
+  });
+
+  it("does not re-parse double-stringified JSON inside an already-parsed span attribute", () => {
+    const doubleStringified = {
+      span_attributes: {
+        "input.value": JSON.stringify({
+          messages: JSON.stringify([{ role: "user", content: "hi" }]),
+        }),
+      },
+    };
+    expect(resolvePath(doubleStringified, "input.messages.0.role")).toEqual({
+      status: "missing",
+    });
+  });
+
+  it("prefers <prefix>.value over <prefix> when both JSON strings exist in span_attributes", () => {
+    const bothKeys = {
+      span_attributes: {
+        "input.value": JSON.stringify({ prompt: "from-value" }),
+        input: JSON.stringify({ prompt: "from-plain" }),
+      },
+    };
+    expect(resolvePath(bothKeys, "input.prompt")).toEqual({
+      status: "resolved",
+      value: "from-value",
+    });
+  });
+
+  it("preserves content_unavailable side through the .value JSON fallback", () => {
+    const unavailableSpan = {
+      content_unavailable: ["input"],
+      span_attributes: {
+        "input.value": JSON.stringify({ prompt: "truncated" }),
+      },
+    };
+    expect(unavailableSideForPath(unavailableSpan, "input.prompt")).toBe(
+      "input",
+    );
   });
 });

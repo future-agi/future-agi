@@ -123,21 +123,17 @@ function tryParseJsonContainer(value) {
   }
 }
 
-function descendSegments(node, segments, ownerSides = []) {
+function descendSegments(node, segments, ownerSides = [], inSpanAttrs = false) {
   if (!segments.length) {
     return { found: true, value: node, unknown: false, side: null };
   }
-  if (!isObjectLike(node)) {
-    const parsed = tryParseJsonContainer(node);
-    if (parsed) return descendSegments(parsed, segments, ownerSides);
-    return NOT_FOUND;
-  }
+  if (!isObjectLike(node)) return NOT_FOUND;
   if (Array.isArray(node)) {
     const idx = Number(segments[0]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= node.length) {
       return NOT_FOUND;
     }
-    return descendSegments(node[idx], segments.slice(1), ownerSides);
+    return descendSegments(node[idx], segments.slice(1), ownerSides, false);
   }
   // Descending into a collection whose contents were never fetched
   // (session traces beyond the first) is unknowable, not missing.
@@ -154,36 +150,44 @@ function descendSegments(node, segments, ownerSides = []) {
     const rest = segments.slice(k);
     if (key in entries) {
       // An explicit span_attributes prefix still reads this node's sides.
+      const isAttrBag = FREE_KEYS.has(key);
       const res = descendSegments(
         entries[key],
         rest,
-        FREE_KEYS.has(key) ? sides : [],
+        isAttrBag ? sides : [],
+        isAttrBag,
       );
       if (res.found) {
         return { ...res, side: res.side ?? unavailableSideForKey(sides, key) };
       }
       if (res.unknown) return res;
     }
-    if (rest.length > 0) {
-      const valueKey = `${key}.value`;
-      if (valueKey in entries) {
-        const parsed = tryParseJsonContainer(entries[valueKey]);
-        if (parsed) {
-          const res = descendSegments(parsed, rest, []);
-          if (res.found) {
-            return {
-              ...res,
-              side: res.side ?? unavailableSideForKey(sides, valueKey),
-            };
-          }
-          if (res.unknown) return res;
+  }
+  // Mirror BE _resolve_attr: only inside a span_attributes bag, after literal
+  // and dotted walks miss, fall back to JSON-parsing `${prefix}.value` then
+  // `prefix` and walking the remaining segments without re-parsing nested strings.
+  if (inSpanAttrs) {
+    for (let k = segments.length - 1; k >= 1; k -= 1) {
+      const prefix = segments.slice(0, k).join(".");
+      const rest = segments.slice(k);
+      for (const key of [`${prefix}.value`, prefix]) {
+        if (!(key in entries)) continue;
+        const parsed = tryParseJsonContainer(entries[key]);
+        if (!parsed) continue;
+        const res = descendSegments(parsed, rest, [], false);
+        if (res.found) {
+          return {
+            ...res,
+            side: res.side ?? unavailableSideForKey(sides, key),
+          };
         }
+        if (res.unknown) return res;
       }
     }
   }
   const attrs = entries.span_attributes ?? entries.spanAttributes;
   if (isObjectLike(attrs) && !Array.isArray(attrs) && attrs !== node) {
-    return descendSegments(attrs, segments, sides);
+    return descendSegments(attrs, segments, sides, true);
   }
   return NOT_FOUND;
 }
