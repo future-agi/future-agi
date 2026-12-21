@@ -207,9 +207,7 @@ _IN_PROGRESS_RUN_PROMPT_STATUSES = (
 )
 
 
-def _has_in_progress_run_prompt_dependency(
-    dataset, columns_used, row_ids=None
-) -> bool:
+def _has_in_progress_run_prompt_dependency(dataset, columns_used, row_ids=None) -> bool:
     """Return True if any referenced RUN_PROMPT column is still in progress.
 
     Checks both the RunPrompter lifecycle status (covering not-started, queued,
@@ -418,7 +416,10 @@ def process_single_evaluation(user_eval_metric):
             user_eval_metric.dataset, columns_used
         )
         if skip_process:
-            logger.info(f"{user_eval_metric.id} depends on an in-progress prompt")
+            logger.info(
+                "process_single_evaluation_waiting_on_prompt",
+                eval_id=str(user_eval_metric.id),
+            )
 
         if not skip_process:
             # Inject distributed cancel checker into runner if it supports it
