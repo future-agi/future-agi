@@ -31,6 +31,10 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
     cost_is_unknown,
     known_total_cost,
 )
+from tfc.temporal.simulate.usage_precheck import (
+    check_synthetic_data_usage,
+    observe_new_sites,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -110,10 +114,6 @@ from tfc.temporal.simulate.types import (  # Scenario Generation; Scenario Creat
     ValidateAndEnrichCasesOutput,
     ValidatePersonasInput,
     ValidatePersonasOutput,
-)
-from tfc.temporal.simulate.usage_precheck import (
-    check_synthetic_data_usage,
-    observe_new_sites,
 )
 
 # Redis TTL for large payloads passed between activities (6 hours)
