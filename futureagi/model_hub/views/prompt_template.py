@@ -597,11 +597,22 @@ def replace_variables(
     def _render(text):
         if use_jinja:
             return render_template(text, jinja_context, TEMPLATE_FORMAT_JINJA2)
-        # Default: simple placeholder replacement (original behaviour)
-        for var_name, var_value in variable_names.items():
-            placeholder = f"{{{{{var_name}}}}}"
-            text = text.replace(placeholder, str(var_value))
-        return text
+        if not variable_names or not isinstance(text, str) or "{{" not in text:
+            return text
+
+        # Single-pass replacement so literal brace text inside a substituted value
+        # is never re-expanded by later keys, and spaced or padded placeholder names
+        # resolve cleanly against matching keys in variable_names.
+        def _substitute(match: re.Match[str]) -> str:
+            raw_key = match.group(1)
+            if raw_key in variable_names:
+                return str(variable_names[raw_key])
+            stripped = raw_key.strip()
+            if stripped in variable_names:
+                return str(variable_names[stripped])
+            return match.group(0)
+
+        return re.sub(r"\{\{([^{}]+)\}\}", _substitute, text)
 
     processed_messages = []
     for message in messages:
