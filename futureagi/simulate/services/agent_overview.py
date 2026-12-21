@@ -854,6 +854,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
         == "auto"
     ]
     if passed_auto:
+        from simulate.models.agent_definition import ProviderCredentials
         from simulate.services.harness_agent_versions import (
             settleable_provider_connector,
         )
@@ -865,11 +866,26 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
                 "id", "agent_type", "provider", "deleted"
             )
         }
+        legacy_vids = [
+            vid
+            for vid, runtime in passed_auto
+            if not (runtime.credential_fingerprints or {})
+        ]
+        provider_row_vids = (
+            set(
+                ProviderCredentials.objects.filter(
+                    agent_version_id__in=legacy_vids
+                ).values_list("agent_version_id", flat=True)
+            )
+            if legacy_vids
+            else set()
+        )
         for vid, runtime in passed_auto:
             can_settle[vid] = (
                 settleable_provider_connector(
                     runtime,
                     definition=definitions_by_id.get(runtime.agent_definition_id),
+                    has_provider_row=vid in provider_row_vids,
                 )
                 is not None
             )

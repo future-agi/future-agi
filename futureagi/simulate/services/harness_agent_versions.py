@@ -3128,12 +3128,16 @@ def settleable_provider_connector(
     runtime: HarnessAgentVersionRuntime | None,
     *,
     definition: AgentDefinition | None = None,
+    has_provider_row: bool | None = None,
 ) -> str | None:
     """The provider connector a passed ``auto`` runtime can settle to now, or ``None``.
 
-    Uses stored ``source_scan.detected_connectors`` and plain ``credential_names``
-    (no decryption). When ``definition`` is supplied, also verifies the definition
-    can accept the settled voice provider.
+    Uses stored ``source_scan.detected_connectors`` and ``version_credential_names``
+    (blob ``credential_names`` plus ``credential_fingerprints`` keys, so provider-row
+    aliases are included without decryption). Refuses to guess on legacy rows that
+    have a ``ProviderCredentials`` row predating ``credential_fingerprints``. When
+    ``definition`` is supplied, also verifies the definition can accept the settled
+    voice provider.
     """
     if runtime is None or runtime.preflight_status != Status.PASSED:
         return None
@@ -3150,11 +3154,21 @@ def settleable_provider_connector(
     )
     if not detected:
         return None
+    if not (runtime.credential_fingerprints or {}):
+        if has_provider_row is None:
+            has_provider_row = (
+                runtime.agent_version_id is not None
+                and ProviderCredentials.objects.filter(
+                    agent_version_id=runtime.agent_version_id
+                ).exists()
+            )
+        if has_provider_row:
+            return None
     agent_shape = {
         "connector": "auto",
         "config": agent.get("config") or {},
         "secret_refs": {
-            str(name): "" for name in (runtime.credential_names or ()) if name
+            str(name): "" for name in version_credential_names(runtime) if name
         },
     }
     settled = settled_provider_connector(agent_shape, detected)
