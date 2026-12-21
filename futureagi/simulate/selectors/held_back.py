@@ -393,6 +393,15 @@ CAUSE_WORDS = {
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
     ),
+    FailureCause.VOICE_AGENT_NEVER_ANSWERED: (
+        "Stopped — the voice agent never answered the call. "
+        "Check that the voice endpoint is reachable and answers incoming calls, "
+        "then run it again."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_SPOKE: (
+        "Stopped — the voice agent connected but never spoke. "
+        "Check that the agent greets or responds on the call, then run it again."
+    ),
     FailureCause.TOOL_NOT_BOUND: (
         "We couldn't connect your agent's tools to the test world. "
         "Your agent started and answered, so this isn't a start-up problem. "

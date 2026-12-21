@@ -477,6 +477,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 				return dispatchSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
+				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
 			if res != nil {
@@ -491,7 +492,18 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 			}
 			return nil
 		}
-		return dispatchSingle(callCtx, callRC, rp, callRC.Provider, "")
+		hold, rlErr := h.admitProviderRateLimit(callCtx, callRC, callRC.Provider, h.isOrgOwnedProvider(callRC, callRC.Provider, rp))
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(callRC, rlErr)
+			return rlErr
+		}
+		err := dispatchSingle(callCtx, callRC, rp, callRC.Provider, "")
+		if err != nil {
+			hold.Rollback()
+			return err
+		}
+		hold.Attach(callRC)
+		return nil
 	}
 
 	// The response is stored for retrieval only once the response-side checks
@@ -655,6 +667,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 				return openSingle(foCtx, callRC, targetRP, providerID, modelOverride)
 			})
 			if err != nil {
+				h.recordProviderRateLimitRejection(callRC, err)
 				return err
 			}
 			if res != nil {
@@ -669,7 +682,18 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 			}
 			return nil
 		}
-		return openSingle(callCtx, callRC, rp, callRC.Provider, "")
+		hold, rlErr := h.admitProviderRateLimit(callCtx, callRC, callRC.Provider, h.isOrgOwnedProvider(callRC, callRC.Provider, rp))
+		if rlErr != nil {
+			h.recordProviderRateLimitRejection(callRC, rlErr)
+			return rlErr
+		}
+		err := openSingle(callCtx, callRC, rp, callRC.Provider, "")
+		if err != nil {
+			hold.Rollback()
+			return err
+		}
+		hold.Attach(callRC)
+		return nil
 	}
 
 	// A cache hit an output check withheld is refused like a pre-stage block.

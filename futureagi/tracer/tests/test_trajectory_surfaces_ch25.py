@@ -897,6 +897,106 @@ def test_rca_search_fails_closed_when_items_are_gone(ch, monkeypatch):
     assert caught.value.code == "logical_content_unavailable"
 
 
+def test_rca_raw_reads_take_the_newest_version_and_drop_tombstones(ch, monkeypatch):
+    """Two versions of two spans and a tombstoned span, in separate parts
+    with merges stopped: every RCA raw read other than the text searches
+    sees the newest versions (a3 ERROR with a new output, r4's new input) and
+    nothing of a2, in both read states. Filtered before the dedup, a2's live
+    first version comes back and a3 or r4 may read stale. (The text searches
+    keep the dev scan and are not version-resolved.)"""
+    from tracer.services.clickhouse import cluster_rca_spans
+
+    monkeypatch.setattr(cluster_rca_spans, "_analytics", ch.analytics)
+    project = "7c000000-0000-4000-8000-00000000d0d5"
+    session = "7c5e0000-0000-4000-8000-0000000000d5"
+    first = []
+    for row in _rows(INLINE)[0]:
+        if row["trace_id"] != T4:
+            continue
+        row = {
+            **row,
+            "project_id": project,
+            "status_message": "",
+            "trace_session_id": session,
+        }
+        if row["id"] == _span_id("a3"):
+            row["output"] = "stale-a3-output"
+        if row["id"] == _span_id("a4"):
+            row["status_message"] = "a4-error"
+        first.append(row)
+    by_id = {row["id"]: row for row in first}
+    newer = [
+        {
+            **by_id[_span_id("a3")],
+            "status": "ERROR",
+            "status_message": "fresh-a3-error",
+            "output": "fresh-a3-output",
+            "_version": VERSION + 10,
+        },
+        # T4's root (its earliest span): the roots reads take its input.
+        {**by_id[_span_id("r4")], "input": "fresh-r4-input", "_version": VERSION + 10},
+        {**by_id[_span_id("a2")], "is_deleted": 1, "_version": VERSION + 10},
+    ]
+    ch.native.execute("SYSTEM STOP MERGES spans")
+    try:
+        _insert(ch.http, "spans", first)
+        _insert(ch.http, "spans", newer)
+        stored = ch.native.execute(
+            "SELECT count() FROM spans WHERE project_id = %(p)s", {"p": project}
+        )
+        assert stored[0][0] == len(first) + len(newer), "versions merged already"
+        live = {_span_id(name) for name in ("r4", "a1", "a3", "a4")}
+        for state in (NOT_READY, READY):
+            with pinned_read_state(state):
+                page, total = cluster_rca_spans.list_spans_in_traces(
+                    project, [T4], limit=50
+                )
+                buckets, span_total = cluster_rca_spans.aggregate_span_field(
+                    project, [T4], "span_status"
+                )
+                errors, error_total = cluster_rca_spans.error_messages_in_traces(
+                    project, [T4]
+                )
+                roots = cluster_rca_spans.trace_roots(project, [T4])
+                in_session = cluster_rca_spans.traces_in_session(project, session)
+                sessions = cluster_rca_spans.distinct_sessions(project, [T4])
+                by_session = cluster_rca_spans.aggregate_trace_field(
+                    project, [T4], "session_id"
+                )
+                timeline = cluster_rca_spans.timeline_trace_counts(
+                    project, [T4], "hour"
+                )
+            spans = {s["span_id"]: s for s in page}
+            assert set(spans) == live and total == len(live), state
+            assert spans[_span_id("a3")]["status"] == "ERROR", state
+            assert spans[_span_id("a3")]["output"] == "fresh-a3-output", state
+            assert {b["key"]: b["count"] for b in buckets} == {
+                "UNSET": 1,
+                "OK": 1,
+                "ERROR": 2,
+            }, state
+            assert span_total == len(live), state
+            assert {e["key"]: e["count"] for e in errors} == {
+                "fresh-a3-error": 1,
+                "a4-error": 1,
+            }, state
+            assert error_total == 2, state
+            assert spans[_span_id("r4")]["input"] == "fresh-r4-input", state
+            # The root's newest input; a3 and a4 are ERROR.
+            assert set(roots) == {T4}, state
+            assert roots[T4]["input"] == "fresh-r4-input", state
+            assert roots[T4]["trace_session_id"] == session, state
+            assert roots[T4]["has_error"] is True, state
+            assert set(in_session) == {T4}, state
+            assert in_session[T4]["input"] == "fresh-r4-input", state
+            assert in_session[T4]["has_error"] is True, state
+            assert sessions == [session], state
+            assert by_session == ([{"key": session, "count": 1}], 1), state
+            assert [bucket["count"] for bucket in timeline] == [1], state
+    finally:
+        ch.native.execute("SYSTEM START MERGES spans")
+
+
 # --------------------------------------------------------------------------- #
 # RD-9: instant-eval excerpt source
 # --------------------------------------------------------------------------- #
