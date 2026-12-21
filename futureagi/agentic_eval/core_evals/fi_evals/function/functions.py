@@ -1,7 +1,9 @@
 import ast
 import json
 import math
+import multiprocessing
 import os
+import queue
 import re
 import string
 import subprocess
@@ -91,25 +93,121 @@ def _preprocess_strings(keywords, text, case_sensitive):
     return keywords, text
 
 
-def regex(pattern, text, **kwargs):
+DEFAULT_REGEX_TIMEOUT_SECONDS = 2.0
+_REGEX_TIMEOUT_ENV = "FI_EVAL_REGEX_TIMEOUT_SECONDS"
+
+
+class RegexMatchTimeoutError(TimeoutError):
+    """Raised when the Regex eval function exceeds its configured time limit."""
+
+    def __init__(self, timeout_seconds: float):
+        self.timeout_seconds = timeout_seconds
+        super().__init__(
+            f"Regex match exceeded the configured limit of {timeout_seconds:g}s"
+        )
+
+
+def _resolve_regex_timeout(timeout_seconds: float | None) -> float:
+    if timeout_seconds is not None:
+        limit = float(timeout_seconds)
+    else:
+        raw = os.getenv(_REGEX_TIMEOUT_ENV, "").strip()
+        if raw:
+            try:
+                limit = float(raw)
+            except ValueError as exc:
+                raise ValueError(
+                    f"{_REGEX_TIMEOUT_ENV} must be a positive number"
+                ) from exc
+        else:
+            limit = DEFAULT_REGEX_TIMEOUT_SECONDS
+    if not math.isfinite(limit) or limit <= 0:
+        raise ValueError("timeout_seconds must be a finite positive number")
+    return limit
+
+
+def _regex_search_worker(
+    pattern: str, text: str, result_queue: "multiprocessing.Queue[tuple[str, Any]]"
+) -> None:
+    try:
+        matched = re.search(pattern, text) is not None
+        result_queue.put(("ok", matched))
+    except Exception as exc:  # noqa: BLE001 - forward worker exception to caller
+        result_queue.put(("err", (type(exc), str(exc))))
+
+
+def _bounded_re_search(pattern: str, text: str, timeout_seconds: float) -> bool:
+    """Run ``re.search(pattern, text)`` in an isolated child process with a hard limit.
+
+    Each call uses Python's standard ``re.search`` unchanged (exact parity with
+    unbounded ``re.search``), while allowing hard termination via ``kill()`` on
+    catastrophic backtracking without leaking threads. Under concurrent calls,
+    each call spawns at most one short-lived worker process bounded by
+    ``timeout_seconds`` and reaped immediately via ``join()``.
+    """
+    # Compile in-process first so invalid patterns fail fast with re.error
+    # without paying process-spawn overhead.
+    re.compile(pattern)
+
+    ctx = multiprocessing.get_context("spawn")
+    result_queue: multiprocessing.Queue[tuple[str, Any]] = ctx.Queue(maxsize=1)
+    proc = ctx.Process(
+        target=_regex_search_worker,
+        args=(pattern, text, result_queue),
+        daemon=True,
+    )
+    proc.start()
+    try:
+        proc.join(timeout=timeout_seconds)
+        if proc.is_alive():
+            proc.kill()
+            proc.join(timeout=1.0)
+            raise RegexMatchTimeoutError(timeout_seconds)
+        try:
+            status, payload = result_queue.get_nowait()
+        except queue.Empty as exc:
+            raise RuntimeError(
+                f"Regex worker exited without a result (exit code {proc.exitcode})"
+            ) from exc
+        if status == "err":
+            exc_type, message = payload
+            if issubclass(exc_type, re.error):
+                raise re.error(message)
+            raise RuntimeError(message)
+        return bool(payload)
+    finally:
+        if proc.is_alive():
+            proc.kill()
+            proc.join(timeout=1.0)
+        result_queue.close()
+        result_queue.join_thread()
+
+
+def regex(pattern, text, timeout_seconds=None, **kwargs):
     """
     Perform a regex search on the text and return a dictionary indicating whether the pattern was found.
+
+    Uses ``re.search`` in a bounded worker process so catastrophic backtracking
+    stops at ``timeout_seconds`` (default ``DEFAULT_REGEX_TIMEOUT_SECONDS`` or
+    ``FI_EVAL_REGEX_TIMEOUT_SECONDS``) and raises ``RegexMatchTimeoutError``
+    instead of hanging the caller or silently returning False.
 
     Args:
         pattern (str): The regex pattern to search for.
         text (str): The text string to search within.
+        timeout_seconds (float | None): Optional match time limit in seconds.
 
     Returns:
         dict: A dictionary containing the result of the regex search and the reason for the result.
     """
-    match = re.search(pattern, text)
-    if match:
+    limit = _resolve_regex_timeout(timeout_seconds)
+    matched = _bounded_re_search(pattern, text, limit)
+    if matched:
         return {"result": True, "reason": f"regex pattern {pattern} found in output"}
-    else:
-        return {
-            "result": False,
-            "reason": f"regex pattern {pattern} not found in output",
-        }
+    return {
+        "result": False,
+        "reason": f"regex pattern {pattern} not found in output",
+    }
 
 
 def contains_any(keywords, text: str, case_sensitive=False, **kwargs):
