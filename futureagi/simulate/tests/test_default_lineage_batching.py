@@ -47,6 +47,7 @@ def _make_version(
         agent_definition=agent,
         version_number=version_number,
         description=f"v{version_number}",
+        commit_message=f"v{version_number}",
     )
 
 
