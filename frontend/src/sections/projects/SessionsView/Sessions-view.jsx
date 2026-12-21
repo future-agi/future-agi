@@ -39,8 +39,8 @@ import { SESSION_FILTER_FIELDS } from "../observeFilterConfig";
 import { viewSeed } from "../observeScope";
 
 // Lazy-load graph
-const PrimaryGraph = lazy(
-  () => import("../LLMTracing/GraphSection/PrimaryGraph"),
+const CompareGraphPair = lazy(
+  () => import("../LLMTracing/GraphSection/CompareGraphPair"),
 );
 const AddToQueueDialog = lazy(
   () =>
@@ -253,6 +253,23 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     "sessionShowCompare",
     false,
   );
+  const [compareDateFilter, setCompareDateFilter] = useState(defaultDateFilter);
+  const [compareExtraFilters, setCompareExtraFilters] = useState([]);
+  const [filterTarget, setFilterTarget] = useState("primary");
+
+  const handleCompareFilterToggle = useCallback(
+    (e, target = "primary") => {
+      if (isFilterOpen && filterTarget === target) {
+        setIsFilterOpen(false);
+        setExternalFilterAnchor(null);
+      } else {
+        setFilterTarget(target);
+        setExternalFilterAnchor(e?.currentTarget || null);
+        setIsFilterOpen(true);
+      }
+    },
+    [filterTarget, isFilterOpen, setIsFilterOpen],
+  );
 
   // In user mode expose an extra "Project" filter so the user can narrow
   // the cross-project session list to a subset of projects.
@@ -299,6 +316,12 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     if (!extraFilters.length) return base;
     return [...base, ...extraFilters];
   }, [userScopeFilter, validatedFilters, extraFilters]);
+
+  const compareFinalFilters = useMemo(() => {
+    const base = [...userScopeFilter, ...validatedFilters];
+    if (!compareExtraFilters.length) return base;
+    return [...base, ...compareExtraFilters];
+  }, [userScopeFilter, validatedFilters, compareExtraFilters]);
 
   // --- Instant eval / Insights ---
   // Both ask about exactly the sessions the grid shows (Session-grid sends
@@ -1063,12 +1086,16 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         hasActiveFilter={hasActiveFilter}
         canSaveView={canSaveViewDeferred}
         onSaveView={handleSaveView}
-        graphFilters={extraFilters}
+        graphFilters={
+          filterTarget === "compare" ? compareExtraFilters : extraFilters
+        }
+        filterTarget={filterTarget}
         isFilterOpen={isFilterOpen}
         externalFilterAnchor={externalFilterAnchor}
         onFilterToggle={() => {
           // Clear any chip-row anchor so the popover re-anchors to the
           // toolbar Filter button on the next open.
+          setFilterTarget("primary");
           setExternalFilterAnchor(null);
           setIsFilterOpen(!isFilterOpen);
         }}
@@ -1077,6 +1104,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           startObserveFilterTimer("panel", filters?.length ?? 0);
           setExtraFilters(filters);
         }}
+        onApplyCompareExtraFilters={(filters) => {
+          startObserveFilterTimer("panel", filters?.length ?? 0);
+          setCompareExtraFilters(filters);
+        }}
+        onClearCompareExtraFilters={() => setCompareExtraFilters([])}
         // Columns
         columns={displayColumns}
         onColumnVisibilityChange={(e) => {
@@ -1090,7 +1122,16 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setCellHeight={setCellHeight}
         // Compare
         isCompareActive={showCompare}
-        onCompareToggle={() => setShowCompare(!showCompare)}
+        onCompareToggle={() => {
+          const next = !showCompare;
+          setShowCompare(next);
+          if (!next) setFilterTarget("primary");
+        }}
+        compareDisabledReason={
+          isUserMode
+            ? "Compare graph is available on a project's sessions page."
+            : undefined
+        }
         // Group
         groupBy="sessions"
         hiddenGroupByOptions={isUserMode ? ["users"] : []}
@@ -1231,13 +1272,25 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       {!isUserMode && (
         <Box sx={{ px: 2 }}>
           <Suspense fallback={null}>
-            <PrimaryGraph
-              filters={finalFilters}
-              dateFilter={dateFilter}
+            <CompareGraphPair
+              showCompare={showCompare}
+              observeId={observeId}
               graphEndpoint={endpoints.project.getSessionGraphData()}
               defaultMetric="latency"
-              graphLabel="Session Metrics"
+              primaryGraphLabel="Session Metrics"
               trafficLabel="sessions"
+              primaryFilters={finalFilters}
+              primaryExtraFilters={extraFilters}
+              primaryDateFilter={dateFilter}
+              onPrimaryDateFilterChange={(update) => {
+                startObserveDateRangeTimer();
+                setDateFilter(update);
+              }}
+              compareFilters={compareFinalFilters}
+              compareExtraFilters={compareExtraFilters}
+              compareDateFilter={compareDateFilter}
+              onCompareDateFilterChange={setCompareDateFilter}
+              onCompareFilterToggle={handleCompareFilterToggle}
             />
           </Suspense>
         </Box>
