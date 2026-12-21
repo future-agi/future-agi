@@ -84,6 +84,94 @@ except ImportError:
     refund_cost_for_api_call = None
 
 
+_EVAL_EXECUTION_FAILED_MESSAGE = (
+    "Evaluation failed before completing. Please rerun this cell."
+)
+_RUNNING_CELL_STATUSES = (CellStatus.RUNNING.value, StatusType.RUNNING.value)
+
+
+def _fail_running_eval_cells(
+    user_eval_metric, message: str = _EVAL_EXECUTION_FAILED_MESSAGE
+) -> int:
+    """Flip still-running cells for ``user_eval_metric`` to ERROR and mark a
+    still-running metric as FAILED so unhandled errors do not leave cells loading."""
+    updated = 0
+    try:
+        metric_id = getattr(user_eval_metric, "id", None)
+        dataset_id = getattr(user_eval_metric, "dataset_id", None)
+        org_id = getattr(user_eval_metric, "organization_id", None)
+        if metric_id is not None and dataset_id is not None and org_id is not None:
+            col_ids = list(
+                Column.objects.filter(
+                    Q(
+                        source=SourceChoices.EVALUATION.value,
+                        source_id=str(metric_id),
+                    )
+                    | Q(
+                        source=SourceChoices.EXPERIMENT_EVALUATION.value,
+                        source_id__endswith=f"-sourceid-{metric_id}",
+                    )
+                    | Q(
+                        source=SourceChoices.EVALUATION_REASON.value,
+                        source_id__endswith=f"-sourceid-{metric_id}",
+                    ),
+                    dataset_id=dataset_id,
+                    dataset__organization_id=org_id,
+                    deleted=False,
+                ).values_list("id", flat=True)
+            )
+            if col_ids:
+                updated = Cell.objects.filter(
+                    column_id__in=col_ids,
+                    status__in=_RUNNING_CELL_STATUSES,
+                    deleted=False,
+                ).update(
+                    status=CellStatus.ERROR.value,
+                    value=message,
+                    value_infos={"reason": message},
+                )
+        if metric_id is not None:
+            UserEvalMetric.objects.filter(
+                id=metric_id, status=StatusType.RUNNING.value
+            ).update(status=StatusType.FAILED.value)
+    except Exception:  # noqa: BLE001 - best-effort cleanup on failure path
+        logger.warning(
+            "fail_running_eval_cells_error",
+            eval_metric_id=str(getattr(user_eval_metric, "id", "")),
+            exc_info=True,
+        )
+    return updated
+
+
+def _fail_running_batch_cells(
+    column_id, row_ids, message: str = _EVAL_EXECUTION_FAILED_MESSAGE
+) -> int:
+    """Flip still-running cells for a failed eval batch to ERROR."""
+    if not column_id or not row_ids:
+        return 0
+    try:
+        target_col_id = (
+            uuid.UUID(column_id) if isinstance(column_id, str) else column_id
+        )
+        return Cell.objects.filter(
+            column_id=target_col_id,
+            row_id__in=row_ids,
+            status__in=_RUNNING_CELL_STATUSES,
+            deleted=False,
+        ).update(
+            status=CellStatus.ERROR.value,
+            value=message,
+            value_infos={"reason": message},
+        )
+    except Exception:  # noqa: BLE001 - best-effort cleanup on failure path
+        logger.warning(
+            "fail_running_batch_cells_error",
+            column_id=str(column_id),
+            exc_info=True,
+        )
+        return 0
+
+
 def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
     """Write ERROR cells for this eval when a pre-check fails.
 
@@ -411,6 +499,7 @@ def process_single_evaluation(user_eval_metric):
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
+        _fail_running_eval_cells(user_eval_metric)
         raise
     finally:
         # Always mark as completed and clear any cancel flags
@@ -541,6 +630,7 @@ def process_experiment_evaluation(user_eval_metric):
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
+        _fail_running_eval_cells(user_eval_metric)
         raise
     finally:
         # Always mark as completed and clear any cancel flags
@@ -809,6 +899,7 @@ def process_eval_batch_async_task(column_id, row_ids, runner_params):
             error_type=type(e).__name__,
             exception_traceback=sanitized_exception_traceback(e),
         )
+        _fail_running_batch_cells(column_id, row_ids)
     finally:
         close_old_connections()
 
