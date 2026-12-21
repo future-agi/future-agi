@@ -50,7 +50,10 @@ def scope_fixture():
         user=owner, organization=org_a, role=OrganizationRoles.OWNER, level=Level.OWNER
     )
     WorkspaceMembership.no_workspace_objects.create(
-        user=owner, workspace=ws_a_default, role=OrganizationRoles.OWNER
+        user=owner,
+        workspace=ws_a_default,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
+        level=Level.WORKSPACE_ADMIN,
     )
     viewer = User.objects.create_user(
         email="scope-viewer@example.test",
@@ -66,7 +69,10 @@ def scope_fixture():
         level=Level.MEMBER,
     )
     WorkspaceMembership.no_workspace_objects.create(
-        user=viewer, workspace=ws_a_default, role=OrganizationRoles.VIEWER
+        user=viewer,
+        workspace=ws_a_default,
+        role=OrganizationRoles.WORKSPACE_VIEWER,
+        level=Level.WORKSPACE_VIEWER,
     )
     return SimpleNamespace(
         org_a=org_a,
@@ -82,8 +88,9 @@ def scope_fixture():
 
 def test_scoped_optimize_dataset_respects_explicit_owner(scope_fixture):
     s = scope_fixture
-    owned_model = AIModel.no_workspace_objects.create(
-        name="Owned Model",
+    owned_model = AIModel.all_objects.create(
+        user_model_id="owned-model",
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
         organization=s.org_a,
         workspace=s.ws_a_default,
         deleted=False,
@@ -96,11 +103,14 @@ def test_scoped_optimize_dataset_respects_explicit_owner(scope_fixture):
     )
     owned_column = Column.no_workspace_objects.create(
         name="input",
+        data_type="text",
+        source="user",
         dataset=owned_dataset,
         deleted=False,
     )
     owned_kb = KnowledgeBase.no_workspace_objects.create(
         name="Owned KB",
+        chunk_size=512,
         organization=s.org_a,
         workspace=s.ws_a_default,
         deleted=False,
