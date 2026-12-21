@@ -619,7 +619,7 @@ librosa==0.11.0
     # via core-backend
 lightning-utilities==0.15.3
     # via torchmetrics
-litellm==1.101.0
+litellm==1.101.3
     # via
     #   core-backend
     #   traceai-litellm
