@@ -112,7 +112,7 @@ class ExistingUserInviteAcceptAPIView(APIView):
         },
     )
     def get(self, request):
-        token = (request.validated_query.get("token") or "").strip()
+        token = (request.validated_query_data.get("token") or "").strip()
         invite, error_response = self._resolve_invite(request, token)
         if error_response is not None:
             return error_response
