@@ -11,7 +11,7 @@ With ``--every-unit`` (``Every``), every unit the Topics rows count gets its
 rows instead, both weeks, so every view reads the population Topics counts.
 The units are kept while the Topics rows are made and written after the
 commit, the project's earlier rows buried first in ClickHouse itself, in
-small statements (its earlier traces removed: ``remove_project_rows``): a span
+small statements (its earlier traces removed: ``PURGE_TRACES``): a span
 costs ClickHouse about 50 KB while it goes in, and each trace about 1.3 KB
 of the trace dictionary it then holds in memory, twice that while the
 dictionary reloads, so pick ``--scale`` for the ClickHouse at hand.
@@ -1009,20 +1009,18 @@ BURY_BUCKET = timedelta(minutes=10)
 # Traces are removed, not buried: the trace dictionary (trace_dict) loads
 # every row of traces, deleted or not, so buried traces of earlier runs
 # would stay in ClickHouse's memory for good (about 1.3 KB a trace; a run of
-# every unit writes hundreds of thousands).
+# every unit writes hundreds of thousands). One lightweight DELETE scoped to
+# the project; traces is a small table with no projections.
+PURGE_TRACES = "DELETE FROM traces WHERE project_id = {project:UUID}"
+PURGE_SETTINGS = {"max_threads": 1, "max_memory_usage": SEED_MEMORY}
 # The rollups the spans feed through their materialized views (each hour's
 # spans, each session's, each hour's traces) count every live span written
 # and never a tombstone, so a buried run's spans would stay counted there
 # for good: after a reseed, Observe and Ask counted three runs' traces. The
-# project's rows of each go after its burial, and this run's spans count
-# anew as they are written.
+# project's rows of each go after its burial (small tables, no
+# projections), and this run's spans count anew as they are written.
 ROLLUPS = ("spans_hourly_rollup", "spans_per_session", "trace_count_rollup")
-# What every reseed removes outright (``remove_project_rows``).
-REMOVED = ("traces", *ROLLUPS)
-# How often a removal's progress is read, in seconds, and how long it may
-# take in all.
-REMOVE_POLL = 1.0
-REMOVE_WAIT = 1800
+PURGE_ROLLUP = "DELETE FROM {table} WHERE project_id = {{project:UUID}}"
 
 
 @dataclass(frozen=True)
@@ -1038,8 +1036,8 @@ class Budget:
     pause: float
     # Processes building and writing the units' rows at once (1: this one).
     workers: int = 1
-    # Whether an earlier run's spans are removed outright rather than buried
-    # (``remove_project_rows``).
+    # Whether an earlier run's rows are removed outright rather than buried
+    # (``purge_project``).
     purge: bool = False
 
 
@@ -1094,100 +1092,39 @@ def budget_for(client) -> Budget:
 # drops it), so each reseed added a run's worth (3.4 million at full size)
 # for every read of the project to scan; after two reseeds the explainer's
 # behaviour read hit its 1 GiB budget. A read without FINAL also counted a
-# buried span until its part merged. On a roomy server an earlier run's
-# spans (and any tombstones of runs before) are removed outright instead
-# (``remove_project_rows``).
-# Rows removed outright go through the app's own guarded remover, the one
-# ``manage.py ch_trace_retention`` runs (``retention.execute``): in each
-# partition that holds the project's rows, one mutation scoped to the
-# project, waited for, and refused (so the run is refused, its Topics rows
-# kept) while another mutation of the table is pending, on a replicated
-# table without the retention cluster, or when the disk lacks three times
-# the partition's size. The statements and their guards are that module's;
-# the seed carries none of its own. Its tables are spans, traces and the
-# rollups; sessions and end users are always buried.
-PROJECT_PREDICATE = "project_id IN %(projects)s"
+# buried span until its part merged. On a roomy server an earlier run's rows
+# are removed outright instead: its spans (and any tombstones of runs
+# before) by one mutation scoped to the project, waited for on a client
+# that allows it PURGE_WAIT seconds (spans has projections, so a lightweight
+# delete is refused); its sessions and end users by lightweight deletes.
+PURGE_SPANS = "ALTER TABLE spans DELETE WHERE project_id = '{project}'"
+PURGE_ROWS = "DELETE FROM {table} WHERE project_id = {{project:UUID}}"
+PURGE_TABLES = ("trace_sessions", "end_users")
+PURGE_WAIT = 1800
 
 
-def _remover():
-    """The native client the retention remover works with (``v2_client``)."""
-    from tracer.services.clickhouse.v2 import retention
-
-    return retention.v2_client()
-
-
-def _project_partitions(client, table: str, project_id: str) -> list[tuple[str, int]]:
-    """``[(partition id, bytes on disk)]`` of each partition of ``table``
-    holding any row of the project, deleted or not. ``table`` comes only
-    from the retention module's own list."""
-    held = client.execute(
-        f"SELECT DISTINCT _partition_id FROM {table} WHERE {PROJECT_PREDICATE}",
-        {"projects": (project_id,)},
-    )
-    if not held:
-        return []
-    sizes = {
-        str(partition): int(size)
-        for partition, size in client.execute(
-            "SELECT partition_id, sum(bytes_on_disk) FROM system.parts "
-            "WHERE database = currentDatabase() AND table = %(table)s AND active "
-            "GROUP BY partition_id",
-            {"table": table},
-        )
-    }
-    found = sorted(str(row[0]) for row in held)
-    return [(partition, sizes.get(partition, 0)) for partition in found]
-
-
-def remove_project_rows(project_id: str, tables: Iterable[str]) -> int:
-    """Removes every row of the project from each of ``tables`` (names the
-    retention module lists) that this ClickHouse has, partition by
-    partition, through ``retention.execute``. Returns the partitions it
-    removed rows from. Raises ``retention.RetentionRefused`` when a guard
-    refuses."""
-    from django.conf import settings
-
-    from tracer.services.clickhouse.v2 import retention
-
+def purge_project(client, project_id: str, budget: Budget) -> int:
+    """Removes the project's spans, sessions and end users outright (see
+    ``PURGE_SPANS``). Returns the live spans it removed."""
     project_id = str(uuid.UUID(project_id))
-    names = tuple(tables)
-    cluster = getattr(settings, "TRACE_RETENTION_CH_CLUSTER", "") or ""
-    client = _remover()
-    done = 0
-    try:
-        present = {
-            str(row[0])
-            for row in client.execute(
-                "SELECT name FROM system.tables "
-                "WHERE database = currentDatabase() AND name IN %(names)s",
-                {"names": names},
-            )
-        }
-        for name in names:
-            # A stack without the table (a rollup) has nothing to take out.
-            if name not in present:
-                continue
-            table = retention.TABLES_BY_NAME[name]
-            for partition, size in _project_partitions(client, name, project_id):
-                retention.execute(
-                    client,
-                    retention.PartitionAction(
-                        table,
-                        partition,
-                        "delete",
-                        size,
-                        org_count=1,
-                        predicate=PROJECT_PREDICATE,
-                        params={"projects": (project_id,)},
-                    ),
-                    cluster=cluster,
-                    poll_seconds=REMOVE_POLL,
-                    timeout_seconds=REMOVE_WAIT,
-                )
-                done += 1
-    finally:
-        client.disconnect()
-    return done
+    found = client.query(
+        "SELECT count() FROM spans "
+        "WHERE project_id = {project:UUID} AND is_deleted = 0",
+        parameters={"project": project_id},
+    ).result_rows
+    with _client(timeout=PURGE_WAIT) as slow:
+        slow.command(
+            PURGE_SPANS.format(project=project_id),
+            settings={"mutations_sync": 1},
+        )
+    purge = {**PURGE_SETTINGS, "max_memory_usage": budget.memory}
+    for table in PURGE_TABLES:
+        client.command(
+            PURGE_ROWS.format(table=table),
+            parameters={"project": project_id},
+            settings=purge,
+        )
+    return int(found[0][0]) if found else 0
 
 
 def _bury_sql(table: str, columns: tuple[str, ...]) -> str:
@@ -1252,32 +1189,34 @@ def _bury_windows(
 
 
 def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
-    """Takes an earlier run's rows of the seeded project out of ClickHouse.
-    Every live session and end user, and on a small server every live span,
-    is written again deleted, in ClickHouse itself: an INSERT ... SELECT for
-    each window of about ``budget.bury`` rows a table holds
-    (``_bury_windows``), scoped to the project, so each statement stays
-    within the budget. Then the project's traces and its rows of the spans'
-    rollups (``REMOVED``), and on a roomy server its spans, are removed
-    outright (``remove_project_rows``). Returns the live spans taken out."""
+    """Takes an earlier run's rows of the seeded project out of ClickHouse:
+    on a roomy server removed outright (``purge_project``); otherwise every
+    live span, session and end user is written again deleted, in ClickHouse
+    itself, an INSERT ... SELECT for each window of about ``budget.bury``
+    rows a table holds (``_bury_windows``), scoped to the project, so each
+    statement stays within the budget. Then removes the project's traces
+    (``PURGE_TRACES``) and its rows of the spans' rollups (``ROLLUPS``).
+    Returns the live spans taken out."""
     from tracer.services.clickhouse.v2.adapter import CH_INSERT_COLUMNS
     from tracer.services.clickhouse.v2.curated_writer import (
         _END_USER_COLUMNS,
         _TRACE_SESSION_COLUMNS,
     )
 
-    found = client.query(
-        "SELECT count() FROM spans "
-        "WHERE project_id = {project:UUID} AND is_deleted = 0",
-        parameters={"project": project_id},
-    ).result_rows
-    tables: tuple = (
-        ("trace_sessions", _TRACE_SESSION_COLUMNS),
-        ("end_users", _END_USER_COLUMNS),
-    )
-    if not budget.purge:
-        spans = ("spans", (*CH_INSERT_COLUMNS, "trace_name", "_version"))
-        tables = (spans, *tables)
+    if budget.purge:
+        found = [(purge_project(client, project_id, budget),)]
+        tables: tuple = ()
+    else:
+        found = client.query(
+            "SELECT count() FROM spans "
+            "WHERE project_id = {project:UUID} AND is_deleted = 0",
+            parameters={"project": project_id},
+        ).result_rows
+        tables = (
+            ("spans", (*CH_INSERT_COLUMNS, "trace_name", "_version")),
+            ("trace_sessions", _TRACE_SESSION_COLUMNS),
+            ("end_users", _END_USER_COLUMNS),
+        )
     now = time.time_ns()
     settings = {**BURY_SETTINGS, "max_memory_usage": budget.memory}
     for table, columns in tables:
@@ -1294,8 +1233,19 @@ def bury_project(client, project_id: str, budget: Budget = SMALL_BUDGET) -> int:
                 },
                 settings=settings,
             )
-    removed = ("spans",) if budget.purge else ()
-    remove_project_rows(project_id, (*removed, *REMOVED))
+    purge = {**PURGE_SETTINGS, "max_memory_usage": budget.memory}
+    client.command(PURGE_TRACES, parameters={"project": project_id}, settings=purge)
+    for table in ROLLUPS:
+        try:
+            client.command(
+                PURGE_ROLLUP.format(table=table),
+                parameters={"project": project_id},
+                settings=purge,
+            )
+        except Exception as exc:
+            # A stack without the rollup has nothing to take out.
+            if "UNKNOWN_TABLE" not in str(exc) and "Unknown table" not in str(exc):
+                raise
     return int(found[0][0]) if found else 0
 
 
@@ -1585,20 +1535,23 @@ def publish(plans: list[Plan], timeline: seed.Timeline) -> list[Published]:
     return published
 
 
-def _client():
+def _client(timeout: int | None = None):
     """One ClickHouse client for the whole publication, as the onboarding
-    demo publisher opens one."""
+    demo publisher opens one; with ``timeout``, one that waits that many
+    seconds for an answer (a mutation waited for)."""
     from clickhouse_connect import get_client
 
     from tracer.services.clickhouse.v2 import get_v2_config
 
     config = get_v2_config()
+    waits = {"send_receive_timeout": timeout} if timeout else {}
     return get_client(
         host=config["host"],
         port=config["http_port"],
         username=config["user"],
         password=config["password"] or "",
         database=config["database"],
+        **waits,
     )
 
 

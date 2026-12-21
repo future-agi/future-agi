@@ -906,15 +906,27 @@ def _update_safety():
     return module
 
 
-def test_the_seed_holds_no_schema_or_mutation_statement():
-    """The gate's own scan finds no statement in any of the seed's modules,
-    docstrings included: the seed removes rows only through the ORM and the
-    app's retention remover, so it needs no ClickHouse change review."""
+# The one seed module that holds statements of its own: the ClickHouse
+# removals of a reseed (the project's traces and rollup rows, and on a roomy
+# server its spans, sessions and end users), each scoped to the project.
+CLICKHOUSE_REMOVER = "_insights_demo_spans.py"
+
+
+def test_only_the_clickhouse_removals_hold_mutation_statements():
+    """The gate's own scan, docstrings included, finds no statement in any
+    seed module but the ClickHouse removals: the Postgres Topics rows go
+    through the ORM. Those removals are exactly the four project-scoped
+    templates, so any statement added to the seed shows here first."""
     gate = _update_safety()
-    names = {path.name for path in SEED_SOURCES}
-    assert {"seed_insights_demo.py", "_insights_demo_spans.py"} <= names
-    for path in SEED_SOURCES:
-        assert gate.schema_statements(path.read_bytes()) == [], path.name
+    sources = {path.name: path for path in SEED_SOURCES}
+    assert {"seed_insights_demo.py", CLICKHOUSE_REMOVER} <= set(sources)
+    for name, path in sources.items():
+        if name == CLICKHOUSE_REMOVER:
+            continue
+        assert gate.schema_statements(path.read_bytes()) == [], name
+    statements = gate.schema_statements(sources[CLICKHOUSE_REMOVER].read_bytes())
+    found = sorted(row["keyword"] for row in statements)
+    assert found == ["ALTER TABLE", "DELETE FROM", "DELETE FROM", "DELETE FROM"]
 
 
 def test_a_project_of_the_same_name_is_never_taken_over(organization, workspace):
