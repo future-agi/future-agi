@@ -2170,7 +2170,9 @@ describe("AddProviderDialog System One presets", () => {
     expect(fetchMutate).not.toHaveBeenCalled();
     expect(apiFormatField().textContent).toBe("System One (decision models)");
     // The other built-in model is still on offer.
-    await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Select all \d+$/ }),
+    );
     expect(chipLabels()).toEqual(["jev-1.13.0", "jev-latest"]);
 
     const save = screen.getByRole("button", { name: "Save changes" });
@@ -2255,7 +2257,9 @@ describe("AddProviderDialog OpenAI decision models", () => {
     // The count stays the listing's own.
     expect(screen.getByText("(2 available)")).toBeTruthy();
 
-    await userEvent.click(screen.getByRole("button", { name: "Select all" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: /^Select all \d+$/ }),
+    );
     expect(
       Array.from(document.querySelectorAll(".MuiChip-label")).map(
         (el) => el.textContent,
@@ -2270,14 +2274,36 @@ describe("AddProviderDialog OpenAI decision models", () => {
     ).not.toContain(DECISIONS_ONLY_TAG);
 
     await userEvent.click(luna);
-    // Closed first: with autoSelect, blurring an open list toggles the
-    // highlighted option again.
-    await userEvent.keyboard("{Escape}");
     await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
     expect(updateMutate.mock.calls[0][0].config.models).toEqual([
       "gpt-4o",
       "gpt-4o-mini",
       "gpt-6-luna",
+    ]);
+  });
+
+  it("keeps the search after a pick and clears it once the matches are selected", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) =>
+        opts?.onSuccess?.({ models: ["gpt-4o", "gpt-4o-mini", "o3"] }),
+      ),
+    );
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/^API key/), "sk-good");
+    const input = await screen.findByPlaceholderText(/Select models/i);
+    await userEvent.type(input, "gpt");
+    await userEvent.click(screen.getByRole("option", { name: /^gpt-4o$/ }));
+    expect(input.value).toBe("gpt");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Select 2 matching" }),
+    );
+    expect(input.value).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(updateMutate.mock.calls[0][0].config.models).toEqual([
+      "gpt-4o",
+      "gpt-4o-mini",
     ]);
   });
 

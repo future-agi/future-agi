@@ -2,6 +2,7 @@ import React, {
   useContext,
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import {
   AlertTitle,
   Chip,
   Autocomplete,
+  createFilterOptions,
   MenuItem,
   Checkbox,
   CircularProgress,
@@ -193,6 +195,13 @@ const splitModelTokens = (value) =>
 // server-admitted response via serverModelIds. No second admission regex here.
 const normalizeModels = (list) =>
   Array.isArray(list) ? list.flatMap(splitModelTokens) : [];
+
+const filterModelIds = createFilterOptions();
+
+const VISIBLE_MODEL_CHIPS = 3;
+const MIN_MODEL_LIST_HEIGHT = 160;
+const TWO_MODEL_ROWS_HEIGHT = 72;
+const MODEL_LIST_GAP = 8;
 
 // A message as a sentence: it ends with a full stop unless it already ends
 // with one, a question mark or an exclamation mark.
@@ -370,6 +379,10 @@ const AddProviderDialog = ({
   const missingConnectedConfig =
     !isEditMode && name !== "custom" && connectedNames.includes(name);
   const [modelInput, setModelInput] = useState("");
+  const [showAllModelChips, setShowAllModelChips] = useState(false);
+  const [modelListMaxHeight, setModelListMaxHeight] = useState(null);
+  const [modelListOpen, setModelListOpen] = useState(false);
+  const modelFieldRef = useRef(null);
   // The saved name of a custom provider; `name` holds the preset key.
   const [customName, setCustomName] = useState("custom");
   const [baseUrl, setBaseUrl] = useState(
@@ -577,6 +590,7 @@ const AddProviderDialog = ({
       // from the previous one. Saved credentials are never put into inputs.
       fetchSeqRef.current += 1;
       setModelInput("");
+      setShowAllModelChips(false);
       setModelOptions([]);
       setFetchError("");
       setKeyFetchError("");
@@ -837,6 +851,7 @@ const AddProviderDialog = ({
   const resetForm = () => {
     fetchSeqRef.current += 1;
     setModelInput("");
+    setShowAllModelChips(false);
     const defaultPreset = PROVIDER_PRESETS[addDefaultName];
     setName(addDefaultName);
     setCustomName("custom");
@@ -1000,19 +1015,54 @@ const AddProviderDialog = ({
     [pickerOptions, modelContext],
   );
 
+  const isSearchingModels = modelInput.trim() !== "";
+  const selectScope = useMemo(
+    () =>
+      isSearchingModels
+        ? filterModelIds(bulkSelectable, {
+            inputValue: modelInput,
+            getOptionLabel: (option) => option,
+          })
+        : bulkSelectable,
+    [isSearchingModels, bulkSelectable, modelInput],
+  );
+
   const allSelected =
-    bulkSelectable.length > 0 &&
-    bulkSelectable.every((m) => models.includes(m));
+    selectScope.length > 0 && selectScope.every((m) => models.includes(m));
+
+  const selectButtonLabel = isSearchingModels
+    ? `${allSelected ? "Deselect" : "Select"} ${selectScope.length} matching`
+    : allSelected
+      ? "Deselect all"
+      : `Select all ${selectScope.length}`;
 
   const handleSelectAll = () => {
-    if (allSelected) {
+    if (allSelected && isSearchingModels) {
+      const matching = new Set(selectScope);
+      setModels((prev) => prev.filter((m) => !matching.has(m)));
+    } else if (allSelected) {
       setModels([]);
     } else {
       // Union, not replacement: a tagged model the user picked on purpose, or
       // one restored from the saved config, must survive this.
-      setModels((prev) => Array.from(new Set([...prev, ...bulkSelectable])));
+      setModels((prev) => Array.from(new Set([...prev, ...selectScope])));
     }
+    setModelInput("");
   };
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const field = modelFieldRef.current;
+    if (!modelListOpen || !content || !field) return;
+    const spaceBelowField = () =>
+      content.getBoundingClientRect().bottom -
+      field.getBoundingClientRect().bottom -
+      MODEL_LIST_GAP;
+    if (spaceBelowField() < MIN_MODEL_LIST_HEIGHT) {
+      field.scrollIntoView?.({ block: "start" });
+    }
+    setModelListMaxHeight(Math.max(spaceBelowField(), TWO_MODEL_ROWS_HEIGHT));
+  }, [modelListOpen, models]);
 
   // A model the provider never offered was typed in by hand, overriding an
   // empty listing: the azure and custom presets are probed with a plain
@@ -1493,11 +1543,22 @@ const AddProviderDialog = ({
               error={!!errors.name}
               helperText={errors.name || <PresetNote preset={preset} />}
               SelectProps={{
-                MenuProps: { PaperProps: { sx: { maxHeight: 420 } } },
+                MenuProps: { PaperProps: { sx: { maxHeight: 420, pt: 0 } } },
               }}
             >
               {PROVIDER_GROUPS.flatMap((group) => [
-                <ListSubheader key={`group-${group.label}`}>
+                <ListSubheader
+                  key={`group-${group.label}`}
+                  sx={{
+                    typography: "s1",
+                    fontWeight: "fontWeightSemiBold",
+                    lineHeight: "28px",
+                    color: "text.primary",
+                    bgcolor: "background.muted",
+                    mx: -0.5,
+                    px: 1.5,
+                  }}
+                >
                   {group.label}
                 </ListSubheader>,
                 ...group.ids.map((id) => (
@@ -1780,8 +1841,11 @@ const AddProviderDialog = ({
                     </Button>
                   )}
                 {modelOptions.length > 0 && (
-                  <Button onClick={handleSelectAll}>
-                    {allSelected ? "Deselect all" : "Select all"}
+                  <Button
+                    onClick={handleSelectAll}
+                    disabled={selectScope.length === 0}
+                  >
+                    {selectButtonLabel}
                   </Button>
                 )}
               </Stack>
@@ -1819,22 +1883,44 @@ const AddProviderDialog = ({
               alignItems="flex-start"
             >
               <Autocomplete
+                ref={modelFieldRef}
                 multiple
                 freeSolo
                 fullWidth
-                autoSelect={PROVIDER_MODEL_DISCOVERY_ENABLED}
+                autoSelect={
+                  PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                  autocompleteOptions.length === 0
+                }
                 inputValue={modelInput}
-                onInputChange={(_, value) => setModelInput(value)}
+                onInputChange={(_, value, reason) => {
+                  if (reason !== "reset") setModelInput(value);
+                }}
+                onOpen={() => setModelListOpen(true)}
+                onClose={() => setModelListOpen(false)}
+                ListboxProps={{
+                  style: modelListMaxHeight
+                    ? { maxHeight: `min(40vh, ${modelListMaxHeight}px)` }
+                    : undefined,
+                }}
                 disableCloseOnSelect
                 size="small"
                 sx={{
                   "&:hover .MuiAutocomplete-input, &.Mui-focused .MuiAutocomplete-input":
                     { minWidth: 30 },
+                  ...(showAllModelChips && {
+                    "& .MuiAutocomplete-inputRoot": {
+                      maxHeight: 160,
+                      overflowY: "auto",
+                    },
+                  }),
                 }}
                 options={autocompleteOptions}
                 value={models}
-                onChange={(_, val) => {
+                onChange={(_, val, reason) => {
                   setModels(Array.from(new Set(normalizeModels(val))));
+                  if (reason === "createOption" || reason === "blur") {
+                    setModelInput("");
+                  }
                 }}
                 renderOption={(props, option, { selected }) => (
                   <li {...props} key={option}>
@@ -1848,27 +1934,41 @@ const AddProviderDialog = ({
                     )}
                   </li>
                 )}
-                renderTags={(value, getTagProps) =>
-                  value.map((option, index) => (
-                    <Chip
-                      variant="outlined"
-                      label={
-                        <>
-                          <span>{option}</span>
-                          {responsesOnly.has(option) && (
-                            <EndpointTag label={RESPONSES_ONLY_TAG} />
-                          )}
-                          {decisionsOnly.has(option) && (
-                            <EndpointTag label={DECISIONS_ONLY_TAG} />
-                          )}
-                        </>
-                      }
-                      size="small"
-                      {...getTagProps({ index })}
-                      key={option}
-                    />
-                  ))
-                }
+                renderTags={(value, getTagProps) => {
+                  const hiddenCount = showAllModelChips
+                    ? 0
+                    : Math.max(value.length - VISIBLE_MODEL_CHIPS, 0);
+                  const shown = value.slice(0, value.length - hiddenCount);
+                  return [
+                    ...shown.map((option, index) => (
+                      <Chip
+                        variant="outlined"
+                        label={
+                          <>
+                            <span>{option}</span>
+                            {responsesOnly.has(option) && (
+                              <EndpointTag label={RESPONSES_ONLY_TAG} />
+                            )}
+                            {decisionsOnly.has(option) && (
+                              <EndpointTag label={DECISIONS_ONLY_TAG} />
+                            )}
+                          </>
+                        }
+                        size="small"
+                        {...getTagProps({ index })}
+                        key={option}
+                      />
+                    )),
+                    hiddenCount > 0 && (
+                      <Chip
+                        key="show-all-models"
+                        size="small"
+                        label={`+${hiddenCount} more`}
+                        onClick={() => setShowAllModelChips(true)}
+                      />
+                    ),
+                  ];
+                }}
                 renderInput={(params) => (
                   <TextField
                     {...params}
