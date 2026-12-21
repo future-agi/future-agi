@@ -594,6 +594,7 @@ from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.temporal.activities.xl import (
     PATH_MISSING,
     TRANSCRIPT_DOT_ALIASES,
+    _bound_eval_transcript,
     assert_recording_slot_available,
     build_simulation_context_map,
     hosted_assistant_recording,
@@ -6303,12 +6304,15 @@ class TestExecutor:
                     if tool_lines:
                         transcript_text.append("=== TOOL CALLS ===")
                         transcript_text.extend(tool_lines)
-                    transcript_data["transcript"] = "\n".join(transcript_text)
-                    transcript_data["user_chat_transcript"] = "\n".join(
-                        user_chat_transcript_text
+                    transcript_data["transcript"] = _bound_eval_transcript(
+                        "\n".join(transcript_text)
                     )
-                    transcript_data["assistant_chat_transcript"] = "\n".join(
-                        assistant_chat_transcript_text
+                    transcript_data["user_chat_transcript"] = _bound_eval_transcript(
+                        "\n".join(user_chat_transcript_text)
+                    )
+                    assistant_text = "\n".join(assistant_chat_transcript_text)
+                    transcript_data["assistant_chat_transcript"] = (
+                        _bound_eval_transcript(assistant_text)
                     )
 
             # Track if we need to save the call_execution
