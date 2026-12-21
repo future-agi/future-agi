@@ -47702,6 +47702,7 @@ export type HarnessBenchmarkCatalogEntryApiAccessStatus =
 export const HarnessBenchmarkCatalogEntryApiAccessStatus = {
   available: "available",
   needs_access: "needs_access",
+  coming_soon: "coming_soon",
 } as const;
 
 export interface HarnessBenchmarkSubsetPresetApi {
@@ -47792,6 +47793,13 @@ export interface HarnessBenchmarkCatalogEntryApi {
   access_label: string;
   /** @minLength 1 */
   access_note: string;
+  license_spdx?: string;
+  license_label?: string;
+  commercial_use?: boolean;
+  backed_task_count?: number;
+  evaluation_only?: boolean;
+  module?: string;
+  attribution?: string;
   default_runtime_config: HarnessBenchmarkCatalogEntryApiDefaultRuntimeConfig;
   upstream_runtime_config: HarnessBenchmarkCatalogEntryApiUpstreamRuntimeConfig;
   /** @minLength 1 */
@@ -48211,6 +48219,82 @@ export const HarnessBenchmarkParityFixRequestApiAction = {
 
 export interface HarnessBenchmarkParityFixRequestApi {
   action: HarnessBenchmarkParityFixRequestApiAction;
+}
+
+export type HarnessCorpusRegisterRequestApiProvider =
+  (typeof HarnessCorpusRegisterRequestApiProvider)[keyof typeof HarnessCorpusRegisterRequestApiProvider];
+
+export const HarnessCorpusRegisterRequestApiProvider = {
+  s3: "s3",
+  gcs: "gcs",
+  minio: "minio",
+  hf: "hf",
+} as const;
+
+export type HarnessCorpusRegisterRequestApiCredentials = {
+  [key: string]: unknown;
+};
+
+export type HarnessCorpusRegisterRequestApiLicenseAcknowledgement = {
+  [key: string]: unknown;
+};
+
+export interface HarnessCorpusRegisterRequestApi {
+  provider: HarnessCorpusRegisterRequestApiProvider;
+  /**
+   * @minLength 1
+   * @maxLength 255
+   */
+  bucket: string;
+  /** @maxLength 2048 */
+  endpoint?: string;
+  /** @maxLength 64 */
+  region?: string;
+  /** @maxLength 1024 */
+  prefix?: string;
+  readonly archive?: string;
+  archive_b64?: string;
+  credentials?: HarnessCorpusRegisterRequestApiCredentials;
+  license_acknowledgement?: HarnessCorpusRegisterRequestApiLicenseAcknowledgement;
+}
+
+export interface HarnessCorpusReleaseRefApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  digest: string;
+}
+
+export interface HarnessCorpusSourceSummaryApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  provider: string;
+  /** @minLength 1 */
+  bucket: string;
+  /** @minLength 1 */
+  license_spdx: string;
+  commercial_use: boolean;
+  /** @minLength 1 */
+  acknowledged_at: string;
+}
+
+export interface HarnessCorpusRegisterResponseApi {
+  environment: HarnessCorpusReleaseRefApi;
+  suite: HarnessCorpusReleaseRefApi;
+  source: HarnessCorpusSourceSummaryApi;
+  /** @minLength 1 */
+  env_name: string;
+}
+
+export interface RlAccessErrorApi {
+  /** @minLength 1 */
+  error: string;
+  /** @minLength 1 */
+  message: string;
+  retryable?: boolean;
 }
 
 export type HarnessDesignRequestApiPersonalDataMode =
@@ -59122,6 +59206,15 @@ export interface HarnessCatalogueEntryApi {
   system: boolean;
   created_at: string;
   release: HarnessReleaseApi;
+  license_spdx?: string;
+  license_label?: string;
+  commercial_use?: boolean;
+  backed_task_count?: number;
+  upstream_total_tasks?: number;
+  evaluation_only?: boolean;
+  domain?: string;
+  module?: string;
+  attribution?: string;
 }
 
 export interface HarnessCatalogueFacetOptionApi {
@@ -59740,6 +59833,36 @@ export interface HarnessTargetMetricsApi {
   provider_end_reason?: string;
 }
 
+export type HarnessCliHarnessApiStopReason =
+  (typeof HarnessCliHarnessApiStopReason)[keyof typeof HarnessCliHarnessApiStopReason];
+
+export const HarnessCliHarnessApiStopReason = {
+  completed: "completed",
+  call_limit: "call_limit",
+  timeout: "timeout",
+  exited_nonzero: "exited_nonzero",
+} as const;
+
+export interface HarnessCliHarnessApi {
+  /**
+   * @minLength 1
+   * @maxLength 64
+   */
+  harness: string;
+  /** @maxLength 128 */
+  version?: string;
+  stop_reason?: HarnessCliHarnessApiStopReason;
+  exit_code?: number;
+  /** @minimum 0 */
+  tool_calls?: number;
+  dropped_tools?: string[];
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[0-9a-f]{64}$
+   */
+  transcript_artifact?: string;
+}
+
 export interface HarnessCallApi {
   started_at: string;
   ended_at: string;
@@ -59772,6 +59895,7 @@ export interface HarnessCallApi {
    * @maxLength 128
    */
   reward_definition?: string;
+  cli_harness?: HarnessCliHarnessApi;
 }
 
 export type HarnessFailureApiDomain =
@@ -61212,30 +61336,39 @@ export interface RlAccessResponseApi {
   sessions: RlAccessSessionApi[];
 }
 
-export interface RlAccessErrorApi {
-  /** @minLength 1 */
-  error: string;
-  /** @minLength 1 */
-  message: string;
-  retryable?: boolean;
+export interface RlUiWeightedProgressApi {
+  met_weight: number;
+  credited_weight: number;
+  total_weight: number;
 }
 
-export type RlUiWeightedRewardApiProgress = { [key: string]: string };
+export interface RlUiWeightedSubGoalApi {
+  /** @minLength 1 */
+  role?: string;
+  met: boolean | null;
+  weight?: number;
+}
 
-export type RlUiWeightedRewardApiSubGoals = { [key: string]: string };
+export interface RlUiWeightedScoreApi {
+  value: number;
+  pass_threshold?: number | null;
+  /** @minLength 1 */
+  verifier_id: string;
+}
 
-export type RlUiWeightedRewardApiScore = { [key: string]: string };
+export type RlUiWeightedRewardApiSubGoals = {
+  [key: string]: RlUiWeightedSubGoalApi;
+} | null;
 
 export interface RlUiWeightedRewardApi {
   /** @minLength 1 */
   definition: string;
-  value: number;
-  /** @minLength 1 */
-  reason?: string;
-  partial_cap?: number;
-  progress?: RlUiWeightedRewardApiProgress;
+  value: number | null;
+  reason?: string | null;
+  partial_cap?: number | null;
+  progress?: RlUiWeightedProgressApi | null;
   sub_goals?: RlUiWeightedRewardApiSubGoals;
-  score?: RlUiWeightedRewardApiScore;
+  score?: RlUiWeightedScoreApi | null;
 }
 
 export interface RlUiAttemptRowApi {
@@ -61244,28 +61377,25 @@ export interface RlUiAttemptRowApi {
   /** @minLength 1 */
   kind: string;
   number: number;
-  round: number;
-  /** @minLength 1 */
-  checkpoint: string;
+  round: number | null;
+  checkpoint: string | null;
   /** @minLength 1 */
   scenario: string;
   /** @minLength 1 */
   title: string;
   /** @minLength 1 */
   result: string;
-  reward: number;
-  weighted_reward?: RlUiWeightedRewardApi;
-  /** @minLength 1 */
-  weighted_reward_definition?: string;
+  reward: number | null;
+  weighted_reward?: RlUiWeightedRewardApi | null;
+  weighted_reward_definition?: string | null;
   /** @minLength 1 */
   status: string;
-  /** @minLength 1 */
-  not_scored_reason: string;
+  not_scored_reason: string | null;
   steps: number;
-  /** @minLength 1 */
-  credits: string;
-  opened_at: string;
-  finished_at: string;
+  credits: string | null;
+  opened_at: string | null;
+  finished_at: string | null;
+  harness?: string | null;
 }
 
 export interface RlUiAttemptListApi {
@@ -61281,14 +61411,13 @@ export interface RlUiAttemptRuleApi {
   what: string;
   /** @minLength 1 */
   kind: string;
-  held: boolean;
-  /** @minLength 1 */
-  sentence: string;
+  held: boolean | null;
+  sentence: string | null;
 }
 
 export type RlUiAttemptReplayItemApiArguments = { [key: string]: string };
 
-export type RlUiAttemptReplayItemApiOutput = { [key: string]: unknown };
+export type RlUiAttemptReplayItemApiOutput = { [key: string]: unknown } | null;
 
 export interface RlUiAttemptReplayItemApi {
   /** @minLength 1 */
@@ -61311,29 +61440,24 @@ export interface RlUiAttemptDetailApi {
   title: string;
   /** @minLength 1 */
   result: string;
-  reward: number;
-  /** @minLength 1 */
-  reward_version: string;
-  weighted_reward?: RlUiWeightedRewardApi;
-  /** @minLength 1 */
-  weighted_reward_definition?: string;
-  /** @minLength 1 */
-  credits: string;
-  round: number;
-  /** @minLength 1 */
-  checkpoint: string;
+  reward: number | null;
+  reward_version: string | null;
+  weighted_reward?: RlUiWeightedRewardApi | null;
+  weighted_reward_definition?: string | null;
+  credits: string | null;
+  round: number | null;
+  checkpoint: string | null;
   /** @minLength 1 */
   run_ref: string;
   rules: RlUiAttemptRuleApi[];
   replay: RlUiAttemptReplayItemApi[];
-  /** @minLength 1 */
-  not_scored_reason: string;
+  not_scored_reason: string | null;
   has_log: boolean;
+  harness?: string | null;
 }
 
 export interface RlUiAttemptLogLineApi {
-  /** @minLength 1 */
-  at: string;
+  at: string | null;
   /** @minLength 1 */
   level: string;
   text: string;
@@ -61347,8 +61471,8 @@ export interface RlUiAttemptLogApi {
 export interface RlUiCompareHeldOutApi {
   /** @minLength 1 */
   checkpoint: string;
-  pass_rate: number;
-  ci95: number[];
+  pass_rate: number | null;
+  ci95: number[] | null;
 }
 
 export interface RlUiCompareRunApi {
@@ -61356,8 +61480,8 @@ export interface RlUiCompareRunApi {
   run_ref: string;
   /** @minLength 1 */
   name: string;
-  held_out: RlUiCompareHeldOutApi;
-  training_pass_rate: number;
+  held_out: RlUiCompareHeldOutApi | null;
+  training_pass_rate: number | null;
 }
 
 /**
@@ -61405,7 +61529,7 @@ export interface RlUiCompareCountsApi {
 export interface RlUiCompareScenarioRunApi {
   /** @minLength 1 */
   run_ref: string;
-  pass_rate: number;
+  pass_rate: number | null;
   scored: number;
 }
 
@@ -61424,15 +61548,28 @@ export interface RlUiCompareApi {
   scenarios: RlUiCompareScenarioApi[];
 }
 
+export interface RlEvaluationPerHarnessApi {
+  graded: number;
+  passed: number;
+  failed: number;
+  ungraded: number;
+  pass_rate: number;
+  pass_rate_wilson_95: number[];
+  mean_tool_calls: number;
+}
+
+export type RlUiHeldOutApiPerHarness = {
+  [key: string]: RlEvaluationPerHarnessApi;
+} | null;
+
 export interface RlUiHeldOutApi {
   evaluation_id: string;
-  lock: string;
+  lock: string | null;
   /** @minLength 1 */
   checkpoint: string;
   /** @minLength 1 */
   trains: string;
-  /** @minLength 1 */
-  run_ref: string;
+  run_ref: string | null;
   /** @minLength 1 */
   state: string;
   auto_started: boolean;
@@ -61441,12 +61578,15 @@ export interface RlUiHeldOutApi {
   running: number;
   waiting: number;
   ungraded: number;
-  eta_seconds: number;
-  pass_rate: number;
-  ci95: number[];
+  eta_seconds: number | null;
+  pass_rate: number | null;
+  ci95: number[] | null;
   coverage_too_low: boolean;
+  harnesses?: string[];
+  per_harness?: RlUiHeldOutApiPerHarness;
+  mean_reward?: number | null;
   started_at: string;
-  ended_at: string;
+  ended_at: string | null;
 }
 
 export interface RlUiHeldOutListApi {
@@ -61476,6 +61616,35 @@ export interface RlEvaluationPolicyApi {
   model?: string;
 }
 
+export type RlHarnessApiNamesItem =
+  (typeof RlHarnessApiNamesItem)[keyof typeof RlHarnessApiNamesItem];
+
+export const RlHarnessApiNamesItem = {
+  opencode: "opencode",
+  "claude-code": "claude-code",
+  codex: "codex",
+  "mini-swe-agent": "mini-swe-agent",
+} as const;
+
+export interface RlHarnessApi {
+  names: RlHarnessApiNamesItem[];
+  /**
+   * @minimum 1
+   * @maximum 100
+   */
+  max_calls?: number;
+  /**
+   * @minimum 60
+   * @maximum 1800
+   */
+  timeout_seconds?: number;
+  /**
+   * @minimum 8192
+   * @maximum 1048576
+   */
+  context_tokens?: number;
+}
+
 export interface RlUiHeldOutStartRequestApi {
   /**
    * @minLength 1
@@ -61488,10 +61657,11 @@ export interface RlUiHeldOutStartRequestApi {
    * @maximum 3
    */
   trials?: number;
-  run_ref?: string;
+  run_ref?: string | null;
   policy: RlEvaluationPolicyApi;
   /** @maxLength 8000 */
   agent_prompt?: string;
+  harness?: RlHarnessApi | null;
 }
 
 export interface RlUiPassRuleRowApi {
@@ -61503,9 +61673,8 @@ export interface RlUiPassRuleRowApi {
   scenarios: number;
   checked: number;
   passed: number;
-  pass_rate: number;
-  /** @minLength 1 */
-  common_sentence: string;
+  pass_rate: number | null;
+  common_sentence: string | null;
 }
 
 export interface RlUiPassRuleListApi {
@@ -61520,19 +61689,25 @@ export interface RlUiLockRefApi {
   /** @minLength 1 */
   label: string;
   locked_at: string;
-  unlocked_at: string;
+  unlocked_at: string | null;
 }
+
+export type RlUiHeldOutSummaryApiPerHarness = {
+  [key: string]: RlEvaluationPerHarnessApi;
+} | null;
 
 export interface RlUiHeldOutSummaryApi {
   evaluation_id: string;
-  lock: string;
+  lock: string | null;
   /** @minLength 1 */
   state: string;
   /** @minLength 1 */
   checkpoint: string;
-  pass_rate: number;
-  ci95: number[];
+  pass_rate: number | null;
+  ci95: number[] | null;
   coverage_too_low: boolean;
+  harnesses?: string[];
+  per_harness?: RlUiHeldOutSummaryApiPerHarness;
 }
 
 export interface RlUiRunRowApi {
@@ -61573,36 +61748,39 @@ export interface RlUiRunListApi {
 }
 
 export interface RlUiRunTilesApi {
-  training_pass_rate: number;
+  training_pass_rate: number | null;
   attempts: number;
   not_scored: number;
-  /** @minLength 1 */
-  credits: string;
+  credits: string | null;
   credits_partial: boolean;
 }
 
 export interface RlUiByRoundApi {
-  round: number;
-  /** @minLength 1 */
-  date: string;
+  round: number | null;
+  date: string | null;
   attempts: number;
   scored: number;
   passed: number;
-  pass_rate: number;
-  /** @minLength 1 */
-  checkpoint: string;
+  pass_rate: number | null;
+  checkpoint: string | null;
 }
+
+export type RlUiRunHeldOutItemApiPerHarness = {
+  [key: string]: RlEvaluationPerHarnessApi;
+} | null;
 
 export interface RlUiRunHeldOutItemApi {
   evaluation_id: string;
-  lock: string;
+  lock: string | null;
   /** @minLength 1 */
   checkpoint: string;
   /** @minLength 1 */
   state: string;
-  pass_rate: number;
-  ci95: number[];
+  pass_rate: number | null;
+  ci95: number[] | null;
   coverage_too_low: boolean;
+  harnesses?: string[];
+  per_harness?: RlUiRunHeldOutItemApiPerHarness;
 }
 
 export interface RlUiRunDetailApi {
@@ -61630,7 +61808,7 @@ export interface RlUiRunLogRowApi {
   /** @minLength 1 */
   result: string;
   errors: number;
-  finished_at: string;
+  finished_at: string | null;
 }
 
 export interface RlUiRunLogListApi {
@@ -61647,8 +61825,7 @@ export interface RlUiScenarioFailureApi {
   /** @minLength 1 */
   kind: string;
   missed: number;
-  /** @minLength 1 */
-  sentence: string;
+  sentence: string | null;
 }
 
 export interface RlUiScenarioRowApi {
@@ -61656,15 +61833,14 @@ export interface RlUiScenarioRowApi {
   scenario: string;
   /** @minLength 1 */
   title: string;
-  /** @minLength 1 */
-  category: string;
+  category: string | null;
   attempts: number;
   scored: number;
   passed: number;
   not_scored: number;
-  pass_rate: number;
+  pass_rate: number | null;
   last_20: number[];
-  most_common_failure: RlUiScenarioFailureApi;
+  most_common_failure: RlUiScenarioFailureApi | null;
 }
 
 export interface RlUiScenarioListApi {
@@ -61673,6 +61849,8 @@ export interface RlUiScenarioListApi {
   page_size: number;
   results: RlUiScenarioRowApi[];
 }
+
+export type RlUiSupportApiUnserved = { [key: string]: string };
 
 export interface RlUiSupportLockApi {
   /** @minLength 1 */
@@ -61684,8 +61862,7 @@ export interface RlUiSupportLockApi {
 export interface RlUiUnservedScenarioItemApi {
   /** @minLength 1 */
   scenario: string;
-  /** @minLength 1 */
-  reason?: string;
+  reason?: string | null;
 }
 
 export interface RlUiUnservedScenariosApi {
@@ -61696,27 +61873,21 @@ export interface RlUiUnservedScenariosApi {
 
 export interface RlUiOutsideAgentSupportApi {
   supported: boolean;
-  /** @minLength 1 */
-  reason_code: string;
-  /** @minLength 1 */
-  reason: string;
+  reason_code: string | null;
+  reason: string | null;
   unserved_scenarios: RlUiUnservedScenariosApi;
 }
 
 export interface RlUiHostedAgentSupportApi {
   supported: boolean;
-  /** @minLength 1 */
-  reason_code: string;
-  /** @minLength 1 */
-  reason: string;
+  reason_code: string | null;
+  reason: string | null;
 }
 
 export interface RlUiHeldOutSupportApi {
   available: boolean;
-  /** @minLength 1 */
-  reason_code: string;
-  /** @minLength 1 */
-  reason: string;
+  reason_code: string | null;
+  reason: string | null;
 }
 
 export interface RlUiSupportApi {
@@ -61725,6 +61896,17 @@ export interface RlUiSupportApi {
   outside_agent: RlUiOutsideAgentSupportApi;
   hosted_agent: RlUiHostedAgentSupportApi;
   held_out: RlUiHeldOutSupportApi;
+  world_runtime?: string | null;
+  unserved?: RlUiSupportApiUnserved;
+  license_spdx?: string | null;
+  license_label?: string | null;
+  commercial_use?: boolean | null;
+  backed_task_count?: number | null;
+  upstream_total_tasks?: number | null;
+  evaluation_only?: boolean | null;
+  domain?: string | null;
+  module?: string | null;
+  attribution?: string | null;
 }
 
 export interface RlUiWorkspaceRunRowApi {
@@ -61747,11 +61929,10 @@ export interface RlUiLockListItemApi {
   /** @minLength 1 */
   label: string;
   locked_at: string;
-  unlocked_at: string;
+  unlocked_at: string | null;
   /** The environment's scenario or environment version is no longer the one this lock froze. */
   stale: boolean;
-  /** When the environment's current versions became its default (or last changed their default agent), if after the lock; else null. */
-  changed_at: string;
+  changed_at: string | null;
 }
 
 export interface RlUiLockListApi {
@@ -61782,9 +61963,14 @@ export interface RlEvaluationRequestApi {
   trials?: number;
   /** @maxLength 8000 */
   agent_prompt?: string;
+  harness?: RlHarnessApi;
 }
 
 export type RlEvaluationApiUngradedBy = { [key: string]: number };
+
+export type RlEvaluationApiPerHarness = {
+  [key: string]: RlEvaluationPerHarnessApi;
+};
 
 export interface RlEvaluationPerTaskApi {
   /** @minLength 1 */
@@ -61834,6 +62020,9 @@ export interface RlEvaluationApi {
   per_task: RlEvaluationPerTaskApi[];
   pass_rate: number;
   pass_rate_wilson_95: number[];
+  mean_reward?: number;
+  harnesses?: string[];
+  per_harness?: RlEvaluationApiPerHarness;
   coverage_too_low: boolean;
   limited_validation: boolean;
   test_exposures: number;
@@ -61923,6 +62112,7 @@ export interface RlRunRequestApi {
    */
   parallelism?: number;
   policy: RlPolicyApi;
+  harness?: RlHarnessApi;
   training_run?: string;
   round?: number;
   checkpoint?: string;
@@ -61987,6 +62177,11 @@ export interface RlEpisodeApi {
   grading: RlEpisodeGradingApi;
   transcript: RlTranscriptLineApi[];
   policy_calls: number;
+  /** @minLength 1 */
+  harness?: string;
+  tool_calls?: number;
+  /** @minLength 1 */
+  stop_reason?: string;
 }
 
 export interface RlRunEpisodesApi {

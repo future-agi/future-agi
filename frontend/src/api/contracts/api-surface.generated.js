@@ -1633,6 +1633,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/": [
         "post",
       ],
+      "/simulate/api/harness-corpora/": ["post"],
       "/simulate/api/harness-environment-designs/": ["post"],
       "/simulate/api/harness-environment-designs/documents/": ["post"],
       "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],
@@ -4262,6 +4263,7 @@ export const API_SURFACE_PATHS = Object.freeze({
     "post",
   ],
   "/simulate/api/harness-benchmarks/imports/{import_id}/parity-fix/": ["post"],
+  "/simulate/api/harness-corpora/": ["post"],
   "/simulate/api/harness-environment-designs/": ["post"],
   "/simulate/api/harness-environment-designs/documents/": ["post"],
   "/simulate/api/harness-environment-designs/{id}/continue/": ["post"],

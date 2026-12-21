@@ -1998,6 +1998,10 @@ RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]
+# Multi-harness Path B CLI training/evaluation (OpenCode, Claude Code, Codex, Mini-SWE-Agent).
+RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
+# BYO customer-bucket corpus registration (requires legal sign-off before enabling).
+RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
