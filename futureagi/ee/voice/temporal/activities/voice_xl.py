@@ -29,6 +29,32 @@ from simulate.temporal.types.activities import (
 
 logger = structlog.get_logger(__name__)
 
+_GENERIC_HANGUP_REASONS = frozenset({"assistant-ended-call", "customer-ended-call"})
+
+
+def _should_override_ended_reason(
+    existing: str | None, client_reason: str | None
+) -> bool:
+    """Return True when the client provider's end reason should replace ``existing``.
+
+    On inbound simulations, the simulator's Vapi leg only sees a generic remote
+    hangup (``customer-ended-call``, perspective-swapped to
+    ``assistant-ended-call``) when the tested agent ends due to a specific
+    provider reason such as ``exceeded-max-duration``. Prefer the client's
+    specific reason over a generic hangup without overwriting an already
+    specific reason.
+    """
+    client_clean = (client_reason or "").strip().lower()
+    if not client_clean:
+        return False
+    existing_clean = (existing or "").strip().lower()
+    if not existing_clean:
+        return True
+    return (
+        existing_clean in _GENERIC_HANGUP_REASONS
+        and client_clean not in _GENERIC_HANGUP_REASONS
+    )
+
 
 @activity.defn(name="fetch_client_call_data")
 async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCallOutput:
@@ -329,7 +355,9 @@ async def fetch_client_call_data(input: FetchClientCallInput) -> FetchClientCall
                     locked_call.stereo_recording_url = stereo_url
                     update_fields.append("stereo_recording_url")
 
-                if client_call_data.ended_reason and not locked_call.ended_reason:
+                if _should_override_ended_reason(
+                    locked_call.ended_reason, client_call_data.ended_reason
+                ):
                     locked_call.ended_reason = client_call_data.ended_reason
                     update_fields.append("ended_reason")
 
