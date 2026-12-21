@@ -24,13 +24,26 @@ import structlog
 from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Case, Count, DecimalField, F, Q, QuerySet, Sum, Value, When
+from django.db.models import (
+    Case,
+    Count,
+    DecimalField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Sum,
+    Value,
+    When,
+)
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from pydantic import ValidationError
 
 from integrations.services.github_app import installation_connected
 from simulate.models import (
+    AgentFixCandidate,
     AgentFixRun,
     AgentVersion,
     CallExecution,
@@ -181,19 +194,42 @@ def counts_as_attempt(fix_run: AgentFixRun) -> bool:
     )
 
 
+def fix_runs_for_verdict(runs: QuerySet[AgentFixRun]) -> QuerySet[AgentFixRun]:
+    """Slim queryset for the verdict poll: only the attempt, its source run (and
+    environment for reader visibility), and its candidates."""
+    return runs.select_related("source_run__environment").prefetch_related("candidates")
+
+
+def used_attempts_queryset(source_run: HostedHarnessJob) -> QuerySet[AgentFixRun]:
+    """Outside attempts and sandbox-free verify runs on ``source_run`` that use one of
+    the baseline's attempts (``counts_as_attempt``), oldest first.
+
+    Filters in SQL with ``EXISTS`` so unchecked retries are never loaded and no
+    ``candidates`` prefetch runs.
+    """
+    has_verdict = AgentFixCandidate.no_workspace_objects.filter(
+        fix_run_id=OuterRef("pk"),
+        verdict__isnull=False,
+    )
+    return AgentFixRun.no_workspace_objects.filter(
+        Q(request__outside_candidate__number__isnull=False)
+        | Q(request__verify_change__number__isnull=False),
+        ~Q(state__in=AgentFixRun.UNCHECKED_ENDINGS) | Exists(has_verdict),
+        source_run=source_run,
+    ).order_by("created_at", "id")
+
+
+def used_attempts_count(
+    source_run: HostedHarnessJob, *, limit: int = OUTSIDE_ATTEMPTS_MAX
+) -> int:
+    """Count used attempts up to ``limit`` with an ordered LIMIT/EXISTS query."""
+    return used_attempts_queryset(source_run)[:limit].count()
+
+
 def used_attempts(source_run: HostedHarnessJob) -> list[AgentFixRun]:
     """Every outside attempt and sandbox-free verify run on ``source_run`` that uses one
     of the baseline's attempts (counts_as_attempt), oldest first."""
-    all_verify = AgentFixRun.no_workspace_objects.filter(
-        Q(request__outside_candidate__number__isnull=False)
-        | Q(request__verify_change__number__isnull=False),
-        source_run=source_run,
-    ).order_by("created_at", "id")
-    return [
-        attempt
-        for attempt in all_verify.prefetch_related("candidates")
-        if counts_as_attempt(attempt)
-    ]
+    return list(used_attempts_queryset(source_run))
 
 
 def attempts_used(
