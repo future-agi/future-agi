@@ -1,8 +1,14 @@
 import uuid
+from typing import ClassVar
 
 from django.db import models
 
-from tfc.utils.base_model import BaseModel
+from tfc.utils.base_model import (
+    AllObjectsManager,
+    BaseModel,
+    BaseModelManager,
+    NoWorkspaceFilterManager,
+)
 
 
 class AuthTokenType(models.TextChoices):
@@ -14,7 +20,47 @@ class AuthTokenOrigin(models.TextChoices):
     SAML = "saml"
 
 
+class AuthTokenQuerySet(models.QuerySet):
+    def delete(self):
+        """Keep bulk deletes fast-delete while still closing sockets for active access tokens."""
+        affected_user_ids = list(
+            self.filter(
+                is_active=True,
+                deleted=False,
+                auth_type=AuthTokenType.ACCESS.value,
+            )
+            .order_by()
+            .values_list("user_id", flat=True)
+            .distinct()
+        )
+        result = super().delete()
+        if affected_user_ids:
+            from sockets.membership import revalidate_user_sockets
+
+            for user_id in affected_user_ids:
+                revalidate_user_sockets(user_id)
+        return result
+
+
+class AuthTokenManager(BaseModelManager):
+    _queryset_class = AuthTokenQuerySet
+
+
+class AuthTokenAllObjectsManager(AllObjectsManager):
+    _queryset_class = AuthTokenQuerySet
+
+
+class AuthTokenNoWorkspaceManager(NoWorkspaceFilterManager):
+    _queryset_class = AuthTokenQuerySet
+
+
 class AuthToken(BaseModel):
+    objects: ClassVar[AuthTokenManager] = AuthTokenManager()
+    all_objects: ClassVar[AuthTokenAllObjectsManager] = AuthTokenAllObjectsManager()
+    no_workspace_objects: ClassVar[AuthTokenNoWorkspaceManager] = (
+        AuthTokenNoWorkspaceManager()
+    )
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(
         "accounts.User", on_delete=models.CASCADE, related_name="auth_tokens"
@@ -44,11 +90,10 @@ class AuthToken(BaseModel):
     origin_idp_generation = models.IntegerField(null=True, blank=True)
     refresh_family = models.UUIDField(null=True, blank=True)
     # When FutureAGI itself last checked this person's credential interactively
-    # (password, passkey or a second factor) for the session this ACCESS row is.
-    # Only those sign-in steps write it, with the server clock. A refresh, an SSO
-    # or invite sign-in, a support session and a reset link leave it null. The
-    # Omega session exchange refuses a browser token whose check is missing or
-    # too old (accounts.omega_session_authentication).
+    # (password, passkey, second factor, or step-up re-auth) for this ACCESS
+    # row, set from the server clock (or a verified IdP auth_time on SSO step-up).
+    # A refresh, an SSO/invite sign-in, a support session, and a reset link leave
+    # it null. The Omega session exchange enforces recency against this timestamp.
     interactive_auth_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):

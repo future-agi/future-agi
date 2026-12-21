@@ -36,6 +36,7 @@ const TAB_TO_ROUTE = {
   sessions: { route: "sessions", params: {} },
   users: { route: "users", params: {} },
   query: { route: "query", params: {} },
+  "score-analytics": { route: "score-analytics", params: {} },
   insights: { route: "insights", params: {} },
 };
 
@@ -55,6 +56,7 @@ const ObservePage = React.memo(() => {
     createModalOpen,
     editModalView,
     contextMenuAnchor,
+    openEditModal,
     closeCreateModal,
     closeContextMenu,
     startRenaming,
@@ -62,6 +64,7 @@ const ObservePage = React.memo(() => {
     createModalOpen: s.createModalOpen,
     editModalView: s.editModalView,
     contextMenuAnchor: s.contextMenuAnchor,
+    openEditModal: s.openEditModal,
     closeCreateModal: s.closeCreateModal,
     closeContextMenu: s.closeContextMenu,
     startRenaming: s.startRenaming,
@@ -87,6 +90,8 @@ const ObservePage = React.memo(() => {
     if (tab && tab.startsWith("view-")) return;
     if (currentRouteSegment === "query") {
       setActiveTab("query");
+    } else if (currentRouteSegment === "score-analytics") {
+      setActiveTab("score-analytics");
     } else if (currentRouteSegment === "sessions") {
       setActiveTab("sessions");
     } else if (currentRouteSegment === "users") {
@@ -321,9 +326,12 @@ const ObservePage = React.memo(() => {
 
   // The legacy 400 can also mean a transient failure. Keep cached content in
   // that case, but honor a definitive refusal even after a successful load.
-  const projectUnavailableKind = getResourceUnavailableKind(projectDetailError, {
-    acceptLegacy400: !projectDetail,
-  });
+  const projectUnavailableKind = getResourceUnavailableKind(
+    projectDetailError,
+    {
+      acceptLegacy400: !projectDetail,
+    },
+  );
   if (projectUnavailableKind) {
     return (
       <Box sx={containerStyles}>
@@ -362,6 +370,7 @@ const ObservePage = React.memo(() => {
           activeTab={activeTab}
           onTabChange={handleTabChange}
           projectSource={projectDetail?.source}
+          projectName={projectDetail?.name}
           // The Ask page (Instant eval) has no list config to save as a view.
           canSaveView={currentRouteSegment !== "ask"}
         />
@@ -374,10 +383,7 @@ const ObservePage = React.memo(() => {
       />
 
       {/* The old Insights and Ask pages point to their Insights hub tabs. */}
-      <OldPageMovedNotice
-        segment={currentRouteSegment}
-        projectId={observeId}
-      />
+      <OldPageMovedNotice segment={currentRouteSegment} projectId={observeId} />
 
       {/* Content Section */}
       <Box sx={contentStyles}>
@@ -400,6 +406,9 @@ const ObservePage = React.memo(() => {
         projectId={observeId}
         onSuccess={(newView) => {
           if (newView?.id) {
+            if (newView.config !== undefined) {
+              setActiveViewConfig(newView.config);
+            }
             handleTabChange(`view-${newView.id}`);
           }
         }}
@@ -416,6 +425,7 @@ const ObservePage = React.memo(() => {
           }
           projectId={observeId}
           onClose={closeContextMenu}
+          onEdit={openEditModal}
           onRename={startRenaming}
           onTabChange={handleTabChange}
         />

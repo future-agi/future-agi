@@ -77,6 +77,19 @@ const ZERO_BALANCE_NO_MANAGED_MODELS = {
   auto_reload: { enabled: false },
 };
 
+const CLOUD_ZERO_BALANCE_NO_MANAGED_MODELS = {
+  enabled: false,
+  wallet_enabled: true,
+  billing_available: true,
+  available_usd: "0.00",
+  granted_usd: "0.00",
+  settled_spend_usd: "0.00",
+  pending_settlement_usd: "0.00",
+  min_topup_usd: "10.00",
+  gateway_warning: "managed_models_disabled",
+  auto_reload: { enabled: false },
+};
+
 describe("GatewayCreditsSection zero-balance banners", () => {
   beforeEach(() => {
     state.isCloud = true;
@@ -143,5 +156,47 @@ describe("GatewayCreditsSection zero-balance banners", () => {
       screen.getByText(/gateway refuses requests to Future AGI models until credit is added/i),
     ).toBeInTheDocument();
     expect(screen.queryByText(/no credit is being spent/i)).toBeNull();
+  });
+
+  it("renders cleanly at $0 on Cloud without contradicting credit banners when managed models are not enabled", () => {
+    state.isCloud = true;
+    state.summary = { ...CLOUD_ZERO_BALANCE_NO_MANAGED_MODELS };
+
+    renderSection({ variant: "full" });
+
+    expect(screen.getByText(/ai gateway credits/i)).toBeInTheDocument();
+    expect(screen.getAllByText("$0.00").length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getByText(
+        /the gateway serves no future agi models right now, so no credit is being spent/i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryByText(/credit balance is empty/i)).toBeNull();
+    expect(screen.queryByText(/gateway refuses requests/i)).toBeNull();
+    expect(screen.queryByText(/credit purchase is paused/i)).toBeNull();
+    expect(screen.queryByText(/credit purchase is unavailable/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /add credits/i })).toBeEnabled();
+  });
+
+  it("renders summary variant cleanly at $0 on Cloud without contradicting credit banners when managed models are not enabled", () => {
+    state.isCloud = true;
+    state.summary = { ...CLOUD_ZERO_BALANCE_NO_MANAGED_MODELS };
+
+    renderSection({ variant: "summary" });
+
+    expect(screen.getByTestId("credits-summary")).toBeInTheDocument();
+    expect(screen.getByText("$0.00")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /the gateway serves no future agi models right now, so no credit is being spent/i,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.queryByText(/credit balance is empty/i)).toBeNull();
+    expect(screen.queryByText(/gateway refuses requests/i)).toBeNull();
+    expect(screen.queryByText(/credit purchase is paused/i)).toBeNull();
+    expect(screen.queryByText(/credit purchase is unavailable/i)).toBeNull();
+    expect(screen.getByRole("button", { name: /add credits/i })).toBeEnabled();
   });
 });

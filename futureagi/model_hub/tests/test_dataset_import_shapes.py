@@ -21,7 +21,10 @@ from model_hub.models.develop_dataset import (
 )
 from model_hub.services import dataset_imports
 from model_hub.tests import test_dataset_imports as base_tests
-from tfc.middleware.workspace_context import clear_workspace_context
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 
 pytestmark = pytest.mark.django_db
 URL = base_tests.URL
@@ -319,6 +322,38 @@ def test_a_versioned_grid_records_the_match_as_a_saved_version(actors, trace_ite
     assert versions.count() == 2
     assert versions.first().id == first.id
     assert "match" in versions.last().description.lower()
+
+
+def test_a_match_into_a_versioned_grid_is_refused_while_versions_cannot_be_saved(
+    actors, trace_items, monkeypatch
+):
+    a, _, client, _, _ = actors
+    monkeypatch.setattr(dataset_imports, "version_save_available", lambda: False)
+    project = project_of(a)
+    row = add_row(a["dataset"], 0, question="one")
+    DatasetVersion.no_workspace_objects.create(
+        dataset=a["dataset"], organization=a["org"], workspace=a["workspace"]
+    )
+    trace_items.return_value = [item("t1", metadata={"row_id": str(row.id)})]
+    body = match_body(a, project)
+    result = client.post(URL, body, format="json").json()["result"]
+    response = client.post(URL, commit_of(body, result), format="json")
+    assert response.status_code == 409, response.content
+    job = DatasetImportJob.objects.get(pk=result["preview_id"])
+    assert job.state == "preview"
+    # The worker refuses the same way, so a match queued earlier fails with a
+    # clear message and writes nothing.
+    request = SimpleNamespace(
+        user=a["user"], organization=a["org"], workspace=a["workspace"]
+    )
+    set_workspace_context(
+        workspace=a["workspace"], organization=a["org"], user=a["user"]
+    )
+    try:
+        with pytest.raises(dataset_imports.VersionedMatchUnavailable):
+            dataset_imports.write_matches(request, a["dataset"], [], [])
+    finally:
+        clear_workspace_context()
 
 
 def test_a_match_whose_rows_changed_after_the_preview_is_refused(actors, trace_items):

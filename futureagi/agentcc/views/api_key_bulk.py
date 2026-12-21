@@ -16,7 +16,9 @@ from agentcc.services.auth_bridge import (
     BulkKeyRow,
     _live_keys,
     gateway_key_payload,
+    server_metadata_for_keys,
 )
+from agentcc.services.gateway_extensions import extra_gateway_keys
 from tfc.routers import force_primary
 from tfc.utils.general_methods import GeneralMethods
 
@@ -36,6 +38,11 @@ class APIKeyBulkView(APIView):
     live key has no stored hash (the gateway cannot load it, so it is not in
     ``result``) the marker is left out; an error response never carries it.
     The payload and completeness marker use the same primary-database rows.
+
+    ``versions`` maps the gateway ID of each key in ``result`` to its
+    ``sync_version``, which the database raises with every change to what the
+    gateway loads. A gateway that reads it keeps a key it holds at a higher
+    version rather than load an older row; one that predates it ignores it.
 
     Authenticated by admin token (not user JWT).
     """
@@ -96,7 +103,7 @@ class APIKeyBulkView(APIView):
                 qs = _live_keys().order_by("id")
                 if after_id is not None:
                     qs = qs.filter(id__gt=after_id)
-                values_qs = qs.values(*BULK_KEY_VALUE_FIELDS)
+                values_qs = qs.values(*BULK_KEY_VALUE_FIELDS, "sync_version")
                 if limit is not None:
                     rows = list(values_qs[: limit + 1])
                     has_more = len(rows) > limit
@@ -105,14 +112,37 @@ class APIKeyBulkView(APIView):
                     page_rows = list(values_qs)
                     has_more = False
 
+                loadable_rows = [
+                    BulkKeyRow(**row) for row in page_rows if row["key_hash"]
+                ]
+                server_meta = server_metadata_for_keys(loadable_rows)
                 result = [
-                    gateway_key_payload(BulkKeyRow(**row))
-                    for row in page_rows
-                    if row["key_hash"]
+                    gateway_key_payload(row, server_metadata=meta)
+                    if (meta := server_meta.get(row.id))
+                    else gateway_key_payload(row)
+                    for row in loadable_rows
                 ]
                 complete = all(row["key_hash"] for row in page_rows)
+                # Each served key's version, by gateway ID: the gateway loads a
+                # key's row only at or above the version it holds for the key.
+                versions = {
+                    row["gateway_key_id"]: row["sync_version"]
+                    for row in page_rows
+                    if row["key_hash"]
+                }
+
+                if not has_more:
+                    # Keys other apps issue (registered in their AppConfig.ready) go
+                    # on the last page, read from the primary like the rest: a key
+                    # imported a moment ago must not be missing from a complete pull.
+                    # A source that fails is left out alone, and the pull is then not
+                    # complete, so the gateway keeps the keys it holds.
+                    extra, extra_complete = extra_gateway_keys()
+                    result.extend(extra)
+                    complete = complete and extra_complete
 
             response = self._gm.success_response(result)
+            response.data["versions"] = versions
             if has_more:
                 response.data["next_after_id"] = str(page_rows[-1]["id"])
             # Set only once every loadable key in this slice is in result: a key

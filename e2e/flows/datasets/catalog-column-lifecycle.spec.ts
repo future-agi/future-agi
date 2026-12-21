@@ -133,7 +133,7 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
     expect(values.result.values.map(v => v.value).sort()).toEqual([newValue, 'catalog-west'].sort());
     await testInfo.attach('current-discovery', { body: JSON.stringify({ catalog, values }), contentType: 'application/json' });
     await expect(regionCells).toHaveText(['catalog-west', newValue, 'catalog-west'], { timeout: UI_READY });
-    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    await page.getByRole('button', { name: /^Filter(?:, \d+ active)?$/ }).click();
     await page.getByRole('button', { name: 'Property', exact: true }).first().click();
     const property = page.locator(`[data-filter-property-option="${columnId}"]`);
     // The option also renders a dataset badge; assert its exact label child.
@@ -180,10 +180,10 @@ test('DATA-E2E-002: dataset discovery follows cell edits and column deletion', {
     const remainingCatalog = { ...catalogParams, role: 'metric', search: quantityId };
     expect((await actor.api.post<MetricPage>(METRICS, remainingCatalog)).result.metrics.map(m => m.property_id))
       .toEqual([`dataset_column:${quantityId}`]);
-    await page.getByRole('button', { name: 'Configure', exact: true }).click();
-    const configureDialog = page.getByRole('dialog').filter({ has: page.getByText('Configure Dataset', { exact: true }) });
-    await configureDialog.getByRole('button', { name: 'Delete', exact: true }).click();
-    const deleteDatasetDialog = page.getByRole('dialog').filter({ has: page.getByText('Delete Dataset', { exact: true }) });
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Delete', exact: true }).click();
+    const deleteDatasetDialog = page.getByRole('dialog').filter({
+      has: page.getByText(`Delete "${datasetName}"?`, { exact: true }) });
     const parentRemoved = page.waitForResponse(r => new URL(r.url()).pathname === DELETE_DATASET
       && r.request().method() === 'DELETE', { timeout: UI_READY });
     await deleteDatasetDialog.getByRole('button', { name: 'Delete', exact: true }).click();

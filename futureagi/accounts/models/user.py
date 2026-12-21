@@ -16,6 +16,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from accounts import api_secrets
+from accounts.key_scopes import KEY_SCOPE_CHOICES, SCOPE_FULL, SCOPE_HELP_TEXT
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
@@ -533,6 +534,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                 enabled=True,
                 deleted=False,
             )
+            .exclude(type="system")
             .order_by("pk")
             .values_list("pk", "api_key", "secret_key")
         )
@@ -761,6 +763,7 @@ class User(AbstractBaseUser, PermissionsMixin):
                 _level_to_role = {
                     Level.WORKSPACE_ADMIN: OrganizationRoles.WORKSPACE_ADMIN,
                     Level.WORKSPACE_MEMBER: OrganizationRoles.WORKSPACE_MEMBER,
+                    Level.WORKSPACE_OPERATOR: OrganizationRoles.WORKSPACE_OPERATOR,
                     Level.WORKSPACE_VIEWER: OrganizationRoles.WORKSPACE_VIEWER,
                 }
                 return _level_to_role.get(membership.level, membership.role)
@@ -919,6 +922,17 @@ class OrgApiKey(BaseModel):
         ],
     )
     enabled = models.BooleanField(default=True)
+    scope = models.CharField(
+        max_length=32,
+        default=SCOPE_FULL,
+        null=True,
+        blank=True,
+        choices=KEY_SCOPE_CHOICES,
+        help_text=SCOPE_HELP_TEXT,
+    )
+    retired_at = models.DateTimeField(null=True, blank=True)
+    retired_reason = models.CharField(max_length=32, null=True, blank=True, default="")
+    prior_enabled = models.BooleanField(null=True, blank=True)
     expires_at = models.DateTimeField(
         null=True,
         blank=True,

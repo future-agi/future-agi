@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile
+from . import envfile, executor_token, mcp_state_keys, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -64,7 +64,7 @@ from .manifest import (DEPLOYMENT_FILE_LIST, ManifestError, _skipped_in_director
 from .plan import (BLOCKED, UP_TO_DATE, _manifest_of, cd_prefix, classify_strays, command_prefix, install_command,
                    jobs_text, on_release, plan_text, selected_keys, stray_states, unfinished)
 from .readiness import NotReady, Readiness, standalone_settings
-from .receipt import IDENTITY_FIELDS, StateDir, StateError, scrub
+from .receipt import IDENTITY_FIELDS, StateDir, StateError, scrub, secret_values
 from .settings import Settings
 
 STAGES_BEFORE_ROLLOUT = ("prepare", "env_written", "pulled")
@@ -554,6 +554,21 @@ def preview_recovery(installation: Installation, journal: Mapping[str, Any],
     return dict(journal, status=status), notes
 
 
+
+def production_pepper_refusal(installation: Installation) -> Optional[str]:
+    """Why bin/update --production refuses before planning (None: it does not).
+
+    The production overlay requires a pepper of the install's own,
+    and bin/update never writes a production env file: deploy/setup.sh sets
+    one, by the same rule (pepper.py).
+    """
+
+    if not installation.production or not pepper.replaced(installation.env.get(pepper.PEPPER)):
+        return None
+    env_name = installation.relative(installation.env_file)
+    command = f"{cd_prefix(installation)}./deploy/setup.sh --skip-up" if env_name == PRODUCTION_ENV else None
+    return pepper.production_text(env_name, command)
+
 class Updater:
     def __init__(self, installation: Installation, settings: Settings, state: StateDir, *,
                  out: TextIO = sys.stderr, readiness: Optional[Readiness] = None,
@@ -580,6 +595,10 @@ class Updater:
         self.guard_context = guard_context
         self._automation_context: Optional[LockedContext] = None
         self.active_record: Optional[Dict[str, Any]] = None
+        self._pending_pepper_changes: Optional[Dict[str, envfile.Literal]] = None
+        self._pending_pepper_found: Optional[Dict[str, Optional[str]]] = None
+        self._pending_executor_token_changes: Optional[Dict[str, envfile.Literal]] = None
+        self._pending_executor_token_found: Optional[Dict[str, Optional[str]]] = None
         self.active_plan: Optional[Dict[str, Any]] = None
         self.automatic_ledger = None
         self.automatic_outcome = None
@@ -1048,6 +1067,53 @@ class Updater:
             return None
         return getattr(self.automation_guard, "approved_env_sha256", None)
 
+    def _verify_org_api_key_sealing(
+        self,
+        record: Mapping[str, Any],
+        services: Sequence[Mapping[str, Any]],
+    ) -> None:
+        """Fail closed after a forward rollout if OrgApiKey sealing/hashing is incomplete."""
+
+        if record.get("kind") != "apply":
+            return
+        if self.installation.production:
+            self.say(
+                "Deferring API key sealing verification to the production post-rollout step "
+                "(run `reconcile_oss_upgrade_data --phase post-rollout` after rollout)"
+            )
+            return
+        names = {s["service"] for s in services}
+        if self.installation.mode == "standalone":
+            if "app" not in names:
+                return
+            self.say("Verifying API key sealing status")
+            self.installation.compose_run(
+                "exec",
+                "-T",
+                "-w",
+                "/app/backend",
+                "app",
+                "sh",
+                "-c",
+                'if [ -z "${INTEGRATION_ENCRYPTION_KEY:-}" ] && [ -r /data/.integration-encryption-key ]; then '
+                'export INTEGRATION_ENCRYPTION_KEY="$(cat /data/.integration-encryption-key)"; fi; '
+                "exec python manage.py seal_org_api_keys --status --check",
+            )
+            return
+        if "backend" not in names:
+            return
+        self.say("Verifying API key sealing status")
+        self.installation.compose_run(
+            "exec",
+            "-T",
+            "backend",
+            "python",
+            "manage.py",
+            "seal_org_api_keys",
+            "--status",
+            "--check",
+        )
+
     def _dependencies_unchanged(self) -> None:
         """Automatic runs only: after the restart every dependency container still runs the image id the guard certified.
 
@@ -1104,15 +1170,20 @@ class Updater:
         if self.automation_guard is not None:
             record['automation'] = self._automation_metadata()
         installation.check_ownership()
+        commit_changes: Dict[str, Any] = dict(record["env_changes"])
+        if self._pending_pepper_changes:
+            commit_changes.update(self._pending_pepper_changes)
+        if self._pending_executor_token_changes:
+            commit_changes.update(self._pending_executor_token_changes)
         approved = self._approved_env_sha256()
         if approved is None:
-            env_recovery = envfile.recovery_record(self._env_path(), record["env_changes"])
+            env_recovery = envfile.recovery_record(self._env_path(), commit_changes)
         else:
             # Automatic runs: the baseline of this transaction is exactly the env the guard approved. An operator
             # edit that landed after that approval is a typed conflict, never adopted (nothing is journaled).
             from .orchestrator import GuardRefused
             try:
-                env_recovery = envfile.recovery_record(self._env_path(), record["env_changes"],
+                env_recovery = envfile.recovery_record(self._env_path(), commit_changes,
                                                        expected_before_sha256=approved)
             except envfile.EnvPreimageError:
                 raise GuardRefused(ReasonCode.ENV_CONFLICT) from None
@@ -1135,8 +1206,10 @@ class Updater:
 
         try:
             with signals_as_interrupt():
-                envfile.write_changes(self._env_path(), record["env_changes"], recovery=record["env_recovery"])
+                envfile.write_changes(self._env_path(), commit_changes, recovery=record["env_recovery"])
                 installation.reload_env()
+                if self._pending_pepper_changes or self._pending_executor_token_changes:
+                    self.state.secrets = secret_values(installation.env)
                 advance("env_written")
                 config, services = self._check_config(expected_tags)
                 names: List[str] = []
@@ -1203,6 +1276,7 @@ class Updater:
                     else:
                         self._stale(config, services, image_ids, strays, set(strays))
                     self._dependencies_unchanged()
+                    self._verify_org_api_key_sealing(record, services)
         except envfile.EnvCommitError as exc:
             # Exchange may already have captured an operator entry. Never swap
             # back, write a completion receipt, or let tags alone authorize retry.
@@ -1518,6 +1592,190 @@ class Updater:
             f"verifies the release; restarts nothing), run the release's initialization jobs with "
             f"{self._init_jobs()}, then {self._command('apply')}. Nothing was changed")
 
+    def _executor_token_refusal(self, *, stage: bool = False) -> None:
+        """Refuse a blank or conflicting shell export of CODE_EXECUTOR_API_TOKEN before the plan."""
+
+        if stage:
+            return
+        if self.automation_guard is not None:
+            from .orchestrator import GuardRefused
+            try:
+                executor_token.decide(self.installation.env, self.installation.environ)
+            except executor_token.ExecutorTokenRefused:
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING) from None
+            return
+        try:
+            executor_token.decide(self.installation.env, self.installation.environ)
+        except executor_token.ExecutorTokenRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _prepare_automatic_executor_token(self) -> None:
+        """Compute an in-memory CODE_EXECUTOR_API_TOKEN fill for an unattended run (never persisted to receipts)."""
+
+        self._pending_executor_token_changes = None
+        self._pending_executor_token_found = None
+        decision = executor_token.decide(self.installation.env, self.installation.environ)
+        if decision == executor_token.SHELL:
+            self.say(executor_token.shell_text(self._env_name()))
+        if decision != executor_token.GENERATE:
+            return
+        value = executor_token.new_token()
+        self._pending_executor_token_changes = {
+            executor_token.NAME: envfile.Literal(value)
+        }
+        self._pending_executor_token_found = {
+            executor_token.NAME: self.installation.env.get(executor_token.NAME)
+        }
+        self.say(f"Generated {executor_token.NAME} in the update env commit before the rollout")
+
+    def _set_executor_token(self) -> bool:
+        """Generate CODE_EXECUTOR_API_TOKEN when absent/empty, after refusal and backup (standard and production)."""
+
+        if self.automation_guard is not None:
+            return False
+        try:
+            decision = executor_token.decide(self.installation.env, self.installation.environ)
+            if decision == executor_token.SHELL:
+                self.say(executor_token.shell_text(self._env_name()))
+            if decision != executor_token.GENERATE:
+                return False
+            value = executor_token.new_token()
+        except executor_token.ExecutorTokenRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {executor_token.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {executor_token.NAME} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Generated {executor_token.NAME} in its own env commit before the rollout")
+        return True
+
+    def _mcp_state_keys_refusal(self) -> None:
+        """Validate manual fills only; unattended paths retain their existing policy."""
+        if self.automation_guard is not None:
+            return
+        try:
+            mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _set_mcp_state_keys(self) -> bool:
+        """One manual env commit after the backup, including production; never rotate lists."""
+        if self.automation_guard is not None:
+            return False
+        try:
+            current = mcp_state_keys.read_value(self.installation.env_file, self.installation.environ)
+            if current:
+                return False
+            value = mcp_state_keys.new_key()
+        except mcp_state_keys.StateKeysRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        path = self._env_path()
+        literal = {mcp_state_keys.NAME: envfile.Literal(value)}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {mcp_state_keys.NAME} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the rollout")
+        return True
+
+    def _pepper_refusal(self, *, stage: bool = False) -> None:
+        """Refuse what the API secret pepper step must not do here (Blocked; GuardRefused when unattended).
+
+        Production installs were sent to deploy/setup.sh before planning, and
+        `--stage` neither rotates the pepper nor restarts containers. Both
+        manual and unattended runs rotate a valid unset, empty, published or
+        CHANGEME- pepper safely; both refuse a shell export of either name
+        (which Compose would prefer to the env file) and env file syntax the
+        step cannot safely decode or rewrite.
+        """
+
+        if self.installation.production or stage:
+            return
+        if self.automation_guard is not None:
+            from .orchestrator import GuardRefused
+            if pepper.exported(self.installation.environ):
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING)
+            try:
+                current, retired = pepper.read_values(self.installation.env_file)
+                if pepper.replaced(current):
+                    pepper.retired_list(current, retired)
+            except (pepper.PepperRefused, envfile.EnvFileError):
+                raise GuardRefused(ReasonCode.REQUIRED_ENV_MISSING) from None
+            return
+        names = pepper.exported(self.installation.environ)
+        if names:
+            raise Blocked(pepper.exported_text(names, self._env_name()))
+        try:
+            current, retired = pepper.read_values(self.installation.env_file)
+            if pepper.replaced(current):
+                pepper.retired_list(current, retired)
+        except pepper.PepperRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+
+    def _prepare_automatic_pepper(self) -> None:
+        """Compute one in-memory pepper rotation for an automatic run (never persisted to receipts)."""
+
+        self._pending_pepper_changes = None
+        self._pending_pepper_found = None
+        if self.installation.production:
+            return
+        current, retired = pepper.read_values(self.installation.env_file)
+        changes = pepper.rotation(current, retired)
+        if changes is None:
+            return
+        self._pending_pepper_changes = {
+            key: envfile.Literal(value) for key, value in changes.items()
+        }
+        self._pending_pepper_found = {
+            key: self.installation.env.get(key) for key in changes
+        }
+
+    def _set_pepper(self) -> bool:
+        """Give an install still on a published API secret pepper its own, in an env commit of its own.
+
+        pepper.py's rule (bin/install's): an unset, empty, published or
+        CHANGEME- FI_API_SECRET_PEPPER gets a new value, and the previous one
+        joins FI_API_SECRET_PEPPERS_RETIRED, both in ONE commit through the
+        primitives the update's own commit uses. It runs after the refusals and
+        after the backup succeeds, before the update's env snapshot and rollout,
+        so a failed/interrupted backup leaves .env untouched while a rollback of
+        the version snapshot keeps the rotated pepper. Returns whether it wrote
+        anything. Unattended and production runs handle this elsewhere.
+        """
+
+        if self.installation.production or self.automation_guard is not None:
+            return False
+        try:
+            current, retired = pepper.read_values(self.installation.env_file)
+            changes = pepper.rotation(current, retired)
+        except pepper.PepperRefused as exc:
+            raise Blocked(f"{exc}. Nothing was changed") from None
+        if changes is None:
+            return False
+        path = self._env_path()
+        literal = {key: envfile.Literal(value) for key, value in changes.items()}
+        recovery = envfile.recovery_record(path, literal)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, literal, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {pepper.PEPPER} stopped before the rollout") from exc
+        self.installation.reload_env()
+        # A later failure's text may quote the new values: receipts scrub them too.
+        self.state.secrets = secret_values(self.installation.env)
+        self.say(pepper.set_text(self._env_name()))
+        return True
+
     def _refusal(self, plan: Mapping[str, Any], manifest: Mapping[str, Any], resumed: Optional[Mapping[str, Any]],
                  staged: Optional[Mapping[str, Any]], *, stage: bool, dry_run: bool, backup_command: Optional[str],
                  allow_no_backup: bool) -> Optional[Blocked]:
@@ -1549,6 +1807,10 @@ class Updater:
                         raise GuardRefused(ReasonCode.BACKUP_REQUIRED) from None
                 else:
                     self._backup_preflight(backup_command, allow_no_backup)
+            self._pepper_refusal(stage=stage)
+            self._executor_token_refusal(stage=stage)
+            if not dry_run:
+                self._mcp_state_keys_refusal()
         except Blocked as exc:
             return exc
         return None
@@ -1958,6 +2220,10 @@ class Updater:
             from .orchestrator import GuardRefused
             raise GuardRefused(ReasonCode.RECOVERY_REQUIRED) from exc
         finally:
+            self._pending_pepper_changes = None
+            self._pending_pepper_found = None
+            self._pending_executor_token_changes = None
+            self._pending_executor_token_found = None
             supervisor.deadline = original_deadline
 
     @contextmanager
@@ -1991,8 +2257,13 @@ class Updater:
                 and ledger.backup_seal is not None and ledger.direction == 'forward_pending'
                 and ledger.snapshot['pending'] is None, ReasonCode.RECOVERY_REQUIRED)
         lifecycle, policy = guard.automatic, self.settings.automation_policy
+        commit_changes: Dict[str, Any] = dict(record['env_changes'])
+        if self._pending_pepper_changes:
+            commit_changes.update(self._pending_pepper_changes)
+        if self._pending_executor_token_changes:
+            commit_changes.update(self._pending_executor_token_changes)
         try:
-            inverse = envfile.recovery_record(self._env_path(), record['env_changes'],
+            inverse = envfile.recovery_record(self._env_path(), commit_changes,
                 expected_before_sha256=guard.approved_env_sha256)
         except envfile.EnvPreimageError:
             raise GuardRefused(ReasonCode.ENV_CONFLICT) from None
@@ -2002,8 +2273,10 @@ class Updater:
         op = ledger.begin('env_commit', identity={'run_id': record['run_id']},
             preconditions={'env_sha256': record['env_recovery']['before_sha256']},
             postconditions={'env_sha256': record['env_recovery']['after_sha256']})
-        envfile.write_changes(self._env_path(), record['env_changes'], recovery=record['env_recovery'])
+        envfile.write_changes(self._env_path(), commit_changes, recovery=record['env_recovery'])
         self.installation.reload_env()
+        if self._pending_pepper_changes or self._pending_executor_token_changes:
+            self.state.secrets = secret_values(self.installation.env)
         record['stage'] = 'env_written'
         self.state.write_journal(record)
         actual = hashlib.sha256(self._env_path().read_bytes()).hexdigest()
@@ -2069,6 +2342,8 @@ class Updater:
                 previous_values={k: self.installation.env.get(k) for k in changes},
                 previous_images=self._snapshot_images(['app', 'code-executor'], containers),
                 automatic_transaction=True, stage='prepare', status='running')
+            self._prepare_automatic_pepper()
+            self._prepare_automatic_executor_token()
             self.active_record = record
             self._guard('before_backup')  # reserves attempt + run + ledger BEFORE any stop
             ledger = self.automatic_ledger
@@ -2178,6 +2453,10 @@ class Updater:
                 require(not stage and not dry_run and not allow_no_backup and backup_command is None,
                         ReasonCode.CONTROL_INVALID)
                 return self._apply_automatic_scope_locked(make_plan, manifest)
+            if self.installation.production and self.automation_guard is None:
+                refused = production_pepper_refusal(self.installation)
+                if refused is not None:
+                    raise Blocked(refused)
             notes: List[str] = []
             if not dry_run:
                 self._guard('before_recovery')
@@ -2223,6 +2502,9 @@ class Updater:
             if dry_run:
                 self.say(self._dry_run_text(plan, resumed, stage))
                 return None
+            if self.automation_guard is not None and not stage:
+                self._prepare_automatic_pepper()
+                self._prepare_automatic_executor_token()
             self._guard('before_backup')
             target = plan["target_version"]
             items = plan["components"]
@@ -2245,6 +2527,10 @@ class Updater:
                 else:
                     backup = self._backup(backup_command, allow_no_backup, context)
             self._guard('after_backup')
+            wrote_secrets = self._set_mcp_state_keys()
+            if not stage and self.automation_guard is None:
+                self._set_pepper()
+                self._set_executor_token()
             env_changes = dict(plan["env_changes"])
             found_values = {var: self.installation.env.get(var) for var in env_changes}
             # A key the stopped update did not change was, before it, what this run found.
@@ -2275,6 +2561,13 @@ class Updater:
             }
             # An empty mapping is the host adapter's "nothing to bind" (an ordinary apply): it writes no metadata,
             # while the staged-resume check above still ran for any non-None binding.
+            if release_binding and wrote_secrets and not resumed:
+                from .install import VERSION_VARIABLES
+                from .orchestrator import fingerprints
+                fresh = self.installation.fresh()
+                fresh.overlay_env({key: 'stage-binding-pin' for key in VERSION_VARIABLES})
+                config_fp, profile_fp, _ = fingerprints(fresh)
+                release_binding = dict(release_binding, config_fingerprint=config_fp, profile_fingerprint=profile_fp)
             if release_binding:
                 saved_binding = (self.state.read_private('stage', resumed['run_id'])
                                  if resumed and resumed.get('run_id') else None)
@@ -2305,8 +2598,14 @@ class Updater:
 
             # An image on the host already carrying the signed digest (pulled by the staging run, or the run that
             # stopped) is not pulled again.
-            path = self._execute(record, expected, verify, pull=lambda s: True, app_ids=self._app_ids(containers),
-                                 on_host=lambda s, info: verify(s, info) is None, stage_only=stage, resumed=resumed)
+            try:
+                path = self._execute(record, expected, verify, pull=lambda s: True, app_ids=self._app_ids(containers),
+                                     on_host=lambda s, info: verify(s, info) is None, stage_only=stage, resumed=resumed)
+            finally:
+                self._pending_pepper_changes = None
+                self._pending_pepper_found = None
+                self._pending_executor_token_changes = None
+                self._pending_executor_token_found = None
             if stage:
                 self.say(self._staged_text(target, expected, path))
                 if release_binding and record['stage_binding'].get('backup_proof_state') != 'verified':

@@ -1,0 +1,641 @@
+"""Explore view ``evals`` (E19, F168, F169; F092 through ``topic_id``): per
+topic, what users got (resolution rate) against what an eval says, and where
+the eval missed a drop users felt.
+
+Live: grouped Postgres queries on the store's assignments, with JSON key
+filters on ``fact.evals``. Bridge: the run's kept units with eval results
+read through ``unit_data.evals_for_units``. Nothing calls a model.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import structlog
+
+from tracer.services.topics.explore.trends import (
+    BRIDGE,
+    DAYS,
+    answer,
+    as_utc,
+    bridge_facts,
+    bridge_names,
+    canon,
+    day_start,
+    fold,
+    iso,
+    lens_name,
+    live_id,
+    outcome_bucket,
+    pct,
+    result,
+    row_lens,
+    series_days,
+    shown_topics,
+    strong,
+    topic_config,
+    topic_index,
+    unit_of,
+)
+
+logger = structlog.get_logger(__name__)
+
+TITLE = "Evals vs users"
+MISS_POINTS = 0.05
+MISS_SHARE = 0.3
+BOTH_LOW = 0.10
+MIN_N = 30
+SHORT_NAME_WORDS = 3
+UNIT_DATA_BATCH = 500
+CHIP_MISSED = "eval_missed"
+CHIP_BOTH_LOW = "both_low"
+CHIP_HANDOFF = "handoff_expected"
+FIELDS = ("n", "resolved", "scored", "passed", "score_sum")
+
+
+def norm_score(value) -> float | None:
+    """A score as a 0–1 share; a value above 1 is read as a percent."""
+    if value is None:
+        return None
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
+        return None
+    return score / 100 if score > 1 else score
+
+
+def eval_options(project) -> list[dict]:
+    """The project's evals that score pass/fail or a number, without the
+    re-score copies: [{id, label, output}]."""
+    from tracer.models.custom_eval_config import CustomEvalConfig
+    from tracer.services.clickhouse.query_builders.eval_metrics import (
+        PASS_FAIL,
+        SCORE,
+        normalize_eval_output_type,
+    )
+    from tracer.utils.helper import eval_output_type_for_config
+
+    configs = CustomEvalConfig.objects.filter(
+        project_id=project.id, deleted=False
+    ).select_related("eval_template")
+    try:
+        from tracer.models.why import RESCORE_CONFIG_KEY
+
+        configs = configs.exclude(config__has_key=RESCORE_CONFIG_KEY)
+    except ImportError:
+        pass
+    out = []
+    for config in configs:
+        output = normalize_eval_output_type(eval_output_type_for_config(config))
+        if output not in (PASS_FAIL, SCORE):
+            continue
+        template = getattr(config, "eval_template", None)
+        label = (config.name or "").strip() or (
+            (getattr(template, "name", "") or "").strip() if template else ""
+        )
+        out.append(
+            {
+                "id": str(config.id),
+                "label": label or "Eval",
+                "output": "pass_fail" if output == PASS_FAIL else "score",
+            }
+        )
+    return out
+
+
+def choose_eval(
+    options: list[dict], scored: dict[str, int], wanted
+) -> tuple[str | None, str | None]:
+    """(chosen id, default id). The default has the most scored facts, ties
+    by label; an unknown ``wanted`` falls back to it."""
+    if not options:
+        return None, None
+    default = sorted(
+        options, key=lambda o: (-(scored.get(o["id"]) or 0), o["label"].lower())
+    )[0]
+    ids = {o["id"] for o in options}
+    chosen = str(wanted) if wanted and str(wanted) in ids else default["id"]
+    return chosen, default["id"]
+
+
+def chip_for(*, handoff: bool, ud: float, ed: float, n: int, scored: int) -> str | None:
+    """handoff_expected | eval_missed | both_low | None (explore.js:1352)."""
+    if handoff:
+        return CHIP_HANDOFF
+    if ud <= -MISS_POINTS and ed > MISS_SHARE * ud and n >= MIN_N and scored >= MIN_N:
+        return CHIP_MISSED
+    if ud <= -BOTH_LOW and ed <= -BOTH_LOW:
+        return CHIP_BOTH_LOW
+    return None
+
+
+def sort_key(item: dict):
+    """Hand-offs last, misses first, then the biggest gap (explore.js:1434)."""
+    return (
+        item["chip"] == CHIP_HANDOFF,
+        item["chip"] != CHIP_MISSED,
+        -(item["gap"] if item["gap"] is not None else -1e9),
+        item["name"].lower(),
+    )
+
+
+def shape_evals(
+    *,
+    per_topic: dict[str, dict],
+    project_totals: dict,
+    topics: dict[str, dict],
+    options: list[dict],
+    eval_id: str | None,
+    default_id: str | None,
+    series: dict[str, list[dict]],
+    days: list,
+    row_lens_id: str,
+    lens_label: str,
+    eval_changed: dict | None = None,
+    total: int | None = None,
+) -> dict:
+    """The evals result. ``per_topic`` and ``project_totals`` hold {n,
+    resolved, scored, eval_rate}; ``eval_rate`` is the pass rate or the mean
+    score (0–1). Pure."""
+    day_list = [iso(d) for d in days]
+    extra = {
+        "evals": [
+            {"id": o["id"], "label": o["label"], "default": o["id"] == default_id}
+            for o in options
+        ],
+        "eval_id": eval_id,
+        "more_tracking": 0,
+        "row_lens": row_lens_id,
+        "project": {"outcome_rate": None, "eval_rate": None},
+        "days": day_list,
+        "total": total if total is not None else project_totals.get("n") or 0,
+        "eval_changed": eval_changed,
+    }
+    if not options:
+        return result(
+            title=TITLE,
+            answer_=answer(["No evals score these sessions"]),
+            scope_tag=lens_label,
+            state="cannot_draw",
+            note="Add an eval in Evals to compare it with users.",
+            extra=extra,
+        )
+    label = next((o["label"] for o in options if o["id"] == eval_id), "Eval")
+    res_proj = (
+        project_totals["resolved"] / project_totals["n"]
+        if project_totals.get("n")
+        else None
+    )
+    eval_proj = project_totals.get("eval_rate")
+    extra["project"] = {"outcome_rate": res_proj, "eval_rate": eval_proj}
+    if not project_totals.get("scored") or eval_proj is None:
+        return result(
+            title=TITLE,
+            answer_=answer(["No eval results in this window"]),
+            scope_tag=f"{lens_label} · {label}",
+            state="cannot_draw",
+            extra=extra,
+        )
+
+    items = []
+    for tid, row in per_topic.items():
+        topic = topics.get(tid)
+        n = row.get("n") or 0
+        if topic is None or not n or row.get("eval_rate") is None:
+            continue
+        outcome_rate = (row.get("resolved") or 0) / n
+        ud = outcome_rate - (res_proj or 0)
+        ed = row["eval_rate"] - eval_proj
+        items.append(
+            {
+                "topic_id": tid,
+                "name": topic.get("name") or "",
+                "eval_id": eval_id,
+                "eval_label": label,
+                "eval_rate": row["eval_rate"],
+                "outcome_rate": outcome_rate,
+                "gap": ed - ud,
+                "sessions": n,
+                "scored": row.get("scored") or 0,
+                "series": series.get(tid)
+                or [{"date": d, "outcome": None, "eval": None} for d in day_list],
+                "chip": chip_for(
+                    handoff=bool(topic.get("expected_handoff")),
+                    ud=ud,
+                    ed=ed,
+                    n=n,
+                    scored=row.get("scored") or 0,
+                ),
+                "eval_changed": eval_changed,
+            }
+        )
+    items.sort(key=sort_key)
+    missed = [i for i in items if i["chip"] == CHIP_MISSED]
+    extra["more_tracking"] = sum(1 for i in items[1:] if i["chip"] != CHIP_MISSED)
+
+    if missed:
+        lead = missed[0]
+        parts = [
+            strong(lead["name"]),
+            " · eval ",
+            strong(pct(lead["eval_rate"])),
+            " vs resolved ",
+            strong(pct(lead["outcome_rate"])),
+        ]
+        if len(missed) > 1 and len(lead["name"].split()) <= SHORT_NAME_WORDS:
+            parts.append(f" · +{len(missed) - 1} more")
+        answer_ = answer(parts, value=lead["gap"], tone="bad")
+        state = "ok"
+    else:
+        answer_ = answer([strong(label), " · no blind spots"], tone="good")
+        state = "ok" if items else "weak"
+    return result(
+        title=TITLE,
+        answer_=answer_,
+        scope_tag=f"{lens_label} · {label}",
+        state=state,
+        items=items,
+        extra=extra,
+    )
+
+
+# --------------------------------------------------------------------------
+# Live reads
+# --------------------------------------------------------------------------
+
+
+def _eval_counts(prefix: str, option: dict | None) -> dict:
+    """Annotations for n, resolved and the chosen eval's scored/passed or
+    score sum. ``prefix`` is "fact__" on assignments, "" on facts."""
+    from django.db.models import Count, Q, Sum
+
+    out: dict[str, Count | Sum] = {
+        "n": Count("id"),
+        "resolved": Count("id", filter=Q(**{f"{prefix}outcome": "resolved"})),
+    }
+    if option is None:
+        return out
+    key = option["id"]
+    if option["output"] == "pass_fail":
+        out["scored"] = Count("id", filter=_passed_q(prefix, key))
+        out["passed"] = Count("id", filter=Q(**{f"{prefix}evals__{key}__passed": True}))
+    else:
+        # A JSON null score reads as SQL NULL, so neither counts nor sums.
+        out["scored"] = Count(_score_expr(prefix, key))
+        out["score_sum"] = Sum(_score_expr(prefix, key))
+    return out
+
+
+def _passed_q(prefix: str, key: str):
+    """Facts whose eval result has a pass or a fail."""
+    from django.db.models import Q
+
+    field = f"{prefix}evals__{key}__passed"
+    return Q(**{field: True}) | Q(**{field: False})
+
+
+def _score_expr(prefix: str, key: str):
+    """The fact's eval score as a float (NULL when absent)."""
+    from django.db.models import FloatField
+    from django.db.models.fields.json import KeyTextTransform, KeyTransform
+    from django.db.models.functions import Cast
+
+    return Cast(
+        KeyTextTransform("score", KeyTransform(key, f"{prefix}evals")), FloatField()
+    )
+
+
+def _rate_of(row: dict, option: dict) -> float | None:
+    scored = row.get("scored") or 0
+    if not scored:
+        return None
+    if option["output"] == "pass_fail":
+        return (row.get("passed") or 0) / scored
+    return norm_score((row.get("score_sum") or 0) / scored)
+
+
+def _scored_per_option(
+    store, project, unit, window, unit_ids, options
+) -> dict[str, int]:
+    from django.db.models import Count
+
+    if not options:
+        return {}
+    annotations = {}
+    for i, option in enumerate(options):
+        key = option["id"]
+        if option["output"] == "pass_fail":
+            annotations[f"o{i}"] = Count("id", filter=_passed_q("", key))
+        else:
+            annotations[f"o{i}"] = Count(_score_expr("", key))
+    row = (
+        store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
+        .order_by()
+        .aggregate(**annotations)
+    )
+    return {o["id"]: row.get(f"o{i}") or 0 for i, o in enumerate(options)}
+
+
+def eval_changed_for(project, start, end, eval_id) -> dict | None:
+    """The latest version change of the eval in the window, from the why
+    eval lane, as {label, at}; None when there is none or the why code is
+    absent or fails."""
+    if not eval_id:
+        return None
+    try:
+        from tracer.services.why import events
+
+        found = events.collect(project, start, end, kinds={"eval"}).get("events") or []
+    except Exception:  # noqa: BLE001 - the why lanes are optional here; any failure means no line
+        logger.info(
+            "topics_explore_eval_changed_unavailable", project_id=str(project.id)
+        )
+        return None
+    mine = [
+        e
+        for e in found
+        if isinstance(e, dict)
+        and str((e.get("diff") or {}).get("config_id")) == str(eval_id)
+    ]
+    if not mine:
+        return None
+    latest = max(
+        mine, key=lambda e: as_utc(e.get("at")) or datetime(1970, 1, 1, tzinfo=UTC)
+    )
+    return {
+        "label": str(latest.get("label") or ""),
+        "at": iso(as_utc(latest.get("at"))),
+    }
+
+
+def _live_series(
+    store, project, rl, days, end, unit_ids, index, option
+) -> dict[str, list[dict]]:
+    from django.db.models.functions import TruncDate
+
+    rows = (
+        store.assignments(
+            project,
+            rl,
+            window=(day_start(days[0]), end),
+            unit_ids=unit_ids,
+            include_other=False,
+        )
+        .order_by()
+        .annotate(day=TruncDate("started_at", tzinfo=UTC))
+        .values("topic_id", "day")
+        .annotate(**_eval_counts("fact__", option))
+    )
+    shown = shown_topics(index)
+    acc: dict[str, dict] = {}
+    for row in rows:
+        tid = live_id(index, row.get("topic_id"))
+        if tid is None or tid not in shown:
+            continue
+        slot = acc.setdefault(tid, {}).setdefault(
+            row.get("day"), dict.fromkeys(FIELDS, 0)
+        )
+        for field in FIELDS:
+            slot[field] += row.get(field) or 0
+    return {tid: _series_from(per_day, days, option) for tid, per_day in acc.items()}
+
+
+def _series_from(per_day: dict, days: list, option: dict) -> list[dict]:
+    out = []
+    for day in days:
+        slot = per_day.get(day) or {}
+        n = slot.get("n") or 0
+        out.append(
+            {
+                "date": iso(day),
+                "outcome": (slot.get("resolved") or 0) / n if n else None,
+                "eval": _rate_of(slot, option) if n else None,
+            }
+        )
+    return out
+
+
+def _live(project, rl, lens_label, window, unit_ids, topic_id, params) -> dict:
+    from tracer.services.topics import store
+
+    config = topic_config(project)
+    unit = unit_of(config)
+    options = eval_options(project)
+    end = as_utc(window[1])
+    days = series_days(window)
+    scored = _scored_per_option(store, project, unit, window, unit_ids, options)
+    eval_id, default_id = choose_eval(options, scored, (params or {}).get("eval_id"))
+    option = next((o for o in options if o["id"] == eval_id), None)
+    index = topic_index(project, rl)
+    topics = shown_topics(index)
+    if option is None:
+        return shape_evals(
+            per_topic={},
+            project_totals={},
+            topics=topics,
+            options=options,
+            eval_id=None,
+            default_id=None,
+            series={},
+            days=days,
+            row_lens_id=rl,
+            lens_label=lens_label,
+        )
+    rows = (
+        store.assignments(
+            project, rl, window=window, unit_ids=unit_ids, include_other=False
+        )
+        .order_by()
+        .values("topic_id")
+        .annotate(**_eval_counts("fact__", option))
+    )
+    per_topic = fold(rows, index, FIELDS)
+    for row in per_topic.values():
+        row["eval_rate"] = _rate_of(row, option)
+    totals = (
+        store.facts(project, unit=unit, window=window, unit_ids=unit_ids)
+        .order_by()
+        .aggregate(**_eval_counts("", option))
+    )
+    totals = {k: totals.get(k) or 0 for k in FIELDS}
+    totals["eval_rate"] = _rate_of(totals, option)
+    only = live_id(index, topic_id) if topic_id else None
+    if topic_id:
+        per_topic = {
+            tid: row for tid, row in per_topic.items() if tid == (only or str(topic_id))
+        }
+    series = _live_series(store, project, rl, days, end, unit_ids, index, option)
+    changed = eval_changed_for(project, day_start(days[0]), end, eval_id)
+    return shape_evals(
+        per_topic=per_topic,
+        project_totals=totals,
+        topics=topics,
+        options=options,
+        eval_id=eval_id,
+        default_id=default_id,
+        series=series,
+        days=days,
+        row_lens_id=rl,
+        lens_label=lens_label,
+        eval_changed=changed,
+        total=totals["n"],
+    )
+
+
+# --------------------------------------------------------------------------
+# Bridge
+# --------------------------------------------------------------------------
+
+
+def _fact_eval(evals: dict | None, eval_id: str) -> tuple[bool | None, float | None]:
+    entry = (evals or {}).get(eval_id) or {}
+    if not isinstance(entry, dict):
+        return None, None
+    passed = entry.get("passed")
+    return (passed if isinstance(passed, bool) else None), norm_score(
+        entry.get("score")
+    )
+
+
+def _bridge(project, rl, lens_label, unit_ids, topic_id, params) -> dict:
+    run, facts = bridge_facts(project, rl, params, unit_ids)
+    if run is None:
+        return result(
+            title=TITLE,
+            answer_=answer(["No finished report to read"]),
+            scope_tag=lens_label,
+            state="cannot_draw",
+        )
+    options = eval_options(project)
+    names = bridge_names(run)
+    pairs = [(as_utc(f.get("started_at")), f) for f in facts]
+    dated: list[tuple[datetime, dict]] = [(at, f) for at, f in pairs if at is not None]
+    evals_by_unit: dict[str, dict] = {}
+    if options and dated:
+        from tracer.services.topics import unit_data
+
+        first = min(at for at, _ in dated)
+        last = max(at for at, _ in dated)
+        window = (day_start(first.date()), day_start(last.date()) + timedelta(days=1))
+        ids = [str(f.get("unit_id")) for _, f in dated if f.get("unit_id")]
+        # unit_data reads at most 500 ids per call.
+        for i in range(0, len(ids), UNIT_DATA_BATCH):
+            found = unit_data.evals_for_units(
+                str(project.id), "sessions", ids[i : i + UNIT_DATA_BATCH], window
+            )
+            evals_by_unit.update({canon(k): v for k, v in (found or {}).items()})
+
+    scored_counts: dict[str, int] = {}
+    for candidate in options:
+        scored_counts[candidate["id"]] = sum(
+            1
+            for _, f in dated
+            if any(
+                v is not None
+                for v in _fact_eval(
+                    evals_by_unit.get(canon(f.get("unit_id"))), candidate["id"]
+                )
+            )
+        )
+    eval_id, default_id = choose_eval(
+        options, scored_counts, (params or {}).get("eval_id")
+    )
+    option = next((o for o in options if o["id"] == eval_id), None)
+    days = (
+        series_days((None, max(at for at, _ in dated) + timedelta(microseconds=1)))
+        if dated
+        else []
+    )
+    topics = {
+        tid: {"name": name, "expected_handoff": False} for tid, name in names.items()
+    }
+
+    def blank():
+        return dict.fromkeys(FIELDS, 0)
+
+    per_topic: dict[str, dict] = {}
+    totals = blank()
+    per_day: dict[str, dict] = {}
+    position = set(days)
+    for at, fact in dated:
+        tid = str(fact.get("topic_id")) if fact.get("topic_id") is not None else None
+        resolved = outcome_bucket(fact.get("outcome")) == "resolved"
+        passed, score = (None, None)
+        if option is not None:
+            passed, score = _fact_eval(
+                evals_by_unit.get(canon(fact.get("unit_id"))), option["id"]
+            )
+        slots = [totals]
+        if tid in topics:
+            slots.append(per_topic.setdefault(tid, blank()))
+            if at.date() in position:
+                slots.append(per_day.setdefault(tid, {}).setdefault(at.date(), blank()))
+        for slot in slots:
+            slot["n"] += 1
+            slot["resolved"] += int(resolved)
+            if option is None:
+                continue
+            if option["output"] == "pass_fail" and passed is not None:
+                slot["scored"] += 1
+                slot["passed"] += int(passed)
+            elif option["output"] == "score" and score is not None:
+                slot["scored"] += 1
+                slot["score_sum"] += score
+    if option is not None:
+        for row in [totals, *per_topic.values()]:
+            row["eval_rate"] = _rate_of(row, option)
+    if topic_id:
+        per_topic = {tid: row for tid, row in per_topic.items() if tid == str(topic_id)}
+    series = (
+        {tid: _series_from(slots, days, option) for tid, slots in per_day.items()}
+        if option is not None
+        else {}
+    )
+    out = shape_evals(
+        per_topic=per_topic,
+        project_totals=totals,
+        topics=topics,
+        options=options,
+        eval_id=eval_id,
+        default_id=default_id,
+        series=series,
+        days=days,
+        row_lens_id=rl,
+        lens_label=lens_label,
+        total=totals["n"],
+    )
+    out["extra"]["sample"] = {"n": len(facts), "run_id": str(run.id)}
+    return out
+
+
+def compute(
+    project,
+    *,
+    lens,
+    window,
+    compare,
+    measure_id,
+    unit_ids,
+    topic_id,
+    params,
+    source,
+) -> dict:
+    """E19 ``evals``. Reads ``params["eval_id"]`` and honours ``topic_id``
+    (the topic page's eval chart, F092)."""
+    rl = row_lens(lens)
+    lens_label = lens_name(project, rl)
+    if source == BRIDGE:
+        return _bridge(project, rl, lens_label, unit_ids, topic_id, params)
+    return _live(project, rl, lens_label, window, unit_ids, topic_id, params)
+
+
+__all__ = [
+    "DAYS",
+    "chip_for",
+    "choose_eval",
+    "compute",
+    "eval_changed_for",
+    "eval_options",
+    "norm_score",
+    "shape_evals",
+]

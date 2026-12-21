@@ -20,7 +20,10 @@ from agentic_eval.core_evals.run_prompt.available_models import (
 )
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.models.api_key import ApiKey
-from model_hub.models.custom_models import CustomAIModel
+from model_hub.models.custom_models import (
+    CustomAIModel,
+    invalidate_custom_model_pricing_cache,
+)
 from model_hub.models.metric import Metric
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -31,6 +34,10 @@ from model_hub.serializers.contracts import (
     CustomAIModelDeleteRequestSerializer,
     CustomAIModelEditRequestSerializer,
     CustomAIModelEditResponseSerializer,
+    CustomAIModelPriceListResponseSerializer,
+    CustomAIModelPriceRequestSerializer,
+    CustomAIModelPriceResponseSerializer,
+    CustomAIModelPriceSerializer,
     CustomAIModelUpdateRequestSerializer,
     ModelHubPaginatedResponseSerializer,
     ModelHubStatusMessageResponseSerializer,
@@ -41,6 +48,7 @@ from model_hub.serializers.custom_models import (
     CustomAIModelsListSerializer,
 )
 from model_hub.services.custom_endpoint import CustomEndpointError
+from model_hub.services.custom_model_prices import PriceRefused, add_price
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
 from model_hub.utils.credential_encryption import log_credential_write_refused
@@ -751,9 +759,15 @@ class DeleteCustomAIModelView(APIView):
                 write_queryset = write_queryset.filter(workspace__isnull=False)
             for model_id in ai_model_ids:
                 # SECURITY: Only delete models belonging to user's organization
-                write_queryset.filter(
-                    id=model_id,
-                ).update(deleted=True, user_model_id=self._gm.generate_random_text())
+                models_qs = write_queryset.filter(id=model_id)
+                previous = models_qs.values_list(
+                    "organization_id", "workspace_id", "user_model_id"
+                ).first()
+                if previous and models_qs.update(
+                    deleted=True, user_model_id=self._gm.generate_random_text()
+                ):
+                    # QuerySet.update bypasses save().
+                    invalidate_custom_model_pricing_cache(*previous)
 
             return self._gm.success_response("AI model deleted successfully")
 
@@ -782,10 +796,13 @@ class EditCustomModel(APIView):
             model = _custom_ai_model_read_queryset(request).get(id=model_id)
             if _is_read_only_org_model(model.workspace_id, request):
                 return _org_model_read_only_response()
+            # The columns go stale when a scheduled price takes effect, so the
+            # form shows the price in effect now.
+            price = model.price_at()
             data = {
                 "model_name": model.user_model_id,
-                "input_token_cost": model.input_token_cost,
-                "output_token_cost": model.output_token_cost,
+                "input_token_cost": price.input_token_cost,
+                "output_token_cost": price.output_token_cost,
                 "model_provider": (
                     model.provider
                     if not model.provider.startswith("custom_")
@@ -938,3 +955,49 @@ class EditCustomModel(APIView):
             return self._gm.bad_request("AI model not found")
         except Exception as e:
             return self._gm.bad_request(str(e))
+
+
+class CustomAIModelPriceHistoryView(APIView):
+    """Effective-dated prices of a custom model (USD per 1M tokens).
+
+    Rows are append-only: a new price applies to spans that start at or after
+    its effective_from; stored span costs are never re-priced."""
+
+    permission_classes = [IsAuthenticated]
+    _gm = GeneralMethods()
+
+    @swagger_auto_schema(
+        responses={
+            200: CustomAIModelPriceListResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        }
+    )
+    def get(self, request, id, *args, **kwargs):
+        ai_model = _custom_ai_model_read_queryset(request).filter(id=id).first()
+        if not ai_model:
+            return self._gm.not_found("Custom AI model not found")
+        prices = ai_model.price_history.order_by("effective_from")
+        return self._gm.success_response(
+            CustomAIModelPriceSerializer(prices, many=True).data
+        )
+
+    @validated_request(
+        request_serializer=CustomAIModelPriceRequestSerializer,
+        responses={
+            200: CustomAIModelPriceResponseSerializer,
+            **MODEL_HUB_ERROR_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    def post(self, request, id, *args, **kwargs):
+        data = request.validated_data
+        ai_model = _custom_ai_model_read_queryset(request).filter(id=id).first()
+        if not ai_model:
+            return self._gm.not_found("Custom AI model not found")
+        if _is_read_only_org_model(ai_model.workspace_id, request):
+            return _org_model_read_only_response()
+        try:
+            price = add_price(ai_model, data, created_by=request.user)
+        except PriceRefused as exc:
+            return self._gm.bad_request(str(exc))
+        return self._gm.success_response(CustomAIModelPriceSerializer(price).data)

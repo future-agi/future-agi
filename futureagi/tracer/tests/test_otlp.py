@@ -7,6 +7,7 @@ Tests for the enhanced OTLP/HTTP endpoints following OpenTelemetry Protocol spec
 import gzip
 import json
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -33,8 +34,10 @@ AUTH_REQUIRED_STATUS_CODES = (
 
 @pytest.fixture(autouse=True)
 def mock_payload_storage_store():
-    with patch("tracer.views.otlp.payload_storage.store", return_value="payload-key"):
-        yield
+    with patch(
+        "tracer.views.otlp.payload_storage.store", return_value="payload-key"
+    ) as store:
+        yield store
 
 
 def create_test_otlp_request(num_spans: int = 1) -> ExportTraceServiceRequest:
@@ -74,6 +77,42 @@ def create_test_otlp_request(num_spans: int = 1) -> ExportTraceServiceRequest:
         span.attributes.add(key="llm.token_count.prompt", value=AnyValue(int_value=100))
 
     return request
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_http_queues_only_bounded_file_attributes(legacy, mock_payload_storage_store):
+    from tracer.views.http_otlp import OTLPTraceHTTPView
+    from tracer.views.otlp import OTLPTraceView
+
+    payload = create_test_otlp_request()
+    resource = payload.resource_spans[0]
+    span = resource.scope_spans[0].spans[0]
+    for owner in (resource.resource, span.events.add(), span):
+        owner.attributes.add(
+            key="fi.skill.files_read.path", value=AnyValue(string_value="private-path")
+        )
+    span.attributes.add(
+        key="fi.skill.files_read.unmanaged_count", value=AnyValue(int_value=1)
+    )
+    request = SimpleNamespace(
+        user=SimpleNamespace(id="user", organization=SimpleNamespace(id="org")),
+        headers={},
+        content_type="application/x-protobuf",
+        body=payload.SerializeToString(),
+        data=MessageToDict(payload, preserving_proto_field_name=True),
+    )
+    view = OTLPTraceHTTPView() if legacy else OTLPTraceView()
+    with (
+        patch.dict("sys.modules", {"ee.usage.services.rate_limiter": None}),
+        patch(
+            "tracer.utils.trace_ingestion.bulk_create_observation_span_task.apply_async"
+        ),
+    ):
+        response = view.post(request)
+    assert response.status_code == 200
+    [queued] = mock_payload_storage_store.call_args.args
+    assert "private-path" not in queued
+    assert "fi.skill.files_read.unmanaged_count" in queued
 
 
 # TODO: Re-enable after PII scrubbing is ported to fi-collector (tracer/urls.py routes re-activated at that point)

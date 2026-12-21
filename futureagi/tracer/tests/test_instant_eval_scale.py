@@ -205,6 +205,21 @@ def _start(auth_client, project, configs, **body):
     )
 
 
+@pytest.mark.django_db
+def test_start_accepts_only_public_saved_questions(
+    auth_client, observe_project, yes_no, fake_view, started
+):
+    from tracer.models.why import RESCORE_CONFIG_KEY
+
+    yes_no.config[RESCORE_CONFIG_KEY] = {"side": "old"}
+    yes_no.save(update_fields=["config"])
+    response = _start(auth_client, observe_project, [yes_no])
+    assert response.status_code == 400
+    assert "Those questions aren't saved" in response.content.decode()
+    assert not InstantEvalRun.objects.exists()
+    assert not started
+
+
 def _answer(
     task, config, session_id, label=None, *, error=False, confidence=0.9, pending=False
 ):
@@ -1478,6 +1493,7 @@ def test_a_stopped_run_with_rows_left_is_resumed_not_retried_or_extended(
     checked credits for. A paused or stalled run is resumed first, which
     checks credits for every row it reads."""
     task = _half_answered_run(auth_client, observe_project, yes_no, status_)
+    EvalTask.objects.filter(pk=task.pk).update(failure_reason="READ_BUDGET")
     monkeypatch.setattr(instant_eval_scale, "_workflow_gone", lambda task: True)
     calls = _credit_cap(monkeypatch)
     before = len(started)
@@ -1497,6 +1513,9 @@ def test_a_stopped_run_with_rows_left_is_resumed_not_retried_or_extended(
 
     resumed = _control(auth_client, observe_project, task, "resume")
     assert resumed.status_code == status.HTTP_200_OK, resumed.json()
+    task.refresh_from_db()
+    assert task.status == EvalTaskStatus.PENDING
+    assert task.failure_reason is None
     # The four rows never read, at 0.06 credits an answer.
     assert calls == [("jev_evaluator", 0.24)]
     assert len(started) == before + 1

@@ -61,9 +61,10 @@ import AllowNaSwitch from "./AllowNaSwitch";
 import { createNameErrorOf } from "src/sections/evals/components/createNameError";
 import { allowNaApplies } from "./allowNaModel";
 import { buildCompositeChildConfigs } from "src/sections/evals/Helpers/compositeRuntimeConfig";
+import CodeParamField from "./CodeParamField";
 import {
   contextOptionsForRowType,
-  extractCodeEvaluateParams,
+  splitCodeEvaluateParams,
   sendableContextOptions,
 } from "./evalPickerConfigUtils";
 import { useParams } from "react-router";
@@ -296,6 +297,32 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   const [testError, setTestError] = useState(null);
   const [sourceReady, setSourceReady] = useState(false);
   const [sourceMapping, setSourceMapping] = useState({});
+  const [codeParams, setCodeParams] = useState({});
+  // Static params of a code eval: a parameter with an int, float, bool or str
+  // literal default (e.g. `max_words_length=100`). Every other named param
+  // stays a mapping row.
+  const liveCodeSplit = useMemo(
+    () =>
+      evalType === "code" ? splitCodeEvaluateParams(code, codeLanguage) : null,
+    [evalType, code, codeLanguage],
+  );
+  const codeParamEntries = useMemo(
+    () => Object.entries(liveCodeSplit?.functionParamsSchema || {}),
+    [liveCodeSplit],
+  );
+  // Only values for params the code still declares: a value left from a
+  // renamed or removed param would fail the backend's unknown-params check.
+  const sendableCodeParams = useMemo(() => {
+    const declared = new Set(codeParamEntries.map(([key]) => key));
+    return Object.fromEntries(
+      Object.entries(codeParams).filter(
+        ([key, value]) => declared.has(key) && value !== undefined,
+      ),
+    );
+  }, [codeParams, codeParamEntries]);
+  const handleCodeParamChange = useCallback((key, value) => {
+    setCodeParams((prev) => ({ ...prev, [key]: value }));
+  }, []);
   const [isSaving, setIsSaving] = useState(false);
   // Inline field-level validation errors. Cleared on the corresponding
   // field edit so the form feels responsive rather than nagging.
@@ -730,6 +757,9 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
         name: name.trim(),
         model,
         mapping: sourceMapping,
+        ...(evalType === "code" && Object.keys(sendableCodeParams).length > 0
+          ? { params: sendableCodeParams }
+          : {}),
         evalType,
         outputType,
         instructions,
@@ -774,6 +804,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     onSave,
     model,
     sourceMapping,
+    sendableCodeParams,
     evalType,
     outputType,
     instructions,
@@ -916,10 +947,12 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   // Variables from instructions
   const variables = useMemo(() => {
     if (evalType === "code") {
-      // Live-parse the user's `def evaluate(...)` signature so adding /
-      // renaming a parameter immediately surfaces a new mapping row.
-      const liveParams = extractCodeEvaluateParams(code, codeLanguage);
-      if (liveParams.length > 0) return [...new Set(liveParams)];
+      // Live-parse the user's `def evaluate(...)` signature: standard row vars
+      // surface in Variable Mapping while configurable params surface in Parameters.
+      const mappingVars = liveCodeSplit?.mappingVars || [];
+      const configParams = liveCodeSplit?.configParams || [];
+      if (mappingVars.length > 0) return [...new Set(mappingVars)];
+      if (configParams.length > 0) return [];
       return ["input", "output", "expected"];
     }
     if (!instructions) return [];
@@ -932,7 +965,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       vars = matches.map((m) => m.replace(/\{\{|\}\}/g, "").trim());
     }
     return [...new Set(vars)];
-  }, [instructions, evalType, templateFormat, code, codeLanguage]);
+  }, [instructions, evalType, templateFormat, liveCodeSplit]);
 
   if (capabilitiesLoading) {
     return null;
@@ -1517,6 +1550,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     variables={isComposite ? compositeUnionKeys : variables}
                     model={evalType === "code" ? "" : model}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     initialDatasetId={sourceId}
@@ -1535,6 +1569,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
@@ -1555,6 +1590,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
@@ -1574,16 +1610,36 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                     templateId={draftId}
                     model={evalType === "code" ? "" : model}
                     variables={isComposite ? compositeUnionKeys : variables}
+                    codeParams={sendableCodeParams}
                     onTestResult={handleTestResult}
                     onColumnsLoaded={handleColumnsLoaded}
                     onReadyChange={handleSourceReadyChange}
                     isComposite={isComposite}
-                    initialRunTestId={testId}
+                    initialRunTestId={sourceId || testId}
                     initialExecutionId={executionId}
+                    sourceColumns={sourceColumns}
                     compositeAdhocConfig={compositeAdhocConfig}
                     useWorkingCopy={!isComposite}
                   />
                 )}
+                {evalType === "code" &&
+                  !isComposite &&
+                  codeParamEntries.length > 0 && (
+                    <Box sx={{ mt: 2 }}>
+                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                        Parameters
+                      </Typography>
+                      {codeParamEntries.map(([key, schema]) => (
+                        <CodeParamField
+                          key={key}
+                          name={key}
+                          schema={schema}
+                          value={codeParams[key]}
+                          onChange={handleCodeParamChange}
+                        />
+                      ))}
+                    </Box>
+                  )}
                 {/* Fallback: no source context (standalone composite create page) */}
                 {isComposite &&
                   !source &&

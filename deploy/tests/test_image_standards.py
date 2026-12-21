@@ -53,7 +53,9 @@ IMAGES = {
     },
     "deploy/standalone/Dockerfile": {
         "licenses": WITH_EE,
-        "user": "10001:10001",
+        # Root is a documented exception: bin/start hands /data to uid 10001
+        # and drops to it before any program runs.
+        "user": "root",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         # :latest for a build from the newest release's tag; a release
@@ -1327,6 +1329,27 @@ class NonRootBackend(unittest.TestCase):
                 if path.startswith("tfc/"):
                     self.assertIn(path, mkdir.split())
 
+    def test_the_code_directories_stay_root_owned(self):
+        # Python imports from the project root, so only the paths above may be
+        # appuser's: never /app or the project root, where the app could add
+        # a module that a later process imports.
+        runs = [rest for keyword, rest in final_stage(BACKEND) if keyword == "RUN"]
+        # Any spelling: options before the owner, and the user by name or uid.
+        owner = r"(?:appuser|1000)(?::(?:appuser|1000)?)?"
+        chowns = [
+            targets.split()
+            for run in runs
+            for targets in re.findall(
+                rf"\bchown\s+(?:-{{1,2}}[A-Za-z-]+\s+)*{owner}\s+([^&;|]+)", run
+            )
+        ]
+        code_dirs = (".", "./", "/app", "/app/", "/app/backend", "/app/backend/")
+        self.assertTrue(chowns)
+        for targets in chowns:
+            with self.subTest(targets=targets):
+                for code_dir in code_dirs:
+                    self.assertNotIn(code_dir, targets)
+
 
 class VerifyImageContents(unittest.TestCase):
     """scripts/verify-image-contents.sh picks its checks by variant; a fake
@@ -1761,7 +1784,7 @@ BUNDLED_BINARIES = (
     "fi-collector",
     "agentcc-gateway",
     "temporal",
-    "minio",
+    "versitygw",
     "redis-server",
     "nginx",
     "supervisord",
@@ -1811,13 +1834,13 @@ class StandaloneVerifyBinaries(unittest.TestCase):
     def test_a_missing_foreign_or_broken_binary_fails(self):
         binaries = dict.fromkeys(BUNDLED_BINARIES, STARTS)
         del binaries["nginx"]
-        binaries["minio"] = elf_header(0xB7)  # aarch64 on an x86_64 host
+        binaries["versitygw"] = elf_header(0xB7)  # aarch64 on an x86_64 host
         binaries["temporal"] = elf_header(0x3E)  # right machine, cannot exec
         code, out = self.run_script(binaries)
         failures = code.splitlines()
         self.assertEqual(len(failures), 3, code)
         self.assertIn("nginx: not on PATH", failures)
-        self.assertIn("minio: built for another architecture", failures)
+        self.assertIn("versitygw: built for another architecture", failures)
         self.assertTrue(any(line.startswith("temporal: ") for line in failures))
         self.assertEqual(out.count("ok  "), len(BUNDLED_BINARIES) - 3)
 
@@ -2331,19 +2354,31 @@ class FrontendEntrypoint(unittest.TestCase):
 
         default_config = generate()
         self.assertIn('  VITE_INSIGHTS_HUB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_TAB: "",\n', default_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "",\n', default_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "",\n', default_config)
         self.assertIn('  VITE_SKILL_TRACES: "",\n', default_config)
 
         enabled_config = generate(
             VITE_INSIGHTS_HUB="on",
+            VITE_TOPICS_TAB="on",
+            VITE_TOPICS_EXPLORE="on",
+            VITE_WHY_EXPLAINER="on",
             VITE_SKILL_TRACES="true",
         )
         self.assertIn('  VITE_INSIGHTS_HUB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_TAB: "on",\n', enabled_config)
+        self.assertIn('  VITE_TOPICS_EXPLORE: "on",\n', enabled_config)
+        self.assertIn('  VITE_WHY_EXPLAINER: "on",\n', enabled_config)
         self.assertIn('  VITE_SKILL_TRACES: "true",\n', enabled_config)
 
         tricky_hub = 'on";window.__pwned=1;//\\tail'
         tricky_skills = 'true\\"\\\\end'
         escaped_config = generate(
             VITE_INSIGHTS_HUB=tricky_hub,
+            VITE_TOPICS_TAB=tricky_hub,
+            VITE_TOPICS_EXPLORE=tricky_skills,
+            VITE_WHY_EXPLAINER=tricky_hub,
             VITE_SKILL_TRACES=tricky_skills,
         )
         self.assertIn(
@@ -2351,7 +2386,19 @@ class FrontendEntrypoint(unittest.TestCase):
             escaped_config,
         )
         self.assertIn(
+            '  VITE_TOPICS_TAB: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_WHY_EXPLAINER: "on\\";window.__pwned=1;//\\\\tail",\n',
+            escaped_config,
+        )
+        self.assertIn(
             '  VITE_SKILL_TRACES: "true\\\\\\"\\\\\\\\end",\n',
+            escaped_config,
+        )
+        self.assertIn(
+            '  VITE_TOPICS_EXPLORE: "true\\\\\\"\\\\\\\\end",\n',
             escaped_config,
         )
         if shutil.which("node"):
@@ -2372,6 +2419,9 @@ class FrontendEntrypoint(unittest.TestCase):
             values = json.loads(parsed.stdout)
             self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
             self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
+            self.assertEqual(values["VITE_TOPICS_TAB"], tricky_hub)
+            self.assertEqual(values["VITE_TOPICS_EXPLORE"], tricky_skills)
+            self.assertEqual(values["VITE_WHY_EXPLAINER"], tricky_hub)
 
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(

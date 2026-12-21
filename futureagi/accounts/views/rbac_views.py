@@ -23,7 +23,11 @@ from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from accounts.permissions import (
     MemberWorkspaceScope,
     RefuseOrgApiKeyChanges,
@@ -68,6 +72,9 @@ from accounts.services.member_role_service import (
     locked_org_level,
 )
 from accounts.services.workspace_members import list_workspace_members
+from accounts.signals.membership_signals import (
+    schedule_virtual_bundle_group_resync,
+)
 from accounts.utils import (
     build_invite_links,
     existing_member_access_will_change,
@@ -175,10 +182,22 @@ def _drop_workspace_memberships_unless_member(user, organization, now):
     legacy account fields. Memberships in other organizations are kept."""
     if user.get_membership_level(organization) is not None:
         return
+    affected_ws_ids = list(
+        WorkspaceMembership._base_manager.filter(
+            user=user,
+            workspace__organization=organization,
+            is_active=True,
+            deleted=False,
+        ).values_list("workspace_id", flat=True)
+    )
     WorkspaceMembership._base_manager.filter(
         user=user,
         workspace__organization=organization,
     ).update(is_active=False, deleted=True, deleted_at=now)
+    if affected_ws_ids:
+        schedule_virtual_bundle_group_resync(
+            organization.id, workspace_ids=affected_ws_ids
+        )
 
 
 def _may_turn_account_back_on(user, organization):
@@ -1022,6 +1041,9 @@ class InviteResendAPIView(APIView):
 
         # R2: WS Admins can only resend invites for workspaces they manage
         actor_membership = get_org_membership(request.user)
+        below_admin = (
+            actor_membership is None or actor_membership.level_or_legacy < Level.ADMIN
+        )
         if actor_membership and actor_membership.level_or_legacy < Level.ADMIN:
             if not _actor_manages_invite_workspaces(request.user, invite):
                 return gm.forbidden_response(
@@ -1092,6 +1114,10 @@ class InviteResendAPIView(APIView):
                     and invite.is_for_removed_membership(recipient, org_membership)
                 ):
                     OrganizationInvite.cancel_pending_for(recipient, organization)
+                    if below_admin:
+                        return gm.success_response(
+                            {"message": "Invite resent successfully."}
+                        )
                     return gm.forbidden_response(
                         get_error_message("INVITE_MEMBERSHIP_REMOVED")
                     )
@@ -1212,10 +1238,22 @@ class InviteCancelAPIView(APIView):
                     revoke_mcp_oauth_grants(
                         user_id=user.id, organization_id=organization.id
                     )
+                    cancelled_ws_ids = list(
+                        WorkspaceMembership._base_manager.filter(
+                            user=user,
+                            workspace__organization=organization,
+                            is_active=True,
+                            deleted=False,
+                        ).values_list("workspace_id", flat=True)
+                    )
                     WorkspaceMembership._base_manager.filter(
                         user=user,
                         workspace__organization=organization,
                     ).update(is_active=False, deleted=True, deleted_at=now)
+                    if cancelled_ws_ids:
+                        schedule_virtual_bundle_group_resync(
+                            organization.id, workspace_ids=cancelled_ws_ids
+                        )
                 elif user.is_active:
                     # An account active in another org that never accepted this
                     # invite: its waiting membership goes too, so a later invite
@@ -1650,12 +1688,15 @@ _BUILTIN_ROLE_NAMES = frozenset(
         "owner",
         "admin",
         "member",
+        "operator",
         "viewer",
         "workspace_admin",
         "workspace_member",
+        "workspace_operator",
         "workspace_viewer",
         "workspace admin",
         "workspace member",
+        "workspace operator",
         "workspace viewer",
     }
 )
@@ -1839,6 +1880,7 @@ class MemberRemoveAPIView(APIView):
                 organization,
                 user_id,
                 managed_ws_ids,
+                actor=request.user,
                 allow_legacy_only=target_membership is None,
             )
 
@@ -1849,6 +1891,7 @@ class MemberRemoveAPIView(APIView):
             revoke_user_sessions_in_atomic,
         )
 
+        created_gateway_keys: list[dict[str, str]] = []
         try:
             with transaction.atomic():
                 # Last owner guard: the target's account and the legacy Owner
@@ -1891,11 +1934,22 @@ class MemberRemoveAPIView(APIView):
                     )
                     target_account.organization = None
                     target_account.save(update_fields=["organization"])
+                    legacy_removed_ws_ids = list(
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user_id=target_account.id,
+                            workspace__organization=organization,
+                            is_active=True,
+                        ).values_list("workspace_id", flat=True)
+                    )
                     WorkspaceMembership.no_workspace_objects.filter(
                         user_id=target_account.id,
                         workspace__organization=organization,
                         is_active=True,
                     ).update(is_active=False)
+                    if legacy_removed_ws_ids:
+                        schedule_virtual_bundle_group_resync(
+                            organization.id, workspace_ids=legacy_removed_ws_ids
+                        )
                     _offers_for_account(target_account, organization).update(
                         status=InviteStatus.CANCELLED
                     )
@@ -1910,6 +1964,20 @@ class MemberRemoveAPIView(APIView):
                             transaction.on_commit(
                                 partial(publish_key_revocation, api_key, secret_key)
                             )
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                        revoke_member_mcp_oauth_grants,
+                    )
+
+                    created_gateway_keys = revoke_member_gateway_keys_in_atomic(
+                        organization, target_account.id
+                    )
+                    revoke_member_mcp_oauth_grants(
+                        target_account.id, organization_id=organization.id
+                    )
+                    from accounts.services.service_grants import revoke_person_grants
+
+                    revoke_person_grants(target_account.id, organization.id)
                     audit_role = target_account.organization_role or "Member"
                     audit_level: int | None = legacy_target_level
                 else:
@@ -1953,10 +2021,22 @@ class MemberRemoveAPIView(APIView):
                         OrganizationMembership._base_manager.filter(
                             pk=target_membership.pk
                         ).update(is_active=False, deleted=True, deleted_at=now)
+                        waiting_removed_ws_ids = list(
+                            WorkspaceMembership._base_manager.filter(
+                                user=target_user,
+                                workspace__organization=organization,
+                                is_active=True,
+                                deleted=False,
+                            ).values_list("workspace_id", flat=True)
+                        )
                         WorkspaceMembership._base_manager.filter(
                             user=target_user,
                             workspace__organization=organization,
                         ).update(is_active=False, deleted=True, deleted_at=now)
+                        if waiting_removed_ws_ids:
+                            schedule_virtual_bundle_group_resync(
+                                organization.id, workspace_ids=waiting_removed_ws_ids
+                            )
                     else:
                         # Soft-deactivate org membership (row preserved for audit trail
                         # and future re-invite via update_or_create).
@@ -1971,11 +2051,22 @@ class MemberRemoveAPIView(APIView):
                         # Stamp the exact post-save removal timestamp (after auto_now)
                         # so reactivation restores only seats switched off by this
                         # removal (leaving seats deactivated earlier off).
+                        removed_org_ws_ids = list(
+                            WorkspaceMembership.no_workspace_objects.filter(
+                                user_id=target_membership.user_id,
+                                workspace__organization=organization,
+                                is_active=True,
+                            ).values_list("workspace_id", flat=True)
+                        )
                         WorkspaceMembership.no_workspace_objects.filter(
                             user_id=target_membership.user_id,
                             workspace__organization=organization,
                             is_active=True,
                         ).update(is_active=False, updated_at=removal_ts)
+                        if removed_org_ws_ids:
+                            schedule_virtual_bundle_group_resync(
+                                organization.id, workspace_ids=removed_org_ws_ids
+                            )
 
                         # Removal ends any invite still open for this person here, so
                         # a later invite starts fresh and brings a removed member back.
@@ -1999,6 +2090,21 @@ class MemberRemoveAPIView(APIView):
                                     partial(publish_key_revocation, api_key, secret_key)
                                 )
 
+                    from accounts.services.gateway_key_refs import (
+                        revoke_member_gateway_keys_in_atomic,
+                        revoke_member_mcp_oauth_grants,
+                    )
+
+                    created_gateway_keys = revoke_member_gateway_keys_in_atomic(
+                        organization, target_membership.user_id
+                    )
+                    revoke_member_mcp_oauth_grants(
+                        target_membership.user_id, organization_id=organization.id
+                    )
+                    from accounts.services.service_grants import revoke_person_grants
+
+                    revoke_person_grants(target_membership.user_id, organization.id)
+
                     audit_role = target_membership.role
                     audit_level = target_membership.level
         except SessionCacheUnavailableError:
@@ -2012,12 +2118,6 @@ class MemberRemoveAPIView(APIView):
                 },
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-
-        from accounts.services.gateway_key_refs import (
-            list_member_created_gateway_keys,
-        )
-
-        created_gateway_keys = list_member_created_gateway_keys(organization, user_id)
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(
@@ -2040,7 +2140,14 @@ class MemberRemoveAPIView(APIView):
         )
 
     def _remove_from_managed_workspaces(
-        self, gm, organization, user_id, managed_ws_ids, *, allow_legacy_only=False
+        self,
+        gm,
+        organization,
+        user_id,
+        managed_ws_ids,
+        *,
+        actor,
+        allow_legacy_only=False,
     ):
         """Removal by an actor below org Admin, who administers only some
         workspaces. Only the target's memberships in those workspaces are
@@ -2061,12 +2168,48 @@ class MemberRemoveAPIView(APIView):
 
         try:
             with transaction.atomic():
-                # The account row, then the membership rows, in the order every
-                # member-changing path takes them, and the org membership is read
-                # under that lock, so an org Admin's removal running alongside is
-                # seen.
-                target_membership = lock_account_and_membership(
-                    organization, target_user
+                # The account rows, then the membership rows, then the seats,
+                # in the order every member-changing path takes them. The
+                # actor's authority and the target's org membership are read
+                # under those locks, so an org Admin's removal or a demotion
+                # of the actor running alongside is seen.
+                locked = lock_member_role_rows(
+                    organization=organization,
+                    actor_id=actor.pk,
+                    target_user_id=target_user.pk,
+                    lock_seats=True,
+                    include_owner_rows=False,
+                )
+                actor_rows = [
+                    row for row in locked.org_memberships if row.user_id == actor.pk
+                ]
+                actor_still_here = (
+                    any(row.is_active and not row.deleted for row in actor_rows)
+                    if actor_rows
+                    # A legacy account with no membership row in its own
+                    # organization, as _revocable_workspace_ids admits it.
+                    else actor.organization_id == organization.id
+                )
+                if not locked.active_by_id.get(actor.pk) or not actor_still_here:
+                    return gm.forbidden_response(get_error_message("WS_ADMIN_REQUIRED"))
+                # Only workspaces the actor still administers under the locks,
+                # and never more than were checked before the transaction.
+                still_managed = {
+                    seat.workspace_id
+                    for seat in locked.workspace_seats
+                    if seat.user_id == actor.pk
+                    and seat.is_active
+                    and not seat.deleted
+                    and seat_admits_workspace_admin(seat)
+                }
+                managed_ws_ids = set(managed_ws_ids) & still_managed
+                target_membership = next(
+                    (
+                        row
+                        for row in locked.org_memberships
+                        if row.user_id == target_user.pk and not row.deleted
+                    ),
+                    None,
                 )
                 if target_membership is None:
                     if not (
@@ -2116,6 +2259,9 @@ class MemberRemoveAPIView(APIView):
                     is_active=True,
                     deleted=False,
                 ).update(is_active=False)
+                schedule_virtual_bundle_group_resync(
+                    organization.id, workspace_ids=removed_ws_ids
+                )
                 OrgApiKey.no_workspace_objects.filter(
                     user_id=user_id,
                     workspace_id__in=removed_ws_ids,
@@ -2344,11 +2490,16 @@ class MemberReactivateAPIView(APIView):
             )
             if deactivated_at is not None:
                 ws_restore_qs = ws_restore_qs.filter(updated_at=deactivated_at)
+            restored_ws_ids = list(ws_restore_qs.values_list("workspace_id", flat=True))
             ws_restored = ws_restore_qs.update(
                 is_active=True,
                 granted_by=request.user,
                 updated_at=timezone.now(),
             )
+            if ws_restored and restored_ws_ids:
+                schedule_virtual_bundle_group_resync(
+                    organization.id, workspace_ids=restored_ws_ids
+                )
 
             if ws_restored == 0:
                 default_ws = Workspace.objects.filter(
@@ -2440,15 +2591,17 @@ class MemberReactivateAPIView(APIView):
                     workspace_id__in=managed_ws_ids,
                     is_active=False,
                     deleted=False,
-                ).only("id", "level", "role")
+                ).only("id", "workspace_id", "level", "role")
             )
             # A Workspace Admin row stays off: only an org Admin or Owner
             # brings back a peer Workspace Admin.
-            restorable_ids = [
-                row.id
+            restorable_rows = [
+                row
                 for row in inactive_rows
                 if row.level_or_legacy < Level.WORKSPACE_ADMIN
             ]
+            restorable_ids = [row.id for row in restorable_rows]
+            restorable_ws_ids = {row.workspace_id for row in restorable_rows}
             if not restorable_ids:
                 if inactive_rows:
                     return gm.forbidden_response(
@@ -2462,6 +2615,10 @@ class MemberReactivateAPIView(APIView):
                 granted_by=actor,
                 updated_at=timezone.now(),
             )
+            if restored and restorable_ws_ids:
+                schedule_virtual_bundle_group_resync(
+                    organization.id, workspace_ids=restorable_ws_ids
+                )
 
             from accounts.views.workspace_management import clear_user_redis_cache
 

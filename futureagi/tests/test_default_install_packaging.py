@@ -530,13 +530,13 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
         "FI_COLLECTOR_IMAGE",
         "AGENTCC_GATEWAY_IMAGE",
         "TEMPORAL_GO_IMAGE",
-        "MINIO_IMAGE",
+        "OBJECT_STORAGE_IMAGE",
     ):
         assert f"ARG {arg}=" in dockerfile
     assert "ARG BACKEND_IMAGE=futureagi/future-agi:latest" in dockerfile
     assert "\nFROM ${BACKEND_IMAGE}\n" in dockerfile
     # Third-party binaries that run as root are pinned by digest.
-    for arg in ("TEMPORAL_GO_IMAGE", "MINIO_IMAGE"):
+    for arg in ("TEMPORAL_GO_IMAGE", "OBJECT_STORAGE_IMAGE"):
         assert re.search(rf"^ARG {arg}=\S+@sha256:[0-9a-f]{{64}}$", dockerfile, re.M)
     # RLIMIT_NPROC counts a uid across the host: not postgres's 999.
     assert "useradd --system --uid 18060 " in dockerfile

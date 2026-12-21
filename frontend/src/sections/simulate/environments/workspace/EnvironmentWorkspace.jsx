@@ -2,6 +2,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { Alert, Box, Button, Stack } from "@mui/material";
 import {
+  useLocation,
   useNavigate,
   useParams,
   useMatch,
@@ -72,11 +73,13 @@ import {
   SOURCE_REVIEW_STAGES,
   STATUS_META,
 } from "../myEnvironments.constants";
+import { waitingCapacityTooltip } from "./runs/runs.constants";
 import ChatSplitPane from "../components/ChatSplitPane";
 import EmptyState from "../components/EmptyState";
 import BuilderConsole from "../buildEnvironment/console/BuilderConsole";
 import { CONSOLE_COPY } from "../buildEnvironment/build.constants";
 import { subscribeScenarioSelection } from "../buildEnvironment/console/scenarioSelectionBus";
+import { injectComposerScaffold } from "../buildEnvironment/console/composerScaffoldBus";
 import BuildingStage from "../buildEnvironment/building/BuildingStage";
 import DesignProgress from "src/pages/dashboard/harness/DesignProgress";
 import ReviewTheDesign from "./adaptation/ReviewTheDesign";
@@ -877,6 +880,17 @@ export default function EnvironmentWorkspace() {
   const improvementMatch = useMatch(IMPROVEMENT_PATTERN);
   const compareMatch = useMatch(COMPARE_PATTERN);
 
+  // A message another page left for the builder (Add cases on the launch form):
+  // pinned once the chat is mounted, then dropped so a reload doesn't pin it again.
+  const location = useLocation();
+  const builderMessage = location.state?.builderMessage;
+  const chatMounted = !!env && !executionMatch && !improvementMatch;
+  useEffect(() => {
+    if (!builderMessage || !chatMounted) return;
+    injectComposerScaffold(builderMessage);
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [builderMessage, chatMounted, location.pathname, location.search, navigate]);
+
   // Automatic preparation belongs to the existing Runs table. Until the
   // execution exists, it reads the job; it must never invent an execution ID.
   if (inspectingAdaptation) {
@@ -1000,7 +1014,7 @@ export default function EnvironmentWorkspace() {
           <Alert
             severity="warning"
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={() => jobQuery.refetch()}
@@ -1406,12 +1420,25 @@ export default function EnvironmentWorkspace() {
   const renamed = Boolean(env && backed && backedName);
   const addingApprovedSources =
     addingSources && approvedSourceReview?.state !== "accepted";
+  const waitingForCapacity =
+    building &&
+    !stopping &&
+    jobStatus?.capacity_queue?.state === "waiting_for_capacity";
   const displayEnv =
-    renamed || composition || designJob || addingSources
+    renamed || composition || designJob || addingSources || waitingForCapacity
       ? {
           ...env,
           ...(renamed ? { name: backedName } : {}),
           ...(composition ? { composition } : {}),
+          ...(waitingForCapacity
+            ? {
+                status: ENV_STATUS.WAITING_FOR_CAPACITY,
+                statusLabel: STATUS_META.waiting_for_capacity.label,
+                statusTooltip: waitingCapacityTooltip(
+                  jobStatus?.capacity_queue?.reason,
+                ),
+              }
+            : {}),
           ...(addingSources
             ? {
                 status: addingApprovedSources
@@ -1626,6 +1653,7 @@ export default function EnvironmentWorkspace() {
         )}
         locked={locked}
         backed={source === "harness"}
+        onReviewChanges={openReview}
         onFork={onFork}
         // Where runs go through the plan, Run brings back an open plan as it was left instead of starting it over.
         onStartRun={planned ? openRunPlan : startRun}

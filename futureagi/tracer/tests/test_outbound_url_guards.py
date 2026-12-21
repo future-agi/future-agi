@@ -6,7 +6,9 @@ Covers:
 3. External Langfuse evaluation configs (SDK configure route + score delivery)
 """
 
+import contextlib
 import gzip
+import importlib.util
 import json
 import socket
 import uuid
@@ -21,7 +23,8 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from accounts.models import OrgApiKey
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
+from tfc.constants.api_calls import APICallStatusChoices
 from tfc.middleware.workspace_context import clear_workspace_context
 from tfc.utils import ssrf_guard
 from tfc.utils.ssrf_guard import SsrfBlocked
@@ -100,6 +103,8 @@ def fake_dns(monkeypatch):
             "rebound.langfuse.example": ["10.0.0.8"],
         }
     )
+    monkeypatch.delenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", raising=False)
+    monkeypatch.delenv("CLOUD_DEPLOYMENT", raising=False)
     monkeypatch.setattr(ssrf_guard.socket, "getaddrinfo", dns)
     return dns
 
@@ -715,3 +720,393 @@ class TestExternalEvalLangfuseOutboundGuard:
             external_eval_module._send_langfuse_eval_result(config, "Passed", "ok")
 
         fake_client.close.assert_called_once_with()
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "http://10.0.0.8:3000",
+            "http://192.168.1.5:3000",
+            "http://langfuse:3000",
+            "http://langfuse.default.svc.cluster.local",
+            "https://rebound.langfuse.example",
+        ],
+    )
+    def test_configure_evaluations_api_allows_private_langfuse_hosts_when_opted_in(
+        self, sdk_api_client, langfuse_eval_template, fake_dns, monkeypatch, host
+    ):
+        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        eval_name = f"private-lf-{uuid.uuid4().hex[:8]}"
+        response = sdk_api_client.post(
+            "/sdk/api/v1/configure-evaluations/",
+            self._configure_payload(langfuse_eval_template.name, eval_name, host),
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        row = ExternalEvalConfig.no_workspace_objects.get(name=eval_name)
+        assert row.credentials["langfuse_host"] == host
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "http://169.254.169.254",
+            "http://127.0.0.1:3000",
+            "http://[::1]:3000",
+            "http://localhost:3000",
+            "http://metadata.google.internal",
+            "http://0.0.0.0:3000",
+            "https://user:pass@10.0.0.8:3000",
+            "ftp://10.0.0.8:3000",
+        ],
+    )
+    def test_configure_evaluations_api_still_rejects_never_allowed_hosts_when_opted_in(
+        self, sdk_api_client, langfuse_eval_template, fake_dns, monkeypatch, host
+    ):
+        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        eval_name = f"never-lf-{uuid.uuid4().hex[:8]}"
+        response = sdk_api_client.post(
+            "/sdk/api/v1/configure-evaluations/",
+            self._configure_payload(langfuse_eval_template.name, eval_name, host),
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ExternalEvalConfig.no_workspace_objects.filter(
+            name=eval_name
+        ).exists()
+
+    @pytest.mark.parametrize(
+        "host",
+        [
+            "http://10.0.0.8:3000",
+            "http://langfuse:3000",
+            "https://rebound.langfuse.example",
+        ],
+    )
+    def test_configure_evaluations_api_ignores_private_optin_on_managed_cloud(
+        self, sdk_api_client, langfuse_eval_template, fake_dns, monkeypatch, host
+    ):
+        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        monkeypatch.setenv("CLOUD_DEPLOYMENT", "US")
+        eval_name = f"cloud-lf-{uuid.uuid4().hex[:8]}"
+        response = sdk_api_client.post(
+            "/sdk/api/v1/configure-evaluations/",
+            self._configure_payload(langfuse_eval_template.name, eval_name, host),
+            format="json",
+        )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert not ExternalEvalConfig.no_workspace_objects.filter(
+            name=eval_name
+        ).exists()
+
+    @pytest.mark.parametrize(
+        "stored_host",
+        [
+            "http://10.0.0.8:3000",
+            "http://langfuse:3000",
+            "https://rebound.langfuse.example",
+            "http://127.0.0.1:3000",
+            "http://169.254.169.254",
+        ],
+    )
+    @pytest.mark.django_db(transaction=True)
+    def test_run_external_eval_config_blocks_disallowed_host_before_billing_or_execution(
+        self, organization, workspace, langfuse_eval_template, fake_dns, stored_host
+    ):
+        config = ExternalEvalConfig.objects.create(
+            organization=organization,
+            workspace=workspace,
+            eval_template=langfuse_eval_template,
+            name="seeded-blocked-host",
+            mapping={"input": "a", "output": "b"},
+            platform=PlatformChoices.LANGFUSE,
+            credentials={
+                "langfuse_secret_key": "sk-lf-test",
+                "langfuse_public_key": "pk-lf-test",
+                "langfuse_host": "https://langfuse.public.example",
+                "trace_id": "trace-1",
+                "span_id": "span-1",
+            },
+            status=StatusChoices.PENDING,
+        )
+        ExternalEvalConfig.no_workspace_objects.filter(pk=config.pk).update(
+            credentials={**config.credentials, "langfuse_host": stored_host}
+        )
+
+        with (
+            patch.object(
+                external_eval_module, "_log_and_deduct_cost_for_external_eval"
+            ) as bill_mock,
+            patch.object(
+                external_eval_module, "log_and_deduct_cost_for_api_request"
+            ) as deduct_mock,
+            patch.object(
+                external_eval_module, "_emit_external_eval_usage"
+            ) as usage_mock,
+            patch.object(external_eval_module, "EvaluationRunner") as runner_cls,
+            patch("langfuse.Langfuse") as langfuse_cls,
+        ):
+            external_eval_module.run_external_eval_config(str(config.id))
+
+        reloaded = ExternalEvalConfig.no_workspace_objects.get(pk=config.pk)
+        assert reloaded.status == StatusChoices.FAILED
+        assert reloaded.error_message
+        assert "langfuse_secret_key" not in reloaded.credentials
+        bill_mock.assert_not_called()
+        deduct_mock.assert_not_called()
+        usage_mock.assert_not_called()
+        runner_cls.assert_not_called()
+        langfuse_cls.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_run_external_eval_config_composite_blocks_disallowed_host_before_billing_or_children(
+        self, organization, workspace, langfuse_eval_template, fake_dns
+    ):
+        parent = EvalTemplate.objects.create(
+            name=f"outbound_composite_{uuid.uuid4().hex[:8]}",
+            description="Composite template for outbound destination billing order test",
+            eval_id=999402,
+            organization=organization,
+            workspace=workspace,
+            owner="user",
+            template_type="composite",
+            config={"required_keys": ["input", "output"]},
+        )
+        CompositeEvalChild.objects.create(
+            parent=parent,
+            child=langfuse_eval_template,
+            order=0,
+        )
+        config = ExternalEvalConfig.objects.create(
+            organization=organization,
+            workspace=workspace,
+            eval_template=parent,
+            name="seeded-composite-blocked",
+            mapping={"input": "a", "output": "b"},
+            platform=PlatformChoices.LANGFUSE,
+            credentials={
+                "langfuse_secret_key": "sk-lf-test",
+                "langfuse_public_key": "pk-lf-test",
+                "langfuse_host": "https://langfuse.public.example",
+                "trace_id": "trace-1",
+                "span_id": "span-1",
+            },
+            status=StatusChoices.PENDING,
+        )
+        ExternalEvalConfig.no_workspace_objects.filter(pk=config.pk).update(
+            credentials={**config.credentials, "langfuse_host": "http://10.0.0.8:3000"}
+        )
+
+        with (
+            patch.object(
+                external_eval_module, "_log_and_deduct_cost_for_external_eval"
+            ) as bill_mock,
+            patch(
+                "model_hub.utils.composite_execution.execute_composite_children_sync"
+            ) as children_mock,
+        ):
+            external_eval_module.run_external_eval_config(str(config.id))
+            reloaded = ExternalEvalConfig.no_workspace_objects.get(pk=config.pk)
+            assert reloaded.status == StatusChoices.FAILED
+            assert reloaded.error_message
+            bill_mock.assert_not_called()
+            children_mock.assert_not_called()
+
+            # Direct composite helper call also rejects before billing or children.
+            with pytest.raises(SsrfBlocked):
+                external_eval_module._execute_composite_on_external_platform(reloaded)
+            bill_mock.assert_not_called()
+            children_mock.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_run_external_eval_config_allows_private_host_with_optin_and_bills_once(
+        self, organization, workspace, langfuse_eval_template, fake_dns, monkeypatch
+    ):
+        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        config = ExternalEvalConfig.objects.create(
+            organization=organization,
+            workspace=workspace,
+            eval_template=langfuse_eval_template,
+            name="seeded-private-optin",
+            mapping={"input": "a", "output": "b"},
+            platform=PlatformChoices.LANGFUSE,
+            credentials={
+                "langfuse_secret_key": "sk-lf-test",
+                "langfuse_public_key": "pk-lf-test",
+                "langfuse_host": "https://rebound.langfuse.example",
+                "trace_id": "trace-1",
+                "span_id": "span-1",
+            },
+            status=StatusChoices.PENDING,
+        )
+        fake_log_row = Mock(
+            status=APICallStatusChoices.PROCESSING.value, log_id="log-1"
+        )
+        fake_runner = Mock()
+        fake_runner._create_eval_instance.return_value = Mock()
+        fake_runner.map_fields.return_value = {"input": "a", "output": "b"}
+
+        with contextlib.ExitStack() as stack:
+            if importlib.util.find_spec("ee.usage.services.metering") is not None:
+                stack.enter_context(
+                    patch(
+                        "ee.usage.services.metering.check_usage",
+                        return_value=Mock(allowed=True),
+                    )
+                )
+            deduct_mock = stack.enter_context(
+                patch.object(
+                    external_eval_module,
+                    "log_and_deduct_cost_for_api_request",
+                    return_value=fake_log_row,
+                )
+            )
+            usage_mock = stack.enter_context(
+                patch.object(external_eval_module, "_emit_external_eval_usage")
+            )
+            stack.enter_context(
+                patch.object(
+                    external_eval_module, "_is_jev_evaluator", return_value=False
+                )
+            )
+            stack.enter_context(
+                patch.object(
+                    external_eval_module, "EvaluationRunner", return_value=fake_runner
+                )
+            )
+            stack.enter_context(
+                patch("evaluations.engine.registry.get_eval_class", return_value=Mock())
+            )
+            stack.enter_context(
+                patch.object(
+                    external_eval_module,
+                    "_run_external_platform_evaluation",
+                    return_value={"value": "Passed", "reason": "ok"},
+                )
+            )
+            langfuse_cls = stack.enter_context(patch("langfuse.Langfuse"))
+            external_eval_module.run_external_eval_config(str(config.id))
+
+        reloaded = ExternalEvalConfig.no_workspace_objects.get(pk=config.pk)
+        assert reloaded.status == StatusChoices.COMPLETED
+        assert "langfuse_secret_key" not in reloaded.credentials
+        deduct_mock.assert_called_once()
+        usage_mock.assert_called_once()
+        langfuse_cls.assert_called_once()
+
+        http_client = langfuse_cls.call_args.kwargs["httpx_client"]
+        assert isinstance(http_client, httpx.Client)
+        assert http_client.follow_redirects is False
+        backend = http_client._transport._pool._network_backend
+        assert isinstance(backend, _PinnedBackend)
+        assert backend._allow_private is True
+
+        seen: list[tuple[str, int]] = []
+
+        def fake_connect_tcp(self, host, port, **connect_kwargs):
+            seen.append((host, port))
+            raise _Connected(host)
+
+        monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", fake_connect_tcp)
+        try:
+            with pytest.raises(SsrfBlocked):
+                http_client.get("http://127.0.0.1:3000/api/public/scores")
+            with pytest.raises(SsrfBlocked):
+                http_client.get("http://169.254.169.254/latest/meta-data/")
+            assert seen == []
+
+            with pytest.raises(_Connected):
+                http_client.get("https://rebound.langfuse.example/api/public/scores")
+            assert seen == [("10.0.0.8", 443)]
+        finally:
+            http_client.close()
+
+    @pytest.mark.parametrize(
+        "stored_host",
+        [
+            "http://127.0.0.1:3000",
+            "http://localhost:3000",
+            "http://169.254.169.254",
+            "http://metadata.google.internal",
+        ],
+    )
+    @pytest.mark.django_db(transaction=True)
+    def test_run_external_eval_config_with_private_optin_still_blocks_never_allowed_before_billing(
+        self,
+        organization,
+        workspace,
+        langfuse_eval_template,
+        fake_dns,
+        monkeypatch,
+        stored_host,
+    ):
+        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        config = ExternalEvalConfig.objects.create(
+            organization=organization,
+            workspace=workspace,
+            eval_template=langfuse_eval_template,
+            name="seeded-never-optin",
+            mapping={"input": "a", "output": "b"},
+            platform=PlatformChoices.LANGFUSE,
+            credentials={
+                "langfuse_secret_key": "sk-lf-test",
+                "langfuse_public_key": "pk-lf-test",
+                "langfuse_host": "https://langfuse.public.example",
+                "trace_id": "trace-1",
+                "span_id": "span-1",
+            },
+            status=StatusChoices.PENDING,
+        )
+        ExternalEvalConfig.no_workspace_objects.filter(pk=config.pk).update(
+            credentials={**config.credentials, "langfuse_host": stored_host}
+        )
+
+        with (
+            patch.object(
+                external_eval_module, "_log_and_deduct_cost_for_external_eval"
+            ) as bill_mock,
+            patch.object(external_eval_module, "EvaluationRunner") as runner_cls,
+        ):
+            external_eval_module.run_external_eval_config(str(config.id))
+
+        reloaded = ExternalEvalConfig.no_workspace_objects.get(pk=config.pk)
+        assert reloaded.status == StatusChoices.FAILED
+        bill_mock.assert_not_called()
+        runner_cls.assert_not_called()
+
+    @pytest.mark.django_db(transaction=True)
+    def test_run_external_eval_config_managed_cloud_blocks_private_host_before_billing(
+        self, organization, workspace, langfuse_eval_template, fake_dns, monkeypatch
+    ):
+        monkeypatch.setenv("INTEGRATIONS_ALLOW_PRIVATE_HOST_URLS", "true")
+        monkeypatch.setenv("CLOUD_DEPLOYMENT", "US")
+        config = ExternalEvalConfig.objects.create(
+            organization=organization,
+            workspace=workspace,
+            eval_template=langfuse_eval_template,
+            name="seeded-cloud-blocked",
+            mapping={"input": "a", "output": "b"},
+            platform=PlatformChoices.LANGFUSE,
+            credentials={
+                "langfuse_secret_key": "sk-lf-test",
+                "langfuse_public_key": "pk-lf-test",
+                "langfuse_host": "https://langfuse.public.example",
+                "trace_id": "trace-1",
+                "span_id": "span-1",
+            },
+            status=StatusChoices.PENDING,
+        )
+        ExternalEvalConfig.no_workspace_objects.filter(pk=config.pk).update(
+            credentials={**config.credentials, "langfuse_host": "http://10.0.0.8:3000"}
+        )
+
+        with (
+            patch.object(
+                external_eval_module, "_log_and_deduct_cost_for_external_eval"
+            ) as bill_mock,
+            patch.object(external_eval_module, "EvaluationRunner") as runner_cls,
+        ):
+            external_eval_module.run_external_eval_config(str(config.id))
+
+        reloaded = ExternalEvalConfig.no_workspace_objects.get(pk=config.pk)
+        assert reloaded.status == StatusChoices.FAILED
+        bill_mock.assert_not_called()
+        runner_cls.assert_not_called()

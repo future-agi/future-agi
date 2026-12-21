@@ -304,14 +304,17 @@ def record_attempt(
     score_refs=(),
     prompt_evidence=None,
     graph_outputs=None,
+    recorded_trace=None,
 ):
     """Seal real execution/evaluation evidence once; conflicting replays fail.
 
     For a completed output, every pinned evaluator must have an explicit
     assessed/not_assessed/error/etc reference before sealing. This prevents
     late evaluation from silently overwriting an immutable terminal receipt.
-    Trace IDs are actual provider/worker evidence, never invented here; P07
-    independently checks project authorization and the root's run-id stamp.
+    When OTEL is enabled, trace IDs are actual provider/worker evidence and are
+    never invented here; P07 independently checks project authorization and the
+    root's run-id stamp. When OTEL is disabled, deterministic recorded_trace
+    fallback IDs and payloads may be persisted on prompt items.
     """
     dataset, run, binding = _bound_run(dataset, run_id)
     link = _example(binding, run, snapshot_row_id, trial_number)
@@ -360,7 +363,25 @@ def record_attempt(
         from model_hub.services.stored_graph_evaluations import carried_graph_evidence
 
         graph_evidence = carried_graph_evidence(item, graph_outputs)
-    return record_run_item_result(
+    from model_hub.services.experiment_run_traces import (
+        deterministic_recorded_trace_ids,
+        is_otel_enabled,
+        record_item_recorded_trace,
+    )
+
+    otel_enabled = is_otel_enabled()
+    should_record_fallback = isinstance(recorded_trace, dict) or (
+        not otel_enabled and (prompt_evidence is not None or bool(trace_id))
+    )
+    effective_trace_id = trace_id
+    effective_root_span_id = root_span_id
+    if should_record_fallback and not effective_trace_id:
+        effective_trace_id, det_span_id = deterministic_recorded_trace_ids(
+            run.id, item.example_id, trial_number
+        )
+        effective_root_span_id = effective_root_span_id or det_span_id
+
+    recorded_item = record_run_item_result(
         item_id=item.id,
         organization_id=dataset.organization_id,
         workspace_id=dataset.workspace_id,
@@ -368,8 +389,8 @@ def record_attempt(
         receipt_key=key,
         output=output,
         error=error,
-        trace_id=trace_id,
-        root_span_id=root_span_id,
+        trace_id=effective_trace_id,
+        root_span_id=effective_root_span_id,
         latency_ms=latency_ms,
         token_usage=token_usage,
         cost=cost,
@@ -377,6 +398,19 @@ def record_attempt(
         prompt_evidence=prompt_evidence,
         graph_evidence=graph_evidence,
     )
+    if should_record_fallback:
+        prompt_model = (
+            prompt_evidence.get("model") if isinstance(prompt_evidence, dict) else None
+        )
+        record_item_recorded_trace(
+            recorded_item,
+            recorded_trace=(
+                recorded_trace if isinstance(recorded_trace, dict) else None
+            ),
+            model=prompt_model,
+            lock=False,
+        )
+    return recorded_item
 
 
 @force_primary()

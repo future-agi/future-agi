@@ -406,6 +406,185 @@ def test_an_unreadable_builder_ledger_is_logged_with_its_path(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("source", ["cli", "builder"])
+@pytest.mark.parametrize(
+    "bad_stages", [[], [{"stage": "bad", "models": ["unpriced-model"], "tokens_in": 1}]]
+)
+def test_guest_total_cannot_erase_billable_authoring(
+    organization, monkeypatch, source, bad_stages
+):
+    from simulate.services import harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    job = _job(organization)
+    stage = {
+        "stage": "build",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1000,
+        "tokens_out": 1000,
+    }
+    _record_harness_spend(job, **{source: _ledger(1, stage)})
+    _record_harness_spend(job, **{source: _ledger(1000000, *bad_stages)})
+    # The forged total has fewer stage tokens, so it reads as a restarted process: the
+    # billable snapshot is archived and still billed, never replaced.
+    kept = _spend(job)["attempts"]["1"]
+    assert stage in kept["stages"]
+    assert kept["completed_sources"][source][0]["stages"] == [stage]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "bad_stage",
+    [
+        None,
+        {"stage": "bad", "tokens_in": -1},
+        {"stage": "bad", "models": ["unpriced-model"], "tokens_in": 1},
+    ],
+)
+def test_cleanup_bills_valid_siblings_and_replays_same_events(
+    organization, monkeypatch, django_capture_on_commit_callbacks, bad_stage
+):
+    from django.utils import timezone
+
+    from ee.usage.services import emitter
+    from simulate.services import harness_usage
+    from simulate.services.hosted_harness import register_attempt
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    events = []
+    monkeypatch.setattr(emitter, "emit", events.append)
+    job = _job(organization)
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    ).attempt
+    stage = {
+        "stage": "build",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1000,
+        "tokens_out": 1000,
+    }
+    _record_harness_spend(job, cli=_ledger(1, stage, bad_stage))
+    attempt.cleanup_verified_at = timezone.now()
+    attempt.save(update_fields=["cleanup_verified_at"])
+    with django_capture_on_commit_callbacks(execute=True):
+        harness_usage.replay_harness_usage(attempt)
+    attempt.refresh_from_db()
+    assert [
+        record["stage"] for record in attempt.authoring_usage_report["records"]
+    ] == ["build"]
+    first = [event for event in events if event.event_type == "harness_authoring"]
+    assert len(first) == 1
+    assert first[0].properties["input_tokens"] == 1000
+    with django_capture_on_commit_callbacks(execute=True):
+        harness_usage.replay_harness_usage(attempt)
+    billed = [event for event in events if event.event_type == "harness_authoring"]
+    assert len(billed) == 2
+    assert billed[0].event_id == billed[1].event_id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("ledger_path", ["authoring/cost.json", "builder-cost.json"])
+def test_overwritten_spend_file_keeps_charge_through_cleanup(
+    organization, monkeypatch, tmp_path, django_capture_on_commit_callbacks, ledger_path
+):
+    """Poll real files, overwrite the guest report, then run cleanup and its seal."""
+    import json
+    from types import SimpleNamespace
+
+    from ee.usage.services import emitter
+    from simulate.models import HostedHarnessCleanupReceipt
+    from simulate.services import harness_usage
+    from simulate.services.hosted_harness import record_cleanup, register_attempt
+    from simulate.services.hosted_harness_gateway import _read_harness_spend
+    from simulate.tasks.hosted_harness_usage import seal_hosted_harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    events = []
+    monkeypatch.setattr(emitter, "emit", events.append)
+    monkeypatch.setattr(
+        seal_hosted_harness_usage,
+        "apply_async",
+        lambda args, **_: seal_hosted_harness_usage._original_func(*args),
+    )
+    job = _job(organization)
+    attempt = register_attempt(
+        job.id, endpoint_base_url="https://platform.example"
+    ).attempt
+    remote = f"/work/{ledger_path}"
+    files = {}
+    stage = {
+        "stage": "build",
+        "models": ["gemini-3.7-flash"],
+        "tokens_in": 1000,
+        "tokens_out": 1000,
+    }
+    files[remote] = json.dumps(_ledger(1, stage)).encode()
+    # Ledgers are read with bounded reads through the provider's exec.
+    sandbox = SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
+    _read_harness_spend(attempt, sandbox)
+    files[remote] = json.dumps(_ledger(1e12)).encode()
+    _read_harness_spend(attempt, sandbox)
+    with django_capture_on_commit_callbacks(execute=True):
+        record_cleanup(attempt.id, provider_ref="", verified_absent=True)
+    attempt.refresh_from_db()
+    records = attempt.authoring_usage_report["records"]
+    assert len(records) == 1
+    assert records[0]["tokens_in"] == 1000
+    assert records[0]["credits"] > 0
+    first = [event for event in events if event.event_type == "harness_authoring"]
+    assert len(first) == 1
+    receipt = HostedHarnessCleanupReceipt.no_workspace_objects.get(attempt=attempt)
+    assert receipt.details["usage_sealed_at"]
+    with django_capture_on_commit_callbacks(execute=True):
+        seal_hosted_harness_usage._original_func(str(attempt.id))
+    again = [event for event in events if event.event_type == "harness_authoring"]
+    assert len(again) == 2
+    assert first[0].event_id == again[1].event_id
+
+
+@pytest.mark.django_db
+def test_combined_stage_collisions_and_duplicates_keep_each_sources_bill(
+    organization, monkeypatch
+):
+    from simulate.services import harness_usage
+
+    monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    job = _job(organization)
+    stage = {"stage": "build", "models": ["gemini-3.7-flash"], "tokens_in": 1000}
+    _record_harness_spend(
+        job,
+        cli=_ledger(1, stage, {**stage, "stage": "chat:build"}),
+        builder=_ledger(1, {**stage, "stage": " build "}, {**stage, "tokens_in": 2000}),
+    )
+    kept = _spend(job)["attempts"]["1"]
+    records, errors = harness_usage.priced_authoring_records(kept)
+    assert {r["stage"]: r["tokens_in"] for r in records} == {
+        "build": 1000,
+        "chat:build": 1000,
+        "chat:chat:build": 2000,
+    }
+    assert errors == [{"index": 3, "code": "authoring_stage_repeated"}]
+    _record_harness_spend(
+        job, cli=_ledger(1e12), builder=_ledger(0.1, {**stage, "tokens_in": 3000})
+    )
+    now = _spend(job)["attempts"]["1"]
+    # The CLI's forged total with no stages is a restart: its billable ledger is archived.
+    assert now["completed_sources"]["cli"] == [kept["sources"]["cli"]]
+    assert now["sources"]["builder"]["stages"][0]["tokens_in"] == 3000
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("total", [float("nan"), float("inf"), -1])
+def test_nonfinite_or_negative_totals_do_not_poison_persisted_spend(
+    organization, total
+):
+    job = _job(organization)
+    _record_harness_spend(job, cli=_ledger(1, _CLI_STAGE))
+    _record_harness_spend(job, cli=_ledger(total))
+    assert _spend(job)["total_usd"] == 1
+
+
+@pytest.mark.django_db
 def test_an_oversized_ledger_is_never_read_past_its_limit(organization, monkeypatch):
     """The guest can grow its ledger without bound; cleanup reads at most the limit."""
     from simulate.services.hosted_harness_gateway import _GUEST_RECORD_MAX_BYTES
@@ -421,3 +600,277 @@ def test_an_oversized_ledger_is_never_read_past_its_limit(organization, monkeypa
     ]
     assert all(one.count == _GUEST_RECORD_MAX_BYTES + 1 for one in reads)
     assert _spend(job)["total_usd"] == 0.42
+
+
+def test_snapshot_regressed_detects_equal_dollar_reset_on_unpriced_turns_and_tokens():
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 50,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    reset_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 500,
+                "tokens_out": 150,
+                "tokens_cached": 60,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    assert _snapshot_regressed(reset_unpriced, kept_unpriced) is True
+
+    same_read = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 50,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    assert _snapshot_regressed(same_read, kept_unpriced) is False
+
+    grown_read = {
+        "total_usd": 0.0,
+        "unpriced_turns": 3,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 600,
+                "tokens_out": 200,
+                "tokens_cached": 50,
+                "usd": 0.0,
+                "turns": 3,
+            }
+        ],
+    }
+    assert _snapshot_regressed(grown_read, kept_unpriced) is False
+
+
+@pytest.mark.parametrize(
+    ("counter", "lower_value"),
+    [
+        ("tokens_in", 100),
+        ("tokens_out", 40),
+        ("tokens_cached", 10),
+    ],
+)
+def test_snapshot_regressed_detects_equal_dollar_token_counter_drop(
+    counter, lower_value
+):
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept = {
+        "total_usd": 0.5,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "build",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 50,
+                "usd": 0.5,
+                "turns": 2,
+            }
+        ],
+    }
+    regressed_stage = {**kept["stages"][0], counter: lower_value}
+    regressed = {**kept, "stages": [regressed_stage]}
+    assert _snapshot_regressed(regressed, kept) is True
+
+
+@pytest.mark.django_db
+def test_record_harness_spend_archives_equal_total_resets(organization):
+    # (a) Equal $0 total with unpriced_turns 2 -> 0 and the same non-empty stage
+    # list (even with higher tokens on the second read) archives prior snapshot.
+    job_unpriced = _job(organization)
+    first_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 2,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 400,
+                "tokens_out": 120,
+                "tokens_cached": 0,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    second_unpriced = {
+        "total_usd": 0.0,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 600,
+                "tokens_out": 180,
+                "tokens_cached": 20,
+                "usd": 0.0,
+                "turns": 2,
+            }
+        ],
+    }
+    _record_harness_spend(job_unpriced, cli=first_unpriced)
+    _record_harness_spend(job_unpriced, cli=second_unpriced)
+    spend_unpriced = _spend(job_unpriced)
+    assert spend_unpriced["total_usd"] == 0.0
+    assert spend_unpriced["unpriced_turns"] == 2
+    assert spend_unpriced["attempts"]["1"]["completed_sources"]["cli"] == [
+        first_unpriced
+    ]
+
+    # (b) Equal $0.50 total with tokens_in drop archives prior snapshot and sums totals.
+    job_tokens, _ = create_hosted_job(
+        organization,
+        _payload(metadata={}),
+        idempotency_key="harness-spend-tokens-drop",
+    )
+    first_tokens = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 500,
+                "tokens_out": 100,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 3,
+            }
+        ],
+    }
+    second_tokens = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 100,
+                "tokens_out": 100,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 3,
+            }
+        ],
+    }
+    _record_harness_spend(job_tokens, cli=first_tokens)
+    _record_harness_spend(job_tokens, cli=second_tokens)
+    spend_tokens = _spend(job_tokens)
+    assert spend_tokens["total_usd"] == 1.0
+    assert spend_tokens["attempts"]["1"]["completed_sources"]["cli"] == [first_tokens]
+    assert spend_tokens["attempts"]["1"]["stages"] == [
+        {
+            "stage": "understand-agent",
+            "tokens_in": 500,
+            "tokens_out": 100,
+            "tokens_cached": 0,
+            "usd": 0.5,
+            "turns": 3,
+        },
+        {
+            "stage": "understand-agent#r1",
+            "tokens_in": 100,
+            "tokens_out": 100,
+            "tokens_cached": 0,
+            "usd": 0.5,
+            "turns": 3,
+        },
+    ]
+
+    # (c) Isolated missing-stage-only case (same total_usd and same unpriced_turns).
+    job_missing, _ = create_hosted_job(
+        organization,
+        _payload(metadata={}),
+        idempotency_key="harness-spend-missing-stage",
+    )
+    first_missing = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 300,
+                "tokens_out": 80,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 2,
+            }
+        ],
+    }
+    second_missing = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "generate-world",
+                "tokens_in": 300,
+                "tokens_out": 80,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 2,
+            }
+        ],
+    }
+    _record_harness_spend(job_missing, cli=first_missing)
+    _record_harness_spend(job_missing, cli=second_missing)
+    spend_missing = _spend(job_missing)
+    assert spend_missing["total_usd"] == 1.0
+    assert spend_missing["attempts"]["1"]["completed_sources"]["cli"] == [first_missing]
+
+
+def test_snapshot_regressed_handles_overflow_int_without_raising():
+    """Oversized integer stage counters must not raise OverflowError on float()."""
+    from simulate.services.hosted_harness_gateway import _snapshot_regressed
+
+    kept = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 100,
+                "tokens_out": 50,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 1,
+            }
+        ],
+    }
+    fresh_huge = {
+        "total_usd": 0.5,
+        "unpriced_turns": 0,
+        "stages": [
+            {
+                "stage": "understand-agent",
+                "tokens_in": 10**400,
+                "tokens_out": 50,
+                "tokens_cached": 0,
+                "usd": 0.5,
+                "turns": 1,
+            }
+        ],
+    }
+    assert _snapshot_regressed(fresh_huge, kept) is False

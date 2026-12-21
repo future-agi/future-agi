@@ -194,10 +194,12 @@ def backfill_encrypted_monitor_webhooks(
             else sql.SQL(" FOR UPDATE")
         )
 
+    from accounts.services.hard_erase_sql import sql_authority
+
     updated = 0
     last_id: uuid.UUID | None = None
     while True:
-        with transaction.atomic(using=db_alias):
+        with transaction.atomic(using=db_alias), sql_authority(db_alias, "seal"):
             where_sql = sql.SQL("({pred})").format(pred=plaintext_pred)
             params: list[str | uuid.UUID | int] = [prefix_like] * len(columns)
             if last_id is not None:
@@ -351,6 +353,12 @@ class MonitorMetricTypeChoices(models.TextChoices):
     # numeric or star label, or the share holding one categorical option.
     ANNOTATION_SCORE = "annotation_score", "Feedback score"
     # RATE_LIMIT_ALERT = "rate_limit_alert", "Rate limit alert" # we don't have this data in the db yet, removed for now
+
+    # Topics: set on a topic page in Insights › Topics, evaluated from the
+    # Topics store (tracer.services.topics.alerts), never from ClickHouse.
+    TOPIC_MEASURE = "topic_measure", "Topic measure"
+    TOPIC_VOLUME = "topic_volume", "Topic volume"
+    TOPIC_NEW = "topic_new", "New topic"
 
 
 # The ``UserAlertMonitor.filters`` key that narrows a feedback-score monitor to

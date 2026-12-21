@@ -41,6 +41,7 @@ from .evidence_import import (
     EvidenceReproduceRun,
     HarnessScenarioLabel,
 )
+from .harness_authoring_meter import HarnessAuthoringKey, HarnessAuthoringRequest
 from .harness_benchmark import (
     BenchmarkAccessStatus,
     BenchmarkImportStatus,
@@ -108,6 +109,7 @@ from .readiness_fix import ReadinessFixRun
 from .rl_evaluation import RlEvaluation, RlEvaluationTrial
 from .rl_session import RlSession
 from .rl_training_run import RlTrainingRun
+from .run_calibration import RunVerdictOverride
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
 from .sandbox_slot import SandboxSlot
@@ -236,4 +238,14 @@ __all__ = [
     "ReadinessFixRun",
     "SandboxSlot",
     "SimulationRunPolicy",
+    "RunVerdictOverride",
 ]
+
+from .suite_schedule import SuiteSchedule, SuiteScheduleRun  # noqa: E402
+
+__all__ += ["SuiteSchedule", "SuiteScheduleRun"]
+
+from .harness_release import ReleaseVisibility  # noqa: E402
+from .harness_release_publishing import HarnessEnvironmentInstall  # noqa: E402
+
+__all__ += ["ReleaseVisibility", "HarnessEnvironmentInstall"]

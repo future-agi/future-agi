@@ -310,7 +310,7 @@ function TranscriptMode({
               </Stack>
             ))}
             <Box>
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {

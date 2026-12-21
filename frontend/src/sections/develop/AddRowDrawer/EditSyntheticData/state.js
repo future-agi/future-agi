@@ -16,6 +16,8 @@ export const useEditSyntheticDataStore = create((set) => ({
   syntheticGenerationError: null,
   setSyntheticGenerationError: (syntheticGenerationError) =>
     set({ syntheticGenerationError }),
+  failureReason: null,
+  setFailureReason: (failureReason) => set({ failureReason }),
 }));
 
 export const resetEditSyntheticStates = () => {
@@ -26,5 +28,6 @@ export const resetEditSyntheticStates = () => {
     openDatasetCreateOptions: false,
     failedToGenerateData: false,
     syntheticGenerationError: null,
+    failureReason: null,
   });
 };

@@ -138,7 +138,7 @@ class EvalTemplate(ModelBaseModel):
     eval_id = models.IntegerField(default=0)
     criteria = models.CharField(max_length=100000, blank=True, default="", null=True)
     choices = models.JSONField(default=list, blank=True, null=True)
-    multi_choice = models.BooleanField(default=False, null=True)
+    multi_choice = models.BooleanField(default=False, null=True, blank=True)
     model = models.CharField(max_length=255, null=True, blank=True)
     visible_ui = models.BooleanField(default=True)
     proxy_agi = models.BooleanField(default=True)
@@ -612,6 +612,7 @@ class EvalTemplateVersionManager(models.Manager):
         previous_default_version_id=None,
         *,
         make_default: bool = True,
+        test_mapping=_UNSET,
     ):
         """
         Create a new version for an eval template.
@@ -625,6 +626,11 @@ class EvalTemplateVersionManager(models.Manager):
         these fields). Pass make_default=False when saving a dataset column's
         own pinned version so the template's active default version is left
         unchanged.
+
+        ``test_mapping`` (the test panel's saved inputs, display state only)
+        defaults to the current default version's value, so a version made by
+        any save path keeps the mapping the user saved last (a composite's
+        defaults to None). Pass an explicit value (or None) to override.
         """
         from django.db import transaction
 
@@ -669,11 +675,25 @@ class EvalTemplateVersionManager(models.Manager):
             )
             next_version = (last_version or 0) + 1
 
+            if test_mapping is self._UNSET:
+                # Read under the template lock, before the default flag moves.
+                # A composite's test panel inputs are not saved with it.
+                test_mapping = (
+                    None
+                    if getattr(eval_template, "template_type", None) == "composite"
+                    else self.current_test_mapping(eval_template)
+                )
+
             if make_default:
                 self.filter(eval_template=eval_template, is_default=True).update(
                     is_default=False
                 )
 
+            from model_hub.services.jury_versions import snapshot_jury
+
+            config_snapshot = snapshot_jury(
+                eval_template, config_snapshot, created_source == "restore"
+            )
             version = self.create(
                 eval_template=eval_template,
                 version_number=next_version,
@@ -694,6 +714,7 @@ class EvalTemplateVersionManager(models.Manager):
                 multi_choice=multi_choice,
                 created_source=created_source,
                 previous_default_version_id=previous_default_version_id,
+                test_mapping=test_mapping,
             )
 
             return version
@@ -717,6 +738,16 @@ class EvalTemplateVersionManager(models.Manager):
                 .first()
             )
         return version
+
+    def current_test_mapping(self, eval_template):
+        """``test_mapping`` of the version ``get_default`` would return, in one
+        query: the flagged default, else the highest live version number."""
+        return (
+            self.filter(eval_template=eval_template, deleted=False)
+            .order_by("-is_default", "-version_number")
+            .values_list("test_mapping", flat=True)
+            .first()
+        )
 
     def get_defaults(self, eval_templates):
         """``get_default`` for each of many templates, in one query: the version
@@ -815,12 +846,13 @@ class EvalTemplateVersion(ModelBaseModel):
         related_name="eval_versions",
     )
 
-    # --- Column-level snapshot fields (TH-4787) ---
-    # These mirror the EvalTemplate columns that aren't part of `config`.
-    # Captured at version-creation time so a restore is lossless. All are
-    # nullable: NULL means "this version pre-dates the snapshot fix" — the
-    # restore views skip restoring NULL fields and leave the template's
-    # current value intact in that case.
+    # --- Column-level snapshot fields ---
+    # Mirror EvalTemplate columns outside `config` so restores are lossless.
+    # All are nullable on the version row: while the version-build rollout
+    # switch is off, NULL fields are skipped on restore; when on, NULL on
+    # nullable template columns overwrites the template as the version's own
+    # value, while non-nullable columns (error_localizer_enabled, eval_tags)
+    # still skip NULL.
     output_type_normalized = models.CharField(
         max_length=20,
         choices=EvalTemplate.OutputTypeNormalized.choices,
@@ -886,6 +918,17 @@ class EvalTemplateVersion(ModelBaseModel):
         help_text=(
             "Default version UUID replaced by an automated alignment pass; "
             "NULL for normal user-created versions."
+        ),
+    )
+    test_mapping = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text=(
+            "Test panel inputs saved with this version: the Tracing tab's "
+            "project, row type and variable mapping, and the Dataset tab's "
+            "variable mapping. Display state only, never read when grading. "
+            "NULL on versions saved before this existed."
         ),
     )
 

@@ -9,9 +9,11 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useForm, useWatch } from "react-hook-form";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import {
   AGENT_GRAPH_ID,
   AGENT_GRAPH_VERSION_ID,
@@ -70,7 +72,11 @@ const ConfigureStepHarness = () => {
 };
 
 describe("Run Experiment Configure step reads the agent list's snake_case keys", () => {
+  afterEach(() => setLaunchOverrideForTest(null));
   beforeEach(() => {
+    // Preserve the agent-version contract on the explicit feature-on surface;
+    // launch-default absence is covered by the launch registry tests.
+    setLaunchOverrideForTest({ launch: false });
     axiosGetMock.mockReset();
     axiosGetMock.mockImplementation((url) => {
       const path = String(url);
@@ -83,19 +89,26 @@ describe("Run Experiment Configure step reads the agent list's snake_case keys",
   });
 
   it("D14: an added agent carries its `active_version_id`, not the graph id, as agentVersion", async () => {
+    let releaseVersions;
+    const versionsResponse = new Promise((resolve) => { releaseVersions = resolve; });
+    const defaultGet = axiosGetMock.getMockImplementation();
+    axiosGetMock.mockImplementation((url, ...args) =>
+      String(url).endsWith(`/agent-playground/graphs/${AGENT_GRAPH_ID}/versions/`)
+        ? versionsResponse
+        : defaultGet(url, ...args),
+    );
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
     render(
       <QueryClientProvider client={client}>
-        <ConfigureStepHarness />
+        <MemoryRouter><ConfigureStepHarness /></MemoryRouter>
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByText("Add Prompt/Agents"));
     fireEvent.click(screen.getByText("Agent"));
     fireEvent.click(await screen.findByText("support-triage-agent"));
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    // Selecting an agent appends its run immediately; no second Add step.
 
     // The renderer now fetches this graph's versions for the version select.
     await waitFor(() =>
@@ -106,6 +119,15 @@ describe("Run Experiment Configure step reads the agent list's snake_case keys",
         expect.anything(),
       ),
     );
+    // Pin the selected id before the versions response can repair a missing
+    // preset by choosing its active version. Otherwise a camelCase regression
+    // in the graph-list read is masked by that later response.
+    try {
+      expect(screen.getByLabelText("agent version")).toHaveTextContent(AGENT_GRAPH_VERSION_ID);
+      expect(screen.getByLabelText("agent version")).not.toHaveTextContent(AGENT_GRAPH_ID);
+    } finally {
+      await act(async () => { releaseVersions({ data: graphVersionsResponse }); });
+    }
     // The version select resolves the pre-set id to its label once the
     // versions arrive; a graph id never matches and leaves the placeholder.
     expect(await screen.findByText("v3")).toBeInTheDocument();

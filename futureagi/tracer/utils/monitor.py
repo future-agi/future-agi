@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Optional
 
@@ -61,6 +62,12 @@ _CONTENT_READS_PAUSED_CODE = "kill_switch"
 _SKIPPED_CHECK_MESSAGE_PREFIX = "Monitor check skipped"
 
 
+def monitor_eval_output(eval_template) -> str | None:
+    config = getattr(eval_template, "config", None)
+    output = config.get("output") if isinstance(config, dict) else None
+    return _EVAL_OUTPUT_TYPE_MAP.get(output) if isinstance(output, str) else None
+
+
 def uses_choice_threshold(eval_template) -> bool:
     """True when the eval's alert metric is the share of one chosen label.
 
@@ -80,6 +87,11 @@ class MonitorConfigError(Exception):
     """Monitor misconfiguration (e.g. deleted eval config); not retryable."""
 
 
+# Topic alerts (Insights › Topics) are evaluated by
+# tracer.services.topics.alerts.process_topic_monitor from the Topics store.
+TOPIC_METRIC_TYPES = ("topic_measure", "topic_volume", "topic_new")
+
+
 def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryBuilder":
     """Construct the routed MONITOR_METRICS builder from a monitor instance."""
     # Monitors are project-scoped (the REST serializer and UI require one); a
@@ -88,6 +100,8 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
     # monitor reports this cause, not a missing eval config.
     if monitor.project_id is None:
         raise MonitorConfigError(get_error_message("MONITOR_PROJECT_REQUIRED"))
+    if monitor.metric_type in TOPIC_METRIC_TYPES:
+        raise MonitorConfigError("Topic alerts are drawn on their topic page.")
 
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import (
@@ -110,9 +124,7 @@ def build_monitor_ch_builder(monitor: UserAlertMonitor) -> "MonitorMetricsQueryB
             # ValidationError = non-UUID junk in the free CharField ``metric``
             # — a permanent misconfig, not a transient failure to retry.
             raise MonitorConfigError(f"Eval config {monitor.metric} not found") from e
-        raw_output = custom_eval_config.eval_template.config.get("output")
-        # Normalize the stored EvalOutputType value to the builder's key.
-        eval_output_type = _EVAL_OUTPUT_TYPE_MAP.get(raw_output)
+        eval_output_type = monitor_eval_output(custom_eval_config.eval_template)
         if eval_output_type is None:
             raise MonitorConfigError(f"Eval config {monitor.metric} has no output type")
         eval_config_id = str(monitor.metric)
@@ -504,6 +516,17 @@ def process_monitor_task(monitor_id: str, now_iso: str) -> None:
 
 def _process_monitor(monitor: UserAlertMonitor, now: datetime) -> None:
     """Processes a single monitor."""
+    if monitor.metric_type in TOPIC_METRIC_TYPES:
+        # Topic alerts read the Topics store, never a ClickHouse builder.
+        process_topic_monitor: Callable[[UserAlertMonitor, datetime], None] | None
+        try:
+            from tracer.services.topics.alerts import process_topic_monitor
+        except ImportError:
+            process_topic_monitor = None
+        if process_topic_monitor is None:
+            raise MonitorConfigError("Topic alerts are not available in this build.")
+        return process_topic_monitor(monitor, now)
+
     if monitor.metric_type == MonitorMetricTypeChoices.DERIVED_METRIC:
         from tracer.services.derived_metrics.integrations import process_derived_monitor
 

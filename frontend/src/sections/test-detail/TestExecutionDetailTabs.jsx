@@ -22,7 +22,7 @@ const TestExecutionDetailTabsComponent = ({
 
   const { executionId } = useParams();
 
-  const { disabled, reason } = useFixMyAgentBlocked(executionId);
+  const { disabled, reason, checking } = useFixMyAgentBlocked(executionId);
 
   const { setOpenSection } = useFixMyAgentDrawerStoreShallow((s) => ({
     setOpenSection: s.setOpenSection,
@@ -68,7 +68,7 @@ const TestExecutionDetailTabsComponent = ({
       </Tabs>
 
       <CustomTooltip
-        show={disabled}
+        show={disabled && Boolean(reason)}
         title={reason}
         placement="bottom"
         arrow
@@ -80,6 +80,7 @@ const TestExecutionDetailTabsComponent = ({
             variant="contained"
             color="primary"
             size="small"
+            aria-busy={checking || undefined}
             startIcon={<SvgColor src="/assets/icons/navbar/ic_optimize.svg" />}
             onClick={() => {
               setFixMyAgentDrawerOpen(true);

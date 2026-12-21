@@ -1,5 +1,7 @@
 import hashlib
 import re
+import secrets
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 import structlog
@@ -16,7 +18,10 @@ from agentcc.services.gateway_client import (
     get_gateway_client,
 )
 from agentcc.services.key_metadata import (
+    PLATFORM_BYOK_RELAY,
     PLATFORM_SPEECH_RELAY,
+    platform_byok_marker,
+    platform_byok_relay,
     platform_key_metadata,
     platform_speech_relay,
 )
@@ -137,6 +142,13 @@ def _compensating_disable_gateway_key(
     return False
 
 
+def _is_platform_byok_key(key) -> bool:
+    """Whether ``key`` is an org-bound platform BYOK relay key."""
+    return bool(getattr(key, "is_platform_key", False)) and platform_byok_relay(
+        key.metadata, key.gateway_key_id
+    )
+
+
 def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
     """Notify the gateway of the committed state of an ``AgentccAPIKey`` row.
 
@@ -168,10 +180,12 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
         return True
 
     marked = platform_speech_relay(key.metadata, key.gateway_key_id)
+    byok_marked = _is_platform_byok_key(key)
     gw_metadata = platform_key_metadata(
         key.metadata or {},
         key.organization_id,
         speech_relay=marked,
+        byok_relay=byok_marked,
     )
     try:
         client.update_key(
@@ -186,7 +200,10 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
     except GatewayClientError as exc:
         if exc.status_code == 404 and key.key_hash:
             try:
-                client.import_keys([gateway_key_payload(key)])
+                server_meta = server_metadata_for_keys([key]).get(key.pk)
+                client.import_keys(
+                    [gateway_key_payload(key, server_metadata=server_meta)]
+                )
                 return True
             except GatewayClientError:
                 logger.warning("gateway_key_notify_failed", key_id=gateway_key_id)
@@ -237,6 +254,9 @@ BULK_KEY_VALUE_FIELDS = (
     "expires_at",
     "organization_id",
     "user_id",
+    "previous_key_hash",
+    "previous_key_expires_at",
+    "is_platform_key",
 )
 
 
@@ -244,34 +264,79 @@ class BulkKeyRow:
     """Lightweight attribute view over projected bulk-export values."""
 
     __slots__ = BULK_KEY_VALUE_FIELDS
+    id: Any
 
     def __init__(self, **fields):
         for field in BULK_KEY_VALUE_FIELDS:
             setattr(self, field, fields[field])
 
+    @property
+    def pk(self) -> Any:
+        return self.id
 
-def gateway_key_payload(key):
+
+def server_metadata_for_keys(keys) -> dict[Any, dict[str, Any]]:
+    """Merged server-owned reserved metadata ``{key.pk: entries}`` for EE
+    agent keys and deployment-grant keys among ``keys``."""
+    key_list = list(keys)
+    if not key_list:
+        return {}
+    from agentcc.services import deployment_grants, ee_agent_key_policy
+
+    merged = ee_agent_key_policy.payload_metadata(key_list)
+    for pk, entries in deployment_grants.payload_metadata(key_list).items():
+        merged[pk] = {**merged.get(pk, {}), **entries}
+    return merged
+
+
+def _server_entries(server_metadata) -> dict:
+    """The entries of ``server_metadata`` a key may carry: every one but
+    org_id and user_id, which come only from the key's own organization and
+    user."""
+    return {
+        name: value
+        for name, value in (server_metadata or {}).items()
+        if name not in ("org_id", "user_id")
+    }
+
+
+def gateway_key_payload(key, *, server_metadata=None):
     """A stored key as the gateway loads it by hash (its ``SyncedKey``).
 
     Startup sync pulls these from the bulk endpoint and Sync pushes them; the
-    raw key never leaves Django.
+    raw key never leaves Django. ``server_metadata`` is reserved entries the
+    platform sets on the key from records no tenant can write; they are added
+    to the stored metadata after it is cleaned and never set org_id or
+    user_id.
     """
     # A stored org_id, user_id or reserved name never reaches the gateway:
     # org_id is always the key's own organization and user_id the key's own
     # user, so a sync rebuilds the key with the person it was created for.
-    # The platform's speech marker is the one reserved entry sent, and only
-    # when the stored value is the platform's own for this key.
+    # The platform's speech marker is the one reserved entry sent from the
+    # stored metadata, and only when the stored value is the platform's own
+    # for this key; other reserved entries come only from server_metadata.
     metadata = _stringify_metadata(
-        platform_key_metadata(
-            key.metadata or {},
-            key.organization_id,
-            user_id=key.user_id,
-            speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
-        )
+        {
+            **_server_entries(server_metadata),
+            **platform_key_metadata(
+                key.metadata or {},
+                key.organization_id,
+                user_id=key.user_id,
+                speech_relay=platform_speech_relay(key.metadata, key.gateway_key_id),
+                byok_relay=_is_platform_byok_key(key),
+            ),
+        }
     )
+    if isinstance(server_metadata, dict) and server_metadata:
+        for k, v in _stringify_metadata(server_metadata).items():
+            if k not in ("org_id", "user_id"):
+                metadata[k] = v
     created_at = getattr(key, "created_at", None)
     return {
         "id": key.gateway_key_id,
+        # Omit key_type on customer keys: new gateways default missing key_type
+        # to "byok" and older gateways reject unknown fields on /-/keys/sync.
+        # Only registered internal key sources send "key_type": "internal".
         "name": key.name,
         "owner": key.owner,
         "key_hash": key.key_hash,
@@ -282,7 +347,28 @@ def gateway_key_payload(key):
         "metadata_enforcement": key.metadata_enforcement,
         "created_at": created_at.isoformat() if created_at else None,
         "expires_at": key.expires_at.isoformat() if key.expires_at else None,
+        **_previous_secret_payload(key),
     }
+
+
+def _previous_secret_payload(key):
+    """The rotation fields of a key's gateway payload (TH-14033).
+
+    ``previous_key_expires_at`` is sent once the key has been rotated: it tells
+    the gateway the key's hash was replaced in place, so an additive push
+    swaps the hash under the same key ID instead of refusing the ID as taken.
+    ``previous_key_hash`` is sent only while a previous secret is held; the
+    gateway accepts that hash until the expiry, and rejects it after the
+    expiry on its own clock even when no later sync reaches it.
+    """
+    expires_at = getattr(key, "previous_key_expires_at", None)
+    if expires_at is None:
+        return {}
+    payload = {"previous_key_expires_at": expires_at.isoformat()}
+    previous_hash = getattr(key, "previous_key_hash", "") or ""
+    if previous_hash:
+        payload["previous_key_hash"] = previous_hash
+    return payload
 
 
 def _is_same_key(local_key, key_hash="", key_prefix=""):
@@ -292,10 +378,14 @@ def _is_same_key(local_key, key_hash="", key_prefix=""):
     ID alone does not make two keys the same. The hash settles it when both
     sides have one; otherwise the display prefix, a weak but free signal.
     """
+    # A rotated key is still the same key under the secret it replaced: a
+    # gateway the rotation has not reached yet describes it by that secret.
     if local_key.key_hash and key_hash:
-        return local_key.key_hash == key_hash
+        previous_hash = getattr(local_key, "previous_key_hash", "") or ""
+        return key_hash in {local_key.key_hash, previous_hash} - {""}
     if local_key.key_prefix and key_prefix:
-        return local_key.key_prefix == key_prefix
+        previous_prefix = getattr(local_key, "previous_key_prefix", "") or ""
+        return key_prefix in {local_key.key_prefix, previous_prefix} - {""}
     return True
 
 
@@ -309,6 +399,12 @@ def provision_key(
     metadata=None,
     organization=None,
     metadata_enforcement="off",
+    *,
+    server_metadata=None,
+    expires_at=None,
+    byok_relay=False,
+    is_platform_key=False,
+    encrypt_raw_key=False,
 ):
     """
     Create an API key on the Go gateway and store the reference locally.
@@ -333,10 +429,17 @@ def provision_key(
         owner=owner,
         models=models,
         providers=providers,
-        metadata=platform_key_metadata(
-            metadata, org.id if org else None, user_id=user.pk if user else None
-        ),
+        metadata={
+            **_server_entries(server_metadata),
+            **platform_key_metadata(
+                metadata,
+                org.id if org else None,
+                user_id=user.pk if user else None,
+                byok_relay=byok_relay,
+            ),
+        },
         metadata_enforcement=metadata_enforcement,
+        expires_at=expires_at,
     )
 
     raw_key = result.get("key", "")
@@ -374,6 +477,17 @@ def provision_key(
                         "Upgrade the gateway so it issues unique key ids, then try again."
                     )
 
+            stored_metadata = dict(gw_metadata)
+            if byok_relay and gateway_key_id:
+                stored_metadata[PLATFORM_BYOK_RELAY] = platform_byok_marker(
+                    gateway_key_id
+                )
+            encrypted_raw = None
+            if encrypt_raw_key and raw_key:
+                from integrations.services.credentials import CredentialManager
+
+                encrypted_raw = CredentialManager.encrypt({"api_key": raw_key})
+
             api_key, created = AgentccAPIKey.no_workspace_objects.update_or_create(
                 gateway_key_id=result["id"],
                 defaults={
@@ -388,9 +502,12 @@ def provision_key(
                     "status": AgentccAPIKey.ACTIVE,
                     "allowed_models": result.get("models") or [],
                     "allowed_providers": result.get("providers") or [],
-                    "metadata": gw_metadata,
+                    "metadata": stored_metadata,
                     "metadata_enforcement": metadata_enforcement,
+                    "is_platform_key": bool(is_platform_key),
+                    "encrypted_raw_key": encrypted_raw,
                     "deleted": False,
+                    **({"expires_at": expires_at} if expires_at is not None else {}),
                 },
             )
         # A workspace delete revokes its keys, deactivates the workspace, then
@@ -434,8 +551,12 @@ def update_key(api_key, **kwargs):
         # marker already on the key stays; the caller cannot add or drop it.
         # The gateway is sent "true"; the row keeps the platform's own value.
         marked = platform_speech_relay(api_key.metadata, api_key.gateway_key_id)
+        byok_marked = _is_platform_byok_key(api_key)
         gw_metadata = platform_key_metadata(
-            kwargs["metadata"], api_key.organization_id, speech_relay=marked
+            kwargs["metadata"],
+            api_key.organization_id,
+            speech_relay=marked,
+            byok_relay=byok_marked,
         )
         kwargs["metadata"] = platform_key_metadata(
             kwargs["metadata"], api_key.organization_id
@@ -443,6 +564,10 @@ def update_key(api_key, **kwargs):
         if marked:
             kwargs["metadata"][PLATFORM_SPEECH_RELAY] = api_key.metadata[
                 PLATFORM_SPEECH_RELAY
+            ]
+        if byok_marked:
+            kwargs["metadata"][PLATFORM_BYOK_RELAY] = api_key.metadata[
+                PLATFORM_BYOK_RELAY
             ]
     client = get_gateway_client()
     gw_kwargs = {}
@@ -573,6 +698,217 @@ def revoke_key(api_key):
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
     return api_key, gateway_failed
+
+
+# --- Secret rotation (TH-14033) -------------------------------------------
+
+# How long the secret a rotation replaced keeps working, by the grace period
+# names the API and the dashboard offer.
+SECRET_ROTATION_GRACE_PERIODS = {
+    "none": timedelta(0),
+    "1h": timedelta(hours=1),
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+}
+DEFAULT_SECRET_ROTATION_GRACE = "24h"
+
+# The gateway mints keys as sk-agentcc-<48 hex> and shows the first 12
+# characters (internal/auth/keystore.go generateKey, keyPrefix); a rotated
+# secret has the same shape, so it reads and validates like any other key.
+_GATEWAY_KEY_PREFIX = "sk-agentcc-"
+
+
+class SecretRotationRefused(Exception):
+    """The key cannot have its secret rotated in its current state."""
+
+
+# A rotated secret's display prefix shows six hex characters, not the one the
+# gateway's 12-character prefix leaves after "sk-agentcc-", so the current and
+# previous secret of a key can be told apart (it fits key_prefix's 20).
+_ROTATED_SECRET_PREFIX_LEN = len(_GATEWAY_KEY_PREFIX) + 6
+
+
+def _generate_gateway_secret(avoid_prefixes=()):
+    while True:
+        raw_key = _GATEWAY_KEY_PREFIX + secrets.token_hex(24)
+        key_prefix = raw_key[:_ROTATED_SECRET_PREFIX_LEN] + "..."
+        if key_prefix not in avoid_prefixes:
+            break
+    return raw_key, key_prefix, hashlib.sha256(raw_key.encode()).hexdigest()
+
+
+def _push_rotated_key(client, api_key) -> bool:
+    """Push a key's current secret state to the gateway, additively.
+
+    Returns False when the gateway could not be reached or refused it; the
+    gateway's next key sync pull then loads the same state, as for a revoke
+    the gateway missed.
+    """
+    # It runs after the rotation is committed: any failure here, not only a
+    # GatewayClientError (a transport error, a 2xx that is not JSON), is the
+    # gateway missing the change, never an error that loses the new secret.
+    try:
+        client.import_keys([gateway_key_payload(api_key)])
+    except Exception as exc:  # noqa: BLE001 - call into the gateway after the commit: logged, reported as gateway_failed
+        logger.exception(
+            "gateway_unreachable_on_secret_rotation",
+            key_id=api_key.gateway_key_id,
+            error_class=type(exc).__name__,
+            error_code=getattr(exc, "error_code", None),
+        )
+        return False
+    return True
+
+
+def rotate_key_secret(api_key, grace=DEFAULT_SECRET_ROTATION_GRACE):
+    """Replace a key's secret in place, keeping its ID and every setting.
+
+    The new secret is returned once and stored only as its hash. The secret
+    it replaces keeps working until the grace period ends; with no grace it
+    stops at once. Rotating again while a previous secret is held drops that
+    older secret immediately: at most one previous secret is kept.
+
+    Returns (api_key, raw_key, gateway_failed). As for a revoke, the change is
+    stored even when the gateway cannot be reached; ``gateway_failed`` is then
+    True and the gateway applies it on its next key sync.
+    """
+    if grace not in SECRET_ROTATION_GRACE_PERIODS:
+        raise ValueError(f"Unknown grace period: {grace}")
+    raw_key, key_prefix, key_hash = _generate_gateway_secret()
+    with transaction.atomic():
+        locked = (
+            AgentccAPIKey.no_workspace_objects.select_for_update()
+            .filter(pk=api_key.pk, deleted=False)
+            .first()
+        )
+        if locked is None:
+            raise SecretRotationRefused("API key not found")
+        now = timezone.now()
+        if locked.status != AgentccAPIKey.ACTIVE or (
+            locked.expires_at is not None and locked.expires_at <= now
+        ):
+            raise SecretRotationRefused(
+                "Only an active key can have its secret rotated"
+            )
+        if key_prefix == locked.key_prefix:
+            raw_key, key_prefix, key_hash = _generate_gateway_secret(
+                {locked.key_prefix}
+            )
+        grace_period = SECRET_ROTATION_GRACE_PERIODS[grace]
+        keep_previous = bool(grace_period) and bool(locked.key_hash)
+        locked.previous_key_hash = locked.key_hash if keep_previous else ""
+        locked.previous_key_prefix = locked.key_prefix
+        locked.previous_key_expires_at = now + grace_period
+        locked.key_hash = key_hash
+        locked.key_prefix = key_prefix
+        locked.secret_rotated_at = now
+        locked.save(
+            update_fields=[
+                "key_hash",
+                "key_prefix",
+                "previous_key_hash",
+                "previous_key_prefix",
+                "previous_key_expires_at",
+                "secret_rotated_at",
+                "updated_at",
+            ]
+        )
+    try:
+        client = get_gateway_client()
+    except Exception as exc:  # noqa: BLE001 - gateway client after the commit: logged, reported as gateway_failed
+        logger.exception(
+            "gateway_client_unavailable_on_secret_rotation",
+            key_id=locked.gateway_key_id,
+            error_class=type(exc).__name__,
+        )
+        return locked, raw_key, True
+    gateway_failed = not _push_rotated_key(client, locked)
+    return locked, raw_key, gateway_failed
+
+
+def end_previous_secret(api_key):
+    """End a rotated key's grace period now: its previous secret stops working.
+
+    Returns (api_key, gateway_failed). Raises SecretRotationRefused when the
+    key holds no previous secret that still works.
+    """
+    with transaction.atomic():
+        locked = (
+            AgentccAPIKey.no_workspace_objects.select_for_update()
+            .filter(pk=api_key.pk, deleted=False)
+            .first()
+        )
+        if locked is None:
+            raise SecretRotationRefused("API key not found")
+        now = timezone.now()
+        if not locked.previous_secret_active(now):
+            raise SecretRotationRefused("This key has no previous secret to end")
+        locked.previous_key_hash = ""
+        locked.previous_key_expires_at = now
+        locked.save(
+            update_fields=[
+                "previous_key_hash",
+                "previous_key_expires_at",
+                "updated_at",
+            ]
+        )
+    gateway_failed = not _push_rotated_key(get_gateway_client(), locked)
+    return locked, gateway_failed
+
+
+def expire_previous_secrets(now=None):
+    """Close the grace periods that have run out; returns how many.
+
+    The gateway already rejects a previous secret past its expiry on its own
+    clock. This clears the stored hash and writes the "grace period expired"
+    audit entry, once per rotation.
+    """
+    from accounts.models.audit_log import AuditAction, AuditScope
+    from tfc.utils.audit import log_audit
+
+    now = now or timezone.now()
+    closed = 0
+    # A revoked key's secrets both stopped at the revoke: no expiry to record.
+    due = AgentccAPIKey.no_workspace_objects.filter(
+        deleted=False,
+        status=AgentccAPIKey.ACTIVE,
+        previous_key_expires_at__lte=now,
+    ).exclude(previous_key_hash="")
+    for key_pk in due.values_list("pk", flat=True)[:1000]:
+        with transaction.atomic():
+            key = (
+                AgentccAPIKey.no_workspace_objects.select_for_update()
+                .filter(
+                    pk=key_pk,
+                    deleted=False,
+                    status=AgentccAPIKey.ACTIVE,
+                    previous_key_expires_at__lte=now,
+                )
+                .exclude(previous_key_hash="")
+                .first()
+            )
+            if key is None or key.previous_key_expires_at is None:
+                continue
+            key.previous_key_hash = ""
+            key.save(update_fields=["previous_key_hash", "updated_at"])
+            log_audit(
+                organization=key.organization,
+                action=AuditAction.GATEWAY_KEY_SECRET_GRACE_EXPIRED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=key.id,
+                changes={},
+                metadata={
+                    "key_prefix": key.key_prefix,
+                    "gateway_key_id": key.gateway_key_id,
+                    "previous_key_prefix": key.previous_key_prefix,
+                    "previous_key_expires_at": key.previous_key_expires_at.isoformat(),
+                    "actor_type": "system",
+                },
+                actor=None,
+            )
+            closed += 1
+    return closed
 
 
 # The gateway replica that answered did not hold the key, and wrote a durable
@@ -896,6 +1232,16 @@ def sync_keys(org=None):
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
                 _revoke_on_gateway(client, gateway_key_id)
+            elif (
+                local_key.status == AgentccAPIKey.ACTIVE
+                and local_key.key_hash
+                and local_key.secret_rotated_at is not None
+            ):
+                # A rotated key is pushed again on every sync, so a rotation
+                # the gateway missed reaches it. Comparing display prefixes
+                # cannot tell: two secrets can share one. The push is
+                # additive and idempotent.
+                _push_rotated_key(client, local_key)
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
@@ -972,11 +1318,13 @@ def _gateway_expires_at(gateway_key):
 def _restore_missing_keys(client, org, gateway_key_ids):
     """Push the keys the gateway should hold but lacks (e.g. after a restart
     without startup sync) and return how many it loaded."""
-    payload = [
-        gateway_key_payload(key)
-        for key in gateway_loadable_keys(org).exclude(
-            gateway_key_id__in=gateway_key_ids
-        )
+    missing_keys = list(
+        gateway_loadable_keys(org).exclude(gateway_key_id__in=gateway_key_ids)
+    )
+    server_meta = server_metadata_for_keys(missing_keys)
+    payload_by_pk = [
+        (key.pk, gateway_key_payload(key, server_metadata=server_meta.get(key.pk)))
+        for key in missing_keys
     ]
     unrecoverable = (
         _live_keys(org)
@@ -991,6 +1339,17 @@ def _restore_missing_keys(client, org, gateway_key_ids):
             count=unrecoverable,
             hint="no key hash is stored for these keys; revoke them and create new ones",
         )
+    if not payload_by_pk:
+        return 0
+
+    # Re-check live IDs immediately before import_keys to narrow the race
+    # window where a key deleted or revoked while building payloads is restored.
+    still_live_pks = set(
+        gateway_loadable_keys(org)
+        .filter(pk__in=[pk for pk, _ in payload_by_pk])
+        .values_list("pk", flat=True)
+    )
+    payload = [item for pk, item in payload_by_pk if pk in still_live_pks]
     if not payload:
         return 0
 
@@ -1009,3 +1368,66 @@ def _restore_missing_keys(client, org, gateway_key_ids):
         return 0
     logger.info("sync_keys_restored", pushed=len(payload), loaded=loaded)
     return loaded
+
+
+# --- Gateway V2 additive helpers ---
+
+GATEWAY_KEY_SCHEME = "pk-"
+
+
+def display_key_prefix(raw_key: str) -> str:
+    """Non-secret display prefix for a newly generated raw gateway key."""
+    return raw_key[:12]
+
+
+def bound_key_metadata(metadata, organization_id):
+    """Key metadata as the gateway may hold it, bound to ``organization_id``.
+
+    org_id is always the key's own organization, never a stored or supplied
+    value, and the other reserved entries are dropped: the gateway reads them
+    as authority, so none may come from a tenant, including metadata stored
+    before they were rejected.
+    """
+    return platform_key_metadata(
+        metadata if isinstance(metadata, dict) else {},
+        organization_id,
+    )
+
+
+def revoke_keys_with_readback(keys):
+    """Revoke locally even on a failed push; never report confirmation without GET.
+
+    An absent key in a successful complete GET /-/keys list is also confirmed:
+    a negative sync may have removed it before readback. Unknown/unreadable state
+    is pending, not success. No raw key or hash is returned in the report.
+    """
+    ids = []
+    for key in keys:
+        revoke_key(key)
+        ids.append(key.gateway_key_id)
+    if not ids:
+        return {"revoked": [], "pending": [], "message": ""}
+    try:
+        body = get_gateway_client().list_keys()
+        data = body.get("data") if isinstance(body, dict) else None
+        if not isinstance(data, list) or any(
+            not isinstance(row, dict)
+            or not isinstance(row.get("id"), str)
+            or not row["id"]
+            or row.get("status") not in ("active", "revoked", "expired")
+            for row in data
+        ):
+            raise ValueError("Incomplete gateway key readback")
+        states = {row["id"]: row["status"] for row in data}
+        if len(states) != len(data):
+            raise ValueError("Ambiguous gateway key readback")
+        pending = [
+            key_id for key_id in ids if states.get(key_id, "revoked") != "revoked"
+        ]
+    except (GatewayClientError, ValueError, TypeError):
+        pending = ids
+    return {
+        "revoked": [key_id for key_id in ids if key_id not in pending],
+        "pending": pending,
+        "message": "gateway revocation pending" if pending else "",
+    }

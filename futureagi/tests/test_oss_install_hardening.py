@@ -26,7 +26,7 @@ INSTALL_PS1 = ROOT / "bin" / "install.ps1"
 # Sourced by bin/install, bin/uninstall and bin/dev.
 INSTALL_LIB = ROOT / "bin" / "lib"
 # The code-executor base the Dockerfile pins.
-SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v1.1.3"
+SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v1.1.4"
 EXECUTOR_BUILD = "build -t futureagi/code-executor:local futureagi/code-executor"
 BACKFILL_SH = ROOT / "bin" / "property-catalog-backfill"
 BACKFILL_PS1 = ROOT / "bin" / "property-catalog-backfill.ps1"
@@ -1470,6 +1470,123 @@ def test_installers_label_migration_progress_as_attempts() -> None:
     assert "applied), extending" not in powershell
 
 
+# A Compose double for the PowerShell readiness wait: the app log waits for
+# Postgres for a few reads, then climbs by two `Applying` lines per read up to
+# 40, and the pending migration plan in the container is 60.
+POWER_SHELL_READINESS_DOCKER = """#!/bin/bash
+state="$FAGI_STUB_STATE"
+case " $* " in
+  *" exec "*)
+    printf '%s\\n' "$@" >>"$state/exec.argv"
+    echo 'Warning: noise on stderr' >&2
+    echo 60
+    ;;
+  *" logs "*)
+    reads=$(( $(cat "$state/logs" 2>/dev/null || echo 0) + 1 ))
+    echo "$reads" >"$state/logs"
+    echo "Waiting for database"
+    if (( reads > 5 )); then
+      echo "Running database migrations"
+      echo "Running migrations:"
+      for (( i = 1; i <= (reads - 5) * 2 && i <= 40; i++ )); do
+        printf '  Applying app.%04d_step... OK\\n' "$i"
+      done
+    fi
+    ;;
+  *" ps "*) echo app-container ;;
+  *" inspect "*) echo 'running|0|0|none|2026-01-01T00:00:00Z' ;;
+esac
+exit 0
+"""
+
+
+def test_power_shell_installer_prints_a_readiness_heartbeat_with_migration_progress(
+    tmp_path: Path,
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    stub = tmp_path / "docker"
+    stub.write_text(POWER_SHELL_READINESS_DOCKER, encoding="utf-8")
+    stub.chmod(0o755)
+    project = tmp_path / "project"
+    project.mkdir()
+    script = "\n".join(
+        [
+            "$ErrorActionPreference = 'Stop'",
+            "$DcCmd = 'docker'; $DcArgs = @('compose'); $AppService = 'app'",
+            "$IsDistributed = $false; $GateContainers = 'containers to start'",
+            f"$LogFile = '{tmp_path / 'install.log'}'",
+            "function Invoke-Compose { & $DcCmd @DcArgs @args }",
+            "function Get-EnvValue { param($Name) $null }",
+            "function Append-Log { param($Lines) }",
+            "function Step { param($m) Write-Host $m }",
+            "function Say { param($m) Write-Host $m }",
+            'function Ok { param($m) Write-Host "OK: $m" }',
+            'function Warn { param($m) Write-Host "WARN: $m" }',
+            'function Die { param($m) Write-Host "DIE: $m"; exit 1 }',
+            # A clock that each 5 s sleep moves 5 s, so the wait runs in seconds
+            # while the background plan job runs in real time.
+            "$global:fakeNow = [datetime]'2026-01-01T00:00:00'",
+            "$global:ticks = 0",
+            "function Get-Date { $global:fakeNow }",
+            "function Start-Sleep { [CmdletBinding()] param([int]$Seconds)"
+            " $global:ticks++; $global:fakeNow = $global:fakeNow.AddSeconds($Seconds);"
+            " [System.Threading.Thread]::Sleep(500) }",
+            # /health/ answers after 30 ticks; the UI answers from the start.
+            "function Invoke-WebRequest { [CmdletBinding()]"
+            " param($Uri, [switch]$UseBasicParsing, $TimeoutSec)"
+            " if ($Uri -like '*/health/*' -and $global:ticks -lt 30) { throw 'down' } }",
+            _power_shell_section(_read(INSTALL_PS1), "readiness wait"),
+            'Write-Host "JOBS:$(@(Get-Job).Count)"',
+        ]
+    )
+
+    result = subprocess.run(
+        ["pwsh", "-NoProfile", "-Command", script],
+        cwd=project,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "FAGI_STUB_STATE": str(tmp_path),
+        },
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+
+    stdout = result.stdout
+    assert result.returncode == 0, stdout + result.stderr
+    # Before the first migration the heartbeat names the phase from the log.
+    assert "  app waiting for Postgres, 0m15s elapsed" in stdout
+    assert "Phase: database migrations (first boot applies" in stdout
+    # The existing per-tick line stays, worded as attempts.
+    assert (
+        "migrations in progress (2 migration attempts seen), extending the readiness window"
+        in stdout
+    )
+    assert "applied)" not in stdout
+    # The total is the pending plan (60) plus the attempts seen when it was read.
+    progress = re.findall(
+        r"applying migrations (\d+)/(\d+) \(\d+%, ~\d+m\d\ds left\), \d+m\d\ds elapsed",
+        stdout,
+    )
+    assert progress, stdout
+    totals = {int(total) for _, total in progress}
+    assert len(totals) == 1 and 60 <= totals.pop() <= 100
+    applied = [int(count) for count, _ in progress]
+    assert applied == sorted(applied)
+    # The plan is read in the container, from this directory, as a job.
+    exec_argv = _lines(tmp_path / "exec.argv")
+    assert exec_argv[:4] == ["compose", "exec", "-T", "app"]
+    assert any("migration_plan(" in arg for arg in exec_argv)
+    assert "all services up, confirming stable" in stdout
+    assert "OK: Backend healthy at http://localhost:8000" in stdout
+    assert "DIE:" not in stdout
+    # The background job is gone once the wait ends.
+    assert "JOBS:0" in stdout
+
+
 def test_installer_gives_up_at_the_base_timeout_when_the_backend_stalls(
     tmp_path: Path,
 ) -> None:
@@ -2739,10 +2856,12 @@ def test_from_source_builds_every_image_in_order_and_never_pulls_them(
     assert builds[:4] == [
         "build -t futureagi/future-agi:local -f futureagi/Dockerfile.oss "
         "--build-arg IMAGE_VARIANT=slim futureagi",
-        # The Skills trace UI and the Insights hub stay off unless a local
-        # builder opts in.
+        # The Skills trace UI, the Insights hub, the Topics tab and its explore
+        # views, and the change explainer stay off unless a local builder opts in.
         "build -t futureagi/frontend:local --build-arg VITE_SKILL_TRACES=off "
-        "--build-arg VITE_INSIGHTS_HUB=off frontend",
+        "--build-arg VITE_INSIGHTS_HUB=off --build-arg VITE_TOPICS_TAB=off "
+        "--build-arg VITE_TOPICS_EXPLORE=off --build-arg VITE_WHY_EXPLAINER=off "
+        "frontend",
         "build -t futureagi/fi-collector:local fi-collector",
         "build -t futureagi/agentcc-gateway:local agentcc-gateway",
     ]
@@ -4180,6 +4299,98 @@ RENDER_OFF_LINE = (
     "Telemetry: off in the current Compose configuration ({keys}). "
     "Containers that read it send nothing."
 )
+
+
+@pytest.mark.parametrize(
+    ("inventory", "extra_args", "expected_notices"),
+    [
+        (
+            '"app" "futureagi/standalone:latest" "/futureagi-app-1" '
+            '"FUTURE_AGI_ANALYTICS=true"\n',
+            ("--no-up",),
+            1,
+        ),
+        ("", ("--no-up",), 0),
+        (
+            '"app" "futureagi/standalone:latest" "/futureagi-app-1" '
+            '"FUTURE_AGI_ANALYTICS=true"\n',
+            (),
+            1,
+        ),
+    ],
+)
+def test_no_up_reports_existing_containers_until_recreated(
+    tmp_path: Path,
+    inventory: str,
+    extra_args: tuple[str, ...],
+    expected_notices: int,
+) -> None:
+    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+    if inventory:
+        (state / "inventory").write_text(inventory, encoding="utf-8")
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--skip-user-creation", *extra_args
+    )
+
+    assert code == 0, stderr
+    assert stderr.count("They keep their settings until recreated") == expected_notices
+    if expected_notices:
+        assert (
+            "Containers with telemetry on or not confirmed off: app "
+            "(project futureagi). They keep their settings until recreated "
+            "with the same files and environment (docker compose up -d)."
+        ) in stderr
+
+
+@pytest.mark.parametrize(
+    ("inventory", "no_up", "expect_recreate_notice"),
+    [
+        (
+            '"app" "futureagi/standalone:latest" "/futureagi-app-1" '
+            '"FUTURE_AGI_ANALYTICS=true"\n',
+            True,
+            True,
+        ),
+        ("", True, False),
+    ],
+)
+def test_power_shell_no_up_reports_existing_containers_until_recreated(
+    tmp_path: Path,
+    inventory: str,
+    no_up: bool,
+    expect_recreate_notice: bool,
+) -> None:
+    _require_pwsh()
+    ps_text = _read(INSTALL_PS1)
+    fn_start = ps_text.index("function Show-TelemetryContainersNotice {")
+    notice_fn = ps_text[fn_start : ps_text.index("\n}\n", fn_start) + 2]
+    start = ps_text.rindex("if ($NoUp) {")
+    no_up_block = ps_text[start : ps_text.index('Step "Done (-NoUp)"', start)]
+    inv_setup = ""
+    if inventory:
+        (tmp_path / "inventory").write_text(inventory, encoding="utf-8")
+        inv_setup = f"$env:FAGI_STUB_STATE = '{tmp_path}'"
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            inv_setup,
+            "$NoTelemetry = $true",
+            f"$NoUp = ${str(no_up).lower()}",
+            "$TelemetryRenderState = 'off'",
+            "$TelemetryRenderServices = @('app')",
+            notice_fn,
+            "function Save-Mode {}",
+            "function Show-TelemetryNotice {}",
+            f"{no_up_block}\n}}",
+        ],
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    combined = f"{result.stdout}\n{result.stderr}"
+    if expect_recreate_notice:
+        assert "They keep their settings until recreated" in combined
+    else:
+        assert "They keep their settings until recreated" not in combined
 
 
 @pytest.mark.parametrize(
@@ -7318,8 +7529,39 @@ def test_no_telemetry_names_the_senders_a_shell_value_keeps_on(tmp_path: Path) -
     ) in stderr
     assert "Possible causes:" in stderr
     assert "COMPOSE_ENV_FILES" in stderr
+    assert "Exported in your shell: FUTURE_AGI_TELEMETRY_DISABLED." in stderr
+    assert "Clear with: unset FUTURE_AGI_TELEMETRY_DISABLED" in stderr
     assert "Telemetry: off in the current Compose configuration" not in stdout
     assert "this install registers with" in stdout
+
+
+def test_no_telemetry_names_exported_vars_without_printing_values(
+    tmp_path: Path,
+) -> None:
+    sentinel = "false-secret-marker"
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FUTURE_AGI_TELEMETRY_DISABLED=sentinel,
+        FUTURE_AGI_ANALYTICS="true",
+    )
+    (script.parents[1] / ".env").write_text(
+        SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_ANALYTICS=true\n", encoding="utf-8"
+    )
+
+    code, stdout, stderr = _run_installer(
+        script, environment, "--no-telemetry", "--no-up"
+    )
+
+    assert code == 0, stderr
+    assert "FUTURE_AGI_TELEMETRY_DISABLED=true written to .env\n" in stdout
+    assert (
+        "Exported in your shell: FUTURE_AGI_TELEMETRY_DISABLED FUTURE_AGI_ANALYTICS."
+    ) in stderr
+    assert (
+        "Clear with: unset FUTURE_AGI_TELEMETRY_DISABLED FUTURE_AGI_ANALYTICS" in stderr
+    )
+    assert sentinel not in stdout and sentinel not in stderr
 
 
 def test_no_telemetry_checks_the_distributed_stack_and_its_override(
@@ -8471,6 +8713,41 @@ def test_power_shell_no_telemetry_names_the_senders_a_shell_value_keeps_on(
         "Telemetry stays on in the configuration Docker Compose will use, for app,"
     ) in result.stdout
     assert "Possible causes:" in result.stdout
+    assert "Exported in your shell: FUTURE_AGI_TELEMETRY_DISABLED." in result.stdout
+    assert "Clear with: Remove-Item Env:FUTURE_AGI_TELEMETRY_DISABLED" in result.stdout
+    assert "went on" in result.stdout
+
+
+def test_power_shell_no_telemetry_names_exported_vars_without_values(
+    tmp_path: Path,
+) -> None:
+    _require_pwsh()
+    installer = _read(INSTALL_PS1)
+    sentinel = "false-secret-marker"
+
+    result, _, _ = _power_shell_install_parts(
+        tmp_path,
+        [
+            "$NoTelemetry = $true",
+            "$shellComposeFile = $null; $newComposeSetting = ''; $wipe = $false",
+            _power_shell_section(installer, POWER_SHELL_TELEMETRY),
+            _power_shell_section(installer, POWER_SHELL_CHECK),
+            "Write-Output 'went on'",
+        ],
+        dotenv=SANDBOX_ENV_EXAMPLE + "FUTURE_AGI_ANALYTICS=true\n",
+        FUTURE_AGI_TELEMETRY_DISABLED=sentinel,
+        FUTURE_AGI_ANALYTICS="true",
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (
+        "Exported in your shell: FUTURE_AGI_TELEMETRY_DISABLED, FUTURE_AGI_ANALYTICS."
+    ) in result.stdout
+    assert (
+        "Clear with: Remove-Item Env:FUTURE_AGI_TELEMETRY_DISABLED; "
+        "Remove-Item Env:FUTURE_AGI_ANALYTICS"
+    ) in result.stdout
+    assert sentinel not in result.stdout and sentinel not in result.stderr
     assert "went on" in result.stdout
 
 

@@ -10,10 +10,15 @@ import { useLLMTracingStoreShallow } from "src/sections/projects/LLMTracing/stat
 import LLMTracingTraceDetailDrawer from "src/sections/projects/LLMTracing/LLMTracingTraceDetailDrawer";
 import EmptyState from "../../../components/EmptyState";
 import { CALL_TRACES_COPY } from "./callTraces.constants";
-import { linkSx } from "./participants/sequenceLayout";
+import { usePageVisible } from "src/hooks/useEpochSocket";
+import {
+  MIN_FALLBACK_POLL_MS,
+  backedOffPollMs,
+  isDocumentHidden,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 const MONO = "ui-monospace, Menlo, monospace";
-const MISSING_ROOT_POLL_MS = 3000;
+const MISSING_ROOT_POLL_MS = MIN_FALLBACK_POLL_MS;
 const MAX_MISSING_ROOT_POLLS = 10;
 const ROOT_POLL_GRACE_MS = 10 * 60 * 1000;
 
@@ -99,10 +104,13 @@ export default function CallTracesPanel({
     setPollState({ key: pollKey, attempts: 0 });
   }
 
+  const pageVisible = usePageVisible();
   const hasMissingRoot = traces.some((trace) => trace.name == null);
   const withinPollWindow = isCallLive || isWithinRootGrace(runCompletedAt);
   const canPoll =
     Boolean(poll) &&
+    pageVisible &&
+    !isDocumentHidden() &&
     hasMissingRoot &&
     !isError &&
     !isFetching &&
@@ -111,6 +119,7 @@ export default function CallTracesPanel({
 
   useEffect(() => {
     if (!canPoll) return undefined;
+    const delayMs = backedOffPollMs(MISSING_ROOT_POLL_MS, pollState.attempts);
     const timer = setTimeout(() => {
       setPollState((prev) =>
         prev.key === pollKey
@@ -118,7 +127,7 @@ export default function CallTracesPanel({
           : prev,
       );
       pollRef.current?.();
-    }, MISSING_ROOT_POLL_MS);
+    }, delayMs);
     return () => clearTimeout(timer);
   }, [canPoll, pollKey, pollState.attempts]);
   // A read with nothing to show yet: the first read (including an offline/paused first read where isFetching is false),
@@ -232,14 +241,14 @@ function RefreshFailed({ onRetry }) {
         {CALL_TRACES_COPY.refreshError}
       </Typography>
       {onRetry ? (
-        <Typography
-          component="button"
-          type="button"
+        <Button
+          variant="outlined"
+          color="inherit"
+          size="small"
           onClick={onRetry}
-          sx={linkSx}
         >
           {CALL_TRACES_COPY.retry}
-        </Typography>
+        </Button>
       ) : null}
     </Stack>
   );

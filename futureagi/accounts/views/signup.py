@@ -14,7 +14,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.encoding import force_str
@@ -89,6 +89,7 @@ from accounts.services.two_factor_challenge import (
     invalidate_challenges,
 )
 from accounts.utils import (
+    EmailDomainBlocked,
     WorkEmailRequired,
     build_password_reset_link,
     first_signup,
@@ -779,7 +780,11 @@ def user_signup(request):
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
         try:
-            user = first_signup(sanitized_data)
+            # Off OSS the password is emailed, never set here, so only the
+            # inbox owner can sign in: the address counts as verified.
+            user = first_signup(
+                sanitized_data, self_serve=True, email_verified=not is_oss()
+            )
         except Exception:
             # No account was created, so this signup does not count.
             _refund_signup_slots(reserved_slots)
@@ -832,6 +837,21 @@ def user_signup(request):
 
         return _gm.success_response({"message": _UNIFORM_OPEN_SIGNUP_MESSAGE})
 
+    except EmailDomainBlocked as exc:
+        logger.warning(
+            "signup_rejected_blocked_domain",
+            reason="email_domain_blocked",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            email_domain_kind=domain_kind,
+        )
+        return _gm.bad_request(
+            {
+                "error": str(exc),
+                "error_code": "SIGNUP_VALIDATION_FAILED",
+                "field_errors": {"email": [str(exc)]},
+            }
+        )
+
     except WorkEmailRequired as exc:
         logger.info(
             "signup_rejected_personal_email",
@@ -863,12 +883,16 @@ def user_signup(request):
             }
         )
 
-    except Exception:
-        logger.exception(
+    except Exception as exc:  # noqa: BLE001 - request boundary; any failure is a 400
+        # Exception type only, no traceback or message: database errors (for
+        # example a unique-constraint error from first_signup) can carry the
+        # submitted email address in their text.
+        logger.error(
             "Error during signup",
             reason="unexpected_error",
             status_code=status.HTTP_400_BAD_REQUEST,
             email_domain_kind=domain_kind,
+            error_type=type(exc).__name__,
         )
         return _gm.bad_request("An error occurred during signup.")
 
@@ -1156,7 +1180,19 @@ def activate_account(request, uidb64, token):
                     OrgApiKey.no_workspace_objects.create(
                         organization=organization, type="system"
                     )
+            from agentcc.services.config_push import OrgConfigRejected
+            from agentcc.services.org_config_service import (
+                seed_selfhost_mcp_default,
+            )
 
+            try:
+                seed_selfhost_mcp_default(organization)
+            except (DatabaseError, OrgConfigRejected, ValueError):
+                logger.warning(
+                    "agentcc_selfhost_mcp_seed_failed",
+                    org_id=str(organization.id),
+                    exc_info=True,
+                )
             return Response(
                 {"message": "Account successfully activated."},
                 status=status.HTTP_200_OK,
@@ -2162,7 +2198,10 @@ def _account_has_deletion_dependents(target: User) -> bool:
 def _delete_organization_user(
     actor_id: str, user_id: str, organization: Organization
 ) -> tuple[str | None, list[dict[str, str]]]:
-    from accounts.services.gateway_key_refs import list_member_created_gateway_keys
+    from accounts.services.gateway_key_refs import (
+        revoke_member_gateway_keys_in_atomic,
+        revoke_member_mcp_oauth_grants,
+    )
 
     try:
         actor_uuid = uuid.UUID(str(actor_id))
@@ -2198,10 +2237,15 @@ def _delete_organization_user(
     if error:
         return error, []
 
-    # Gateway keys are organization-owned and intentionally survive member
-    # deletion with AgentccAPIKey.user cleared via SET_NULL (not revoked on
-    # commit). Capture them before target.delete() so the response reports them.
-    created_gateway_keys = list_member_created_gateway_keys(organization, target.pk)
+    # Lock and revoke all active gateway keys owned by target before
+    # target.delete() clears AgentccAPIKey.user via SET_NULL, and report the
+    # keys revoked in this organization in the response.
+    created_gateway_keys = revoke_member_gateway_keys_in_atomic(
+        None,
+        target.pk,
+        report_organization=organization,
+    )
+    revoke_member_mcp_oauth_grants(target.pk)
 
     # Account deletion includes keys in every workspace, whether held directly
     # by the user or minted on their authority.

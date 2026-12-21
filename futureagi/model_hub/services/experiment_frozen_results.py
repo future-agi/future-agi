@@ -427,9 +427,16 @@ def freeze_experiment_results(
     )
     existing_list = existing_meta.get(FROZEN_SNAPSHOTS_KEY)
     snapshots = list(existing_list) if isinstance(existing_list, list) else []
+    # Snapshots are immutable baselines, so a full list refuses the new one
+    # instead of silently dropping the oldest (which could be the baseline a
+    # regression check compares against).
+    if len(snapshots) >= MAX_SNAPSHOTS_PER_EXPERIMENT:
+        raise FrozenResultsError(
+            f"This experiment already has {MAX_SNAPSHOTS_PER_EXPERIMENT} frozen "
+            "snapshots, the most it can keep.",
+            status_code=409,
+        )
     snapshots.append(deepcopy(snapshot))
-    if len(snapshots) > MAX_SNAPSHOTS_PER_EXPERIMENT:
-        snapshots = snapshots[-MAX_SNAPSHOTS_PER_EXPERIMENT:]
     existing_meta[FROZEN_SNAPSHOTS_KEY] = snapshots
     experiment.run_metadata = existing_meta
 

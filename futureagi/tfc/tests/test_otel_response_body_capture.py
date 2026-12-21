@@ -29,6 +29,8 @@ ROUTED_PREFIXES = [
 LANGFUSE_INGESTION = "/api/public/ingestion"
 # The single-span OTel ingest endpoint; its body is a JSON list of spans.
 SINGLE_SPAN_INGEST = "/tracer/observation-span/create_otel_span/"
+# Change explanations: the collection and each saved explanation.
+WHY_EXPLANATIONS = "/tracer/why/explanations/"
 # The bulk create endpoints; their bodies hold lists of raw spans or traces.
 BULK_SPAN_CREATE = "/tracer/observation-span/bulk_create/"
 BULK_TRACE_CREATE = "/tracer/trace/bulk_create/"
@@ -49,7 +51,12 @@ DETAIL_FORMS = [
 # Original routes plus one path under every configured excluded prefix, so a
 # prefix added later is covered for responses as well as requests.
 EXCLUDED_PATHS = sorted(
-    {"/saml2_auth/complete/", "/telemetry/register/", LANGFUSE_INGESTION}
+    {
+        "/saml2_auth/complete/",
+        "/telemetry/register/",
+        "/tracer/instant-eval/recent/",
+        LANGFUSE_INGESTION,
+    }
     | {prefix.rstrip("/") + "/example/" for prefix in ROUTED_PREFIXES}
 )
 
@@ -353,6 +360,37 @@ def test_a_langfuse_ingestion_request_body_is_not_captured(settings, path, captu
 
 
 @pytest.mark.parametrize(
+    "path,captured",
+    [
+        (WHY_EXPLANATIONS, False),
+        (WHY_EXPLANATIONS.rstrip("/"), False),
+        (f"{WHY_EXPLANATIONS}6f1c2a9e-0000-4000-8000-000000000001/", False),
+        ("/tracer/project/", True),
+    ],
+)
+def test_a_change_explanation_request_body_is_not_captured(settings, path, captured):
+    """Its scope filters carry values read from span attributes. A route outside
+    the Insights namespace, as a control, still has the same body captured (every
+    Why route is private, see tfc.utils.private_paths)."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    marker = "SYNTHETIC_FILTER_VALUE"
+    body = {
+        "metric": {"type": "system_metric", "id": "error_rate"},
+        "scope": {"filters": [{"key": "attr:language", "op": "eq", "value": marker}]},
+    }
+    request = RequestFactory().post(
+        path, data=json.dumps(body), content_type="application/json"
+    )
+    request.user = MagicMock(is_authenticated=False)
+    span = MagicMock()
+    OTelContextMiddleware(lambda req: None)._capture_request(span, request)
+    attributes = _attributes(span)
+    assert attributes["http.route"] == path
+    assert ("http.request.body" in attributes) is captured
+    assert (marker in str(attributes)) is captured
+
+
+@pytest.mark.parametrize(
     "path,body",
     [
         (
@@ -448,6 +486,44 @@ def test_a_tool_call_search_response_is_not_recorded(
     assert attributes["http.status_code"] == status
     assert ("http.response.body" in attributes) is not private
     assert (marker in str(span.set_attribute.call_args_list)) is not private
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/model-hub/skills/webhooks/",
+        "/model-hub/skills/webhooks",
+        "/model-hub/skills/webhooks/6f1c2a9e-0000-4000-8000-000000000001/",
+    ],
+)
+def test_skills_webhook_settings_bodies_are_never_captured(settings, path):
+    """A create request carries a destination URL that can hold a receiver token,
+    and its 201 response carries the one-time signing secret. With every capture
+    option on, neither body reaches a span."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    url_token = "SYNTHETIC_RECEIVER_URL_TOKEN"
+    secret = "whsec_SYNTHETIC_SIGNING_SECRET"
+    request = RequestFactory().post(
+        path,
+        data=json.dumps({"url": f"https://receiver.invalid/{url_token}?t={url_token}"}),
+        content_type="application/json",
+    )
+    request.user = MagicMock(is_authenticated=False)
+    response = JsonResponse(
+        {"result": {"endpoint": {"id": "e1"}, "secret": secret}}, status=201
+    )
+    span = MagicMock()
+    middleware = OTelContextMiddleware(lambda req: response)
+    middleware._capture_request(span, request)
+    middleware._capture_response(span, request, response, 3.0)
+    attributes = _attributes(span)
+    assert "http.request.body" not in attributes
+    assert "http.response.body" not in attributes
+    assert url_token not in str(attributes)
+    assert secret not in str(attributes)
+    assert attributes["http.status_code"] == 201
 
 
 @pytest.mark.parametrize(

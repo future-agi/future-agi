@@ -53,7 +53,7 @@ def local_run(monkeypatch):
             args=[], returncode=0, stdout=json.dumps(LOCAL_RESULT), stderr=""
         )
     )
-    monkeypatch.setattr(sandbox.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     # The JavaScript runner looks for a node binary before starting it.
     real_isfile = sandbox.os.path.isfile
     monkeypatch.setattr(

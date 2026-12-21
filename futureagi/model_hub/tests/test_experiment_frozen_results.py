@@ -169,6 +169,21 @@ def test_freeze_creates_immutable_sha256_snapshot_and_preserves_sibling_metadata
     assert exp.saved_fields == [["run_metadata"]]
 
 
+def test_a_full_snapshot_list_refuses_a_new_snapshot_and_keeps_every_baseline():
+    exp = _StubExperiment()
+    run = _StubRun(experiment=exp)
+    for index in range(frozen_service.MAX_SNAPSHOTS_PER_EXPERIMENT):
+        _freeze_run(exp, run, rows=_sample_rows(), label=f"baseline {index}")
+    kept = [s["snapshot_id"] for s in exp.run_metadata[FROZEN_SNAPSHOTS_KEY]]
+
+    with pytest.raises(FrozenResultsError) as refused:
+        _freeze_run(exp, run, rows=_sample_rows(), label="one too many")
+
+    assert refused.value.status_code == 409
+    assert [s["snapshot_id"] for s in exp.run_metadata[FROZEN_SNAPSHOTS_KEY]] == kept
+    assert exp.run_metadata[FROZEN_SNAPSHOTS_KEY][0]["label"] == "baseline 0"
+
+
 def test_mutating_live_rows_metrics_or_returned_copy_never_alters_frozen_snapshot():
     exp = _StubExperiment()
     run = _StubRun(experiment=exp)

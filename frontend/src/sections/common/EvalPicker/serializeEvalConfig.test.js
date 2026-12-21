@@ -142,6 +142,36 @@ describe("serializeEvalConfig", () => {
   });
 });
 
+describe("serializeEvalConfig judge model params", () => {
+  it("emits model_params inside config.run_config only", () => {
+    const payload = serializeEvalConfig({
+      templateId: "template-1",
+      name: "judge",
+      model: "gpt-4o-mini",
+      mapping: {},
+      model_params: { temperature: 0, max_tokens: 128 },
+    });
+    expect(payload.config.run_config.model_params).toEqual({
+      temperature: 0,
+      max_tokens: 128,
+    });
+    expect(payload).not.toHaveProperty("model_params");
+  });
+
+  it("never copies stale model_params into a decision model's overrides", () => {
+    const evalConfig = {
+      templateId: "template-1",
+      name: "judge",
+      model: "decision/openrouter/x",
+      mapping: {},
+      config: { model_params: { temperature: 0 } },
+    };
+    expect(getDecisionRunConfigOverrides(evalConfig)).not.toHaveProperty(
+      "model_params",
+    );
+  });
+});
+
 describe("getDecisionRunConfigOverrides", () => {
   it("merges only supported decision fields in template, runtime, editor order", () => {
     const model = "decision/openrouter/morph/reflex";

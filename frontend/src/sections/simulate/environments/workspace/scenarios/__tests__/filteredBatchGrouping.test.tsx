@@ -216,4 +216,16 @@ describe("PagedScenarioViews filtered batch grouping", () => {
     expect(screen.getByText(/Written from the agent/)).toBeInTheDocument();
     expect(screen.queryByText("Earlier scenarios")).not.toBeInTheDocument();
   });
+
+  it("shows no version header with a 0 count while the page has no rows yet", () => {
+    renderViews({
+      pageData: { ...makePageData([]), loading: true },
+      filters: {},
+    });
+
+    expect(
+      screen.queryByText("System built the environment"),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Hide 0/ })).toBeNull();
+  });
 });

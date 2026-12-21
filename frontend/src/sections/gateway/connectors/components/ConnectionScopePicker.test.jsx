@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 
 import { renderMcp } from "../../mcp/testing/renderMcp";
 import {
@@ -39,11 +39,11 @@ describe("ConnectionScopePicker", () => {
     );
     const personal = screen.getByTestId("connection-scope-option-personal");
     const workspace = screen.getByTestId("connection-scope-option-workspace");
-    expect(personal).toHaveAttribute("aria-checked", "true");
+    expect(within(personal).getByRole("radio")).toBeChecked();
     expect(personal).toHaveTextContent("Just for me (Personal)");
     expect(personal).toHaveTextContent("Recommended default");
     expect(workspace).toHaveTextContent("Shared across workspace");
-    expect(workspace).toHaveAttribute("aria-checked", "false");
+    expect(within(workspace).getByRole("radio")).not.toBeChecked();
 
     fireEvent.click(workspace);
     expect(onChange).toHaveBeenCalledWith("workspace");

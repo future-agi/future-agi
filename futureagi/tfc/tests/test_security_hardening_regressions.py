@@ -547,7 +547,13 @@ def test_falcon_ai_file_upload_rejects_html_and_sets_attachment_metadata():
                 return True
 
             def put_object(
-                self, bucket, key, data, length, content_type=None, metadata=None
+                self,
+                bucket_name,
+                object_name,
+                data,
+                length,
+                content_type=None,
+                metadata=None,
             ):
                 captured["metadata"] = metadata
 
@@ -614,7 +620,11 @@ def test_drf_parser_blocks_byte_transform_charsets_and_oversize_and_accept_bomb(
             )
 
     neg = BoundedContentNegotiation()
-    ok_req = SimpleNamespace(META={"HTTP_ACCEPT": "application/json"}, query_params={})
+    ok_req = SimpleNamespace(
+        META={"HTTP_ACCEPT": "application/json"},
+        headers={"Accept": "application/json"},
+        query_params={},
+    )
     renderer, _ = neg.select_renderer(ok_req, [JSONRenderer()])
     assert isinstance(renderer, JSONRenderer)
 

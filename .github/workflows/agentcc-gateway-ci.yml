@@ -74,6 +74,9 @@ jobs:
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.gateway == 'true' }}
     runs-on: ubuntu-latest
+    # Measured on 25 successful runs to 4 Dec (the job ran in none of the
+    # last 100 runs): median 3.4, max 7.4 min; the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
 
     services:
       redis:
@@ -147,12 +150,14 @@ jobs:
       # racing Close only -race checks. internal/auth, internal/config,
       # internal/redisstate and cmd/agentcc are gated too, so any test there
       # that exercises concurrent key sync runs under it. Scoped rather than
-      # `make test-race` because internal/server has an unrelated pre-existing
-      # race in the A2A
-      # cancel path; widen this once that is fixed.
+      # `make test-race`: the full suite under -race took 68-84 min on a
+      # hosted runner and ran internal/server, connectorcatalog/manifest and
+      # connectorcatalog/restmcp past their 30 min -timeout (catalogue tests
+      # run about 17x slower under the detector), with no race reported.
+      # Widen this once the race build of those packages fits.
       - name: Run gateway tests under the race detector
         working-directory: agentcc-gateway
-        run: go test -race -count=1 ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
+        run: go test -race -count=1 -timeout 30m ./internal/pipeline/... ./internal/plugins/... ./internal/models/... ./internal/otel/... ./internal/audit/... ./internal/auth/... ./internal/config/... ./internal/redisstate/... ./internal/connectorcatalog/liveness/... ./cmd/agentcc/...
 
       - name: Pull pinned BuildKit image (mirror, then Docker Hub)
         uses: ./.github/actions/pull-pinned-buildkit

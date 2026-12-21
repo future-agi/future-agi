@@ -305,6 +305,7 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 			return callErr
 		})
 		if err != nil {
+			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
 		recordServedBy(rc, provider)
@@ -401,6 +402,7 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 			return callErr
 		})
 		if err != nil {
+			h.recordProviderRateLimitRejection(rc, err)
 			return err
 		}
 		recordServedBy(rc, provider)
@@ -475,9 +477,10 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		var admitErr error
-		lease, admitErr = h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, provider)
+		hold, l, admitErr := h.admitDirectProvider(ctx, h.healthMonitor.CircuitBreakerRegistry(), rc, rc.Provider, provider)
+		lease = l
 		if admitErr != nil {
+			h.recordProviderRateLimitRejection(rc, admitErr)
 			return admitErr
 		}
 		upstreamStart = time.Now()
@@ -485,6 +488,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		chunks, errCh = provider.StreamChatCompletion(ctx, rc.Request)
 		if chunks == nil {
 			err := models.ErrInternal("no stream from provider")
+			hold.Rollback()
 			lease.Complete(ctx, err)
 			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), err)
 			return err
@@ -493,10 +497,12 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		var err error
 		firstChunk, errCh, err = awaitCanonicalStreamStart(ctx, chunks, errCh)
 		if err != nil {
+			hold.Rollback()
 			lease.Complete(ctx, err)
 			h.recordProviderOutcome(ctx, provider, time.Since(upstreamStart), err)
 			return err
 		}
+		hold.Attach(rc)
 		firstChunkLatency = time.Since(upstreamStart)
 		return nil
 	}

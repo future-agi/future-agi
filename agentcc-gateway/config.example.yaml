@@ -478,6 +478,24 @@ providers:
   #   models:
   #     - orcarouter/auto
 
+  # nodecode:  # https://nodecode.ai/cyber (https://api.nodecode.ai/v1)
+  #   api_key: "${NODECODE_API_KEY}"
+  #   type: "nodecode"
+  #   models:
+  #     - nodecode-cyber-v1
+
+  # GreenPT (https://docs.greenpt.ai/get-started): EU inference at
+  # https://api.greenpt.ai/v1 by default. For US inference set
+  # base_url: "https://api.us.greenpt.ai" (the /v1 prefix is applied once).
+  # greenpt:
+  #   api_key: "${GREENPT_API_KEY}"
+  #   type: "greenpt"                # auto-sets base_url, api_format, api_path_prefix
+  #   auto_discover: true            # authenticated GET /v1/models
+  #   # Or set auto_discover: false and list the models instead:
+  #   # models:
+  #   #   - glm-5.3
+  #   #   - green-embedding
+
   # A managed provider: FutureAGI's own OpenRouter account, offered to orgs
   # that opt in (org config managed_models.enabled). Its whole live catalog is
   # routable without listing models, and every request it serves is billed to
@@ -932,6 +950,12 @@ guardrails:
 #                                      # privacy.trace_content (default false), full
 #                                      # content mode and permitted retention.
 #   sample_rate: 0.1                   # 10% of requests
+#   refusal_spans_per_second: 10       # default (burst 20). Cap on spans for
+#                                      # requests refused before tracing (key
+#                                      # gate, IP ACL, auth, RBAC), applied
+#                                      # after sampling, so a key-scanning burst
+#                                      # cannot crowd real traffic out of the
+#                                      # export queue. Negative = no cap.
 #   trace_propagation: false           # honour an inbound W3C `traceparent`:
 #                                      # adopt its trace id and nest this span
 #                                      # under the caller's span instead of
@@ -1187,8 +1211,15 @@ guardrails:
 # the app's key-create request can take longer. Default 30s.
 # control_plane:
 #   url: "http://localhost:8000"
+#   logs_webhook_url: ""               # optional dedicated request-log backend (env AGENTCC_LOGS_WEBHOOK_URL); empty = url
 #   admin_token: "${CONTROL_PLANE_ADMIN_TOKEN}"
 #   webhook_secret: "${CONTROL_PLANE_WEBHOOK_SECRET}"
+# Hosted authoring keys require auth, Redis, and this authenticated webhook.
+# Their usage outbox is independent of optional request logging and is retained
+# at <redis.prefix>authoring:usage:v1 until the platform accepts it. Use persistent
+# Redis (AOF or snapshots) with noeviction; do not expire or trim this hash.
+# Deploy the platform's authoring-meter migration and compatible ALK runtime
+# before launching authoring with scoped keys. A missing meter refuses requests.
 #   sync_on_startup: true
 #   sync_interval: 60s                 # with a URL: (0,60s]; otherwise clamped to 60s
 #   key_sync_grace: 30s                # 0 = default (30s)

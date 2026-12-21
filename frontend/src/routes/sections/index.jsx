@@ -20,6 +20,7 @@ import {
 import { paths } from "src/routes/paths";
 import { isValidationDone } from "src/sections/oss-first-run/ossFlowState";
 import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
+import { useWhyExplainerRoute } from "src/sections/topics/why/whyExplainerFlag";
 
 // Lets Sentry name page loads by route pattern rather than raw URL. Wrapped
 // on first render, not at import: the wrapper needs Sentry.init (main.jsx) to
@@ -28,7 +29,22 @@ let useSentryRoutes;
 
 const SOSLoginPage = lazyWithRetry(() => import("src/pages/SOSLoginPage"));
 const OAuthConsent = lazyWithRetry(() => import("src/pages/mcp/OAuthConsent"));
+const GatewayOAuthConsent = lazyWithRetry(
+  () => import("src/pages/mcp/GatewayOAuthConsent"),
+);
 const SharedView = lazyWithRetry(() => import("src/pages/shared/SharedView"));
+import { SHOW_UNRELEASED_PARTS } from "src/launch/launchSwitch";
+import { madeRealSurfaceIds } from "src/launch/madeReal";
+
+const PROTOTYPE_BUILD =
+  import.meta.env.VITE_ENVIRONMENT === "local" &&
+  import.meta.env.VITE_PROTOTYPE_MODE === "true";
+const ReviewLinkPage =
+  PROTOTYPE_BUILD ||
+  SHOW_UNRELEASED_PARTS ||
+  madeRealSurfaceIds().has("dataset.collab.reviews")
+    ? lazyWithRetry(() => import("src/pages/review-link/ReviewLinkPage"))
+    : null;
 const OssSetupView = lazyWithRetry(
   () => import("src/sections/oss-first-run/OssSetupView"),
 );
@@ -61,15 +77,26 @@ export default function Router() {
     isCloud,
   } = useDeploymentMode();
   const postLoginPath = usePostLoginPath();
+  // The change explainer route exists only while its flag is on (or its
+  // PostHog answer is still on the way).
+  const whyExplainer = useWhyExplainerRoute();
   const { enabled: omegaEnabled, pending: omegaPending } = useOmegaConsole();
 
   const dashboardRoutesArray = useMemo(
     () =>
       dashboardRoutes(user, currentWorkspaceRole, {
         isCloud,
+        whyExplainer,
         omega: { enabled: omegaEnabled, pending: omegaPending },
       }),
-    [user, currentWorkspaceRole, isCloud, omegaEnabled, omegaPending],
+    [
+      user,
+      currentWorkspaceRole,
+      isCloud,
+      whyExplainer,
+      omegaEnabled,
+      omegaPending,
+    ],
   );
   registerPreloadRoutes(dashboardRoutesArray);
 
@@ -138,6 +165,18 @@ export default function Router() {
         ),
       },
 
+      // Gateway authorization server; distinct from the platform MCP flow.
+      {
+        path: "/gateway/mcp/authorize",
+        element: (
+          <AuthGuard>
+            <Suspense fallback={<SplashScreen />}>
+              <GatewayOAuthConsent />
+            </Suspense>
+          </AuthGuard>
+        ),
+      },
+
       // Auth routes
       ...authRoutes,
 
@@ -158,6 +197,32 @@ export default function Router() {
             <SharedView />
           </Suspense>
         ),
+      },
+      // Outside reviewer's capability link (public; launch claim required).
+      ...(ReviewLinkPage
+        ? [
+            {
+              path: "/review/:token",
+              element: (
+                <Suspense fallback={<SplashScreen />}>
+                  <ReviewLinkPage />
+                </Suspense>
+              ),
+            },
+          ]
+        : []),
+      // CLI & TUI billing shortcuts
+      {
+        path: "/billing",
+        element: <Navigate to="/dashboard/settings/billing" replace />,
+      },
+      {
+        path: "/billing/credits",
+        element: <Navigate to="/dashboard/settings/billing#credits" replace />,
+      },
+      {
+        path: "/billing/subscribe",
+        element: <Navigate to="/dashboard/settings/pricing" replace />,
       },
 
       // Main routes

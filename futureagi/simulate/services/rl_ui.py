@@ -35,6 +35,7 @@ from simulate.services import (
 )
 from simulate.services.harness_environment import environment_sub_goals
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness_diagnostics import redact_log_text
 
 logger = structlog.get_logger(__name__)
 
@@ -1193,11 +1194,11 @@ def attempt_detail(
 
 
 def _read_session_log_lines(log_key: str) -> list[dict[str, Any]]:
-    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.private_storage import get_private_object
     from tfc.utils.storage_client import get_storage_client
 
     client = get_storage_client()
-    obj = client.get_object(UPLOAD_BUCKET_NAME, log_key)
+    obj = get_private_object(log_key, client=client)
     try:
         raw = obj.read()
     finally:
@@ -1303,7 +1304,7 @@ def _hosted_attempt_log_lines(
             {
                 "at": entry.logged_at.isoformat() if entry.logged_at else None,
                 "level": (entry.severity_text or "info").lower(),
-                "text": entry.body or "",
+                "text": redact_log_text(entry.body or ""),
             }
             for entry in entries
         ], False

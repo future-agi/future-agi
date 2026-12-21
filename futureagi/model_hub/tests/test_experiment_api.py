@@ -1601,6 +1601,33 @@ class TestAddExperimentEvalView:
             source_id=str(experiment.id),
         )
         assert metric.config["reason_column"] is True
+        assert "description" not in metric.config
+
+    def test_add_experiment_eval_does_not_store_a_blank_description(
+        self, auth_client, experiment, experiment_dataset, eval_template
+    ):
+        """Non-dataset saves that omit the note must not gain a description key."""
+        payload = {
+            "name": "experiment-eval-no-note",
+            "template_id": str(eval_template.id),
+            "config": {"mapping": {"output": "output_column"}},
+        }
+
+        with patch("model_hub.views.experiments.ExperimentRunner") as mock_runner:
+            mock_runner.return_value = MagicMock()
+            response = auth_client.post(
+                f"/model-hub/experiments/{experiment.id}/add-eval/",
+                payload,
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        metric = UserEvalMetric.objects.get(
+            name="experiment-eval-no-note",
+            template=eval_template,
+            source_id=str(experiment.id),
+        )
+        assert "description" not in metric.config
 
     def test_add_experiment_eval_missing_name(
         self, auth_client, experiment, experiment_dataset, eval_template
@@ -1971,6 +1998,187 @@ class TestAddExperimentEvalView:
         assert not UserEvalMetric.objects.filter(
             name="saved-tmpl-missing-key-eval", source_id=str(exp.id)
         ).exists()
+
+    def test_add_experiment_eval_translates_source_column_to_snapshot_column(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 4",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        snapshot_col = Column.objects.create(
+            name=output_column.name,
+            dataset=snapshot,
+            data_type=output_column.data_type,
+            source=output_column.source,
+            source_id=str(output_column.id),
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 4",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=snapshot_col,
+            status=StatusType.COMPLETED.value,
+        )
+        with patch("model_hub.views.experiments.ExperimentRunner"):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "translated-col-eval",
+                    "template_id": str(eval_template.id),
+                    "config": {
+                        "mapping": {"output": str(output_column.id)},
+                        "params": {"min_words": 1, "max_words": 25},
+                    },
+                },
+                format="json",
+            )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        metric = UserEvalMetric.objects.get(
+            name="translated-col-eval", source_id=str(exp.id)
+        )
+        assert metric.config["mapping"]["output"] == str(snapshot_col.id)
+
+    @staticmethod
+    def _snapshot_experiment(organization, workspace, dataset, output_column, state):
+        snapshot = Dataset.objects.create(
+            name=f"Snapshot Dataset {state}",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        snapshot_col = Column.objects.create(
+            name=output_column.name,
+            dataset=snapshot,
+            data_type=output_column.data_type,
+            source=output_column.source,
+            source_id=str(output_column.id),
+        )
+        return ExperimentsTable.objects.create(
+            name=f"Add Eval While {state}",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=snapshot_col,
+            status=state,
+        )
+
+    @pytest.mark.parametrize(
+        "state", [StatusType.RUNNING.value, StatusType.QUEUED.value]
+    )
+    def test_add_and_run_eval_is_refused_while_a_run_is_going(
+        self,
+        state,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        """Running the new evaluation would restart the experiment's workflow
+        and stop the run that is going, so nothing is saved or started."""
+        exp = self._snapshot_experiment(
+            organization, workspace, dataset, output_column, state
+        )
+        with (
+            patch("model_hub.views.experiments.ExperimentRunner") as runner,
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+        ):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "eval-added-while-running",
+                    "template_id": str(eval_template.id),
+                    "run": True,
+                    "config": {"mapping": {"output": str(output_column.id)}},
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
+        assert "still running" in str(resp.data)
+        start.assert_not_called()
+        runner.assert_not_called()
+        assert not UserEvalMetric.objects.filter(
+            name="eval-added-while-running", source_id=str(exp.id)
+        ).exists()
+        exp.refresh_from_db()
+        assert exp.status == state
+
+    def test_add_eval_without_run_is_saved_while_a_run_is_going(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        exp = self._snapshot_experiment(
+            organization, workspace, dataset, output_column, StatusType.RUNNING.value
+        )
+        with (
+            patch("model_hub.views.experiments.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+        ):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "eval-saved-while-running",
+                    "template_id": str(eval_template.id),
+                    "run": False,
+                    "config": {"mapping": {"output": str(output_column.id)}},
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        start.assert_not_called()
+        assert UserEvalMetric.objects.filter(
+            name="eval-saved-while-running", source_id=str(exp.id)
+        ).exists()
+
+    def test_add_and_run_eval_starts_the_run_when_none_is_going(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        exp = self._snapshot_experiment(
+            organization, workspace, dataset, output_column, StatusType.COMPLETED.value
+        )
+        with (
+            patch("model_hub.views.experiments.ExperimentRunner"),
+            patch("tfc.temporal.experiments.start_experiment_v2_workflow") as start,
+        ):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/",
+                {
+                    "name": "eval-run-when-idle",
+                    "template_id": str(eval_template.id),
+                    "run": True,
+                    "config": {"mapping": {"output": str(output_column.id)}},
+                },
+                format="json",
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        metric = UserEvalMetric.objects.get(
+            name="eval-run-when-idle", source_id=str(exp.id)
+        )
+        start.assert_called_once()
+        assert start.call_args.kwargs["rerun_eval_template_ids"] == [str(metric.id)]
 
 
 @pytest.fixture

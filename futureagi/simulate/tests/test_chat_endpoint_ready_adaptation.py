@@ -33,14 +33,24 @@ def test_http_chat_endpoint_is_supported_in_fit_serializer_compose_and_egress():
         ),
     )
 
-    with patch(
-        "simulate.services.harness_code_agents.is_code_agent", return_value=False
+    with (
+        patch(
+            "simulate.services.harness_code_agents.is_code_agent", return_value=False
+        ),
+        patch(
+            "simulate.services.harness_releases.HarnessAgentVersionRuntime"
+        ) as runtimes,
     ):
+        runtimes.no_workspace_objects.filter.return_value.only.return_value.first.return_value = None
         profile = harness_fit.agent_of(agent_version, allow_empty_tools=True)
     assert profile["tools"] == []
     assert profile["platform_actions"] == []
     assert profile["instructions"] == "Helpful banking assistant"
-    assert isinstance(profile["digest"], str) and len(profile["digest"]) == 64
+    assert (
+        isinstance(profile["digest"], str)
+        and profile["digest"].startswith("sha256:")
+        and len(profile["digest"].removeprefix("sha256:")) == 64
+    )
 
     assert "http" in PROVIDER_TARGET_CONNECTORS
     assert ("http", "connect_only") in COMPOSABLE

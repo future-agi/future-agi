@@ -13,8 +13,21 @@ Pattern:
 # Config (no temporalio)
 import importlib.util
 
+from tfc.temporal.schedules.agentcc_key_notices import (
+    AGENTCC_KEY_NOTICE_SCHEDULES,
+)
+from tfc.temporal.schedules.agentcc_key_rotation import (
+    AGENTCC_KEY_ROTATION_SCHEDULES,
+)
 from tfc.temporal.schedules.agentcc_managed import AGENTCC_MANAGED_SCHEDULES
+from tfc.temporal.schedules.agentcc_mcp_approvals import (
+    AGENTCC_MCP_APPROVAL_SCHEDULES,
+)
 from tfc.temporal.schedules.agentcc_retention import AGENTCC_RETENTION_SCHEDULES
+from tfc.temporal.schedules.attachment_lifecycle import (
+    ATTACHMENT_LIFECYCLE_SCHEDULES,
+)
+from tfc.temporal.schedules.attachments import ATTACHMENT_SCHEDULES
 from tfc.temporal.schedules.billing import BILLING_SCHEDULES, get_ee_cloud_schedules
 from tfc.temporal.schedules.config import ScheduleConfig
 from tfc.temporal.schedules.data_retention import DATA_RETENTION_SCHEDULES
@@ -31,6 +44,7 @@ from tfc.temporal.schedules.managed_tool_pricing import (
 )
 from tfc.temporal.schedules.marketplace import MARKETPLACE_SCHEDULES
 from tfc.temporal.schedules.model_hub import MODEL_HUB_SCHEDULES
+from tfc.temporal.schedules.omega_host_events import OMEGA_HOST_EVENT_SCHEDULES
 from tfc.temporal.schedules.omega_hub import HUB_SCHEDULES
 from tfc.temporal.schedules.outbox_cdc import OUTBOX_CDC_SCHEDULES
 from tfc.temporal.schedules.retention import RETENTION_SCHEDULES
@@ -39,6 +53,7 @@ from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
 from tfc.temporal.schedules.simulate_stranded import SIMULATE_STRANDED_SCHEDULES
 from tfc.temporal.schedules.sql_workbench import SQL_WORKBENCH_SCHEDULES
 from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
+from tfc.temporal.schedules.waitlist import WAITLIST_SCHEDULES
 from tfc.temporal.schedules.webhooks import (
     WEBHOOKS_SCHEDULE_IDS,
     WEBHOOKS_SCHEDULES,
@@ -56,7 +71,10 @@ ALL_SCHEDULES = [
     *INTEGRATION_SCHEDULES,
     *BILLING_SCHEDULES,
     *MANAGED_TOOL_PRICING_SCHEDULES,
+    *AGENTCC_KEY_NOTICE_SCHEDULES,
     *AGENTCC_MANAGED_SCHEDULES,
+    *AGENTCC_KEY_ROTATION_SCHEDULES,
+    *AGENTCC_MCP_APPROVAL_SCHEDULES,
     *MARKETPLACE_SCHEDULES,
     *AGENTCC_RETENTION_SCHEDULES,
     *DATA_RETENTION_SCHEDULES,
@@ -67,6 +85,13 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
+    # Empty unless FI_ATTACHMENTS_ENABLED=true.
+    *ATTACHMENT_SCHEDULES,
+    *ATTACHMENT_LIFECYCLE_SCHEDULES,
+    # Omega host events: membership and user revocations and workspace and organization
+    # purges to Omega EE; hourly clean-up only where Omega is not configured.
+    *OMEGA_HOST_EVENT_SCHEDULES,
+    *WAITLIST_SCHEDULES,
     # Workflow schedules on the ``webhooks`` queue, which the embedded and
     # all-queues workers poll; on hosted, opt in via WEBHOOKS_SCHEDULES_ENABLED=true.
     *webhooks_schedules(),
@@ -150,7 +175,9 @@ __all__ = [
     "INTEGRATION_SCHEDULES",
     "BILLING_SCHEDULES",
     "MANAGED_TOOL_PRICING_SCHEDULES",
+    "AGENTCC_KEY_NOTICE_SCHEDULES",
     "AGENTCC_MANAGED_SCHEDULES",
+    "AGENTCC_MCP_APPROVAL_SCHEDULES",
     "get_ee_cloud_schedules",
     "get_all_schedules",
     "MARKETPLACE_SCHEDULES",
@@ -162,6 +189,7 @@ __all__ = [
     "SAML_SCHEDULES",
     "SQL_WORKBENCH_SCHEDULES",
     "STALE_TASK_RUNNER_PAUSE_MARKER",
+    "WAITLIST_SCHEDULES",
     # Async functions (a_ prefix)
     "a_schedule_exists",
     "a_reconcile_stale_task_runner_schedules",

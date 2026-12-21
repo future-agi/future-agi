@@ -1,0 +1,98 @@
+import React from "react";
+import { render, screen, within } from "@testing-library/react";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { describe, expect, it, vi } from "vitest";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
+
+vi.mock("../useRunUnits", () => ({ useRunUnits: () => ({}) }));
+
+import { DetailChart, rateAxis } from "../TopicDetailSummary";
+
+const theme = createTheme({ palette: palette("light"), typography });
+// Nov 30 to Dec 13: 91% for a week, then 61%.
+const series = Array.from({ length: 14 }, (_, i) => ({
+  day: new Date(Date.UTC(2026, 10, 30 + i)).toISOString().slice(0, 10),
+  sessions: 900,
+  resolution: i < 7 ? 0.91 : 0.61,
+}));
+const period = {
+  from: 0.92,
+  to: 0.61,
+  worse: true,
+  tip: "Over the previous 7 days, then over this time range",
+};
+
+function draw(props = {}) {
+  return render(
+    <ThemeProvider theme={theme}>
+      <DetailChart series={series} {...props} />
+    </ThemeProvider>,
+  );
+}
+
+describe("rateAxis", () => {
+  it("keeps the full 0-100% axis unless asked to fit", () => {
+    expect(rateAxis([0.61, 0.92])).toEqual({
+      floor: 0,
+      marks: [0, 0.25, 0.5, 0.75, 1],
+    });
+  });
+
+  it("fits a 92% → 61% fall to 50-100%", () => {
+    expect(rateAxis([0.61, 0.92], true)).toEqual({
+      floor: 0.5,
+      marks: [0.5, 0.6, 0.7, 0.8, 0.9, 1],
+    });
+  });
+
+  it("starts at the tens below an exact reading, not one step lower", () => {
+    // (0.85 - 0.05) * 10 is 7.999999999999999 in floating point.
+    expect(rateAxis([0.85, 0.92], true).floor).toBe(0.8);
+    expect(rateAxis([0.95, 0.98], true).floor).toBe(0.9);
+  });
+
+  it("marks every 5 points on a narrow axis", () => {
+    expect(rateAxis([0.96, 0.98], true)).toEqual({
+      floor: 0.9,
+      marks: [0.9, 0.95, 1],
+    });
+  });
+
+  it("keeps the full axis for readings near zero", () => {
+    expect(rateAxis([0.12, 0.6], true).floor).toBe(0);
+    expect(rateAxis([], true).floor).toBe(0);
+  });
+});
+
+describe("DetailChart", () => {
+  it("heads the chart with the period's figures, the end in the direction's colour", () => {
+    draw({ period, fit: true, smooth: true });
+    const head = screen.getByTestId("detail-chart-period");
+    // The period's 92%, not the chart's first day (91%).
+    expect(head).toHaveTextContent("92% → 61%");
+    expect(head).toHaveAttribute("title", period.tip);
+    expect(within(head).getByText("61%")).toHaveStyle({
+      color: theme.palette.error.main,
+    });
+    expect(screen.queryByText("91% → 61%")).toBeNull();
+  });
+
+  it("fits the rate axis and smooths the line", () => {
+    const { container } = draw({ period, fit: true, smooth: true });
+    expect(screen.getByText("50%")).toBeInTheDocument();
+    expect(screen.getByText("100%")).toBeInTheDocument();
+    expect(screen.queryByText("0%")).toBeNull();
+    expect(container.querySelector("svg path").getAttribute("d")).toMatch(/C/);
+  });
+
+  it("reads as before without the live options", () => {
+    const { container } = draw();
+    expect(screen.queryByTestId("detail-chart-period")).toBeNull();
+    expect(screen.getByText("91% → 61%")).toBeInTheDocument();
+    expect(screen.getByText("0%")).toBeInTheDocument();
+    const path = container.querySelector("svg path").getAttribute("d");
+    expect(path).toMatch(/^M/);
+    expect(path).not.toMatch(/C/);
+  });
+});

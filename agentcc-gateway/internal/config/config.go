@@ -1706,6 +1706,15 @@ type OTelConfig struct {
 	// someone passes service-account JSON through extra_body — is never
 	// exported. Values are redacted with the privacy config. nil = default true.
 	BodyAttributes *bool `yaml:"body_attributes" json:"body_attributes"`
+
+	// RefusalSpansPerSecond caps the SERVER spans exported for requests
+	// refused before tracing (the key gate, IP ACL, auth and RBAC refusals),
+	// after sampling. Their callers are often unauthenticated, so a
+	// key-scanning burst would otherwise fill the export queue and push out
+	// spans for real traffic. 0 = the default, 10 per second with a burst of
+	// 20; negative = no cap. Refusals past the cap are still counted in the
+	// request log and metrics, they only get no span.
+	RefusalSpansPerSecond float64 `yaml:"refusal_spans_per_second" json:"refusal_spans_per_second"`
 }
 
 // PrometheusConfig controls the Prometheus metrics endpoint.
@@ -1798,6 +1807,14 @@ type ControlPlaneConfig struct {
 	SyncOnStartup bool          `yaml:"sync_on_startup" json:"sync_on_startup"` // pull all org configs on boot
 	SyncInterval  time.Duration `yaml:"sync_interval" json:"sync_interval"`     // periodic re-sync; with a URL, clamped to (0, 60s]
 
+	// LogsWebhookURL optionally sends request logs to a dedicated backend
+	// (for example a separate logs-webhook deployment) instead of URL, so a
+	// burst of request logs cannot starve the API pods that serve key sync
+	// and org configs. Empty means URL. It receives the webhook secret, so it
+	// must be an operator-owned http(s) URL without credentials, query or
+	// fragment. The /agentcc/webhook/logs/ path is added when missing.
+	LogsWebhookURL string `yaml:"logs_webhook_url" json:"logs_webhook_url"`
+
 	// KeySyncGrace is how long after a key is created through the admin API
 	// (POST /-/keys) a key sync whose list lacks it still keeps it. The app
 	// creates a key on the gateway first and stores its own row when its
@@ -1808,6 +1825,15 @@ type ControlPlaneConfig struct {
 	// A longer window also keeps a key the app deleted before any sync listed
 	// it for longer. 0 means DefaultKeySyncGrace.
 	KeySyncGrace time.Duration `yaml:"key_sync_grace" json:"key_sync_grace"`
+}
+
+// LogsWebhookBase is the base URL request logs are posted to: the dedicated
+// LogsWebhookURL when set, otherwise the control plane URL.
+func (c ControlPlaneConfig) LogsWebhookBase() string {
+	if v := strings.TrimSpace(c.LogsWebhookURL); v != "" {
+		return v
+	}
+	return c.URL
 }
 
 // SyncsKeys reports whether the gateway has a control plane. In that mode
@@ -2510,6 +2536,9 @@ func loadFromEnv(cfg *Config) {
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_URL"); v != "" {
 		cfg.ControlPlane.URL = v
 	}
+	if v := strings.TrimSpace(os.Getenv("AGENTCC_LOGS_WEBHOOK_URL")); v != "" {
+		cfg.ControlPlane.LogsWebhookURL = v
+	}
 	if v := os.Getenv("AGENTCC_CONTROL_PLANE_TOKEN"); v != "" {
 		cfg.ControlPlane.AdminToken = v
 	}
@@ -2685,6 +2714,9 @@ func (c *Config) Validate() error {
 	}
 	if err := validateConditionalRoutes(c.Routing.ConditionalRoutes); err != nil {
 		return err
+	}
+	if v := strings.TrimSpace(c.ControlPlane.LogsWebhookURL); v != "" && !validServiceURL(v) {
+		return fmt.Errorf("control_plane.logs_webhook_url must be an http(s) URL with a host and no credentials, query or fragment")
 	}
 	// Delegated batch membership/revocation snapshots must refresh within
 	// the release's bound, including a configured "disabled" interval.

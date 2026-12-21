@@ -148,6 +148,7 @@ from simulate.utils.test_execution_utils import (
 )
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.settings import settings as default_settings
+from tfc.utils.private_storage import remove_private_object
 from tracer.services.clickhouse.client import CHError
 from tracer.services.simulation_project import agent_of_run, ensure_simulation_project
 
@@ -445,7 +446,7 @@ def _legacy_objects(candidate, storage, *, missing_source=False):
             stack.enter_context(patch.object(storage_client, "_client", None))
             client = storage_client.get_storage_client()
             for key in (base_key, source_key, candidate.patch_object_key, digest_key):
-                stack.callback(client.remove_object, engine.UPLOAD_BUCKET_NAME, key)
+                stack.callback(remove_private_object, key, client=client)
         engine._put(base_key, _tree(BASE_AGENT), "application/gzip")
         if not missing_source:
             engine._put(source_key, source, "application/gzip")
@@ -1750,7 +1751,7 @@ class TestLaunchTreeLimits:
             cache.set.side_effect = ConnectionInterrupted(connection=None)
             refused = _refusal(_launch, source_run, user)
 
-        cache.incr.assert_called_once()
+        assert cache.incr.call_count == 3
         get.assert_called_once()
         cache.set.assert_called_once_with("harness:gh-remaining:None", 17, 3600)
         assert refused == ("fix_tree_too_large", 413)
@@ -1777,7 +1778,9 @@ class TestLaunchTreeLimits:
 
         assert options.blocked is None
         assert refused == ("fix_tree_too_large", 413)
-        take.assert_called_with(source_run.workspace_id)
+        take.assert_called_with(
+            source_run.workspace_id, organization_id=source_run.organization_id
+        )
         github.listing.assert_not_called()
         github.archive.assert_called_once()
 
@@ -6863,7 +6866,9 @@ def test_relaunched_candidates_use_sequential_display_numbers_in_notes_and_refus
     fix_run = _fix_run(source_run)
     c1 = _candidate(fix_run, attempt=1)
     c2 = _candidate(fix_run, attempt=102)
-    c3 = _candidate(fix_run, attempt=104)
+    c3 = _candidate(
+        fix_run, attempt=104, tree=_tree({"agent.py": b"PROMPT = 'winner'\n"})
+    )
 
     AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
         state=AgentFixRun.State.READY

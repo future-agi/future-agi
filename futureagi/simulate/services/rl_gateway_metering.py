@@ -22,6 +22,7 @@ from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import structlog
 from django.conf import settings
@@ -352,19 +353,61 @@ def _jsonable(hint: Any) -> Any:
     return dict(hint) if isinstance(hint, Mapping) else hint
 
 
-def metered_tokens(key_id: str) -> tuple[int, int]:
-    """The tokens the gateway logged on the key, and how many log rows: per row its total, or
-    its input plus output when the total is missing. Matched on the key id only, never on a
-    session header the sandbox sets."""
-    from agentcc.models import AgentccRequestLog
+def metered_tokens(
+    key_id: str, *, organization_id: UUID | str | None = None
+) -> tuple[int, int]:
+    """Return total metered tokens and request count for a gateway key.
+
+    Sums stored ``AgentccRequestLog`` rows and ZDR-off
+    ``AgentccRequestMetricBucket`` counters for ``key_id``, scoped to the
+    owning platform organization so usage from other organizations or keys is
+    never attributed to this episode.
+    """
+    from agentcc.models import (
+        AgentccAPIKey,
+        AgentccRequestLog,
+        AgentccRequestMetricBucket,
+    )
 
     if not key_id:
         return 0, 0
-    rows = AgentccRequestLog.no_workspace_objects.filter(api_key_id=key_id)
-    totals = rows.aggregate(
+    resolved_org_id: UUID | str | None = organization_id
+    if resolved_org_id is None:
+        resolved_org_id = (
+            AgentccAPIKey.no_workspace_objects.filter(
+                gateway_key_id=key_id,
+                deleted=False,
+                organization__isnull=False,
+            )
+            .values_list("organization_id", flat=True)
+            .first()
+        )
+    if resolved_org_id is None:
+        org = platform_org()
+        resolved_org_id = org.id if org is not None else None
+    if resolved_org_id is None:
+        return 0, 0
+
+    log_rows = AgentccRequestLog.no_workspace_objects.filter(
+        organization_id=resolved_org_id,
+        api_key_id=key_id,
+        deleted=False,
+    )
+    log_totals = log_rows.aggregate(
         tokens=Sum(Greatest(F("total_tokens"), F("input_tokens") + F("output_tokens")))
     )
-    return int(totals["tokens"] or 0), rows.count()
+    bucket_rows = AgentccRequestMetricBucket.no_workspace_objects.filter(
+        organization_id=resolved_org_id,
+        api_key_id=key_id,
+        deleted=False,
+    )
+    bucket_totals = bucket_rows.aggregate(
+        tokens=Sum(Greatest(F("total_tokens"), F("input_tokens") + F("output_tokens"))),
+        requests=Sum("request_count"),
+    )
+    tokens = int(log_totals["tokens"] or 0) + int(bucket_totals["tokens"] or 0)
+    request_count = log_rows.count() + int(bucket_totals["requests"] or 0)
+    return tokens, request_count
 
 
 def settle_episode_usage(

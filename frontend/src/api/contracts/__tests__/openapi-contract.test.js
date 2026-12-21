@@ -21,6 +21,13 @@ describe("OpenAPI runtime contract", () => {
     ).toMatchObject({ type: "boolean", default: false });
   });
 
+  it("keeps the voice provider import capability typed and default-OFF", () => {
+    expect(
+      OPENAPI_CONTRACT.definitions.CapabilitiesResponse.properties
+        .voice_provider_import_enabled,
+    ).toMatchObject({ type: "boolean", default: false });
+  });
+
   it("does not expose the retired comparison route while keeping saved-run reads", () => {
     const runId = "0050b1f4-0b65-4787-bd3f-f4ad4b61e661";
     expect(
@@ -1039,22 +1046,119 @@ describe("OpenAPI runtime contract", () => {
         tracesOfSessionResponse([
           {
             trace_id: "a2f1c9d0-0000-4000-8000-000000000001",
+            project_id: "p1",
             trace_name: "checkout-flow",
+            start_time: "2026-01-01T00:00:00",
+            created_at: "2026-01-01T00:00:00Z",
             latency: 1.42,
+            status: "OK",
+            node_type: "agent",
+            model: "gpt-4o",
+            provider: "openai",
+            user_id: null,
+            total_tokens: 120,
+            prompt_tokens: 80,
+            completion_tokens: 40,
+            tags: ["prod"],
+            input: { prompt: "hello" },
+            output: "world",
             is_error: false,
             cost: null,
             "llm.model": ["gpt-4o", "gpt-4o-mini"],
             user_context: { plan: "pro", region: "us" },
           },
+          {
+            trace_id: "a2f1c9d0-0000-4000-8000-000000000002",
+            start_time: "2026-01-01 00:00:00.123456",
+            latency: null,
+            cost: null,
+            tags: [],
+          },
+          {
+            trace_id: "a2f1c9d0-0000-4000-8000-000000000003",
+            tags: '["prod"]',
+          },
+          {
+            trace_id: "a2f1c9d0-0000-4000-8000-000000000004",
+            tags: ["a", { name: "b", color: "#abc" }, 1],
+          },
         ]),
       ),
     ).toMatchObject({ ok: true });
 
-    // A malformed cell (undefined is not valid JSON) must fail — the old
-    // z.any() mapping silently accepted it.
+    // A malformed dynamic cell (undefined is not valid JSON) and an invalid
+    // typed core cell shape must both fail.
     expect(
       validateContractedResponse(
-        tracesOfSessionResponse([{ trace_id: undefined }]),
+        tracesOfSessionResponse([{ dynamic_cell: undefined }]),
+      ),
+    ).toMatchObject({ ok: false });
+    expect(
+      validateContractedResponse(
+        tracesOfSessionResponse([{ latency: { wrong: "shape" } }]),
+      ),
+    ).toMatchObject({ ok: false });
+  });
+
+  it("accepts typed voice-call list rows with dynamic columns and rejects invalid core cells", () => {
+    const voiceCallListResponse = (results) => ({
+      status: 200,
+      config: {
+        url: "/tracer/trace/list_voice_calls/?project_id=p1",
+        method: "get",
+      },
+      data: {
+        count: results.length,
+        count_is_lower_bound: false,
+        total_pages: 1,
+        current_page: 1,
+        next: null,
+        previous: null,
+        results,
+        config: [],
+        has_more: false,
+        next_cursor: null,
+        next_cursor_fingerprint: null,
+        query_complete: true,
+        query_status: "complete",
+      },
+    });
+
+    expect(
+      validateContractedResponse(
+        voiceCallListResponse([
+          {
+            id: "t-1",
+            trace_id: "t-1",
+            project_id: "p1",
+            call_id: "call-1",
+            phone_number: "+15550100",
+            customer_name: "+15550100",
+            status: "completed",
+            call_type: "inbound",
+            ended_reason: "customer-ended-call",
+            call_summary: null,
+            started_at: "2026-01-01T00:00:00",
+            created_at: "2026-01-01T00:00:00Z",
+            ended_at: "2026-01-01T00:00:42Z",
+            duration_seconds: 42.5,
+            cost_cents: 1.25,
+            observation_span: [
+              {
+                id: "span-1",
+                observation_type: "conversation",
+                parent_span_id: null,
+              },
+            ],
+            "custom.attr": 7,
+          },
+        ]),
+      ),
+    ).toMatchObject({ ok: true });
+
+    expect(
+      validateContractedResponse(
+        voiceCallListResponse([{ duration_seconds: [1] }]),
       ),
     ).toMatchObject({ ok: false });
   });
@@ -1323,6 +1427,36 @@ describe("OpenAPI runtime contract", () => {
         queueItemsResponse({ ...unassignedItem, comment_count: "0" }),
       ),
     ).toMatchObject({ ok: false });
+  });
+
+  it("matches attachment 204 endpoints and rejects a body on their empty 204", () => {
+    const project = "0050b1f4-0b65-4787-bd3f-f4ad4b61e661";
+    const noContentEndpoints = [
+      { url: "/tracer/v1/attachment-media-sessions", method: "post" },
+      {
+        url: `/tracer/v1/projects/${project}/attachments/occurrences/${project}`,
+        method: "delete",
+      },
+      {
+        url: `/tracer/v1/projects/${project}/attachments/recordings/${project}/manifest`,
+        method: "put",
+      },
+    ];
+    for (const config of noContentEndpoints) {
+      // A bodyless 204 is skipped as a matched endpoint, so the result names
+      // the endpoint; an unknown route would be skipped without one.
+      const empty = validateContractedResponse({
+        config,
+        status: 204,
+        data: "",
+      });
+      expect(empty).toMatchObject({ ok: true, skipped: true });
+      expect(empty.endpoint).toBeDefined();
+      // A 204 that does carry a body still breaks the empty-body contract.
+      expect(
+        validateContractedResponse({ config, status: 204, data: "unexpected" }),
+      ).toMatchObject({ ok: false });
+    }
   });
 });
 

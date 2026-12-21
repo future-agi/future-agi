@@ -120,6 +120,18 @@ MIGRATIONS = {
             "",
         ),
     },
+    "cdc_007_dataset_status_and_failure_reason.sql": {
+        ("model_hub_dataset", "status"): (
+            "String",
+            "",
+            "",
+        ),
+        ("model_hub_dataset", "failure_reason"): (
+            "Nullable(String)",
+            "",
+            "",
+        ),
+    },
 }
 
 

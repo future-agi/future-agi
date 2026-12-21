@@ -38,6 +38,13 @@
  * has no options, and shows its loading, empty and failed words under the
  * input; a failed read does not ask for an exact value.
  *
+ * `enum` with `multiple: true` also marks the property `multiValue`: its row
+ * holds a list of values. With `allowCustomValue: true` the row keeps its
+ * value list, whose "+ Specify" takes each typed value, even while it has no
+ * options, and Ask AI keeps every value of an answer for it. With a rowGroup,
+ * a Query token for the field on "in" joins the list of the "in" token the
+ * field already has instead of being refused by the group.
+ *
  * The panel itself (TraceFilterPanel) works on "properties"; this file turns
  * the schema into them and counts the active rows for the trigger button.
  */
@@ -98,6 +105,11 @@ export const fieldsToProperties = (fields = []) =>
       : {}),
     // `multiple: false` keeps the field to one value (the query takes a scalar).
     ...(field.multiple === false ? { singleValue: true } : {}),
+    // A pick-several list, the "string" row above: it holds a list of values
+    // (see the header).
+    ...(!field.typeSelectable && field.type === "enum" && field.multiple
+      ? { multiValue: true }
+      : {}),
     ...(field.typeSelectable ? { typeSelectable: true } : {}),
     ...(field.registryId ? { registryId: field.registryId } : {}),
     ...(field.apiColType ? { apiColType: field.apiColType } : {}),
@@ -135,8 +147,15 @@ export const fieldsToProperties = (fields = []) =>
 /**
  * Category sidebar for the property picker. Fields in a single category get no
  * sidebar; several categories get one entry each (label from `categoryLabels`).
+ * `categoryIcons` ({ [key]: "solar:…" }, optional) gives an entry its own
+ * icon, as Tracing's categories have; "all" names the All entry. Without it
+ * every category shares one icon.
  */
-export const fieldsToCategories = (fields = [], categoryLabels = {}) => {
+export const fieldsToCategories = (
+  fields = [],
+  categoryLabels = {},
+  categoryIcons = {},
+) => {
   const keys = [];
   fields.forEach((field) => {
     const key = field.category || "system";
@@ -144,11 +163,15 @@ export const fieldsToCategories = (fields = [], categoryLabels = {}) => {
   });
   if (keys.length < 2) return [];
   return [
-    { key: "all", label: "All", icon: CATEGORY_ICONS.all },
+    {
+      key: "all",
+      label: "All",
+      icon: categoryIcons?.all || CATEGORY_ICONS.all,
+    },
     ...keys.map((key) => ({
       key,
-      label: categoryLabels[key] || key,
-      icon: CATEGORY_ICONS.default,
+      label: categoryLabels?.[key] || key,
+      icon: categoryIcons?.[key] || CATEGORY_ICONS.default,
     })),
   ];
 };

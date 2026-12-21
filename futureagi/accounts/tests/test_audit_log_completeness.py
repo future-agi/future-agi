@@ -702,10 +702,13 @@ def test_organization_audit_log_reader_enforces_admin_and_returns_new_actions():
     req_ok = factory.get("/accounts/organization/audit-logs/?limit=20")
     force_authenticate(req_ok, user=admin)
     req_ok.organization = admin.organization
-    with patch(
-        "accounts.views.audit_log_views.AuditLog.no_workspace_objects.filter",
-        return_value=mock_qs,
-    ) as mock_filter:
+    with (
+        patch("accounts.views.audit_log_views.check_ee_feature"),
+        patch(
+            "accounts.views.audit_log_views.AuditLog.no_workspace_objects.filter",
+            return_value=mock_qs,
+        ) as mock_filter,
+    ):
         resp_ok = OrganizationAuditLogListAPIView.as_view()(req_ok)
 
     assert resp_ok.status_code == 200
