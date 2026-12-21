@@ -1418,6 +1418,7 @@ def test_build_gateway_admin_client_routes_admin_requests_to_admin_url(monkeypat
 
     class _FakeResp:
         status_code = 200
+        content = b'{"id": "gk-1", "key": "sk-test"}'
 
         def json(self):
             return {"id": "gk-1", "key": "sk-test"}
