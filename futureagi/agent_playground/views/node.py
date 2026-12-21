@@ -365,6 +365,4 @@ class NodeCrudViewSet(ModelViewSet):
             return self._gm.not_found(get_error_message("NODE_NOT_FOUND"))
         except Exception as e:
             logger.exception("Error testing node", error=str(e))
-            return self._gm.internal_server_error_response(
-                get_error_message("FAILED_TO_TEST_NODE")
-            )
+            return self._gm.internal_server_error_response("Failed to test node.")
