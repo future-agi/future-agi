@@ -23,6 +23,7 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { useGetNodeExecutionDetail } from "src/api/agent-playground/agent-playground";
 import CustomJsonViewer from "src/components/custom-json-viewer/CustomJsonViewer";
 import { formatDuration } from "src/utils/format-time";
+import { IMAGE_URL_RE } from "../../utils/constants";
 import SvgColor from "src/components/svg-color";
 import {
   EXECUTION_STATUS,
@@ -82,6 +83,37 @@ const PayloadContent = ({ value }) => {
           object={value}
           defaultInspectDepth={2}
           collapseStringsAfterLength={false}
+        />
+      </Box>
+    );
+  }
+
+  // Render image URLs inline with click-to-expand
+  if (typeof value === "string" && IMAGE_URL_RE.test(value.trim())) {
+    return (
+      <Box
+        sx={{
+          height: "100%",
+          padding: "4px 8px",
+          display: "flex",
+          alignItems: "flex-start",
+          overflowY: "auto",
+        }}
+      >
+        <Box
+          component="img"
+          src={value.trim()}
+          alt="node output"
+          sx={{
+            maxWidth: "100%",
+            maxHeight: 480,
+            objectFit: "contain",
+            borderRadius: 1,
+            cursor: "pointer",
+          }}
+          onClick={() =>
+            window.open(value.trim(), "_blank", "noopener,noreferrer")
+          }
         />
       </Box>
     );
@@ -655,7 +687,7 @@ export default function NodeOutputDetail({
             >
               <SvgColor
                 src="/assets/icons/navbar/ic_new_clock.svg"
-                sx={{ width: 14, height: 14, bgcolor: "text.disabled" }}
+                sx={{ width: 13, height: 13, bgcolor: "text.disabled" }}
               />
               <Typography
                 typography="s2"

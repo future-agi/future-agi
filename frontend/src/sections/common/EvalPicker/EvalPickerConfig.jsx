@@ -127,6 +127,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
   const fagiModelsDenied = fagiLocked && !capabilitiesLoading;
   const {
     sourceColumns,
+    excludeModels,
     onSourceColumnSearchChange,
     sourceColumnInventoryControls,
   } = useEvalPickerContext();
@@ -297,7 +298,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
         }}
       >
         <IconButton size="small" onClick={onBack} sx={{ p: 0.5 }}>
-          <Iconify icon="solar:arrow-left-linear" width={20} />
+          <Iconify icon="solar:arrow-left-linear" width={18} />
         </IconButton>
         <Typography variant="subtitle1" fontWeight={600}>
           Configure Evaluation
@@ -333,7 +334,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
             value={evalName}
             onChange={(e) => setEvalName(e.target.value)}
             placeholder="Enter evaluation name"
-            sx={{ "& .MuiInputBase-root": { fontSize: "12px" } }}
+            sx={{ "& .MuiInputBase-root": { fontSize: "11px" } }}
           />
         </Box>
 
@@ -356,6 +357,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
               onModeChange={setAgentMode}
               showMode={false}
               showPlus={false}
+              excludeModels={excludeModels}
             />
           </Box>
         )}
@@ -432,7 +434,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
                     <Typography
                       variant="body2"
                       sx={{
-                        fontSize: "12px",
+                        fontSize: "11px",
                         fontFamily: "monospace",
                         color: "primary.main",
                       }}
@@ -443,7 +445,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
 
                   <Iconify
                     icon="solar:arrow-right-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.disabled", flexShrink: 0 }}
                   />
 
@@ -487,7 +489,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
                       onClose={() => onSourceColumnSearchChange?.("")}
                       sx={{
                         flex: 1,
-                        fontSize: "12px",
+                        fontSize: "11px",
                         "& .MuiInputBase-input": { py: "5.5px !important" },
                       }}
                       renderInput={(params) => (
@@ -510,7 +512,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
                       onBlur={() => onSourceColumnSearchChange?.("")}
                       placeholder="Enter column name..."
                       sx={{
-                        "& .MuiInputBase-root": { fontSize: "12px" },
+                        "& .MuiInputBase-root": { fontSize: "11px" },
                         "& .MuiInputBase-input": { py: 0.75 },
                       }}
                     />
@@ -537,7 +539,7 @@ const EvalPickerConfig = ({ evalData, onBack, onSave, isSaving }) => {
           >
             Evaluation Summary
           </Typography>
-          <Typography variant="body2" sx={{ fontSize: "12px" }}>
+          <Typography variant="body2" sx={{ fontSize: "11px" }}>
             {evalData?.name} ({evalData?.eval_type || "LLM"} eval,{" "}
             {evalData?.output_type || "pass_fail"} output)
           </Typography>

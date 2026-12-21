@@ -355,6 +355,39 @@ def tracer_project_id_for_source(source_type, source_obj):
     return getattr(project, "id", None) if project is not None else None
 
 
+# Every column a Score can name its source project through. tracer_project_id
+# and QueueItem.project are bare ids (no DB constraint), so nothing on write
+# stops one from pointing at another organization's project.
+_SCORE_SOURCE_PROJECT_FIELDS = (
+    "tracer_project_id",
+    "queue_item__project_id",
+    "queue_item__queue__project_id",
+)
+
+
+def scores_in_their_own_organization(queryset):
+    """Exclude scores whose source project belongs to another organization.
+
+    Shared by the public score list, score analytics and the dataset score
+    ACL, so all three read the same tenant boundary. A NULL project passes:
+    the correlated EXISTS finds no row to exclude.
+    """
+    from tracer.models.project import Project
+
+    return queryset.filter(
+        *(
+            ~Exists(
+                # _base_manager: no default-manager filter (soft delete,
+                # workspace) may hide a foreign project from this check.
+                Project._base_manager.filter(pk=OuterRef(field)).exclude(
+                    organization_id=OuterRef("organization_id")
+                )
+            )
+            for field in _SCORE_SOURCE_PROJECT_FIELDS
+        )
+    )
+
+
 def _valid_uuid_str(value) -> str | None:
     if value is None:
         return None
@@ -1406,13 +1439,33 @@ def _resolve_ch_source_object(
 def _resolve_ch_trace_session(source_id, *, organization=None, workspace=None):
     """CH fallback for a collector ``trace_session`` (no PG row): existence +
     project_id from the CH reader, tenant-verified against PG. Returns a duck-typed
-    object (``.id`` / ``.project_id`` / ``.name``) or ``None`` (fail closed)."""
+    object (``.id`` / ``.project_id`` / ``.name``) or ``None`` (fail closed).
+
+    The read is scoped to the organization's live projects, a superset of what
+    :func:`_tenant_scoped_project` admits (that gate also requires the project
+    to be in *organization* and not deleted), so it prunes on the
+    ``trace_sessions`` sort-key prefix without changing which sessions resolve.
+    Without an organization, or with no live project in it, the gate admits
+    nothing; an empty scope would instead mean an unscoped read."""
+    from tracer.models.project import Project
     from tracer.services.clickhouse.v2.trace_session_dict_reader import (
         resolve_session_fields,
     )
 
+    if organization is None:
+        return None
+    org_project_ids = [
+        str(value)
+        for value in Project.no_workspace_objects.filter(
+            organization=organization, deleted=False
+        ).values_list("id", flat=True)
+    ]
+    if not org_project_ids:
+        return None
     try:
-        fields = resolve_session_fields([str(source_id)]).get(str(source_id))
+        fields = resolve_session_fields(
+            [str(source_id)], project_ids=org_project_ids
+        ).get(str(source_id))
     except Exception as exc:  # narrow: CH read failure → deny
         logger.warning(
             "ch_session_resolve_error",

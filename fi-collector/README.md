@@ -720,19 +720,22 @@ threshold above your current baseline (the value below is an example only):
       + sum(increase(fi_collector_auth_grpc_refused_invalid_key_total[1h])) > 100
 ```
 
-When initial authentication rejects an invalid or expired key, it logs a warning
-for each refused request: `http auth failed` or `grpc auth failed`, with
-`transport`, `reason` (`invalid_key` or `expired_key`), `key_fp` and
-`has_project_header`. For missing credentials, the middleware and interceptor
-use `reason=missing_credentials` and include `key_fp` only if a key was
-presented. Only these missing-credentials warnings are sampled, at most once a
-second per transport; `suppressed` counts the lines held back since the last
-one. The gRPC tap logs missing credentials as a sampled
-`OTLP request refused` with `reason=no_credentials` and the same correlation
-fields. None of these logs include the User-Agent, raw API key, secret or
-project header value. `has_project_header` indicates whether `X-Project-Name`
-or `FI-Project-Name` was sent; project resource attributes are not read before
-authentication.
+When initial authentication refuses a request, the middleware and interceptor
+log a warning: `http auth failed` or `grpc auth failed`, with `transport`,
+`reason` (`invalid_key`, `expired_key`, or `missing_credentials`), `key_fp`
+(included for `missing_credentials` only if a key was presented), and
+`has_project_header`. Invalid-key, expired-key, and missing-credentials
+warnings are each sampled at most once a second per transport and reason;
+`suppressed` counts the lines held back for that transport and reason since the
+last line. Because sampling is per `(transport, reason)` rather than per key, a
+noisy key can hide other keys' `key_fp` lines during the same window; the
+`fi_collector_auth_*_refused_*_total` counters still count every refusal, so
+the absence of a `key_fp` line does not mean that key was not refused. The gRPC
+tap logs missing credentials as a sampled `OTLP request refused` with
+`reason=no_credentials` and the same correlation fields. None of these logs
+include the User-Agent, raw API key, secret or project header value.
+`has_project_header` indicates whether `X-Project-Name` or `FI-Project-Name`
+was sent; project resource attributes are not read before authentication.
 
 `key_fp` is the first 12 hex characters of the SHA-256 of the presented API
 key. It does not depend on the secret and can be logged when no secret was

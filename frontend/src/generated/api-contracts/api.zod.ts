@@ -29346,6 +29346,7 @@ export const ModelHubDatasetColumnsReadResponse = zod.object({
         id: zod.guid(),
         name: zod.string().min(1),
         data_type: zod.string().optional(),
+        source: zod.string().optional(),
       }),
     ),
   }),
@@ -96802,6 +96803,8 @@ export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyNameMax = 255;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyModalityDefault = `text`;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax = 255;
 
+export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax = 255;
+
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioNameMax = 255;
 
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemRoleMax = 255;
@@ -96827,6 +96830,12 @@ export const SimulateApiAlkSimulateRunTestsProvisionRunTestBody = zod.object({
           .string()
           .max(
             simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax,
+          )
+          .optional(),
+        scenario_key: zod
+          .string()
+          .max(
+            simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax,
           )
           .optional(),
         scenario_name: zod
@@ -133952,6 +133961,8 @@ export const simulateApiHarnessAttemptsResultsBodyFailureCodeMax = 128;
 
 export const simulateApiHarnessAttemptsResultsBodyFailureMessageMax = 2000;
 
+export const simulateApiHarnessAttemptsResultsBodyFailureCauseMax = 128;
+
 export const simulateApiHarnessAttemptsResultsBodyReasonMax = 500;
 
 export const simulateApiHarnessAttemptsResultsBodyDigestRegExp = new RegExp(
@@ -134185,6 +134196,11 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       .string()
       .min(1)
       .max(simulateApiHarnessAttemptsResultsBodyFailureMessageMax),
+    cause: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessAttemptsResultsBodyFailureCauseMax)
+      .optional(),
   }),
   reason: zod
     .string()
@@ -143858,6 +143874,12 @@ export const SimulateScenariosCreateCreateBody = zod.object({
   name: zod.string().min(1).max(simulateScenariosCreateCreateBodyNameMax),
   description: zod.string().optional(),
   dataset_id: zod.guid().optional(),
+  selected_column_ids: zod
+    .array(zod.guid())
+    .optional()
+    .describe(
+      "Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported.",
+    ),
   kind: zod
     .enum(["graph", "script", "dataset"])
     .default(simulateScenariosCreateCreateBodyKindDefault),
@@ -143960,45 +143982,25 @@ export const SimulateScenariosCreateCreateBody = zod.object({
 });
 
 /**
- * Returns a paginated list of scenarios for the user's organization.
- * @summary List scenarios
+ * Returns column configurations for multiple scenarios.
+ * @summary Get multi-dataset column configs
  */
-export const simulateScenariosGetColumnsListQuerySearchDefault = ``;
-export const simulateScenariosGetColumnsListQueryPageDefault = 1;
-
-export const simulateScenariosGetColumnsListQueryLimitMax = 5000;
 
 export const SimulateScenariosGetColumnsListQueryParams = zod.object({
-  search: zod
-    .string()
-    .default(simulateScenariosGetColumnsListQuerySearchDefault),
-  agent_definition_id: zod.guid().optional(),
-  agent_type: zod.string().min(1).optional(),
-  page: zod
-    .number()
-    .min(1)
-    .default(simulateScenariosGetColumnsListQueryPageDefault),
-  limit: zod
-    .number()
-    .min(1)
-    .max(simulateScenariosGetColumnsListQueryLimitMax)
-    .optional(),
+  scenarios: zod.string().min(1).describe("JSON array of scenario UUIDs"),
 });
 
-export const simulateScenariosGetColumnsListResponseResultsItemNameMax = 255;
+export const simulateScenariosGetColumnsListResponseColumnConfigsItemNameMax = 255;
 
 export const SimulateScenariosGetColumnsListResponse = zod.object({
-  count: zod.number().optional(),
-  next: zod.string().min(1).optional(),
-  previous: zod.string().min(1).optional(),
-  results: zod
+  column_configs: zod
     .array(
       zod.object({
         id: zod.guid().optional(),
         name: zod
           .string()
           .min(1)
-          .max(simulateScenariosGetColumnsListResponseResultsItemNameMax)
+          .max(simulateScenariosGetColumnsListResponseColumnConfigsItemNameMax)
           .describe("Name of the scenario"),
         description: zod
           .string()

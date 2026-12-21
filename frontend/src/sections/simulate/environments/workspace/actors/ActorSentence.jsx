@@ -96,7 +96,7 @@ export function Token({
       onMouseDown={onMouseDown}
       sx={tokenSx({ empty, danger, open, mono })}
     >
-      {empty && <Iconify icon="solar:add-circle-linear" width={12} />}
+      {empty && <Iconify icon="solar:add-circle-linear" width={11} />}
       <Box
         component="span"
         sx={{
@@ -110,7 +110,7 @@ export function Token({
       {!empty && !disabled && (
         <Iconify
           icon="solar:alt-arrow-down-linear"
-          width={12}
+          width={11}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
       )}
@@ -175,7 +175,7 @@ export function TokenPanel({
           {title}
         </Typography>
         <IconButton size="small" aria-label={F.closeChoice} onClick={onClose}>
-          <Iconify icon="solar:close-linear" width={14} />
+          <Iconify icon="solar:close-linear" width={13} />
         </IconButton>
       </Stack>
       {children}
@@ -264,7 +264,7 @@ export function OptionList({ label, options, value, onPick, mono }) {
             {on && (
               <Iconify
                 icon="solar:check-read-linear"
-                width={16}
+                width={14}
                 sx={{ flexShrink: 0, mt: 0.25 }}
               />
             )}
@@ -455,7 +455,7 @@ export function TextView({
                 startIcon={
                   <Iconify
                     icon="solar:trash-bin-minimalistic-linear"
-                    width={14}
+                    width={13}
                   />
                 }
                 onClick={() => {
@@ -565,7 +565,7 @@ export function Sentence({ children }) {
   return (
     <Typography
       component="div"
-      sx={{ typography: "s1", lineHeight: "28px", color: "text.secondary" }}
+      sx={{ typography: "s1", lineHeight: "25px", color: "text.secondary" }}
     >
       {children}
     </Typography>

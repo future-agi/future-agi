@@ -624,7 +624,7 @@ _MONITOR_STATEMENT = filed(
     CHILDREN_MONITOR_RESPONSE_TIME,
     CHILDREN_MONITOR_FUNCTION_ERRORS,
     why=(
-        "monitor statement over _spans_base_where, for the project of the monitor "
+        "monitor statement over _live_spans_source, for the project of the monitor "
         "row; a monitor metric adds up every span, children included"
     ),
     row="tracer.UserAlertMonitor",
@@ -1317,6 +1317,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.cluster_rca_spans": {
         "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
         "_RCA_LOGICAL_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
+        "_latest_spans": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
         "aggregate_trace_field": _ROOT_CAUSE_AGENT_READ,
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,
@@ -1632,6 +1633,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "MonitorMetricsQueryBuilder._build_eval_stats_query": _EVAL_MONITOR,
         "MonitorMetricsQueryBuilder._build_eval_time_series_query": _EVAL_MONITOR,
         "MonitorMetricsQueryBuilder._eval_rows_source": _EVAL_MONITOR,
+        "MonitorMetricsQueryBuilder._live_spans_source": filed(
+            ROW_DRIVEN,
+            why=(
+                "newest live version of each window span that every monitor "
+                "statement reads, for the project of the monitor row"
+            ),
+            row="tracer.UserAlertMonitor",
+        ),
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
@@ -1765,6 +1774,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.query_builders.user_list": {
         "UserListQueryBuilder._build_candidate_first": _SESSION_OR_USER,
         "UserListQueryBuilder._candidate_page_ctes": _SESSION_OR_USER,
+        "UserListQueryBuilder._eu_remap_seed_cte": _SESSION_OR_USER,
         (
             "UserListQueryBuilder._finite_user_activity_ctes.<locals>.common_prefix"
         ): _SESSION_OR_USER,
@@ -1902,6 +1912,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.v2.id_remap_sql": {
         "bounded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "seeded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
+        "single_seed_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
     },
     "tracer.services.clickhouse.v2.physical_span_detail_reads": {
@@ -3796,6 +3807,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.cluster_rca_spans:_latest_spans": (
+        "wraps the root-cause agent's reads, which name the trace ids or the "
+        "session they were given in the where clause the caller passes"
     ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "

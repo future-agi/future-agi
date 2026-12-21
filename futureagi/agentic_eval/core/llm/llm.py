@@ -2129,6 +2129,8 @@ class LLM:
         payload["drop_params"] = True
         payload.pop("max_output_tokens", None)
         payload.pop("thinking", None)
+        payload.pop("stream", None)
+        payload.pop("stream_options", None)
         original_max_tokens = payload.get("max_tokens")
 
         vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
@@ -2619,6 +2621,8 @@ class LLM:
         payload["drop_params"] = True
         payload.pop("max_output_tokens", None)
         payload.pop("thinking", None)
+        payload.pop("stream", None)
+        payload.pop("stream_options", None)
         original_max_tokens = payload.get("max_tokens")
 
         vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH

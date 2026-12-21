@@ -793,6 +793,18 @@ def create_selected_harness_run(
         generated_value_names,
         values_gate,
     )
+    from simulate.services.harness_versioning.pair_exclusions import (
+        pair_exclusions,
+        refuse_excluded_scenarios,
+    )
+
+    hidden_for_coder: tuple[str, ...] = ()
+    if coding_agent_key_id is not None:
+        from simulate.selectors.held_back import held_back
+
+        chosen_hb = held_back(environment)
+        if chosen_hb is not None:
+            hidden_for_coder = chosen_hb.scenario_keys
 
     # Before the lock: reading the evidence may download an archive. When it cannot be
     # read, a repeated request is still answered with its run before refusing.
@@ -822,6 +834,7 @@ def create_selected_harness_run(
     # The pins the unpaired browser check was made for before the lock, if it was.
     paired: ResolvedPins | None = None
     paired_contracts: dict[uuid.UUID, dict[str, Any] | None] = {}
+    early_exclusions_pins: ResolvedPins | None = None
     if existing is None:
         early = resolve_run_pins(
             environment,
@@ -830,6 +843,13 @@ def create_selected_harness_run(
             fix_run=fix_run,
             reproduce_import=reproduce_import,
         )
+        if split is None:
+            early_exclusions_pins = early
+            refuse_excluded_scenarios(
+                scenario_keys,
+                pair_exclusions(environment, pins=early),
+                ignore=hidden_for_coder,
+            )
         if early is not None:
             from simulate.services.harness_versioning.validation import (
                 require_pair_runnable,
@@ -948,6 +968,19 @@ def create_selected_harness_run(
                 resolved,
                 rerun_of=rerun_of,
                 cached_contracts=paired_contracts,
+            )
+        if split is None and (
+            early_exclusions_pins is None
+            or resolved is None
+            or getattr(resolved.environment_version, "id", None)
+            != getattr(early_exclusions_pins.environment_version, "id", None)
+            or getattr(resolved.suite_version, "id", None)
+            != getattr(early_exclusions_pins.suite_version, "id", None)
+        ):
+            refuse_excluded_scenarios(
+                scenario_keys,
+                pair_exclusions(environment, pins=resolved),
+                ignore=hidden_for_coder,
             )
         if resolved is not None:
             from simulate.services.harness_versioning.validation import (
@@ -1125,7 +1158,6 @@ def create_selected_harness_run(
             {
                 "environment_job_id": str(environment.id),
                 "simulation_only": True,
-                "execution_manifest": manifest,
                 "selected_scenario_keys": run_keys,
                 "trials": trials,
                 "scenario_edits": scenario_edits,
@@ -1207,7 +1239,6 @@ def create_selected_harness_run(
                     "harness_job_id": str(child.id),
                     "selected_scenario_keys": run_keys,
                     "trials": trials,
-                    "harness_executions": manifest,
                     **(
                         {"persona": run_persona, "persona_id": run_persona["id"]}
                         if run_persona is not None
@@ -1226,7 +1257,9 @@ def create_selected_harness_run(
                 HOSTED_HARNESS_RESULT_SINK,
             ),
         )
-        call_ids = precreate_alk_sim_call_executions(test_execution)
+        call_ids = precreate_alk_sim_call_executions(
+            test_execution, execution_manifest=manifest
+        )
         calls = CallExecution.no_workspace_objects.filter(id__in=call_ids)
         calls_by_key = {
             (call.call_metadata or {}).get("harness_execution_key"): call
@@ -1239,23 +1272,16 @@ def create_selected_harness_run(
                 status_code=500,
                 retryable=True,
             )
-        for entry in manifest:
-            entry["call_execution_id"] = str(calls_by_key[entry["execution_key"]].id)
         child_payload = dict(child.payload)
         child_metadata = dict(child_payload.get("metadata") or {})
-        child_metadata["execution_manifest"] = manifest
         if child_metadata.get("release_composition"):
             from simulate.services.harness_releases import freeze_run_manifest
 
             child_metadata["run_manifest"] = freeze_run_manifest(
                 environment, child, scenario_keys=run_keys, trials=trials
             )
-        child_payload["metadata"] = child_metadata
-        child.payload = child_payload
-        execution_metadata = dict(test_execution.execution_metadata or {})
-        execution_metadata["harness_executions"] = manifest
-        test_execution.execution_metadata = execution_metadata
-        test_execution.save(update_fields=["execution_metadata", "updated_at"])
+            child_payload["metadata"] = child_metadata
+            child.payload = child_payload
         HostedHarnessExecution.no_workspace_objects.bulk_create(
             [
                 HostedHarnessExecution(
@@ -1826,6 +1852,7 @@ def all_run_keys(
     them by name.
     """
     from simulate.models import HarnessSuiteMember
+    from simulate.services.harness_versioning.pair_exclusions import pair_exclusions
 
     resolved = resolve_run_pins(environment, rerun_of=None, picks=picks, fix_run=None)
     if resolved is not None:
@@ -1838,7 +1865,7 @@ def all_run_keys(
             job=environment
         ).order_by("created_at", "id")
         found = list(scenarios.values_list("scenario_key", flat=True))
-    left_out = set(hidden)
+    left_out = set(hidden) | set(pair_exclusions(environment, pins=resolved))
     ordered = dict.fromkeys(found)
     return [key for key in ordered if key not in left_out]
 
@@ -3976,11 +4003,10 @@ def scope_dispatch_to_rerun(dispatch_payload: dict[str, Any]) -> dict[str, Any]:
     chosen = set(metadata.pop(RERUN_EXECUTION_KEYS, None) or ())
     if not chosen:
         return dispatch_payload
-    manifest = [
-        entry
-        for entry in metadata.get("execution_manifest") or []
-        if entry["execution_key"] in chosen
-    ]
+    raw_manifest = metadata.get("execution_manifest")
+    if not isinstance(raw_manifest, list):
+        return {**dispatch_payload, "scenario_count": len(chosen), "metadata": metadata}
+    manifest = [entry for entry in raw_manifest if entry["execution_key"] in chosen]
     metadata["execution_manifest"] = manifest
     return {**dispatch_payload, "scenario_count": len(manifest), "metadata": metadata}
 

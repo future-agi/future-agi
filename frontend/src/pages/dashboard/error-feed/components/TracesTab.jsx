@@ -365,7 +365,7 @@ export default function TracesTab({ error }) {
                           >
                             <Iconify
                               icon={copiedId === row.id ? "solar:check-linear" : "solar:copy-linear"}
-                              width={14}
+                              width={13}
                             />
                           </IconButton>
                         </Tooltip>

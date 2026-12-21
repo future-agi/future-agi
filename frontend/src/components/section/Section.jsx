@@ -89,8 +89,8 @@ export default function Section({
                   component="h2"
                   sx={{
                     ...dsTypography.title_xs,
-                    fontSize: 14,
-                    lineHeight: "20px",
+                    fontSize: 13,
+                    lineHeight: "18px",
                     fontWeight: 600,
                     color: "text.primary",
                   }}
@@ -102,7 +102,7 @@ export default function Section({
                 <Typography
                   sx={{
                     ...dsTypography.body_sm,
-                    lineHeight: "20px",
+                    lineHeight: "18px",
                     color: "text.tertiary",
                   }}
                 >

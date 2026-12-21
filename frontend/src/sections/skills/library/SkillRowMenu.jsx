@@ -48,11 +48,11 @@ export default function SkillRowMenu({ skill }) {
         <Iconify icon="solar:menu-dots-bold" sx={{ pointerEvents: "none" }} />
       </IconButton>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)} onClick={(event) => event.stopPropagation()}>
-        <MenuItem onClick={() => { setAnchor(null); navigate(paths.dashboard.skills.detail(skill.id)); }}><ListItemIcon><Iconify icon="solar:arrow-right-up-linear" width={16} /></ListItemIcon>Open</MenuItem>
-        <MenuItem aria-describedby={isViewer ? `edit-${skill.id}-reason` : undefined} disabled={!canWrite} onClick={() => { setAnchor(null); navigate(paths.dashboard.skills.edit(skill.id)); }}><ListItemIcon><Iconify icon="solar:pen-linear" width={16} /></ListItemIcon>Edit</MenuItem>
-        <MenuItem aria-describedby={install.reason ? `install-${skill.id}-reason` : undefined} disabled={!install.command} onClick={() => { setAnchor(null); copyInstallPlan(install.command); }}><ListItemIcon><Iconify icon="solar:copy-linear" width={16} /></ListItemIcon>Copy install command</MenuItem>
-        <MenuItem disabled={!skill.latestVersion || downloading} onClick={download}><ListItemIcon><Iconify icon="solar:download-linear" width={16} /></ListItemIcon>Download</MenuItem>
-        <MenuItem aria-describedby={!canArchive ? `archive-${skill.id}-reason` : undefined} disabled={!canArchive} onClick={() => { setReleaseRevision(detail.data.releaseRevision); setAnchor(null); setConfirm(true); }}><ListItemIcon><Iconify icon="solar:archive-linear" width={16} /></ListItemIcon>Archive</MenuItem>
+        <MenuItem onClick={() => { setAnchor(null); navigate(paths.dashboard.skills.detail(skill.id)); }}><ListItemIcon><Iconify icon="solar:arrow-right-up-linear" width={14} /></ListItemIcon>Open</MenuItem>
+        <MenuItem aria-describedby={isViewer ? `edit-${skill.id}-reason` : undefined} disabled={!canWrite} onClick={() => { setAnchor(null); navigate(paths.dashboard.skills.edit(skill.id)); }}><ListItemIcon><Iconify icon="solar:pen-linear" width={14} /></ListItemIcon>Edit</MenuItem>
+        <MenuItem aria-describedby={install.reason ? `install-${skill.id}-reason` : undefined} disabled={!install.command} onClick={() => { setAnchor(null); copyInstallPlan(install.command); }}><ListItemIcon><Iconify icon="solar:copy-linear" width={14} /></ListItemIcon>Copy install command</MenuItem>
+        <MenuItem disabled={!skill.latestVersion || downloading} onClick={download}><ListItemIcon><Iconify icon="solar:download-linear" width={14} /></ListItemIcon>Download</MenuItem>
+        <MenuItem aria-describedby={!canArchive ? `archive-${skill.id}-reason` : undefined} disabled={!canArchive} onClick={() => { setReleaseRevision(detail.data.releaseRevision); setAnchor(null); setConfirm(true); }}><ListItemIcon><Iconify icon="solar:archive-linear" width={14} /></ListItemIcon>Archive</MenuItem>
         <ActionReason id={`install-${skill.id}-reason`} reason={install.reason} />
         {isViewer && <ActionReason id={`edit-${skill.id}-reason`} reason="Viewers can't edit. Ask a workspace admin for edit access." />}
         {!canArchive && <ActionReason id={`archive-${skill.id}-reason`} reason={detail.isPending ? "Checking archive permission…" : "You can't archive this skill. Ask a workspace admin."} />}

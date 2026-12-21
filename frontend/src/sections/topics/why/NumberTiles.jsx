@@ -22,7 +22,7 @@ function TileLabel({ label, tip }) {
           aria-label={`How we work out the ${label.toLowerCase()}`}
           sx={{ p: 0.25, color: "text.disabled" }}
         >
-          <Iconify icon="solar:info-circle-linear" width={12} />
+          <Iconify icon="solar:info-circle-linear" width={11} />
         </IconButton>
       </Tooltip>
     </Box>

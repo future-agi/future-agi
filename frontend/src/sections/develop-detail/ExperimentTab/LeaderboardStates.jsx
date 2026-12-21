@@ -255,7 +255,7 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
           icon="solar:test-tube-linear"
-          width={20}
+          width={18}
           sx={{ color: "text.secondary" }}
         />
         <Typography

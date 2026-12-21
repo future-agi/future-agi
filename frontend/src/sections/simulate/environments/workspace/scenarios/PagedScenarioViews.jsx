@@ -321,10 +321,10 @@ export default function PagedScenarioViews({
               const hasFullBatchSlice =
                 pageCount === 1 ||
                 (typeof serverBatchCount === "number" &&
-                  batchGroup.rows.length === serverBatchCount);
+                  batchGroup.rows.length >= serverBatchCount);
               const batchScenarioCount =
                 typeof serverBatchCount === "number"
-                  ? serverBatchCount
+                  ? Math.max(serverBatchCount, batchGroup.rows.length)
                   : batchGroup.rows.length;
               const showLatest =
                 (isServerBatchGrouped || pageCount === 1) &&
@@ -404,7 +404,7 @@ export default function PagedScenarioViews({
               </Box>
               <ScenarioBatchContainer
                 batch={versionLevelBatch}
-                scenarioCount={total}
+                scenarioCount={Math.max(total ?? 0, rows.length)}
                 // `total` counts the listed rows, not what this version added (its label says that).
                 countIsPartial
                 latest={Boolean(batch?.latest)}
@@ -550,7 +550,7 @@ export default function PagedScenarioViews({
                     ? "solar:alt-arrow-down-linear"
                     : "solar:alt-arrow-right-linear"
                 }
-                width={14}
+                width={13}
               />
             }
           >

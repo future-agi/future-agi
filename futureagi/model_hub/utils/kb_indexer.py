@@ -4,6 +4,7 @@ import concurrent.futures
 import os
 import re
 import tempfile
+import threading
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,6 +31,9 @@ logger = structlog.get_logger(__name__)
 KB_TABLE_NAME = "syn"
 KB_INDEX_COL_TYPE = "text"
 KB_INDEX_COL_NAME = "chunk_text"
+# Cap process-wide concurrent KB indexing fan-out into ClickHouse.
+_KB_CH_FANOUT_LIMIT = 8
+_KB_CH_FANOUT_SEMAPHORE = threading.BoundedSemaphore(_KB_CH_FANOUT_LIMIT)
 
 # Shown to the user as the file's / knowledge base's error.
 KB_EMBEDDINGS_UNAVAILABLE_ERROR = (
@@ -233,14 +237,15 @@ class KBIndexer:
                     for chunk in new_chunks
                 ]
 
-                # Process batch in parallel
+                # Process batch in parallel, throttled by the client-side CH semaphore
                 try:
-                    inserted_ids = self.embedding_manager.parallel_process_metadata(
-                        eval_id=kb_id,
-                        metadatas=metadatas,
-                        inputs_formater=[KB_INDEX_COL_NAME],
-                        table_name=KB_TABLE_NAME,
-                    )
+                    with _KB_CH_FANOUT_SEMAPHORE:
+                        inserted_ids = self.embedding_manager.parallel_process_metadata(
+                            eval_id=kb_id,
+                            metadatas=metadatas,
+                            inputs_formater=[KB_INDEX_COL_NAME],
+                            table_name=KB_TABLE_NAME,
+                        )
                     logger.info(
                         f"Processed batch {batch_idx + 1} of {(len(documents) + batch_size - 1) // batch_size}"
                     )

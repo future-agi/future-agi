@@ -502,7 +502,35 @@ class TraceExplorerTool(BaseTool):
         total_tokens = _supplied_count(data, "total_tokens")
         if total_tokens is None:
             total_tokens = sum(s.get("total_tokens") or 0 for s in spans)
-        total_cost = sum(s.get("cost") or 0 for s in spans)
+        supplied_cost = data.get("total_cost") if isinstance(data, dict) else None
+        if isinstance(supplied_cost, (int, float)) and not isinstance(
+            supplied_cost, bool
+        ):
+            total_cost = float(supplied_cost)
+        else:
+            total_cost = sum(s.get("cost") or 0 for s in spans)
+        cost_coverage = data.get("cost_coverage") if isinstance(data, dict) else None
+        cost_note = data.get("cost_note") if isinstance(data, dict) else None
+        coverage_status = (
+            cost_coverage.get("status") if isinstance(cost_coverage, dict) else None
+        )
+        unknown_facts = (
+            cost_coverage.get("unknown_fact_count", 0)
+            if isinstance(cost_coverage, dict)
+            else 0
+        )
+        if coverage_status == "unknown":
+            cost_line = (
+                f"**Total cost:** unknown ({unknown_facts} unpriced span(s); "
+                "NOT a complete total)"
+            )
+        elif coverage_status == "partial":
+            cost_line = (
+                f"**Total cost:** ${total_cost:.4f} (partial — {unknown_facts} "
+                "unpriced span(s); NOT a complete total)"
+            )
+        else:
+            cost_line = f"**Total cost:** ${total_cost:.4f}"
         types = {}
         models = set()
         for s in spans:
@@ -521,7 +549,19 @@ class TraceExplorerTool(BaseTool):
             f"**Errors:** {error_count}",
             f"**Total latency:** {total_latency}ms",
             f"**Total tokens:** {total_tokens}",
-            f"**Total cost:** ${total_cost:.4f}",
+            cost_line,
+            *(
+                [f"**Cost coverage:** {json.dumps(cost_coverage)}"]
+                if isinstance(cost_coverage, dict)
+                else []
+            ),
+            *(
+                [f"**Cost note:** {cost_note}"]
+                if isinstance(cost_note, str)
+                and cost_note
+                and coverage_status in ("partial", "unknown")
+                else []
+            ),
             f"**Models:** {', '.join(models) if models else 'none'}",
             f"**Span types:** {json.dumps(types)}",
             "",

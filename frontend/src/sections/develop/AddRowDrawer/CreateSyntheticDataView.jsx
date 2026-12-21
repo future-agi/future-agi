@@ -27,13 +27,16 @@ import { LoadingButton } from "@mui/lab";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import PropTypes from "prop-types";
 
-import { getSyntheticDefaultValues } from "./CreateSyntheticData/common";
+import {
+  getSyntheticActionErrorMessage,
+  getSyntheticDefaultValues,
+  sanitizeSyntheticColumn,
+} from "./CreateSyntheticData/common";
 import { syntheticDataEventFields } from "./syntheticDataEventFields";
 import CreateSyntheticDatasetOptionModal from "./EditSyntheticData/CreateSyntheticDatasetOptionModal";
 import { useEditSyntheticDataStore } from "./EditSyntheticData/state";
 import { useDatasetOriginStore } from "../../develop-detail/states";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
-import { getRequestErrorMessage } from "src/utils/errorUtils";
 
 const allTabList = [
   { label: "Add details", value: "addDetails", status: "active" },
@@ -219,9 +222,10 @@ const CreateSyntheticDataView = ({
     meta: { errorHandled: true },
     onError: (error) => {
       enqueueSnackbar(
-        getRequestErrorMessage(error, "Failed to create synthetic dataset", {
-          retryAction: "creating this synthetic dataset",
-        }),
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not create synthetic dataset. Check the form and try again.",
+        ),
         { variant: "error" },
       );
     },
@@ -253,11 +257,13 @@ const CreateSyntheticDataView = ({
       }, 0);
       reset();
     },
+    meta: { errorHandled: true },
     onError: (error) => {
       enqueueSnackbar(
-        getRequestErrorMessage(error, "Failed to update synthetic dataset", {
-          retryAction: "updating this synthetic dataset",
-        }),
+        getSyntheticActionErrorMessage(
+          error,
+          "Could not update synthetic dataset. Check the form and try again.",
+        ),
         { variant: "error" },
       );
     },
@@ -296,13 +302,10 @@ const CreateSyntheticDataView = ({
         if (index === 0) {
           cols[item.name] = item.description;
         }
-        const newItem = {
-          ...item,
+        return sanitizeSyntheticColumn(item, {
           description: replaceColumn(item.description, item.name),
           property,
-          // ...(datasetId && { is_new: true, skip: true }),  // It need for the perticular dataset
-        };
-        return newItem;
+        });
       }),
     };
 
@@ -332,9 +335,6 @@ const CreateSyntheticDataView = ({
                 : {}),
           },
           ...(option === "replace_dataset" && { regenerate: true }),
-          ...(option === "add_to_existing_dataset" && {
-            generation_mode: "append_synthetic",
-          }),
         };
 
         if (
@@ -420,7 +420,7 @@ const CreateSyntheticDataView = ({
             <Iconify
               // @ts-ignore
               icon="solar:alt-arrow-left-linear"
-              width="24px"
+              width="22px"
               sx={{ color: "text.secondary" }}
             />
           }
@@ -470,8 +470,8 @@ const CreateSyntheticDataView = ({
                 <SvgColor
                   src={"/assets/icons/ic_close.svg"}
                   sx={{
-                    height: 24,
-                    width: 24,
+                    height: 22,
+                    width: 22,
                     color: "text.primary",
                   }}
                 />
