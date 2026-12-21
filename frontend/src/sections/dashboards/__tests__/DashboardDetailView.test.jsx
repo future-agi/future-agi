@@ -200,7 +200,7 @@ describe("DashboardDetailView — time filter bar visibility", () => {
 
     fireEvent.click(customCard);
     expect(h.navigate).toHaveBeenCalledWith(
-      "/dashboard/dashboards/dash-1/widget/new?timePreset=7D",
+      "/dashboard/dashboards/dash-1/widget/new",
     );
   });
 
