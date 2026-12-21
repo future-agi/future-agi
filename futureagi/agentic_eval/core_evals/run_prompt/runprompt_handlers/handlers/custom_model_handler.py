@@ -258,12 +258,15 @@ class CustomModelHandler(BaseModelHandler):
             )
 
             # Make POST request to custom endpoint
-            response = post_custom_endpoint(
-                url=endpoint_url,
-                headers=headers,
-                payload=payload,
-                timeout=self.context.timeout,
-            )
+            post_kwargs: dict[str, Any] = {
+                "url": endpoint_url,
+                "headers": headers,
+                "payload": payload,
+            }
+            timeout = getattr(self.context, "timeout", None)
+            if timeout is not None:
+                post_kwargs["timeout"] = timeout
+            response = post_custom_endpoint(**post_kwargs)
 
             if response.status_code >= 400:
                 raise CustomEndpointError(
