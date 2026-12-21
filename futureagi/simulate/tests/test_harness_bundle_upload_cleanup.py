@@ -448,6 +448,8 @@ def test_task_wrapper_delegates_to_service(monkeypatch):
         result = cleanup_task()
     assert result == expected
     mocked.assert_called_once_with()
+
+
 def test_cleanup_unused_uploaded_bundles_registered_and_scheduled():
     import simulate.tasks as simulate_tasks
     from tfc.temporal.common import registry
