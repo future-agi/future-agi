@@ -111,6 +111,7 @@ export default function AnnotationQueuesView() {
       name: `Copy of ${queue.name}`,
       status: "draft",
       _isDuplicate: true,
+      _sourceQueueId: queue.id,
     });
     setDrawerOpen(true);
   }, []);

@@ -448,18 +448,10 @@ def _materialize_dashboard_query_scope(
         scoped["project_ids"] = project_ids
 
     if dataset_metrics:
-        from model_hub.utils.workspace_scope import scoped_dataset_queryset
-
-        organization = workspace.organization
-        scope_request = SimpleNamespace(
-            organization=organization,
-            workspace=workspace,
-            user=SimpleNamespace(
-                organization=organization,
-                workspace=workspace,
-                is_authenticated=True,
-            ),
+        from model_hub.utils.workspace_scope import (
+            scoped_dataset_queryset_for_stored_workspace,
         )
+
         try:
             requested_dataset_ids = [
                 str(UUID(str(value))) for value in scoped.get("dataset_ids") or []
@@ -470,7 +462,7 @@ def _materialize_dashboard_query_scope(
             ) from exc
         dataset_ids = []
         if requested_dataset_ids or expand_empty_scopes:
-            dataset_queryset = scoped_dataset_queryset(scope_request)
+            dataset_queryset = scoped_dataset_queryset_for_stored_workspace(workspace)
             if requested_dataset_ids:
                 dataset_queryset = dataset_queryset.filter(id__in=requested_dataset_ids)
             dataset_ids = sorted(
