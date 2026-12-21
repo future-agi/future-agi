@@ -250,7 +250,12 @@ export function seedAgentTypeLists(opts: { organizationId: string; workspaceId: 
     fileURLToPath(new URL('./agent_type_list_seed.py', import.meta.url)),
     `agent-type-list-${suffix}.py`,
     { SEED_ORG_ID: opts.organizationId, SEED_WORKSPACE_ID: opts.workspaceId, SEED_NAME: search },
-  ) as { scenario: AgentTypeRows; run: AgentTypeRows; executions: { belowMinimum: string; atMinimum: string } };
+  ) as {
+    scenario: AgentTypeRows;
+    run: AgentTypeRows;
+    executions: { belowMinimum: string; atMinimum: string; analysed: string };
+    analysis: { summary: string; heading: string; recommendation: string };
+  };
   return { ...rows, search };
 }
 
