@@ -12,7 +12,7 @@ function StepIcon({ status }) {
     return (
       <Iconify
         icon="solar:check-circle-bold"
-        width={20}
+        width={18}
         sx={{ color: "success.main" }}
       />
     );
@@ -24,7 +24,7 @@ function StepIcon({ status }) {
     return (
       <Iconify
         icon="solar:danger-circle-linear"
-        width={20}
+        width={18}
         sx={{ color: "error.main" }}
       />
     );
@@ -32,7 +32,7 @@ function StepIcon({ status }) {
   return (
     <Iconify
       icon="solar:circle-linear"
-      width={20}
+      width={18}
       sx={{ color: "text.disabled" }}
     />
   );
@@ -104,7 +104,7 @@ export default function ThoughtsSection({ thoughts, isStreaming }) {
         ) : (
           <Iconify
             icon="solar:check-circle-bold"
-            width={16}
+            width={14}
             sx={{ color: "success.main" }}
           />
         )}
@@ -117,7 +117,7 @@ export default function ThoughtsSection({ thoughts, isStreaming }) {
               ? "solar:alt-arrow-up-linear"
               : "solar:alt-arrow-down-linear"
           }
-          width={20}
+          width={18}
           sx={{ color: "text.secondary" }}
         />
       </ButtonBase>

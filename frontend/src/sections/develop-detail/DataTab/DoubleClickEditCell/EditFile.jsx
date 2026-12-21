@@ -123,9 +123,9 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
 
   const buttonStyles = {
     color: "text.primary",
-    fontSize: "12px",
+    fontSize: "11px",
     fontWeight: 400,
-    lineHeight: "18px",
+    lineHeight: "16px",
   };
 
   const iconStyles = {
@@ -228,8 +228,8 @@ export default function EditFile({ params, onClose, onCellValueChanged }) {
             <SvgColor
               src={`/assets/icons/components/ic_save.svg`}
               sx={{
-                width: 16,
-                height: 16,
+                width: 14,
+                height: 14,
                 mr: 1,
                 color: "divider",
               }}

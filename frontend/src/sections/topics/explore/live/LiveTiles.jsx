@@ -191,7 +191,7 @@ function Preview({ id, topics, measure, mapReady }) {
         data-testid={`tile-icon-${id}`}
         sx={{ display: "flex", alignItems: "center", height: 48 }}
       >
-        <Iconify width={28} icon={icons[id]} sx={{ color: "text.tertiary" }} />
+        <Iconify width={25} icon={icons[id]} sx={{ color: "text.tertiary" }} />
       </Box>
     );
   return (

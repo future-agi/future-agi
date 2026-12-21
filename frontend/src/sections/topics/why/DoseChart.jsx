@@ -166,7 +166,7 @@ export default function DoseChart({ model, worse = null, eventId = null }) {
             aria-label="How to read this chart"
             sx={{ p: 0.25, color: "text.disabled" }}
           >
-            <Iconify icon="solar:info-circle-linear" width={14} />
+            <Iconify icon="solar:info-circle-linear" width={13} />
           </IconButton>
         </Tooltip>
         {Replay && (

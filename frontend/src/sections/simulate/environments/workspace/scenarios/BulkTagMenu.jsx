@@ -213,7 +213,7 @@ export default function BulkTagMenu({
             startAdornment: (
               <Iconify
                 icon="solar:add-linear"
-                width={14}
+                width={13}
                 sx={{ color: "primary.main", mr: 0.5 }}
               />
             ),

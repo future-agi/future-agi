@@ -17,7 +17,7 @@ export default function RunPlanNote({
             ? "solar:danger-triangle-linear"
             : "solar:info-circle-linear"
         }
-        width={14}
+        width={13}
         sx={{
           mt: "1px",
           flexShrink: 0,

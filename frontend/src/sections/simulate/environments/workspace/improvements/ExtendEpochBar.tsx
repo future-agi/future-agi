@@ -167,7 +167,7 @@ export default function ExtendEpochBar({
               variant={continueButtonVariant}
               color="primary"
               disabled={!canRun || cont.isPending}
-              startIcon={<Iconify icon="solar:play-linear" width={16} />}
+              startIcon={<Iconify icon="solar:play-linear" width={14} />}
               onClick={handleContinue}
             >
               {buttonLabel}

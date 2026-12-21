@@ -55,7 +55,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
     <Box>
       {confirmation}
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="solar:transfer-horizontal-linear" width={24} />
+        <Icon icon="solar:transfer-horizontal-linear" width={22} />
         <Typography variant="h6">Model map</Typography>
       </Stack>
 
@@ -103,7 +103,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
                   color="primary"
                   variant="outlined"
                 />
-                <Icon icon="solar:arrow-right-linear" width={16} />
+                <Icon icon="solar:arrow-right-linear" width={14} />
                 <Chip
                   label={providerId}
                   size="small"
@@ -116,7 +116,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
                   aria-label={`Remove model mapping ${modelName}`}
                   onClick={() => removeMapping(modelName)}
                 >
-                  <Icon icon="solar:trash-bin-trash-linear" width={16} />
+                  <Icon icon="solar:trash-bin-trash-linear" width={14} />
                 </IconButton>
               </Stack>
             ))}
@@ -162,7 +162,7 @@ const ModelMapConfigTab = ({ modelMap, onChange, gatewayId }) => {
             )}
             sx={{ width: 220 }}
           />
-          <Icon icon="solar:arrow-right-linear" width={16} />
+          <Icon icon="solar:arrow-right-linear" width={14} />
           <TextField
             select
             size="small"

@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
 import { Box, CircularProgress, IconButton, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useClassicDensity } from "src/theme/classic-density";
 
 /**
  * Pagination footer for DataTable.
@@ -45,6 +46,7 @@ export default function DataTablePagination({
   loading = false,
   leading,
 }) {
+  const classic = useClassicDensity();
   const from = total > 0 ? page * pageSize + 1 : 0;
   const to = Math.min((page + 1) * pageSize, total);
   const isFirstPage = page === 0;
@@ -130,7 +132,7 @@ export default function DataTablePagination({
         onClick={() => onPageChange?.(page - 1)}
         aria-label="Previous page"
       >
-        <Iconify icon="solar:alt-arrow-left-linear" width={20} />
+        <Iconify icon="solar:alt-arrow-left-linear" width={classic ? 20 : 18} />
       </IconButton>
       <IconButton
         size="small"
@@ -138,7 +140,10 @@ export default function DataTablePagination({
         onClick={() => onPageChange?.(page + 1)}
         aria-label="Next page"
       >
-        <Iconify icon="solar:alt-arrow-right-linear" width={20} />
+        <Iconify
+          icon="solar:alt-arrow-right-linear"
+          width={classic ? 20 : 18}
+        />
       </IconButton>
     </Box>
   );

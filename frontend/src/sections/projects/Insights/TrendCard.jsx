@@ -394,7 +394,7 @@ function RunPager({ runs, runId, onSelectRun }) {
         color="inherit"
         disabled={!older}
         onClick={() => onSelectRun(older.id)}
-        startIcon={<Iconify icon="solar:arrow-left-linear" width={16} />}
+        startIcon={<Iconify icon="solar:arrow-left-linear" width={14} />}
         sx={{ color: "text.secondary" }}
       >
         Older
@@ -414,7 +414,7 @@ function RunPager({ runs, runId, onSelectRun }) {
         color="inherit"
         disabled={!newer}
         onClick={() => onSelectRun(newer.id)}
-        endIcon={<Iconify icon="solar:arrow-right-linear" width={16} />}
+        endIcon={<Iconify icon="solar:arrow-right-linear" width={14} />}
         sx={{ color: "text.secondary" }}
       >
         Newer

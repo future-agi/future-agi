@@ -321,7 +321,7 @@ function SummaryInfoLine({
     >
       <Iconify
         icon="solar:info-circle-linear"
-        width={18}
+        width={16}
         sx={{ mt: "2px", flexShrink: 0 }}
       />
       <Stack spacing={0.5} sx={{ minWidth: 0, flex: 1 }}>
@@ -1173,7 +1173,7 @@ export default function ExperimentAnalysisView({
                       color="inherit"
                       size="small"
                       startIcon={
-                        <Iconify icon="solar:refresh-linear" width={16} />
+                        <Iconify icon="solar:refresh-linear" width={14} />
                       }
                       // One flight per panel: taps while it is in flight
                       // join it instead of restarting it.
@@ -1204,7 +1204,7 @@ export default function ExperimentAnalysisView({
               title={failure.title}
               icon={
                 <Box data-testid="summary-error-icon" sx={{ display: "flex" }}>
-                  <Iconify icon="solar:danger-triangle-linear" width={20} />
+                  <Iconify icon="solar:danger-triangle-linear" width={18} />
                 </Box>
               }
               detail={

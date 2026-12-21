@@ -59,7 +59,7 @@ function ClickMarker({ x, y, cx, cy, step, label, action, status }) {
         textAnchor="middle"
         dominantBaseline="middle"
         fill={theme.palette.common.white}
-        fontSize={11}
+        fontSize={10}
         fontWeight={600}
         fontFamily="Inter, sans-serif"
       >
@@ -81,7 +81,7 @@ function ClickMarker({ x, y, cx, cy, step, label, action, status }) {
             x={cx + 20}
             y={cy - 4}
             fill={theme.palette.common.white}
-            fontSize={11}
+            fontSize={10}
             fontFamily="Inter, sans-serif"
           >
             {label || action || `Click (${Math.round(x)}, ${Math.round(y)})`}
@@ -90,7 +90,7 @@ function ClickMarker({ x, y, cx, cy, step, label, action, status }) {
             x={cx + 20}
             y={cy + 10}
             fill={theme.palette.grey[400]}
-            fontSize={11}
+            fontSize={10}
             fontFamily="Inter, sans-serif"
           >
             Step {step} · ({Math.round(x)}, {Math.round(y)})
@@ -169,7 +169,7 @@ export default function WidgetScreenshot({ config }) {
           justifyContent: "center",
         }}
       >
-        <Typography variant="body2" color="text.disabled" fontSize={12}>
+        <Typography variant="body2" color="text.disabled" fontSize={11}>
           No screenshot data available
         </Typography>
       </Box>
@@ -345,7 +345,7 @@ export default function WidgetScreenshot({ config }) {
             px: 1,
             py: 0.25,
             borderRadius: "4px",
-            fontSize: 11,
+            fontSize: 10,
             fontWeight: 500,
           }}
         >
