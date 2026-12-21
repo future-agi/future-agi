@@ -2036,10 +2036,16 @@ def test_sandbox_create_forwards_mapped_flat_payload(user):
     client.force_authenticate(user=user)
     expected = {"job": {"job_id": "job-1"}, "status": {"stage": "queued"}}
 
-    with patch(
-        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
-        return_value=expected,
-    ) as submit:
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="b" * 40,
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
         response = client.post(
             "/simulate/api/harness-jobs/", _v1_payload(), format="json"
         )
@@ -2048,6 +2054,7 @@ def test_sandbox_create_forwards_mapped_flat_payload(user):
     assert response.json() == expected
     forwarded = submit.call_args.args[0]
     assert forwarded["github_repository"] == "acme/agent"
+    assert forwarded["github_commit_sha"] == "b" * 40
     assert forwarded["connector"] == "auto"
     assert "source" not in forwarded  # v1.6 nesting was flattened
 
@@ -2688,9 +2695,15 @@ def test_harness_job_adjustment_is_validated_and_forwarded(user):
     }
 
     # The job belongs to this caller: it was created through the same API.
-    with patch(
-        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
-        return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="b" * 40,
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value={"job": {"job_id": "job-1"}, "status": {"stage": "queued"}},
+        ),
     ):
         created = client.post(
             "/simulate/api/harness-jobs/", _v1_payload(), format="json"
@@ -5852,10 +5865,16 @@ def test_sandbox_create_forwards_typed_credentials_as_environment_values(user):
         },
     }
 
-    with patch(
-        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
-        return_value=expected,
-    ) as submit:
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="b" * 40,
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
         response = client.post("/simulate/api/harness-jobs/", body, format="json")
 
     assert response.status_code == 202, response.content
@@ -5891,10 +5910,16 @@ def test_sandbox_create_drops_seeded_names_only_refs_without_overlap(user):
         "agent": {"connector": "auto"},
     }
 
-    with patch(
-        "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
-        return_value=expected,
-    ) as submit:
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value="b" * 40,
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
         response = client.post("/simulate/api/harness-jobs/", body, format="json")
 
     assert response.status_code == 202, response.content
@@ -5941,3 +5966,126 @@ def test_sandbox_flatten_source_excludes_env_aliases_from_secret_refs():
     assert with_env["environment_values"] == {"OPENAI_API_KEY": "sk-test"}
     assert set(with_env["secret_refs"]) == {"KEEP_REF"}
     assert set(with_env["environment_values"]).isdisjoint(with_env["secret_refs"])
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_resolves_github_ref_to_commit_sha_before_submit(user):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    resolved_sha = "c" * 40
+    expected = {"job": {"job_id": "job-sha-1"}, "status": {"stage": "queued"}}
+
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value=resolved_sha,
+        ) as resolve_head,
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/", _v1_payload(), format="json"
+        )
+
+    assert response.status_code == 202, response.content
+    resolve_head.assert_called_once()
+    org_id, workspace_id, source = resolve_head.call_args.args
+    assert org_id == user.organization_id
+    assert workspace_id is None
+    assert source["repository"] == "acme/agent"
+    assert source["ref"] == "main"
+    forwarded = submit.call_args.args[0]
+    assert forwarded["github_repository"] == "acme/agent"
+    assert forwarded["github_ref"] == "main"
+    assert forwarded["github_commit_sha"] == resolved_sha
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_preserves_explicit_github_commit_sha_without_lookup(user):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    explicit_sha = "a" * 40
+    body = _v1_payload()
+    body["source"]["commit_sha"] = explicit_sha
+    expected = {"job": {"job_id": "job-sha-2"}, "status": {"stage": "queued"}}
+
+    with (
+        patch("simulate.services.agent_versions.branch_head_of") as resolve_head,
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+            return_value=expected,
+        ) as submit,
+    ):
+        response = client.post("/simulate/api/harness-jobs/", body, format="json")
+
+    assert response.status_code == 202, response.content
+    resolve_head.assert_not_called()
+    forwarded = submit.call_args.args[0]
+    assert forwarded["github_commit_sha"] == explicit_sha
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_create_surfaces_github_resolution_error_without_submitting(user):
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    client = APIClient()
+    client.force_authenticate(user=user)
+
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            side_effect=HostedHarnessError(
+                "github_source_not_found",
+                "That GitHub repository or branch wasn't found.",
+                status_code=422,
+            ),
+        ),
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.submit",
+        ) as submit,
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/", _v1_payload(), format="json"
+        )
+
+    assert response.status_code == 422, response.content
+    assert response.json()["code"] == "github_source_not_found"
+    submit.assert_not_called()
+
+
+@pytest.mark.django_db
+@override_settings(HARNESS_PROVIDER="sandbox")
+def test_sandbox_preflight_resolves_github_ref_to_commit_sha_before_forwarding(user):
+    client = APIClient()
+    client.force_authenticate(user=user)
+    resolved_sha = "d" * 40
+
+    with (
+        patch(
+            "simulate.services.agent_versions.branch_head_of",
+            return_value=resolved_sha,
+        ) as resolve_head,
+        patch(
+            "simulate.services.harness_sandbox.HarnessSandboxClient.preflight",
+            return_value={},
+        ) as preflight,
+        patch(
+            "simulate.services.harness_provider._sandbox_preflight_body",
+            return_value={"ok": True},
+        ),
+    ):
+        response = client.post(
+            "/simulate/api/harness-jobs/preflight/", _v1_payload(), format="json"
+        )
+
+    assert response.status_code == 200, response.content
+    resolve_head.assert_called_once()
+    forwarded = preflight.call_args.args[0]
+    assert forwarded["github_repository"] == "acme/agent"
+    assert forwarded["github_ref"] == "main"
+    assert forwarded["github_commit_sha"] == resolved_sha
