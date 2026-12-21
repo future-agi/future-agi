@@ -69,3 +69,16 @@ def test_reported_span_cost_parses_unicode_spaces_hex_and_separators():
         )
         == 0.5
     )
+
+
+def test_run_traces_v3_cost_sql_handles_unicode_spaces_hex_and_separators():
+    from simulate.services.run_traces_v3 import _cost_values_sql, _reported_cost_sql
+
+    values_sql = _cost_values_sql()
+    reported_sql = _reported_cost_sql()
+    assert "replaceRegexpAll(value," in values_sql
+    assert r"\x{00A0}" in values_sql
+    assert "0[xX]" in values_sql
+    assert "replaceAll(" in values_sql
+    assert "toFloat64OrNull(" in values_sql
+    assert values_sql in reported_sql
