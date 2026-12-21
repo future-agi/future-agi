@@ -6814,3 +6814,98 @@ class TestARefusedCandidateShipsOnlyInItsEpoch:
 def _uploaded_environment(user, workspace, storage):
     """An environment whose agent is an uploaded folder, so an upload can replace it."""
     return _environment(user, workspace, "uploaded-env", storage, edit=_archive)
+
+
+class TestAttemptQueryBounds:
+    """The verdict poll and attempt counter stay bounded in query count and work."""
+
+    def test_used_attempts_and_count_use_single_exists_query(
+        self, auth_client, source_run
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from simulate.selectors.agent_fix_outside import (
+            used_attempts,
+            used_attempts_count,
+        )
+
+        # Two unchecked failed retries (should not count and should not be loaded).
+        for _ in range(2):
+            failed = _submit(auth_client, source_run)
+            assert failed.status_code == 201, failed.content
+            close_fix_run(
+                failed.json()["id"],
+                State.FAILED,
+                failure={"code": "fix_engine_failed", "message": "x"},
+            )
+
+        # One stopped attempt that already got a candidate verdict (counts).
+        verdicted_resp = _submit(auth_client, source_run)
+        assert verdicted_resp.status_code == 201, verdicted_resp.content
+        verdicted = AgentFixRun.no_workspace_objects.get(id=verdicted_resp.json()["id"])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=verdicted,
+            attempt=1,
+            agent_version_id=verdicted.base_agent_version_id,
+            patch_object_key="k",
+            verdict={"accepted": False, "reason": "", "must_pass_regressions": []},
+        )
+        close_fix_run(verdicted.id, State.STOPPED)
+
+        # One still-active attempt (counts).
+        active_resp = _submit(
+            auth_client,
+            source_run,
+            files={**FIXED, "agent.py": b"PROMPT = 'second-attempt'\n"},
+        )
+        assert active_resp.status_code == 201, active_resp.content
+        active_id = active_resp.json()["id"]
+
+        with CaptureQueriesContext(connection) as list_ctx:
+            counted = used_attempts(source_run)
+
+        assert [str(item.id) for item in counted] == [str(verdicted.id), active_id]
+        assert len(list_ctx) == 1
+        assert "EXISTS" in list_ctx[0]["sql"].upper()
+
+        with CaptureQueriesContext(connection) as count_ctx:
+            capped = used_attempts_count(source_run, limit=1)
+
+        assert capped == 1
+        assert len(count_ctx) == 1
+        sql_upper = count_ctx[0]["sql"].upper()
+        assert "EXISTS" in sql_upper
+        assert "LIMIT 1" in sql_upper
+
+    def test_verdict_poll_uses_slim_queryset_without_full_epoch_read(
+        self, auth_client, source_run
+    ):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        submitted = _submit(auth_client, source_run)
+        assert submitted.status_code == 201, submitted.content
+        attempt = AgentFixRun.no_workspace_objects.get(id=submitted.json()["id"])
+        AgentFixCandidate.no_workspace_objects.create(
+            fix_run=attempt,
+            attempt=1,
+            agent_version_id=attempt.base_agent_version_id,
+            patch_object_key="k",
+            verdict={"accepted": False, "reason": "", "must_pass_regressions": []},
+        )
+        close_fix_run(attempt.id, State.STOPPED)
+
+        with CaptureQueriesContext(connection) as verdict_ctx:
+            verdict_resp = auth_client.get(f"{EPOCHS}/{attempt.id}/verdict/")
+
+        with CaptureQueriesContext(connection) as detail_ctx:
+            detail_resp = auth_client.get(f"{EPOCHS}/{attempt.id}/")
+
+        assert verdict_resp.status_code == 200, verdict_resp.content
+        assert detail_resp.status_code == 200, detail_resp.content
+        assert verdict_resp.json()["counted"] is True
+        assert len(verdict_ctx) < len(detail_ctx)
+        verdict_sql = "\n".join(q["sql"] for q in verdict_ctx)
+        assert '"simulate_hosted_harness_job"."fix_run_id" IN' not in verdict_sql
+        assert "SUM(" not in verdict_sql.upper()
