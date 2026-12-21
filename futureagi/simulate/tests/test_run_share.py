@@ -1049,7 +1049,7 @@ def test_run_share_modules_have_no_ee_imports():
         "models/run_share_link.py",
         "selectors/run_share.py",
         "services/run_share.py",
-        "migrations/0210_simulation_run_share_link.py",
+        "migrations/0213_simulation_run_share_link.py",
     )
     for rel_path in modules:
         tree = ast.parse((simulate_dir / rel_path).read_text())

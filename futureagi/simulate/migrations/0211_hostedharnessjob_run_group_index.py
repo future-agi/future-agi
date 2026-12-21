@@ -8,7 +8,7 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ("simulate", "0207_simulation_run_group"),
+        ("simulate", "0210_simulation_run_group"),
     ]
 
     operations = [
