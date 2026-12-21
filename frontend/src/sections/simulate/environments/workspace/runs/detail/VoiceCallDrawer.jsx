@@ -340,6 +340,18 @@ export default function VoiceCallDrawer({
     trialLogLoadingMore,
   ]);
 
+  const headlineTask = useMemo(
+    () => ({
+      ...task,
+      backgroundNoise: task.backgroundNoise ?? data?.background_noise ?? null,
+      backgroundNoiseLabel:
+        task.backgroundNoiseLabel ?? data?.background_noise_label ?? null,
+      backgroundNoiseOn:
+        task.backgroundNoiseOn ?? data?.background_noise_on ?? null,
+    }),
+    [task, data],
+  );
+
   if (isError) {
     return (
       <StatePane onClose={onClose}>
@@ -381,7 +393,7 @@ export default function VoiceCallDrawer({
                 currentId={switching ? openingId : task.id}
                 onPick={onPickTrial}
               />
-              <CallHeadline task={task} />
+              <CallHeadline task={headlineTask} />
             </>
           }
           scenarioId={data?.scenario_id}
@@ -428,6 +440,9 @@ VoiceCallDrawer.propTypes = {
     outcomeReason: PropTypes.string,
     persona: PropTypes.string,
     sourceScenarioKey: PropTypes.string,
+    backgroundNoise: PropTypes.string,
+    backgroundNoiseLabel: PropTypes.string,
+    backgroundNoiseOn: PropTypes.bool,
   }).isRequired,
   executionId: PropTypes.string,
   onClose: PropTypes.func,
