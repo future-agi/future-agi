@@ -126,7 +126,7 @@ const NavItem = forwardRef(
         {caption && (
           <Tooltip title={caption} arrow placement="right">
             <Iconify
-              width={16}
+              width={14}
               icon="solar:info-circle-linear"
               className="caption"
             />
@@ -141,7 +141,7 @@ const NavItem = forwardRef(
 
         {hasChild && (
           <Iconify
-            width={16}
+            width={14}
             className="arrow"
             icon="solar:alt-arrow-right-linear"
           />
@@ -289,8 +289,8 @@ const StyledNavItem = styled(ListItemButton, {
     // Root item
     ...(!subItem && {
       ...baseStyles.item,
-      fontSize: 11,
-      lineHeight: "16px",
+      fontSize: 10,
+      lineHeight: "14px",
       textAlign: "center",
       padding: 0,
       fontWeight: theme.typography.fontWeightBold,

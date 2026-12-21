@@ -1,6 +1,8 @@
 // ----------------------------------------------------------------------
 
-export function checkbox(theme) {
+// density "classic" keeps the pre-density 18px box (see <ClassicDensity>).
+export function checkbox(theme, density = "compact") {
+  const boxSize = density === "classic" ? 18 : 16;
   const lightMode = theme.palette.mode === "light";
 
   return {
@@ -13,7 +15,7 @@ export function checkbox(theme) {
           // 1.5:1. Checked: control.checked (purple in light, white in dark,
           // like the main button).
           color: theme.palette.action.active,
-          "& .MuiSvgIcon-root": { fontSize: 18 },
+          "& .MuiSvgIcon-root": { fontSize: boxSize },
 
           "&.Mui-checked, &.MuiCheckbox-indeterminate": {
             color: theme.palette.control.checked,

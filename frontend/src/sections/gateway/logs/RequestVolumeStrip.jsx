@@ -159,7 +159,7 @@ export default function RequestVolumeStrip({ filters, now }) {
         tickAmount: 2,
         labels: {
           formatter: (v) => Math.round(v).toLocaleString(),
-          style: { colors: [theme.palette.text.secondary], fontSize: "11px" },
+          style: { colors: [theme.palette.text.secondary], fontSize: "10px" },
         },
       },
       tooltip: {

@@ -461,7 +461,7 @@ export const PreferenceCell = ({ data, context, source }) => {
             icon={
               source === "judge" ? "solar:bot-linear" : "solar:user-linear"
             }
-            width={14}
+            width={13}
             sx={{ color: "text.secondary", flexShrink: 0 }}
           />
           {color && (

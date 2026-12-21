@@ -374,7 +374,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                   >
                     <Iconify
                       icon="solar:refresh-linear"
-                      width={20}
+                      width={18}
                       sx={{
                         animation: isFetchingScenarios
                           ? "spin 1s linear infinite"
@@ -422,7 +422,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                     <ListItemIcon sx={{ minWidth: 36 }}>
                       <Iconify
                         icon="solar:add-circle-linear"
-                        width={16}
+                        width={14}
                         sx={{ color: theme.palette.primary.main }}
                       />
                     </ListItemIcon>
@@ -436,7 +436,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                     />
                     <Iconify
                       icon="solar:arrow-right-up-linear"
-                      width={16}
+                      width={14}
                       sx={{ color: theme.palette.text.secondary }}
                     />
                   </ListItemButton>

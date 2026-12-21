@@ -67,7 +67,7 @@ export default function PhoneSteps({ steps, onChange }) {
                 >
                   <Iconify
                     icon="solar:trash-bin-minimalistic-linear"
-                    width={16}
+                    width={14}
                   />
                 </IconButton>
               )}
@@ -98,7 +98,7 @@ export default function PhoneSteps({ steps, onChange }) {
         <Button
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
+          startIcon={<Iconify icon="solar:add-circle-linear" width={13} />}
           onClick={add}
           sx={OUTLINED_BTN_SX}
         >

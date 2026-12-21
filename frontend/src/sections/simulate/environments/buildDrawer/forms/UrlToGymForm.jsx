@@ -341,7 +341,7 @@ export default function UrlToGymForm({ onBusyChange }) {
               variant="outlined"
               onClick={() => fileInputRef.current?.click()}
               startIcon={
-                <Iconify icon="solar:upload-minimalistic-linear" width={14} />
+                <Iconify icon="solar:upload-minimalistic-linear" width={13} />
               }
               data-testid="url-to-gym-openapi-upload-btn"
               sx={BTN_SX}
@@ -410,7 +410,7 @@ export default function UrlToGymForm({ onBusyChange }) {
                   ? "solar:alt-arrow-up-linear"
                   : "solar:alt-arrow-down-linear"
               }
-              width={14}
+              width={13}
             />
           }
           aria-expanded={advancedOpen}

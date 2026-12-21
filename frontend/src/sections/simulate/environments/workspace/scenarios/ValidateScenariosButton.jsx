@@ -155,7 +155,7 @@ export default function ValidateScenariosButton({
             onClick={reproveAll ? () => setConfirming(true) : onClick}
             startIcon={
               quiet || hideIcon ? null : (
-                <Iconify icon="solar:shield-check-linear" width={16} />
+                <Iconify icon="solar:shield-check-linear" width={14} />
               )
             }
             sx={scenarioToolbarButtonSx}

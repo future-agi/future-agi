@@ -52,7 +52,7 @@ export default function MustPassBanner({ runs }) {
       <Stack direction="row" alignItems="center" spacing={1}>
         <Iconify
           icon="solar:danger-triangle-linear"
-          width={16}
+          width={14}
           sx={{ color: "status.danger.fg", flexShrink: 0 }}
         />
         <Typography sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
@@ -80,7 +80,7 @@ export default function MustPassBanner({ runs }) {
             <Stack key={name} direction="row" spacing={1} alignItems="center">
               <Iconify
                 icon="solar:close-linear"
-                width={14}
+                width={13}
                 sx={{ color: "status.danger.fg", flexShrink: 0 }}
               />
               <Typography noWrap title={name} sx={{ typography: "s2" }}>

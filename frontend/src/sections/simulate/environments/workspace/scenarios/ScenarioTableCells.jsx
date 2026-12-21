@@ -51,7 +51,7 @@ function Mark({ icon, label, title, color, testId }) {
         data-testid={testId}
         sx={{ display: "flex", flexShrink: 0, color }}
       >
-        <Iconify icon={icon} width={14} />
+        <Iconify icon={icon} width={13} />
       </Box>
     </Tooltip>
   );

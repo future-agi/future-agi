@@ -133,7 +133,7 @@ function ApprovalsTabLabel({ count, label }) {
           color: "warning.contrastText",
           typography: "caption",
           fontWeight: 600,
-          lineHeight: "18px",
+          lineHeight: "16px",
           textAlign: "center",
         }}
       >
