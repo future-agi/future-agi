@@ -128,6 +128,7 @@ from model_hub.serializers.contracts import (
 )
 from model_hub.serializers.prompt_folder import PromptFolderSerializer
 from model_hub.serializers.prompt_requests import (
+    PromptCreateDraftRequestSerializer,
     PromptRunRequestSerializer,
     PromptRunStatusQuerySerializer,
     PromptRunStatusResponseSerializer,
@@ -1580,25 +1581,22 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 f"Failed to create draft: {get_error_message('DRAFT_CREATION_FAILED')}"
             )
 
+    @validated_request(request_serializer=PromptCreateDraftRequestSerializer)
     @action(detail=False, methods=["post"], url_path="create-draft")
     def create_draft(self, request):
         """
         Create a draft version of the PromptTemplate and return its details.
         """
         try:
-            # Get UI data if provided
-            prompt_config = request.data.get("prompt_config", [])
-            if not isinstance(prompt_config, list) or not prompt_config:
-                return self._gm.bad_request(
-                    "prompt_config is required and must be a non-empty list."
-                )
-            prompt_name = request.data.get("name", "")
-            is_draft = request.data.get("is_draft", True)
-            variable_names = request.data.get("variable_names", {})
-            description = request.data.get("description", "")
-            metadata = request.data.get("metadata", {})
-            prompt_base_template = request.data.get("prompt_base_template", None)
-            prompt_folder = request.data.get("prompt_folder", None)
+            validated_data = request.validated_data
+            prompt_config = validated_data["prompt_config"]
+            prompt_name = validated_data.get("name") or ""
+            is_draft = validated_data.get("is_draft", True)
+            variable_names = validated_data.get("variable_names") or {}
+            description = validated_data.get("description") or ""
+            metadata = validated_data.get("metadata") or {}
+            prompt_base_template = validated_data.get("prompt_base_template")
+            prompt_folder = validated_data.get("prompt_folder")
 
             if prompt_base_template:
                 try:

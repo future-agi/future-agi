@@ -99,3 +99,28 @@ class PromptRunStatusResponseSerializer(serializers.Serializer):
 
 class PromptTemplateListQuerySerializer(serializers.Serializer):
     modality = serializers.ListField(child=serializers.CharField(), required=False)
+
+
+class PromptCreateDraftRequestSerializer(serializers.Serializer):
+    prompt_config = serializers.ListField(
+        child=JsonValueField(), required=True, allow_empty=False
+    )
+    name = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default=""
+    )
+    is_draft = serializers.BooleanField(required=False, default=True)
+    variable_names = serializers.DictField(
+        child=JsonValueField(), required=False, allow_null=True, default=dict
+    )
+    description = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, default=""
+    )
+    metadata = serializers.DictField(
+        child=JsonValueField(), required=False, allow_null=True, default=dict
+    )
+    prompt_base_template = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    prompt_folder = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
