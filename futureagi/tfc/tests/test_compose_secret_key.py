@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import stat
+from unittest.mock import patch
 
 from tfc.utils.compose_secrets import (
     ensure_secret_file,
@@ -66,14 +67,28 @@ def test_load_secret_key_precedence(tmp_path):
         == generated
     )
 
-    # 3. Missing file falls back to default.
-    assert (
-        load_secret_key(
-            {"SECRET_KEY_FILE": str(tmp_path / "missing")},
-            default="fallback-default",
-        )
-        == "fallback-default"
+    # 3. Missing file on a writable volume is atomically generated and persisted.
+    auto_path = tmp_path / "auto" / "secret_key"
+    auto_generated = load_secret_key(
+        {"SECRET_KEY_FILE": str(auto_path)},
+        default="fallback-default",
     )
+    assert len(auto_generated) == 64
+    int(auto_generated, 16)
+    assert read_secret_file(auto_path) == auto_generated
+
+    # 4. Missing file on a read-only mount falls back to default.
+    with patch(
+        "tfc.utils.compose_secrets.ensure_secret_file",
+        side_effect=OSError("read-only filesystem"),
+    ):
+        assert (
+            load_secret_key(
+                {"SECRET_KEY_FILE": str(tmp_path / "missing")},
+                default="fallback-default",
+            )
+            == "fallback-default"
+        )
 
 
 def test_compose_secrets_cli_main(tmp_path):

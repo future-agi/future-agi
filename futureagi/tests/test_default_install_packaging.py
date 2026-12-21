@@ -963,6 +963,10 @@ STANDALONE_OWN_BACKEND_ENV = {
 # Keys of Distributed's backends that the Standalone app does without, and why.
 DISTRIBUTED_OWN_BACKEND_ENV = {
     "FAST_STARTUP": "only futureagi/entrypoint.sh reads it; the app starts through bin/start",
+    "SECRET_KEY_FILE": (
+        "Distributed shares a generated SECRET_KEY across backend/worker "
+        "containers via the secrets-data volume"
+    ),
 }
 
 

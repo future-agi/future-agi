@@ -70,7 +70,12 @@ def load_secret_key(
     *,
     default: str = "",
 ) -> str:
-    """Resolve Django SECRET_KEY: explicit env var > SECRET_KEY_FILE > default."""
+    """Resolve Django SECRET_KEY: explicit env var > SECRET_KEY_FILE > default.
+
+    When ``SECRET_KEY_FILE`` is set and the file is missing or empty, atomically
+    generate and persist a 32-byte hex key if the volume is writable; read-only
+    mounts fall back to ``default`` if not yet initialized.
+    """
     source = os.environ if env is None else env
     explicit = (source.get("SECRET_KEY") or "").strip()
     if explicit:
@@ -81,6 +86,10 @@ def load_secret_key(
         from_file = read_secret_file(secret_file)
         if from_file:
             return from_file
+        try:
+            return ensure_secret_file(secret_file)
+        except OSError:
+            pass
 
     return default
 

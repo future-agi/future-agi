@@ -30,7 +30,7 @@ x-peerdb-minio-env: &peerdb-minio-env
 x-backend-env: &backend-env
   # Local-only defaults. deploy/docker-compose.production.yml re-binds these
   # with ${VAR:?error} guards so prod refuses to boot on the dev values.
-  # When SECRET_KEY is unset, secrets-init generates a persistent random key on
+  # When SECRET_KEY is unset, bootstrap generates a persistent random key on
   # the shared secrets-data volume and Django reads it via SECRET_KEY_FILE.
   SECRET_KEY: ${SECRET_KEY:-}
   SECRET_KEY_FILE: /run/futureagi-secrets/secret_key
@@ -297,27 +297,6 @@ x-fi-collector-image: &fi-collector-image
     dockerfile: Dockerfile
 
 services:
-  # Generate persistent internal secrets once on the shared secrets-data volume
-  # so backend, workers, and bootstrap jobs never share a static dev key.
-  secrets-init:
-    image: alpine:3.21
-    user: "0:0"
-    restart: "no"
-    entrypoint: ["/bin/sh", "-ec"]
-    command:
-      - |
-        umask 077
-        if [ ! -s /run/futureagi-secrets/secret_key ]; then
-          od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > /run/futureagi-secrets/.secret_key.tmp
-          printf '\n' >> /run/futureagi-secrets/.secret_key.tmp
-          chmod 644 /run/futureagi-secrets/.secret_key.tmp
-          mv -f /run/futureagi-secrets/.secret_key.tmp /run/futureagi-secrets/secret_key
-        fi
-        chmod 755 /run/futureagi-secrets
-        chmod 644 /run/futureagi-secrets/secret_key
-    volumes:
-      - secrets-data:/run/futureagi-secrets
-
   # One dependency graph for cold installs and restarts. Failed jobs retain
   # their state and block dependants; they are never automatically restarted.
   postgres-schema-bootstrap:
@@ -340,10 +319,8 @@ services:
       # CDC readiness. This is not a catalog refresh/backfill scheduler.
       REGISTER_TEMPORAL_SCHEDULES: "true"
     volumes:
-      - secrets-data:/run/futureagi-secrets:ro
+      - secrets-data:/run/futureagi-secrets
     depends_on:
-      secrets-init:
-        condition: service_completed_successfully
       postgres:
         condition: service_healthy
       redis:
@@ -399,10 +376,8 @@ services:
       SERVICE_TYPE: bootstrap
       FI_MIGRATION_USER: metrics-schema-bootstrap
     volumes:
-      - secrets-data:/run/futureagi-secrets:ro
+      - secrets-data:/run/futureagi-secrets
     depends_on:
-      secrets-init:
-        condition: service_completed_successfully
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
 
@@ -430,8 +405,6 @@ services:
     volumes:
       - secrets-data:/run/futureagi-secrets:ro
     depends_on:
-      secrets-init:
-        condition: service_completed_successfully
       backend:
         condition: service_started
       worker:
@@ -533,8 +506,6 @@ services:
     # only the API and the Temporal workers join.
     networks: [default, executor]
     depends_on:
-      secrets-init:
-        condition: service_completed_successfully
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
@@ -581,8 +552,6 @@ services:
     # Workers run code evals on code-executor (see backend).
     networks: [default, executor]
     depends_on:
-      secrets-init:
-        condition: service_completed_successfully
       clickhouse-cdc-bootstrap:
         condition: service_completed_successfully
       metrics-schema-bootstrap:
@@ -614,8 +583,6 @@ services:
       # Every per-queue worker can run code evals (see backend).
       networks: [default, executor]
       depends_on:
-        secrets-init:
-          condition: service_completed_successfully
         clickhouse-cdc-bootstrap:
           condition: service_completed_successfully
         metrics-schema-bootstrap:
