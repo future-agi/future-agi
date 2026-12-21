@@ -202,6 +202,15 @@ describe("DashboardDetailView — time filter bar visibility", () => {
     expect(h.navigate).toHaveBeenCalledWith(
       "/dashboard/dashboards/dash-1/widget/new",
     );
+
+    // Accessible role="button" named "Add widget" + keyboard activation
+    h.navigate.mockClear();
+    const addWidgetBtn = screen.getByRole("button", { name: /^add widget$/i });
+    expect(addWidgetBtn).toBe(customCard);
+    fireEvent.keyDown(addWidgetBtn, { key: "Enter" });
+    expect(h.navigate).toHaveBeenCalledWith(
+      "/dashboard/dashboards/dash-1/widget/new",
+    );
   });
 
   it("disables Add custom chart navigation for read-only viewers", () => {
@@ -209,6 +218,9 @@ describe("DashboardDetailView — time filter bar visibility", () => {
     h.canEdit = { ...VIEWER };
     render(<DashboardDetailView />);
 
+    expect(
+      screen.queryByRole("button", { name: /^add widget$/i }),
+    ).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId("empty-dashboard-custom-chart-card"));
     expect(h.navigate).not.toHaveBeenCalled();
   });
