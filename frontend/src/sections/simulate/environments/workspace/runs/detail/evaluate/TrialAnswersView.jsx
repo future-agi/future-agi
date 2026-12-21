@@ -48,6 +48,7 @@ import {
   tallyOf,
   trialOfCallName,
   whenOf,
+  whyOfUnreadRow,
 } from "./askModel";
 import ResultIdentity from "./ResultIdentity";
 import StopAnswerDialog from "./StopAnswerDialog";
@@ -108,11 +109,22 @@ function trialsOf(ask, question, calls) {
     .filter((row) => row.question_key === question.key)
     .map((row) => {
       const call = calls.byId.get(row.call_execution_id) || null;
+      const mark = markOfRow(row);
+      const notRead = mark === SKIPPED_ANSWER || leftUnreadRow(row);
+      const cannotOpen =
+        row.cause === "calls_gone" ||
+        row.cause === "not_found" ||
+        (!call &&
+          Boolean(calls?.complete) &&
+          !calls?.isLoading &&
+          !calls?.error);
       return {
         id: row.call_execution_id,
         row,
         call,
-        mark: markOfRow(row),
+        mark,
+        notRead,
+        cannotOpen,
         scenario: call?.sourceScenario || scenarioOfCallName(row.call_name),
         trial:
           trialOfCallName(row.call_name) ||
@@ -158,7 +170,7 @@ export default function TrialAnswersView({
   const q = questions[Math.min(qi, questions.length - 1)];
   const toggle = (mark) => setFocus((f) => (f === mark ? null : mark));
   const handleOpenTrial = (one) => {
-    if (one.mark === SKIPPED_ANSWER) {
+    if (one.cannotOpen) {
       setUnreadNotice(one);
       return;
     }
@@ -413,6 +425,7 @@ export default function TrialAnswersView({
                     <Box
                       component="button"
                       type="button"
+                      aria-disabled={one.cannotOpen || undefined}
                       onClick={() => handleOpenTrial(one)}
                       aria-label={`${g.name}, ${label || "waiting"}`}
                       data-failed={one.failed ? "true" : undefined}
@@ -425,7 +438,7 @@ export default function TrialAnswersView({
                         borderBottom: one.failed ? "3px solid" : 0,
                         borderColor: "status.danger.solid",
                         borderRadius: "2px",
-                        cursor: "pointer",
+                        cursor: one.cannotOpen ? "default" : "pointer",
                         bgcolor: one.mark ? colorOf(one.mark) : "action.hover",
                         opacity: dim ? 0.2 : 1,
                         transition: "opacity 120ms",
@@ -592,14 +605,13 @@ export default function TrialAnswersView({
             data-testid="not-read-trial-notice"
             sx={{ mb: 1.5 }}
           >
-            {`No transcript for this trial (${[
-              unreadNotice.scenario,
-              unreadNotice.trial,
-            ]
+            {`${
+              unreadNotice.row?.reason ||
+              whyOfUnreadRow(unreadNotice.row) ||
+              "No transcript for this trial."
+            } (${[unreadNotice.scenario, unreadNotice.trial]
               .filter(Boolean)
-              .join(" · ")})${
-              unreadNotice.row?.reason ? ` — ${unreadNotice.row.reason}` : "."
-            }`}
+              .join(" · ")})`}
           </Alert>
         )}
         {!rows.length ? (
@@ -635,15 +647,16 @@ export default function TrialAnswersView({
                   const label = one.mark ? labelOfMark(one.mark) : null;
                   const why =
                     one.row.reason ||
-                    (one.mark === SKIPPED_ANSWER
-                      ? "No transcript for this trial"
-                      : "");
+                    (one.notRead ? whyOfUnreadRow(one.row) : "");
                   return (
                     <TableRow
                       key={one.id}
-                      hover
+                      hover={!one.cannotOpen}
                       onClick={() => handleOpenTrial(one)}
-                      sx={{ height: ROW_HEIGHT.default, cursor: "pointer" }}
+                      sx={{
+                        height: ROW_HEIGHT.default,
+                        cursor: one.cannotOpen ? "default" : "pointer",
+                      }}
                     >
                       <TableCell sx={cellSx}>
                         <Typography noWrap sx={{ typography: "s1" }}>
