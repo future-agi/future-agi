@@ -31,7 +31,9 @@ from simulate.utils.test_execution_utils import (
 pytestmark = pytest.mark.django_db
 
 
-def _make_eval_template(name_prefix, *, organization, workspace, owner, config):
+def _make_eval_template(
+    name_prefix, *, organization, workspace, owner, config, template_type="single"
+):
     return EvalTemplate.no_workspace_objects.create(
         name=f"{name_prefix}-{uuid.uuid4().hex[:8]}",
         description="Run grid template visibility fixture",
@@ -39,6 +41,7 @@ def _make_eval_template(name_prefix, *, organization, workspace, owner, config):
         workspace=workspace,
         owner=owner,
         eval_type="llm",
+        template_type=template_type,
         config=config,
     )
 
@@ -589,3 +592,176 @@ def test_eval_column_helpers_enforce_template_organization_visibility():
     )
     assert second_changed is False
     assert second_pass == reconciled
+
+
+def test_run_grid_redacts_other_workspace_template_config_and_keeps_results(
+    auth_client,
+    grid_run,
+    organization,
+    workspace,
+    user,
+):
+    """A same-org template from another workspace keeps its column name and
+    stored verdicts, but its column eval_config reads as {} and the row metric
+    omits template_type."""
+    run_test = grid_run["run_test"]
+    test_execution = grid_run["test_execution"]
+    call_execution = grid_run["call_execution"]
+
+    sibling_workspace = Workspace.no_workspace_objects.create(
+        name="Sibling Grid Workspace",
+        organization=organization,
+        created_by=user,
+        is_default=False,
+        is_active=True,
+    )
+
+    own_config = {"output": "Pass/Fail", "rule_prompt": "same-workspace-prompt"}
+    system_config = {"output": "score", "rule_prompt": "builtin-workspace-prompt"}
+    sibling_config = {
+        "output": "Pass/Fail",
+        "rule_prompt": "other-workspace-private-prompt",
+    }
+
+    own_template = _make_eval_template(
+        "own-ws",
+        organization=organization,
+        workspace=workspace,
+        owner=OwnerChoices.USER.value,
+        config=own_config,
+        template_type="single",
+    )
+    system_template = _make_eval_template(
+        "system-ws",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        config=system_config,
+        template_type="single",
+    )
+    sibling_template = _make_eval_template(
+        "sibling-ws",
+        organization=organization,
+        workspace=sibling_workspace,
+        owner=OwnerChoices.USER.value,
+        config=sibling_config,
+        template_type="single",
+    )
+
+    own_eval = SimulateEvalConfig.objects.create(
+        name="Own Workspace Eval", eval_template=own_template, run_test=run_test
+    )
+    system_eval = SimulateEvalConfig.objects.create(
+        name="System Eval", eval_template=system_template, run_test=run_test
+    )
+    sibling_eval = SimulateEvalConfig.objects.create(
+        name="Sibling Workspace Eval",
+        eval_template=sibling_template,
+        run_test=run_test,
+    )
+    call_execution.eval_outputs = {
+        str(own_eval.id): _verdict("Own Workspace Eval"),
+        str(system_eval.id): _verdict("System Eval"),
+        str(sibling_eval.id): _verdict("Sibling Workspace Eval"),
+    }
+    call_execution.save(update_fields=["eval_outputs"])
+
+    # Seed persisted column_order with stale sibling config to verify scrubbing.
+    test_execution.execution_metadata = {
+        "Provider": True,
+        "column_order": [
+            {
+                "id": str(sibling_eval.id),
+                "column_name": "Sibling Workspace Eval",
+                "type": "evaluation",
+                "visible": True,
+                "eval_config": sibling_config,
+            }
+        ],
+    }
+    test_execution.save(update_fields=["execution_metadata"])
+
+    response = auth_client.get(f"/simulate/test-executions/{test_execution.id}/")
+
+    assert response.status_code == status.HTTP_200_OK
+    eval_cols = _eval_columns_by_id(response.data["column_order"])
+    assert set(eval_cols) == {
+        str(own_eval.id),
+        str(system_eval.id),
+        str(sibling_eval.id),
+    }
+    assert eval_cols[str(own_eval.id)]["eval_config"] == own_config
+    assert eval_cols[str(system_eval.id)]["eval_config"] == system_config
+    assert eval_cols[str(sibling_eval.id)]["column_name"] == "Sibling Workspace Eval"
+    assert eval_cols[str(sibling_eval.id)]["eval_config"] == {}
+    assert "other-workspace-private-prompt" not in response.content.decode("utf-8")
+
+    row = next(
+        r for r in response.data["results"] if str(r["id"]) == str(call_execution.id)
+    )
+    assert row["eval_outputs"][str(sibling_eval.id)]["output"] == "Passed"
+    assert row["eval_metrics"][str(own_eval.id)]["template_type"] == "single"
+    assert row["eval_metrics"][str(system_eval.id)]["template_type"] == "single"
+    assert row["eval_metrics"][str(sibling_eval.id)]["name"] == "Sibling Workspace Eval"
+    assert row["eval_metrics"][str(sibling_eval.id)]["value"] == "Passed"
+    assert row["eval_metrics"][str(sibling_eval.id)]["template_type"] is None
+
+
+def test_eval_column_helpers_redact_config_when_template_not_in_visible_ids():
+    """Unit check: build_eval_column and reconcile_eval_column_order keep the
+    column name and emit empty eval_config when a same-org template id is not
+    in visible_template_ids."""
+    org_a = uuid.uuid4()
+    same_ws_tid = uuid.uuid4()
+    other_ws_tid = uuid.uuid4()
+
+    same_ws_ec = SimpleNamespace(
+        id="same-ws-id",
+        name="Same WS Eval",
+        eval_template=SimpleNamespace(
+            id=same_ws_tid,
+            organization_id=org_a,
+            config={"rule_prompt": "same-ws"},
+        ),
+    )
+    other_ws_ec = SimpleNamespace(
+        id="other-ws-id",
+        name="Other WS Eval",
+        eval_template=SimpleNamespace(
+            id=other_ws_tid,
+            organization_id=org_a,
+            config={"rule_prompt": "other-ws-secret"},
+        ),
+    )
+    visible_ids = {str(same_ws_tid)}
+
+    same_col = build_eval_column(
+        same_ws_ec, organization_id=org_a, visible_template_ids=visible_ids
+    )
+    other_col = build_eval_column(
+        other_ws_ec, organization_id=org_a, visible_template_ids=visible_ids
+    )
+    assert same_col["eval_config"] == {"rule_prompt": "same-ws"}
+    assert other_col["column_name"] == "Other WS Eval"
+    assert other_col["eval_config"] == {}
+
+    reconciled, changed = reconcile_eval_column_order(
+        column_order=[
+            {
+                "id": "other-ws-id",
+                "column_name": "Other WS Eval",
+                "type": "evaluation",
+                "visible": True,
+                "eval_config": {"rule_prompt": "other-ws-secret"},
+            }
+        ],
+        eval_configs=[same_ws_ec, other_ws_ec],
+        evaluated_eval_ids={"same-ws-id", "other-ws-id"},
+        organization_id=org_a,
+        visible_template_ids=visible_ids,
+    )
+    assert changed is True
+    cols = _eval_columns_by_id(reconciled)
+    assert cols["same-ws-id"]["eval_config"] == {"rule_prompt": "same-ws"}
+    assert cols["other-ws-id"]["column_name"] == "Other WS Eval"
+    assert cols["other-ws-id"]["eval_config"] == {}
