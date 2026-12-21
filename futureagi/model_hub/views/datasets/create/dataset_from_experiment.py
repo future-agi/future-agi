@@ -178,7 +178,15 @@ class CreateDatasetFromExpView(APIView):
                     **{
                         **model_to_dict(
                             source_run_prompter,
-                            exclude=["id", "dataset", "organization", "tools"],
+                            # A copy starts with no queued selection of its own.
+                            exclude=[
+                                "id",
+                                "dataset",
+                                "organization",
+                                "tools",
+                                "queued_row_ids",
+                                "queued_request_id",
+                            ],
                         ),
                         "organization": getattr(request, "organization", None)
                         or request.user.organization,
