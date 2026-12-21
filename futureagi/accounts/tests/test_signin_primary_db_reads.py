@@ -192,12 +192,11 @@ def test_socket_guard_token_checks_pin_reads_to_primary(
     )
     assert AuthToken.objects.using(lagging_replica.alias).get(id=saml_row.id).is_active
 
+    token_is_active = SamlSocketGuard.__dict__["_token_is_active"].func
+    validate = SamlSocketGuard.__dict__["_validate"].func
     with lagging_replica.capture() as replica_queries:
-        assert (
-            SamlSocketGuard._token_is_active.func(non_saml_guard, non_saml_row.id)
-            is False
-        )
+        assert token_is_active(non_saml_guard, non_saml_row.id) is False
         with pytest.raises(SamlCredentialInvalid) as exc_info:
-            SamlSocketGuard._validate.func(saml_guard)
+            validate(saml_guard)
     assert exc_info.value.reason == "token_inactive"
     assert len(replica_queries) == 0
