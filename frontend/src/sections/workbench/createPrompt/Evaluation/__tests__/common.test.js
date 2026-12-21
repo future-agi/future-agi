@@ -151,27 +151,29 @@ describe("isEvalStatusInProgress", () => {
 });
 
 describe("normalizeEvaluationEntries", () => {
-  it("overrides stale Completed/Error entry statuses with Running when eval_status is in progress", () => {
+  it("preserves existing Completed/Error entry statuses even when config-level eval_status is Running", () => {
     const evalOutput = {
       eval1: [
+        { status: "Running", value: null, output: null },
         { status: "Completed", value: 0.9, output: "pass" },
         { status: "Error", value: null, output: null },
       ],
     };
     const evalStatus = { eval1: "Running" };
 
-    const normalized = normalizeEvaluationEntries(evalOutput, evalStatus, 2);
+    const normalized = normalizeEvaluationEntries(evalOutput, evalStatus, 3);
 
     expect(normalized.eval1.map((entry) => entry.status)).toEqual([
       "Running",
-      "Running",
+      "Completed",
+      "Error",
     ]);
     // Must not mutate the original cached objects.
-    expect(evalOutput.eval1[0].status).toBe("Completed");
-    expect(evalOutput.eval1[1].status).toBe("Error");
+    expect(evalOutput.eval1[1].status).toBe("Completed");
+    expect(evalOutput.eval1[2].status).toBe("Error");
   });
 
-  it("creates Running placeholder entries when eval_output is empty and eval_status is NotStarted", () => {
+  it("keeps idle NotStarted placeholder entries as NotStarted (not Running) when eval_output is empty", () => {
     const normalized = normalizeEvaluationEntries(
       { eval1: [] },
       { eval1: "NotStarted" },
@@ -179,12 +181,25 @@ describe("normalizeEvaluationEntries", () => {
     );
 
     expect(normalized.eval1).toHaveLength(3);
+    expect(
+      normalized.eval1.every((entry) => entry.status === "NotStarted"),
+    ).toBe(true);
+  });
+
+  it("creates Running placeholder entries when eval_output is empty and eval_status is Running", () => {
+    const normalized = normalizeEvaluationEntries(
+      { eval1: [] },
+      { eval1: "Running" },
+      2,
+    );
+
+    expect(normalized.eval1).toHaveLength(2);
     expect(normalized.eval1.every((entry) => entry.status === "Running")).toBe(
       true,
     );
   });
 
-  it("preserves completed entry statuses and fills missing ones when eval_status is not in progress", () => {
+  it("preserves completed entry statuses and fills missing ones from eval_status", () => {
     const evalOutput = {
       eval1: [{ status: "Completed", value: 1 }, { value: null }],
     };

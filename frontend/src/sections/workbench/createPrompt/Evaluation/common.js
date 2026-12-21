@@ -38,12 +38,11 @@ export const normalizeEvaluationEntries = (
   Object.keys(evalOutput || {}).forEach((evalId) => {
     const outputArray = evalOutput[evalId];
     const status = evalStatus?.[evalId];
-    const inProgress = isEvalStatusInProgress(status);
 
     if (!outputArray || outputArray.length === 0) {
       if (status) {
         normalized[evalId] = Array.from({ length: outputLength }, () => ({
-          status: inProgress ? "Running" : status,
+          status,
           value: null,
           output: null,
           meta: {
@@ -59,12 +58,9 @@ export const normalizeEvaluationEntries = (
 
     normalized[evalId] = outputArray.map((entry) => {
       const safeEntry = entry && typeof entry === "object" ? entry : {};
-      if (inProgress) {
-        return {
-          ...safeEntry,
-          status: "Running",
-        };
-      }
+      // Preserve explicit per-entry statuses (e.g. Completed/Error on other rows
+      // or versions while a single cell is rerunning) and only backfill missing
+      // entry status from the config-level eval_status.
       if (!safeEntry.status && status) {
         return {
           ...safeEntry,

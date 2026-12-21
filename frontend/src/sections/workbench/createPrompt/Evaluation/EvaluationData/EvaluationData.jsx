@@ -363,6 +363,7 @@ const EvaluationData = () => {
       switch (originType) {
         case OriginTypes.EVALUATION: {
           const cellField = `${evalTemplateId}-${version}`;
+          // The grid has no sorting or filtering, so displayed row index matches rows[index].
           const previousCellValue =
             api?.getDisplayedRowAtIndex?.(index)?.data?.[cellField];
           setRows((prev) =>

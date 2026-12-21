@@ -15,7 +15,7 @@ import ErrorCellRenderer from "src/sections/common/DevelopCellRenderer/CellRende
 import { dataTypeMapping } from "./common";
 import { parseThinkingContent } from "./Playground/OutputSection/thinkingUtils";
 import ThinkingBlock from "./Playground/OutputSection/ThinkingBlock";
-import { CELL_STATE, isEvalStatusInProgress } from "./Evaluation/common";
+import { CELL_STATE } from "./Evaluation/common";
 import { useWorkbenchEvaluationContext } from "./Evaluation/context/WorkbenchEvaluationContext";
 
 const FormattedReason = ({ title }) => {
@@ -153,7 +153,9 @@ const EvaluationCellRenderer = (params) => {
   const evalTemplateId = cellParams?.col?.evalTemplateId;
   const choicesMap = colDef?.headerComponentParams?.col?.choices_map ?? {};
 
-  if (isEvalStatusInProgress(status)) {
+  // Only actively running cells show the skeleton; NotStarted is idle and must
+  // keep rendering "NA" with the run button so users can trigger it.
+  if (status === "Running") {
     return <RunningSkeletonRenderer originType={originType} />;
   }
 
