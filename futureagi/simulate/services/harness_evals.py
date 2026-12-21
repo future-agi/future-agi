@@ -7,9 +7,9 @@ deterministic checkpoints do not come through here.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 import copy
 import uuid
+from collections.abc import Iterable
 from typing import Any
 
 import structlog
