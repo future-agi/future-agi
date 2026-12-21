@@ -1,0 +1,501 @@
+package ratelimit
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"sync"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
+	"github.com/futureagi/agentcc-gateway/internal/tenant"
+)
+
+type providerSlotHold struct {
+	tpmKey        string
+	window        int64
+	tpmLocal      bool
+	leaseKey      string
+	leaseID       string
+	leaseLocal    bool
+	stopKeepalive func()
+}
+
+// ProviderHold owns the provider-level rate-limit reservations and concurrency
+// leases acquired for one upstream dispatch attempt (both org-level and
+// operator-level when configured).
+type ProviderHold struct {
+	plugin   *Plugin
+	estimate int64
+	org      *providerSlotHold
+	operator *providerSlotHold
+	once     sync.Once
+}
+
+// Attach binds this provider hold to rc so ProcessResponse (or rc's exit
+// finalizer) settles provider TPM to actual usage and releases provider
+// concurrency leases exactly once.
+func (h *ProviderHold) Attach(rc *models.RequestContext) {
+	if h == nil || rc == nil {
+		return
+	}
+	st := h.plugin.getOrInitState(rc)
+	st.mu.Lock()
+	prev := st.providerHold
+	st.providerHold = h
+	st.mu.Unlock()
+	if prev != nil && prev != h {
+		prev.Rollback()
+	}
+}
+
+// Rollback immediately releases provider concurrency leases and refunds the
+// pre-request TPM reservation when an admitted attempt fails upstream before
+// failover tries the next candidate.
+func (h *ProviderHold) Rollback() {
+	if h == nil {
+		return
+	}
+	h.once.Do(func() {
+		h.releaseSlot(h.operator, -h.estimate)
+		h.releaseSlot(h.org, -h.estimate)
+	})
+}
+
+func (h *ProviderHold) settle(rc *models.RequestContext, fromPostPlugin bool) {
+	if h == nil {
+		return
+	}
+	h.once.Do(func() {
+		delta := int64(0)
+		if used, known := usedTokens(rc); known {
+			delta = used - h.estimate
+		} else if shouldRefundEstimate(rc, fromPostPlugin) {
+			delta = -h.estimate
+		}
+		h.releaseSlot(h.operator, delta)
+		h.releaseSlot(h.org, delta)
+	})
+}
+
+func (h *ProviderHold) releaseSlot(s *providerSlotHold, tpmDelta int64) {
+	if s == nil {
+		return
+	}
+	if s.stopKeepalive != nil {
+		s.stopKeepalive()
+	}
+	if s.leaseKey != "" {
+		h.plugin.releaseLeases([]string{s.leaseKey}, s.leaseID, s.leaseLocal)
+		h.plugin.activeLeases.Add(-1)
+	}
+	if s.tpmKey != "" && tpmDelta != 0 {
+		h.plugin.multi.Settle([]string{s.tpmKey}, s.window, tpmDelta, s.tpmLocal)
+	}
+}
+
+func (p *Plugin) operatorProviderBucket(providerID string) tenant.RateLimitBucket {
+	p.mu.RLock()
+	b := p.operatorProviders[providerID]
+	p.mu.RUnlock()
+	return b
+}
+
+// AdmitProviderCapacity enforces org-level (rate_limiting.providers /
+// defaults.provider) and, for operator-owned providers only (orgOwned == false),
+// operator-level (config.yaml providers.<id>.rate_limit) limits for providerID
+// at candidate dispatch time. BYOK / org-owned traffic never consumes or gets
+// refused by the operator's shared {prov:<id>} bucket. Org-level keys use the
+// {org:<orgID>} hash tag and operator-level keys use {prov:<providerID>} so
+// Redis Cluster never executes cross-slot Lua scripts.
+//
+// On saturation it returns a 429 *models.APIError carrying
+// x-agentcc-ratelimit-scope: provider:<id> so failover can exclude this target
+// and try the next candidate, returning 429 only if every candidate is full.
+func (p *Plugin) AdmitProviderCapacity(ctx context.Context, rc *models.RequestContext, providerID string, orgOwned bool) (*ProviderHold, *models.APIError) {
+	if p == nil || !p.cfg.Enabled || rc == nil || providerID == "" {
+		return nil, nil
+	}
+
+	orgID := requestOrgID(rc)
+	orgRL := p.resolveOrgConfig(rc, orgID)
+	var orgBucket tenant.RateLimitBucket
+	if orgRL != nil && orgID != "" {
+		orgBucket = orgRL.ResolveBucket(tenant.RateLimitScopeProvider, providerID)
+	}
+	var opBucket tenant.RateLimitBucket
+	if !orgOwned {
+		opBucket = p.operatorProviderBucket(providerID)
+	}
+	if orgBucket.IsZero() && opBucket.IsZero() {
+		return nil, nil
+	}
+
+	var estimate int64
+	if orgBucket.TPM > 0 || opBucket.TPM > 0 {
+		estimate = p.estimateTokens(ctx, rc, orgRL)
+	}
+
+	scopeHeader := "provider:" + providerID
+	var orgHold *providerSlotHold
+	if !orgBucket.IsZero() {
+		var apiErr *models.APIError
+		orgHold, apiErr = p.admitProviderBucket(
+			ctx, rc, scopeHeader, orgBucket, estimate,
+			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "rpm"),
+			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "rps"),
+			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "tpm"),
+			redisstate.OrgEntityKey(orgID, tenant.RateLimitScopeProvider, providerID, "conc"),
+		)
+		if apiErr != nil {
+			return nil, apiErr
+		}
+	}
+
+	var opHold *providerSlotHold
+	if !opBucket.IsZero() {
+		var apiErr *models.APIError
+		opHold, apiErr = p.admitProviderBucket(
+			ctx, rc, scopeHeader, opBucket, estimate,
+			redisstate.ProviderGlobalKey(providerID, "rpm"),
+			redisstate.ProviderGlobalKey(providerID, "rps"),
+			redisstate.ProviderGlobalKey(providerID, "tpm"),
+			redisstate.ProviderGlobalKey(providerID, "conc"),
+		)
+		if apiErr != nil {
+			if orgHold != nil {
+				(&ProviderHold{plugin: p, estimate: estimate, org: orgHold}).Rollback()
+			}
+			return nil, apiErr
+		}
+	}
+
+	if orgHold == nil && opHold == nil {
+		return nil, nil
+	}
+	return &ProviderHold{
+		plugin:   p,
+		estimate: estimate,
+		org:      orgHold,
+		operator: opHold,
+	}, nil
+}
+
+func (p *Plugin) admitProviderBucket(
+	ctx context.Context,
+	rc *models.RequestContext,
+	scopeHeader string,
+	bucket tenant.RateLimitBucket,
+	estimate int64,
+	rpmKey, rpsKey, tpmKey, concKey string,
+) (*providerSlotHold, *models.APIError) {
+	var leaseID string
+	var leaseLocal bool
+	if bucket.MaxConcurrent > 0 {
+		leaseID = newLeaseID()
+		lc := []redisstate.LeaseCheck{{Key: concKey, Limit: int64(bucket.MaxConcurrent)}}
+		ld := p.acquireLeases(lc, leaseID)
+		if !ld.Allowed {
+			return nil, rateLimitExceeded(limitProviderConc, scopeHeader, dimConcurrency, lc[0].Limit, lc[0].Remaining, 1)
+		}
+		leaseLocal = ld.Local
+	}
+
+	var checks []redisstate.LimitCheck
+	var metas []checkMeta
+	if bucket.RPM > 0 {
+		checks = append(checks, redisstate.LimitCheck{Key: rpmKey, Limit: int64(bucket.RPM), Cost: 1, WindowSeconds: redisstate.RPMWindowSeconds})
+		metas = append(metas, checkMeta{name: limitProviderRPM, scopeKind: tenant.RateLimitScopeProvider, scopeHeader: scopeHeader, dimension: dimRPM})
+	}
+	if bucket.RPS > 0 {
+		checks = append(checks, redisstate.LimitCheck{Key: rpsKey, Limit: int64(bucket.RPS), Cost: 1, WindowSeconds: redisstate.RPSWindowSeconds})
+		metas = append(metas, checkMeta{name: limitProviderRPS, scopeKind: tenant.RateLimitScopeProvider, scopeHeader: scopeHeader, dimension: dimRPS})
+	}
+	if bucket.TPM > 0 {
+		checks = append(checks, redisstate.LimitCheck{Key: tpmKey, Limit: int64(bucket.TPM), Cost: estimate, WindowSeconds: redisstate.RPMWindowSeconds, Strict: true})
+		metas = append(metas, checkMeta{name: limitProviderTPM, scopeKind: tenant.RateLimitScopeProvider, scopeHeader: scopeHeader, dimension: dimTPM})
+	}
+
+	var d redisstate.LimitDecision
+	if len(checks) > 0 {
+		d = p.multi.AllowN(checks)
+		if d.Local {
+			p.recordRedisFallback("allow")
+		}
+		if !d.Allowed {
+			if leaseID != "" {
+				p.releaseLeases([]string{concKey}, leaseID, leaseLocal)
+			}
+			c := checks[d.Refused]
+			m := metas[d.Refused]
+			if c.Strict && c.Cost > c.Limit {
+				return nil, oversizedTokenLimitExceeded(m.name, scopeHeader, c.Limit, c.Cost, false)
+			}
+			return nil, rateLimitExceeded(m.name, scopeHeader, m.dimension, c.Limit, c.Remaining, c.ResetSeconds)
+		}
+	}
+
+	slot := &providerSlotHold{}
+	if bucket.TPM > 0 {
+		slot.tpmKey = tpmKey
+		slot.window = d.Window
+		slot.tpmLocal = d.Local
+	}
+	if leaseID != "" {
+		slot.leaseKey = concKey
+		slot.leaseID = leaseID
+		slot.leaseLocal = leaseLocal
+		p.activeLeases.Add(1)
+		if p.multiConc != nil {
+			keepaliveCtx, cancelKeepalive := context.WithTimeout(context.WithoutCancel(ctx), maxLeaseKeepaliveDuration)
+			stopLoop := redisstate.StartLeaseKeepalive(
+				keepaliveCtx, p.multiConc, []string{concKey}, leaseID, leaseLocal,
+				redisstate.DefaultLeaseTTL, redisstate.DefaultLeaseRenewInterval,
+			)
+			slot.stopKeepalive = func() {
+				stopLoop()
+				cancelKeepalive()
+			}
+		}
+	}
+	if slot.tpmKey == "" && slot.leaseKey == "" {
+		return nil, nil
+	}
+	return slot, nil
+}
+
+// RefusalDimension extracts the rate-limit dimension ("rpm"|"tpm"|"rps"|"concurrency")
+// from a rate-limit APIError's metadata, if present.
+func RefusalDimension(err error) string {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return ""
+	}
+	if m, ok := apiErr.Metadata.(map[string]any); ok {
+		if dim, ok := m["dimension"].(string); ok {
+			return dim
+		}
+	}
+	return ""
+}
+
+// RefusalScope extracts the rate-limit scope (e.g. "provider:openai") from a
+// rate-limit APIError's metadata or headers, if present.
+func RefusalScope(err error) string {
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return ""
+	}
+	if m, ok := apiErr.Metadata.(map[string]any); ok {
+		if scope, ok := m["scope"].(string); ok && scope != "" {
+			return scope
+		}
+	}
+	if apiErr.Headers != nil {
+		return apiErr.Headers["x-agentcc-ratelimit-scope"]
+	}
+	return ""
+}
+
+// RecordProviderRejection records metrics and request metadata when a
+// provider-level 429 is returned to the caller (all candidates exhausted or
+// single direct provider saturated). Idempotent per RequestContext so layered
+// fallback boundaries never double-count; successful failovers do not call it.
+func (p *Plugin) RecordProviderRejection(rc *models.RequestContext, err error) {
+	if p == nil || err == nil {
+		return
+	}
+	dim := RefusalDimension(err)
+	if dim == "" {
+		return
+	}
+	if rc != nil {
+		st := p.getOrInitState(rc)
+		st.mu.Lock()
+		already := st.providerRejectionRecorded
+		st.providerRejectionRecorded = true
+		st.mu.Unlock()
+		if already {
+			return
+		}
+	}
+	p.recordRejection(tenant.RateLimitScopeProvider, dim)
+	if scope := RefusalScope(err); scope != "" {
+		stampRejectionMetadata(rc, scope, dim)
+	}
+}
+
+// BucketUsage reports configured limits alongside current live usage for one
+// scope or entity.
+type BucketUsage struct {
+	Limits tenant.RateLimitBucket `json:"limits"`
+	Usage  DimensionUsage         `json:"usage"`
+}
+
+// DimensionUsage holds point-in-time counts across all four dimensions.
+type DimensionUsage struct {
+	RPM              int64 `json:"rpm"`
+	TPM              int64 `json:"tpm"`
+	RPS              int64 `json:"rps"`
+	ActiveConcurrent int64 `json:"active_concurrent"`
+}
+
+// OrgRateLimitUsage is the JSON payload returned by
+// GET /-/orgs/{org_id}/ratelimits/usage.
+type OrgRateLimitUsage struct {
+	OrgID     string                 `json:"org_id"`
+	Enabled   bool                   `json:"enabled"`
+	Backend   string                 `json:"backend"`
+	Org       BucketUsage            `json:"org"`
+	Teams     map[string]BucketUsage `json:"teams,omitempty"`
+	Keys      map[string]BucketUsage `json:"keys,omitempty"`
+	Users     map[string]BucketUsage `json:"users,omitempty"`
+	Models    map[string]BucketUsage `json:"models,omitempty"`
+	Providers map[string]BucketUsage `json:"providers,omitempty"`
+}
+
+// UsageSnapshot returns bounded live usage vs configured limits for orgID in
+// at most two Redis round trips (one MGET + one pipelined ZCOUNT), never
+// running KEYS or SCAN.
+func (p *Plugin) UsageSnapshot(ctx context.Context, orgID string) (*OrgRateLimitUsage, error) {
+	backend := "memory"
+	if p.isRedisHealthy() {
+		backend = "redis"
+	}
+	snap := &OrgRateLimitUsage{
+		OrgID:   orgID,
+		Backend: backend,
+	}
+
+	p.mu.RLock()
+	store := p.tenantStore
+	p.mu.RUnlock()
+	if store == nil || orgID == "" {
+		return snap, nil
+	}
+	orgCfg := store.Get(orgID)
+	if orgCfg == nil || orgCfg.RateLimiting == nil || !orgCfg.RateLimiting.Enabled {
+		return snap, nil
+	}
+	rl := orgCfg.RateLimiting
+	snap.Enabled = true
+
+	type counterTarget struct {
+		dst *int64
+	}
+	type leaseTarget struct {
+		dst *int64
+	}
+	var queries []redisstate.CounterQuery
+	var counterTargets []counterTarget
+	var leaseKeys []string
+	var leaseTargets []leaseTarget
+
+	enqueue := func(bucket tenant.RateLimitBucket, usage *DimensionUsage, rpmKey, tpmKey, rpsKey, concKey string) {
+		if bucket.RPM > 0 {
+			queries = append(queries, redisstate.CounterQuery{Key: rpmKey, WindowSeconds: redisstate.RPMWindowSeconds})
+			counterTargets = append(counterTargets, counterTarget{dst: &usage.RPM})
+		}
+		if bucket.TPM > 0 {
+			queries = append(queries, redisstate.CounterQuery{Key: tpmKey, WindowSeconds: redisstate.RPMWindowSeconds})
+			counterTargets = append(counterTargets, counterTarget{dst: &usage.TPM})
+		}
+		if bucket.RPS > 0 {
+			queries = append(queries, redisstate.CounterQuery{Key: rpsKey, WindowSeconds: redisstate.RPSWindowSeconds})
+			counterTargets = append(counterTargets, counterTarget{dst: &usage.RPS})
+		}
+		if bucket.MaxConcurrent > 0 {
+			leaseKeys = append(leaseKeys, concKey)
+			leaseTargets = append(leaseTargets, leaseTarget{dst: &usage.ActiveConcurrent})
+		}
+	}
+
+	snap.Org.Limits = rl.EffectiveOrgBucket()
+	enqueue(
+		snap.Org.Limits, &snap.Org.Usage,
+		redisstate.OrgScopeKey(orgID, "rpm"),
+		redisstate.OrgScopeKey(orgID, "tpm"),
+		redisstate.OrgScopeKey(orgID, "rps"),
+		redisstate.OrgScopeKey(orgID, "conc"),
+	)
+
+	// Collect per-entity buckets via pointers stored in a temporary slice so
+	// map insertion happens after values are populated.
+	type entityPending struct {
+		destMap *map[string]BucketUsage
+		entity  string
+		bu      BucketUsage
+	}
+	var pending []*entityPending
+
+	collectScope := func(scope string, entries map[string]*tenant.RateLimitBucket, destMap *map[string]BucketUsage) {
+		if len(entries) == 0 {
+			return
+		}
+		names := make([]string, 0, len(entries))
+		for k := range entries {
+			if k != "" {
+				names = append(names, k)
+			}
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			resolved := rl.ResolveBucket(scope, name)
+			if resolved.IsZero() {
+				continue
+			}
+			ep := &entityPending{
+				destMap: destMap,
+				entity:  name,
+				bu:      BucketUsage{Limits: resolved},
+			}
+			pending = append(pending, ep)
+			enqueue(
+				resolved, &ep.bu.Usage,
+				redisstate.OrgEntityKey(orgID, scope, name, "rpm"),
+				redisstate.OrgEntityKey(orgID, scope, name, "tpm"),
+				redisstate.OrgEntityKey(orgID, scope, name, "rps"),
+				redisstate.OrgEntityKey(orgID, scope, name, "conc"),
+			)
+		}
+	}
+
+	collectScope(tenant.RateLimitScopeTeam, rl.Teams, &snap.Teams)
+	collectScope(tenant.RateLimitScopeKey, rl.Keys, &snap.Keys)
+	collectScope(tenant.RateLimitScopeUser, rl.Users, &snap.Users)
+	collectScope(tenant.RateLimitScopeModel, rl.Models, &snap.Models)
+	collectScope(tenant.RateLimitScopeProvider, rl.Providers, &snap.Providers)
+
+	if p.usageReader != nil {
+		if len(queries) > 0 {
+			vals, err := p.usageReader.ReadCounters(ctx, queries)
+			if err != nil {
+				return nil, err
+			}
+			for i := range counterTargets {
+				if i < len(vals) {
+					*counterTargets[i].dst = vals[i]
+				}
+			}
+		}
+		if len(leaseKeys) > 0 {
+			vals, err := p.usageReader.ReadLeases(ctx, leaseKeys)
+			if err != nil {
+				return nil, err
+			}
+			for i := range leaseTargets {
+				if i < len(vals) {
+					*leaseTargets[i].dst = vals[i]
+				}
+			}
+		}
+	}
+
+	for _, ep := range pending {
+		if *ep.destMap == nil {
+			*ep.destMap = make(map[string]BucketUsage)
+		}
+		(*ep.destMap)[ep.entity] = ep.bu
+	}
+	return snap, nil
+}
