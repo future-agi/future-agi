@@ -67,6 +67,10 @@ _GO_HEX_FLOAT_SQL_REGEX = (
     r"^[+-]?0[xX](?:_?[0-9a-fA-F](?:_?[0-9a-fA-F])*(?:\\.(?:[0-9a-fA-F](?:_?[0-9a-fA-F])*)?)?"
     r"|\\.[0-9a-fA-F](?:_?[0-9a-fA-F])*)[pP][+-]?[0-9](?:_?[0-9])*$"
 )
+# Go strconv.ParseFloat also parses case-insensitive NaN and [+-]Inf(inity); preserving
+# those as Float64 NaN/Inf ensures _reported_cost_sql's arrayAll(isFinite(...)) still
+# flags non-finite text totals alongside valid numeric cost parts.
+_GO_SPECIAL_FLOAT_SQL_REGEX = r"^(?i)(?:nan|[+-]?inf(?:inity)?)$"
 READ_TIMEOUT_MS = 2000
 RUN_USAGE_MAX_TIMEOUT_MS = 15_000
 _RUN_USAGE_BASE_CALLS = 50
@@ -389,7 +393,8 @@ def _cost_text_float_sql(expr: str) -> str:
     # floats once underscores are removed, and rejects non-matching strings as NULL).
     valid_go_float = (
         f"(match({trimmed}, '{_GO_DECIMAL_FLOAT_SQL_REGEX}') "
-        f"OR match({trimmed}, '{_GO_HEX_FLOAT_SQL_REGEX}'))"
+        f"OR match({trimmed}, '{_GO_HEX_FLOAT_SQL_REGEX}') "
+        f"OR match({trimmed}, '{_GO_SPECIAL_FLOAT_SQL_REGEX}'))"
     )
     normalized = f"replaceAll({trimmed}, '_', '')"
     return f"if({valid_go_float}, toFloat64OrNull({normalized}), CAST(NULL, 'Nullable(Float64)'))"
