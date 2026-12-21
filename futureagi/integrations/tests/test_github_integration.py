@@ -780,6 +780,37 @@ class TestSourceListing:
             }
         ]
 
+    def test_repositories_search_and_paging_reach_private_repos_beyond_1000(
+        self, auth_client, github, github_connection
+    ):
+        github.repositories = [
+            _repository(index, f"acme/repo-{index:04d}") for index in range(1, 1050)
+        ] + [_repository(1050, "acme/deep-private-agent", private=True)]
+
+        found = auth_client.get(
+            self._repositories_url(github_connection), {"q": "deep-private"}
+        ).json()["result"]
+        last_page = auth_client.get(
+            self._repositories_url(github_connection), {"page": 21}
+        ).json()["result"]
+
+        assert found["repositories"] == [
+            {
+                "id": 1050,
+                "full_name": "acme/deep-private-agent",
+                "default_branch": "main",
+                "private": True,
+            }
+        ]
+        assert found["next_page"] is None
+        assert len(last_page["repositories"]) == 50
+        assert last_page["repositories"][-1]["full_name"] == "acme/deep-private-agent"
+        assert last_page["next_page"] is None
+        assert github.count("/installation/repositories") == 11
+        assert github_app.installation_has_repository(
+            "42", repository="acme/deep-private-agent"
+        )
+
     def test_repositories_are_read_from_github_once_per_cache_window(
         self, auth_client, github, github_connection
     ):

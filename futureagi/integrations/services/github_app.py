@@ -2,6 +2,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from itertools import count
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -130,9 +131,16 @@ def _json(response: requests.Response, *, code: str, message: str) -> object:
 
 
 def _paged(
-    url: str, token: str, *, key: str | None, code: str, message: str
+    url: str,
+    token: str,
+    *,
+    key: str | None,
+    code: str,
+    message: str,
+    max_pages: int | None = _GITHUB_MAX_PAGES,
 ) -> Iterator[dict[str, Any]]:
-    for page in range(1, _GITHUB_MAX_PAGES + 1):
+    pages = range(1, max_pages + 1) if max_pages is not None else count(1)
+    for page in pages:
         body = _json(
             _send(
                 "get",
@@ -146,6 +154,8 @@ def _paged(
         items = body.get(key) if key and isinstance(body, dict) else body
         if not isinstance(items, list):
             raise GitHubAppError(code, message)
+        if not items:
+            return
         yield from (item for item in items if isinstance(item, dict))
         if len(items) < _GITHUB_PER_PAGE:
             return
@@ -951,6 +961,7 @@ def _installation_repositories(installation_id: str) -> list[Repository]:
                 key="repositories",
                 code="github_repositories_unreadable",
                 message="GitHub did not list the installation's repositories",
+                max_pages=None,
             )
             if item.get("id") and item.get("full_name")
         ]
