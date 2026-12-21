@@ -115,6 +115,12 @@ def _is_terminal_span_status(status):
 
 def _automation_rule_filter_error_message(exc):
     """Return a short public error while full exception details stay in logs."""
+    from tracer.services.clickhouse.query_builders.filters import (
+        FilterTranslationError,
+    )
+
+    if isinstance(exc, FilterTranslationError):
+        return "One or more filter conditions are unsupported or invalid."
     message = str(exc).strip()
     if isinstance(exc, ValueError) and message and "\n" not in message:
         return message[:240]

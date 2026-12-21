@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from unittest.mock import patch
 
 import pytest
@@ -42,18 +43,44 @@ class TestStrictFilterTranslation:
     @pytest.mark.parametrize(
         "builder_cls", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2]
     )
-    def test_untranslatable_clause_raises_in_strict_mode(self, builder_cls):
+    def test_untranslatable_clause_raises_in_strict_mode_and_preserves_nonstrict_sql(
+        self, builder_cls
+    ):
         fb = builder_cls(table="spans")
 
-        # Default non-strict mode preserves legacy drop behavior.
-        where, _params = fb.translate([UNSUPPORTED_FILTER])
-        assert where == ""
+        # Default non-strict mode preserves legacy fail-closed SQL binding
+        # rather than silently dropping the annotator filter clause.
+        where, params = fb.translate([UNSUPPORTED_FILTER])
+        assert "toUUID(" in where
+        assert "not-a-valid-uuid" in params.values()
 
         with pytest.raises(FilterTranslationError) as exc_info:
             fb.translate([UNSUPPORTED_FILTER], strict=True)
 
         assert exc_info.value.column_id == "nonexistent_custom_column"
         assert "nonexistent_custom_column" in str(exc_info.value)
+
+    @pytest.mark.parametrize(
+        "builder_cls", [ClickHouseFilterBuilder, ClickHouseFilterBuilderV2]
+    )
+    def test_mixed_valid_and_invalid_uuid_list_raises_in_strict_mode(
+        self, builder_cls
+    ):
+        fb = builder_cls(table="spans")
+        mixed_filter = {
+            "column_id": "nonexistent_custom_column",
+            "filter_config": {
+                "col_type": "ANNOTATION",
+                "filter_type": "annotator",
+                "filter_op": "in",
+                "filter_value": [str(uuid.uuid4()), "junk"],
+            },
+        }
+
+        with pytest.raises(FilterTranslationError) as exc_info:
+            fb.translate([mixed_filter], strict=True)
+
+        assert exc_info.value.column_id == "nonexistent_custom_column"
 
     def test_missing_filter_config_raises_in_strict_mode(self):
         fb = ClickHouseFilterBuilder(table="spans")
@@ -143,8 +170,16 @@ class TestAutomationRuleStrictDispatch:
 
         ch_read.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "source_type",
+        [
+            QueueItemSourceType.TRACE.value,
+            QueueItemSourceType.OBSERVATION_SPAN.value,
+            QueueItemSourceType.TRACE_SESSION.value,
+        ],
+    )
     def test_evaluate_rule_dispatches_nothing_and_returns_clause_error(
-        self, organization, workspace, user
+        self, organization, workspace, user, source_type
     ):
         project = self._project(organization, workspace)
         queue = AnnotationQueue.objects.create(
@@ -159,7 +194,7 @@ class TestAutomationRuleStrictDispatch:
             queue=queue,
             organization=organization,
             enabled=True,
-            source_type=QueueItemSourceType.TRACE.value,
+            source_type=source_type,
             conditions={
                 "mode": "filter",
                 "project_id": str(project.id),
@@ -183,5 +218,56 @@ class TestAutomationRuleStrictDispatch:
         assert result["matched"] == 0
         assert result["added"] == 0
         assert result["duplicates"] == 0
-        assert "nonexistent_custom_column" in result["error"]
+        assert (
+            result["error"]
+            == "One or more filter conditions are unsupported or invalid."
+        )
+        assert "col_type" not in result["error"]
+        assert QueueItem.objects.filter(queue=queue).count() == 0
+
+    def test_evaluate_rule_voice_call_trace_dispatches_nothing_and_returns_clause_error(
+        self, organization, workspace, user
+    ):
+        project = self._project(organization, workspace)
+        queue = AnnotationQueue.objects.create(
+            name="Voice Strict Filter Queue",
+            organization=organization,
+            workspace=workspace,
+            project=project,
+            created_by=user,
+        )
+        rule = AutomationRule.objects.create(
+            name="Voice Strict Filter Rule",
+            queue=queue,
+            organization=organization,
+            enabled=True,
+            source_type=QueueItemSourceType.TRACE.value,
+            conditions={
+                "mode": "filter",
+                "project_id": str(project.id),
+                "is_voice_call": True,
+                "filters": [UNSUPPORTED_FILTER],
+            },
+            created_by=user,
+        )
+
+        with (
+            patch(
+                "model_hub.services.bulk_selection._read_bounded_bulk_page"
+            ) as ch_read,
+            patch(
+                "model_hub.utils.annotation_queue_helpers._add_source_ids_to_queue"
+            ) as add_spy,
+        ):
+            result = evaluate_rule(rule, user=user)
+
+        ch_read.assert_not_called()
+        add_spy.assert_not_called()
+        assert result["matched"] == 0
+        assert result["added"] == 0
+        assert result["duplicates"] == 0
+        assert (
+            result["error"]
+            == "One or more filter conditions are unsupported or invalid."
+        )
         assert QueueItem.objects.filter(queue=queue).count() == 0
