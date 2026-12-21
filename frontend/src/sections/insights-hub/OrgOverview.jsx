@@ -220,7 +220,9 @@ function HeldShared({ groups }) {
                   data-testid="org-shared-held-part"
                 >
                   <Box sx={{ minWidth: 0 }}>
-                    <Typography variant="s1" noWrap>{heldLine(110)}</Typography>
+                    <Typography variant="s1" noWrap>
+                      {heldLine(110)}
+                    </Typography>
                     {named && (
                       <Typography variant="s3" noWrap component="div">
                         {heldLine(90)}
@@ -446,8 +448,8 @@ export default function OrgOverview({
   // Until the full read is in, the shared topics and the movers are the
   // last read's (or none, in the counts): their places are held instead.
   const holding = waiting || partial;
-  const sharedTopics = holding ? [] : (data?.shared_topics ?? []);
-  const movers = holding ? [] : (data?.movers ?? []);
+  const sharedTopics = holding ? [] : data?.shared_topics ?? [];
+  const movers = holding ? [] : data?.movers ?? [];
   // Every shared topic's part, for the outcome key beside the section.
   const sharedParts = sharedTopics
     .flatMap((shared) => shared.per_project ?? [])
