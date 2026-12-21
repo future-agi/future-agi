@@ -8,6 +8,7 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import LLMTracingView from "../LLMTracingView";
@@ -321,11 +322,15 @@ async function mountView() {
     defaultOptions: { queries: { retry: false } },
   });
   await act(async () => {
+    // The app always renders under a theme; the toolbar's search reads its
+    // breakpoints.
     render(
       <QueryClientProvider client={queryClient}>
-        <React.Suspense fallback={<div>Loading</div>}>
-          <LLMTracingView />
-        </React.Suspense>
+        <ThemeProvider theme={createTheme()}>
+          <React.Suspense fallback={<div>Loading</div>}>
+            <LLMTracingView />
+          </React.Suspense>
+        </ThemeProvider>
       </QueryClientProvider>,
     );
   });

@@ -53,6 +53,7 @@ from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
 from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
 from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
 from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
+from tracer.utils.input_output_search import INPUT_OUTPUT_SEARCH_COLUMN
 
 # ─── Simple column-name renames ───────────────────────────────────────────────
 # These are tokens; word-boundary regex substitutes them safely.
@@ -570,6 +571,8 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     ) -> str | None:
         if col_id in ("input", "output"):
             self._refuse_system_metric_content_filter(filter_op)
+        elif col_id == INPUT_OUTPUT_SEARCH_COLUMN:
+            self._refuse_system_metric_content_filter("contains")
         if col_id in ("environment", "release"):
             expr = (
                 self._environment_expr()

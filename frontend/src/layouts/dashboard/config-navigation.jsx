@@ -777,6 +777,11 @@ export function useNavSettingsData() {
         path: "/dashboard/settings/audit-log",
         icon: <Iconify icon="solar:history-linear" />,
       });
+      orgItems.push({
+        title: "Deployment health",
+        path: paths.dashboard.settings.deploymentHealth,
+        icon: <Iconify icon="solar:heart-pulse-linear" />,
+      });
     }
     if (!isCloud && isOrgAdminPlus) {
       orgItems.push({

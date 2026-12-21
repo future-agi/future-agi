@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import heapq
+import itertools
 import json
 import re
 import tarfile
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
@@ -344,10 +346,15 @@ def cleanup_unused_uploaded_bundles(
     Only removes unreferenced upload-index objects under ``harness-bundle-uploads/``;
     sealed archives copied to job/version paths via ``store_bundle_authoring`` follow
     their own job and agent-version retention lifecycle.
+
+    Index objects are written to the private bucket. Ones written before the
+    private bucket existed are still in the upload bucket, so both buckets are
+    scanned as one key-ordered listing and each object is removed from every
+    bucket that holds it.
     """
     from django.core.cache import cache
 
-    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+    from tfc.utils.private_storage import resolve_private_bucket, upload_bucket_name
     from tfc.utils.storage_client import get_storage_client
 
     effective_ttl = (
@@ -385,20 +392,56 @@ def cleanup_unused_uploaded_bundles(
         cursor = start_after or None
 
     client = get_storage_client()
-    expired_by_org: dict[UUID, list[tuple[str, str]]] = {}
+    private_bucket = resolve_private_bucket()
+    upload_bucket = upload_bucket_name()
+    buckets = [private_bucket]
+    if upload_bucket and upload_bucket.lower() != private_bucket.lower():
+        buckets.append(upload_bucket)
+    expired_by_org: dict[UUID, list[tuple[str, str, list[str]]]] = {}
     last_scanned_key: str | None = None
     hit_scan_limit = False
 
+    def _bucket_objects(
+        bucket: str, pass_start_after: str | None
+    ) -> Iterator[tuple[str, str, object]]:
+        try:
+            for obj in client.list_objects(
+                bucket,
+                prefix=BUNDLE_UPLOAD_PREFIX,
+                recursive=True,
+                start_after=pass_start_after,
+            ):
+                yield getattr(obj, "object_name", "") or "", bucket, obj
+        except S3Error as exc:
+            if exc.code != "NoSuchBucket":
+                raise
+
+    def _merged_objects(
+        pass_start_after: str | None,
+    ) -> Iterator[tuple[str, list[str], datetime | None]]:
+        """Each key once, in key order, with the buckets holding it and its newest
+        modification time."""
+        merged = heapq.merge(
+            *(_bucket_objects(bucket, pass_start_after) for bucket in buckets),
+            key=lambda item: item[0],
+        )
+        for object_name, group in itertools.groupby(merged, key=lambda item: item[0]):
+            holders: list[str] = []
+            newest: datetime | None = None
+            for _, bucket, obj in group:
+                holders.append(bucket)
+                modified = getattr(obj, "last_modified", None)
+                if modified is None:
+                    continue
+                if modified.tzinfo is None:
+                    modified = modified.replace(tzinfo=UTC)
+                if newest is None or modified > newest:
+                    newest = modified
+            yield object_name, holders, newest
+
     def _scan_pass(pass_start_after: str | None, stop_at: str | None = None) -> None:
         nonlocal last_scanned_key, hit_scan_limit
-        objects = client.list_objects(
-            UPLOAD_BUCKET_NAME,
-            prefix=BUNDLE_UPLOAD_PREFIX,
-            recursive=True,
-            start_after=pass_start_after,
-        )
-        for obj in objects:
-            object_name = getattr(obj, "object_name", "") or ""
+        for object_name, holders, last_modified in _merged_objects(pass_start_after):
             if stop_at is not None and object_name > stop_at:
                 break
             if stats["scanned"] >= max_scanned:
@@ -409,25 +452,19 @@ def cleanup_unused_uploaded_bundles(
             parsed = _parse_index_key(object_name)
             if parsed is None:
                 continue
-            last_modified = getattr(obj, "last_modified", None)
             if last_modified is None:
                 continue
-            if last_modified.tzinfo is None:
-                last_modified = last_modified.replace(tzinfo=UTC)
             if last_modified > cutoff:
                 continue
             stats["expired"] += 1
             org_id, artifact_id = parsed
-            expired_by_org.setdefault(org_id, []).append((object_name, artifact_id))
+            expired_by_org.setdefault(org_id, []).append(
+                (object_name, artifact_id, holders)
+            )
 
-    try:
-        _scan_pass(cursor)
-        if cursor and not hit_scan_limit and stats["scanned"] < max_scanned:
-            _scan_pass(None, stop_at=cursor)
-    except S3Error as exc:
-        if exc.code == "NoSuchBucket":
-            return stats
-        raise
+    _scan_pass(cursor)
+    if cursor and not hit_scan_limit and stats["scanned"] < max_scanned:
+        _scan_pass(None, stop_at=cursor)
 
     if start_after is None:
         if hit_scan_limit and last_scanned_key:
@@ -444,24 +481,33 @@ def cleanup_unused_uploaded_bundles(
         if stats["deleted"] >= max_deleted:
             break
         referenced = _referenced_artifact_ids(
-            org_id, [artifact_id for _, artifact_id in items]
+            org_id, [artifact_id for _, artifact_id, _ in items]
         )
-        for object_name, artifact_id in items:
+        for object_name, artifact_id, holders in items:
             if stats["deleted"] >= max_deleted:
                 break
             if artifact_id in referenced:
                 stats["kept_referenced"] += 1
                 continue
-            try:
-                client.remove_object(UPLOAD_BUCKET_NAME, object_name)
-            except S3Error as exc:
-                if exc.code != "NoSuchKey":
-                    stats["errors"] += 1
-                    logger.warning(
-                        "harness_bundle_upload_cleanup_delete_failed",
-                        object_key=object_name,
-                        error=exc.code,
-                    )
+            removed_any = False
+            failed = False
+            for bucket in holders:
+                try:
+                    client.remove_object(bucket, object_name)
+                except S3Error as exc:
+                    if exc.code != "NoSuchKey":
+                        failed = True
+                        logger.warning(
+                            "harness_bundle_upload_cleanup_delete_failed",
+                            object_key=object_name,
+                            error=exc.code,
+                        )
+                    continue
+                removed_any = True
+            if failed:
+                stats["errors"] += 1
+                continue
+            if not removed_any:
                 continue
             stats["deleted"] += 1
             deleted_keys.append(object_name)

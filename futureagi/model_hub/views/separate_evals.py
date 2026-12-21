@@ -39,7 +39,6 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
-    provider_key_error_message,
 )
 from model_hub.constants import (
     EVAL_PLAYGROUND_CURL_CODE,
@@ -138,7 +137,11 @@ from model_hub.serializers.eval_runner import (
     UpdateColumnConfigSerializer,
     UpdateEvalTemplateSerializer,
 )
-from model_hub.services import composite_versions, eval_template_audit
+from model_hub.services import (
+    composite_versions,
+    eval_template_audit,
+    eval_test_mapping,
+)
 from model_hub.services.composite_versions import (
     CompositeVersionNotRestorable,
     _resolve_child_pinned_versions,
@@ -5001,6 +5004,7 @@ class EvalTemplateVersionListView(APIView):
                         eval_tags=list(resolved["eval_tags"] or []),
                         choices=resolved["choices"],
                         choices_map=cs.get("choices_map") or cs.get("choicesMap") or {},
+                        test_mapping=v.test_mapping,
                     )
                 )
 
@@ -5053,6 +5057,16 @@ class EvalTemplateVersionCreateView(APIView):
 
             organization = (
                 getattr(request, "organization", None) or request.user.organization
+            )
+
+            try:
+                test_mapping_update = eval_test_mapping.normalize_test_mapping(
+                    req.test_mapping
+                )
+            except eval_test_mapping.EvalTestMappingError as exc:
+                return self._gm.bad_request(str(exc))
+            test_mapping_update = _drop_inaccessible_tracing_project(
+                test_mapping_update, request, organization
             )
 
             from model_hub.utils.jev_templates import validate_jev_template_save
@@ -5118,6 +5132,17 @@ class EvalTemplateVersionCreateView(APIView):
                 if jev_error is not None:
                     return jev_error
 
+                # Test panel inputs: tabs this save carries replace the saved
+                # ones; tabs it leaves out are carried from the current default.
+                test_mapping_kwargs = {}
+                if test_mapping_update:
+                    test_mapping_kwargs["test_mapping"] = (
+                        eval_test_mapping.merge_test_mapping(
+                            EvalTemplateVersion.objects.current_test_mapping(template),
+                            test_mapping_update,
+                        )
+                    )
+
                 _content_before = content_sha256(template)
                 version = EvalTemplateVersion.objects.create_version(
                     eval_template=template,
@@ -5129,6 +5154,7 @@ class EvalTemplateVersionCreateView(APIView):
                     organization=organization,
                     workspace=getattr(template, "workspace", None),
                     make_default=True,
+                    **test_mapping_kwargs,
                 )
 
                 update_fields = _apply_version_snapshot_to_template(template, version)
@@ -5148,6 +5174,7 @@ class EvalTemplateVersionCreateView(APIView):
                 id=str(version.id),
                 version_number=version.version_number,
                 is_default=version.is_default,
+                test_mapping=version.test_mapping,
             )
             return self._gm.success_response(response.model_dump())
 
@@ -5359,6 +5386,13 @@ class RestoreVersionView(APIView):
                         choices=resolved["choices"],
                         multi_choice=resolved["multi_choice"],
                         make_default=True,
+                        # The restored version's own test panel inputs; a
+                        # version saved before they existed keeps the current.
+                        **(
+                            {"test_mapping": copy.deepcopy(source_version.test_mapping)}
+                            if source_version.test_mapping is not None
+                            else {}
+                        ),
                     )
 
                     EvalTemplateVersion.objects.filter(
@@ -5441,6 +5475,28 @@ def _get_accessible_eval_template(
 
 def _request_organization(request):
     return getattr(request, "organization", None) or request.user.organization
+
+
+def _drop_inaccessible_tracing_project(test_mapping, request, organization):
+    """Keep the saved Tracing project only when the caller can see it.
+
+    The id is only echoed back to preselect the project picker, and the
+    trace reads stay scoped to the caller, but a version must not record a
+    project from another organization or workspace.
+    """
+    project_id = eval_test_mapping.tracing_project_id(test_mapping)
+    if project_id is None:
+        return test_mapping
+    from tracer.models.project import Project
+
+    visible = (
+        Project.objects.filter(id=project_id, organization=organization)
+        .filter(_request_workspace_filter(request))
+        .exists()
+    )
+    if visible:
+        return test_mapping
+    return eval_test_mapping.without_tracing_project(test_mapping)
 
 
 def _request_workspace_filter(request, field_name="workspace"):
@@ -6256,6 +6312,13 @@ def _persist_composite_evaluation(
                 "aggregate_score": outcome.aggregate_score,
                 "aggregate_pass": outcome.aggregate_pass,
                 "summary": outcome.summary,
+                # The read-only jury report reads this stored run.
+                **(
+                    {"jury": jury_report}
+                    if (jury_report := getattr(outcome, "jury_report", None))
+                    is not None
+                    else {}
+                ),
             },
             reason=outcome.summary or "",
             value=(
@@ -8313,181 +8376,6 @@ class EvalFeedbackListView(APIView):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Evaluation feedback could not be loaded")
-
-
-class TraceEvalView(APIView):
-    """
-    POST /model-hub/eval-templates/<id>/run-on-trace/
-
-    Run an eval against a trace's data. Extracts input/output from the trace
-    and passes it to the eval template.
-    """
-
-    _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, template_id, *args, **kwargs):
-        from model_hub.types import TraceEvalRequest, TraceEvalResponse
-        from model_hub.utils.scoring import determine_pass_fail, normalize_score
-
-        try:
-            try:
-                req = TraceEvalRequest(**request.data)
-            except Exception as e:
-                from tfc.utils.errors import format_request_error
-
-                return self._gm.bad_request(format_request_error(e))
-
-            try:
-                template = _get_accessible_eval_template_for_request(
-                    template_id, request
-                )
-            except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found.")
-
-            # Get trace data
-            from tracer.models.trace import Trace
-
-            try:
-                trace = Trace.objects.get(id=req.trace_id, deleted=False)
-            except Trace.DoesNotExist:
-                return self._gm.not_found("Trace not found.")
-
-            # Extract trace input/output for eval context
-            trace_input = trace.input if hasattr(trace, "input") else {}
-            trace_output = trace.output if hasattr(trace, "output") else {}
-
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-            resolved_version = None
-            from evaluations.engine import instance as eval_instance_module
-            from evaluations.engine.version_switch import build_from_version_enabled
-            from model_hub.services.eval_template_as_of import template_as_of_version
-
-            if build_from_version_enabled():
-                resolved_version = eval_instance_module.resolve_version(
-                    template, organization=organization
-                )
-                template = template_as_of_version(template, resolved_version)
-
-            # Build mapping from trace data
-            config = template.config or {}
-            required_keys = config.get("required_keys", [])
-            mapping = {}
-
-            if req.pass_context:
-                # Pass full trace context without explicit mapping
-                mapping = {
-                    "input": str(trace_input) if trace_input else "",
-                    "output": str(trace_output) if trace_output else "",
-                    "trace_id": str(trace.id),
-                }
-            else:
-                # Try to map required keys from trace input/output
-                for key in required_keys:
-                    if isinstance(trace_input, dict) and key in trace_input:
-                        mapping[key] = str(trace_input[key])
-                    elif isinstance(trace_output, dict) and key in trace_output:
-                        mapping[key] = str(trace_output[key])
-
-            # Run eval via existing playground infrastructure
-            try:
-                from model_hub.views.utils.evals import run_eval_func
-
-                runtime_config = {"mapping": mapping}
-
-                result = run_eval_func(
-                    runtime_config,
-                    mapping,
-                    template,
-                    organization,
-                    model=req.model,
-                    resolved_version=resolved_version,
-                )
-
-                output = result.get("output", {}) if isinstance(result, dict) else {}
-                raw_value = output.get("output") if isinstance(output, dict) else result
-
-                score = normalize_score(
-                    raw_value,
-                    template.output_type_normalized or "pass_fail",
-                    choice_scores=template.choice_scores,
-                )
-                threshold = template.pass_threshold or 0.5
-                passed = determine_pass_fail(score, threshold)
-                reason = output.get("reason") if isinstance(output, dict) else None
-
-                response = TraceEvalResponse(
-                    template_id=str(template_id),
-                    trace_id=req.trace_id,
-                    score=score,
-                    passed=passed,
-                    reason=str(reason) if reason else None,
-                    status="completed",
-                )
-
-            except EvaluationDenied as denial:
-                logger.warning("trace_evaluation_denied", code=denial.code)
-                return denial.response(self._gm)
-            except (
-                EvalConfigError,
-                MissingProviderKeyError,
-                UnavailableModelError,
-            ) as eval_error:
-                from tfc.ee_gates import jev_error_message
-
-                # Trace runs keep their explicit failed-result contract (HTTP 200).
-                # The shared runner already emitted the configuration warning.
-                response = TraceEvalResponse(
-                    template_id=str(template_id),
-                    trace_id=req.trace_id,
-                    status="failed",
-                    reason=(
-                        jev_error_message(eval_error)
-                        or (
-                            provider_key_error_message(eval_error)
-                            if isinstance(eval_error, MissingProviderKeyError)
-                            else str(eval_error)
-                        )
-                    ),
-                )
-            except CodeEvalUserScriptError as eval_error:
-                # Trace runs keep their explicit failed-result contract (HTTP 200)
-                # with a narrow fixed reason; the runner already logged at WARNING.
-                response = TraceEvalResponse(
-                    template_id=str(template_id),
-                    trace_id=req.trace_id,
-                    status="failed",
-                    reason=eval_error.public_message,
-                )
-            except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
-                from tfc.ee_gates import jev_error_message
-
-                logger.error(
-                    "trace_evaluation_execution_failed",
-                    error_type=type(eval_error).__name__,
-                    exception_traceback=sanitized_exception_traceback(eval_error),
-                )
-                response = TraceEvalResponse(
-                    template_id=str(template_id),
-                    trace_id=req.trace_id,
-                    status="failed",
-                    reason=(
-                        jev_error_message(eval_error)
-                        or "Evaluation could not be completed. Please retry."
-                    ),
-                )
-
-            return self._gm.success_response(response.model_dump())
-
-        except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
-            logger.error(
-                "trace_evaluation_request_failed",
-                error_type=type(exc).__name__,
-                exception_traceback=sanitized_exception_traceback(exc),
-            )
-            return self._gm.bad_request("Trace evaluation could not be completed")
 
 
 class VersionCompareView(APIView):

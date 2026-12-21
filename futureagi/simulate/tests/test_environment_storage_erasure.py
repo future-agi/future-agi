@@ -20,21 +20,56 @@ from accounts.services.offboarding import hard_erase_organization
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import TestExecution
 
+UPLOAD_BUCKET = "fi-uploads"
+PRIVATE_BUCKET = "fi-uploads-private"
+
+
+@pytest.fixture(autouse=True)
+def _two_buckets(settings):
+    """A private bucket separate from the upload bucket, as on a bundled install."""
+    settings.UPLOAD_BUCKET_NAME = UPLOAD_BUCKET
+    settings.PRIVATE_STORAGE_BUCKET = PRIVATE_BUCKET
+
 
 class _FakeStorageClient:
+    """Two buckets: private-prefix keys in the private bucket, the rest in the
+    upload bucket, and ``legacy_keys`` in the upload bucket (written before the
+    private bucket existed)."""
+
     def __init__(
-        self, keys: list[str], *, fail_keys: dict[str, str] | None = None
+        self,
+        keys: list[str],
+        *,
+        fail_keys: dict[str, str] | None = None,
+        legacy_keys: list[str] | None = None,
     ) -> None:
-        self.keys: set[str] = set(keys)
+        from tfc.utils.storage_client import PRIVATE_PREFIXES
+
+        self.buckets: dict[str, set[str]] = {
+            PRIVATE_BUCKET: set(),
+            UPLOAD_BUCKET: set(),
+        }
+        for key in keys:
+            bucket = (
+                PRIVATE_BUCKET if key.startswith(PRIVATE_PREFIXES) else UPLOAD_BUCKET
+            )
+            self.buckets[bucket].add(key)
+        self.buckets[UPLOAD_BUCKET].update(legacy_keys or [])
         self.fail_keys: dict[str, str] = dict(fail_keys or {})
         self.listed_prefixes: list[str] = []
         self.removed_batches: list[list[str]] = []
+        self.listed: list[tuple[str, str]] = []
+
+    @property
+    def keys(self) -> set[str]:
+        return set().union(*self.buckets.values())
 
     def list_objects(self, bucket_name: str, prefix: str = "", recursive: bool = True):
+        self.listed.append((bucket_name, prefix))
         self.listed_prefixes.append(prefix)
         return [
             SimpleNamespace(object_name=key)
-            for key in sorted(self.keys)
+            for key in sorted(self.buckets.get(bucket_name, set()))
             if key.startswith(prefix)
         ]
 
@@ -47,7 +82,7 @@ class _FakeStorageClient:
             if key in self.fail_keys:
                 errors.append(SimpleNamespace(name=key, code=self.fail_keys[key]))
             else:
-                self.keys.discard(key)
+                self.buckets.get(bucket_name, set()).discard(key)
         self.removed_batches.append(batch)
         return iter(errors)
 
@@ -119,6 +154,7 @@ def test_environment_storage_prefixes_include_org_keyed_harness_roots():
         "harness-sources/",
         "harness-conversations/",
         "harness-diagnostics/",
+        "harness-build-checkpoints/",
         "harness-design-documents/",
         "harness-trial-media/",
         "alk-harness/",
@@ -169,6 +205,7 @@ def test_purge_organization_environment_storage_removes_only_target_org_objects(
     assert fake_client.keys == set(org_b_keys + unrelated_keys)
 
 
+@pytest.mark.django_db
 def test_purge_task_paginates_and_requeues_with_prefix_cursor_until_drained():
     from simulate.tasks.environment_erasure import (
         purge_organization_environment_storage_task,
@@ -347,6 +384,115 @@ def test_rolled_back_organization_delete_does_not_enqueue_purge(
     mock_delay.assert_not_called()
 
 
+def test_purge_removes_private_objects_from_both_buckets():
+    """Environment objects now written to the private bucket are erased there, and
+    copies written before the private bucket existed are erased from the upload
+    bucket; non-private roots are erased from the upload bucket only."""
+    from simulate.services.erasure import purge_organization_environment_storage
+
+    org_a = uuid.uuid4()
+    org_b = uuid.uuid4()
+    private_new = f"harness-releases/{org_a}/release-1.tar.gz"
+    private_legacy = f"harness-environments/{org_a}/env-1/archive.tar.gz"
+    public_key = f"alk-harness/{org_a}/job-1/digest"
+    other_org = f"harness-releases/{org_b}/release-2.tar.gz"
+    fake_client = _FakeStorageClient(
+        [private_new, public_key, other_org], legacy_keys=[private_legacy]
+    )
+
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        result = purge_organization_environment_storage(org_a)
+
+    assert result == {
+        "removed": 3,
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
+    assert fake_client.buckets == {PRIVATE_BUCKET: {other_org}, UPLOAD_BUCKET: set()}
+    assert (PRIVATE_BUCKET, f"harness-releases/{org_a}/") in fake_client.listed
+    assert (UPLOAD_BUCKET, f"harness-releases/{org_a}/") in fake_client.listed
+    assert (PRIVATE_BUCKET, f"alk-harness/{org_a}/") not in fake_client.listed
+
+
+def test_purge_lists_one_bucket_when_private_storage_shares_the_upload_bucket(
+    settings,
+):
+    """External S3 without a private bucket falls back to the upload bucket; each
+    root is then listed once, not twice."""
+    from simulate.services.erasure import purge_organization_environment_storage
+    from tfc.utils import private_storage
+
+    settings.PRIVATE_STORAGE_BUCKET = ""
+    org_a = uuid.uuid4()
+    key = f"harness-releases/{org_a}/release-1.tar.gz"
+    fake_client = _FakeStorageClient([], legacy_keys=[key])
+
+    with (
+        patch.object(private_storage.storage_client, "STORAGE_BACKEND", "s3"),
+        patch.object(private_storage.storage_client, "STORAGE_BUNDLED", False),
+        patch("simulate.services.erasure.get_storage_client", return_value=fake_client),
+    ):
+        result = purge_organization_environment_storage(org_a)
+
+    assert result == {
+        "removed": 1,
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
+    listed_buckets = {bucket for bucket, _ in fake_client.listed}
+    assert listed_buckets == {UPLOAD_BUCKET}
+    prefixes = [prefix for _, prefix in fake_client.listed]
+    assert len(prefixes) == len(set(prefixes))
+
+
+def test_purge_reaches_the_upload_bucket_when_the_private_bucket_is_missing():
+    """minio lists lazily, so a missing private bucket is reported while iterating;
+    the purge still removes the older copies in the upload bucket."""
+    from minio.error import S3Error
+
+    from simulate.services.erasure import purge_organization_environment_storage
+
+    org_a = uuid.uuid4()
+    legacy = f"harness-releases/{org_a}/release-1.tar.gz"
+
+    class _NoPrivateBucket(_FakeStorageClient):
+        def list_objects(self, bucket_name, prefix="", recursive=True):
+            listed = super().list_objects(bucket_name, prefix, recursive)
+            if bucket_name != PRIVATE_BUCKET:
+                return listed
+
+            def missing():
+                raise S3Error(
+                    code="NoSuchBucket",
+                    message="missing",
+                    resource=bucket_name,
+                    request_id="req",
+                    host_id="host",
+                    response=None,
+                )
+                yield  # pragma: no cover - makes this a lazy generator
+
+            return missing()
+
+    fake_client = _NoPrivateBucket([], legacy_keys=[legacy])
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        result = purge_organization_environment_storage(org_a)
+
+    assert result == {
+        "removed": 1,
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
+    assert fake_client.keys == set()
+
+
 def test_purge_with_nonzero_prefix_cursor_skips_earlier_prefixes():
     from simulate.services.erasure import (
         ENVIRONMENT_STORAGE_PREFIXES,
@@ -360,10 +506,12 @@ def test_purge_with_nonzero_prefix_cursor_skips_earlier_prefixes():
     second_key = f"{second_prefix}job-1/remove.tar.gz"
     fake_client = _FakeStorageClient([first_key, second_key])
 
+    # first_prefix is a private prefix, so it occupies two (bucket, prefix) targets
+    # (private bucket at index 0, upload bucket at index 1).
     with patch(
         "simulate.services.erasure.get_storage_client", return_value=fake_client
     ):
-        result = purge_organization_environment_storage(org_a, prefix_cursor=1)
+        result = purge_organization_environment_storage(org_a, prefix_cursor=2)
 
     assert result == {
         "removed": 1,
@@ -375,6 +523,7 @@ def test_purge_with_nonzero_prefix_cursor_skips_earlier_prefixes():
     assert fake_client.keys == {first_key}
 
 
+@pytest.mark.django_db
 def test_purge_task_requeues_with_later_prefix_cursor():
     from simulate.services.erasure import ENVIRONMENT_STORAGE_PREFIXES
     from simulate.tasks.environment_erasure import (
@@ -482,3 +631,122 @@ def test_purge_with_include_org_prefixes_false_preserves_org_keys():
         "next_prefix_cursor": None,
     }
     assert fake_client.keys == {org_key}
+
+
+def test_purge_hosted_runner_job_only_in_private_bucket():
+    from simulate.services.erasure import purge_organization_environment_storage
+
+    org_a = uuid.uuid4()
+    exec_a = uuid.uuid4()
+    exec_key = f"harness-bundles/hosted-runner-jobs/{exec_a}/bundle.tar.gz"
+    fake_client = _FakeStorageClient([exec_key])
+    assert fake_client.buckets == {PRIVATE_BUCKET: {exec_key}, UPLOAD_BUCKET: set()}
+
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        result = purge_organization_environment_storage(
+            org_a, include_org_prefixes=False, test_execution_ids=[str(exec_a)]
+        )
+
+    assert result == {
+        "removed": 1,
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
+    assert fake_client.keys == set()
+    assert (
+        PRIVATE_BUCKET,
+        f"harness-bundles/hosted-runner-jobs/{exec_a}/",
+    ) in fake_client.listed
+
+
+def test_purge_hosted_runner_job_only_in_upload_bucket():
+    from simulate.services.erasure import purge_organization_environment_storage
+
+    org_a = uuid.uuid4()
+    exec_a = uuid.uuid4()
+    legacy_exec_key = f"harness-bundles/hosted-runner-jobs/{exec_a}/legacy.tar.gz"
+    fake_client = _FakeStorageClient([], legacy_keys=[legacy_exec_key])
+    assert fake_client.buckets == {
+        PRIVATE_BUCKET: set(),
+        UPLOAD_BUCKET: {legacy_exec_key},
+    }
+
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        result = purge_organization_environment_storage(
+            org_a, include_org_prefixes=False, test_execution_ids=[str(exec_a)]
+        )
+
+    assert result == {
+        "removed": 1,
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
+    assert fake_client.keys == set()
+    assert (
+        UPLOAD_BUCKET,
+        f"harness-bundles/hosted-runner-jobs/{exec_a}/",
+    ) in fake_client.listed
+
+
+def test_purge_hosted_runner_job_resumes_between_private_and_upload_buckets():
+    """Resuming between the private-bucket pass and upload-bucket pass of the same
+    hosted-runner-job prefix neither skips the upload pass nor repeats the private pass."""
+    from simulate.services.erasure import purge_organization_environment_storage
+
+    org_a = uuid.uuid4()
+    exec_a = uuid.uuid4()
+    prefix = f"harness-bundles/hosted-runner-jobs/{exec_a}/"
+    private_key = f"{prefix}private.tar.gz"
+    legacy_key = f"{prefix}legacy.tar.gz"
+    fake_client = _FakeStorageClient([private_key], legacy_keys=[legacy_key])
+
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        first = purge_organization_environment_storage(
+            org_a,
+            include_org_prefixes=False,
+            test_execution_ids=[str(exec_a)],
+            batch_size=1,
+            max_batches=1,
+        )
+
+    assert first == {
+        "removed": 1,
+        "errors": 0,
+        "has_more": True,
+        "next_prefix_cursor": 1,
+    }
+    assert fake_client.buckets == {
+        PRIVATE_BUCKET: set(),
+        UPLOAD_BUCKET: {legacy_key},
+    }
+    assert fake_client.listed == [(PRIVATE_BUCKET, prefix)]
+
+    fake_client.listed.clear()
+    with patch(
+        "simulate.services.erasure.get_storage_client", return_value=fake_client
+    ):
+        second = purge_organization_environment_storage(
+            org_a,
+            include_org_prefixes=False,
+            test_execution_ids=[str(exec_a)],
+            prefix_cursor=first["next_prefix_cursor"],
+            batch_size=1,
+            max_batches=1,
+        )
+
+    assert second == {
+        "removed": 1,
+        "errors": 0,
+        "has_more": False,
+        "next_prefix_cursor": None,
+    }
+    assert fake_client.keys == set()
+    assert fake_client.listed == [(UPLOAD_BUCKET, prefix)]

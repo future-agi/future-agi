@@ -221,7 +221,8 @@ const VoiceLeftPanel = ({
                 <ShowComponent condition={hasTranscript}>
                   <Box sx={{ flex: 1, minHeight: 0, display: "flex" }}>
                     <TranscriptView
-                      transcript={filteredTranscript}
+                      transcript={data?.transcript}
+                      hideSystemRows
                       customerName={data?.persona}
                       participants={data?.participants}
                       hasCustomer={data?.has_customer}

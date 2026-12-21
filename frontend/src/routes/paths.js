@@ -61,6 +61,7 @@ export const paths = {
       pricing: `${ROOTS.DASHBOARD}/settings/pricing`,
       eeLicenses: `${ROOTS.DASHBOARD}/settings/ee-licenses`,
       updates: `${ROOTS.DASHBOARD}/settings/updates`,
+      deploymentHealth: `${ROOTS.DASHBOARD}/settings/deployment-health`,
     },
     performance: `${ROOTS.DASHBOARD}/performance`,
     data: `${ROOTS.DASHBOARD}/data`,
