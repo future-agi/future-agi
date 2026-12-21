@@ -126,8 +126,8 @@ LEDGER_STAGE = {
 
 
 def audited(bound, monkeypatch, capture, caplog, *, started, observed, stage):
-    """Discrepancy lines for an attempt started at `started` whose one gateway
-    request, entry()'s tokens, was observed at `observed`."""
+    """Discrepancy lines for an attempt started at `started` with one gateway
+    request of entry()'s tokens per instant in `observed`, in that order."""
     import logging
 
     from simulate.services import harness_authoring_meter as meter
@@ -135,9 +135,11 @@ def audited(bound, monkeypatch, capture, caplog, *, started, observed, stage):
     attempt, key, _, _, _ = bound
     type(attempt)._base_manager.filter(pk=attempt.pk).update(created_at=started)
     attempt.refresh_from_db()
-    set_clock(monkeypatch, observed)
-    with capture(execute=True):
-        assert post(entry(key, timestamp=observed.isoformat())).status_code == 200
+    for index, instant in enumerate(observed):
+        set_clock(monkeypatch, instant)
+        log = entry(key, request_id=f"request-{index}", timestamp=instant.isoformat())
+        with capture(execute=True):
+            assert post(log).status_code == 200
     job = attempt.job
     payload = dict(job.payload or {})
     payload["metadata"] = {
@@ -166,7 +168,7 @@ def test_an_attempt_across_the_cutover_reporting_its_tokens_is_not_a_discrepancy
         django_capture_on_commit_callbacks,
         caplog,
         started=LAST_2026,
-        observed=FIRST_2027,
+        observed=(FIRST_2027,),
         stage=LEDGER_STAGE,
     )
     assert lines == []
@@ -175,8 +177,8 @@ def test_an_attempt_across_the_cutover_reporting_its_tokens_is_not_a_discrepancy
 @pytest.mark.parametrize(
     ("started", "observed"),
     [
-        pytest.param(LAST_2026, FIRST_2027, id="across-the-cutover"),
-        pytest.param(FIRST_2027, FIRST_2027, id="within-2027"),
+        pytest.param(LAST_2026, (FIRST_2027,), id="across-the-cutover"),
+        pytest.param(FIRST_2027, (FIRST_2027,), id="within-2027"),
     ],
 )
 def test_an_attempt_that_reports_fewer_tokens_than_served_is_a_discrepancy(
@@ -198,3 +200,90 @@ def test_an_attempt_that_reports_fewer_tokens_than_served_is_a_discrepancy(
         stage=half,
     )
     assert len(lines) == 1
+
+
+def doubled(stage):
+    return {
+        **stage,
+        **{
+            name: 2 * stage[name]
+            for name in ("tokens_in", "tokens_out", "tokens_cached")
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "observed",
+    [
+        pytest.param((LAST_2026, FIRST_2027), id="2026-request-first"),
+        pytest.param((FIRST_2027, LAST_2026), id="2027-request-first"),
+    ],
+)
+def test_requests_on_both_sides_of_the_cutover_reporting_their_tokens_are_not_a_discrepancy(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog, observed
+):
+    # The gateway prices one request at each rate. The ledger, with no times,
+    # holds both requests' tokens; priced at the 2026 start and the 2026
+    # request alone it would fall short of the 2027 request's rate.
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=LAST_2026,
+        observed=observed,
+        stage=doubled(LEDGER_STAGE),
+    )
+    assert lines == []
+
+
+def test_an_attempt_with_no_gateway_request_is_priced_at_its_start(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    # Nothing was measured, so nothing is under-reported; the start is the one
+    # instant left to price the ledger at.
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=LAST_2026,
+        observed=(),
+        stage=LEDGER_STAGE,
+    )
+    assert lines == []
+
+
+SPIKE_FROM = datetime(2026, 12, 31, 23, 0, tzinfo=UTC)
+SPIKE_UNTIL = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+
+
+def test_a_request_inside_a_price_spike_counts_even_when_it_is_not_the_latest(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    # With one price change the latest request's rate is the highest; here the
+    # 2027 rate holds only from 23:00 to 23:30, so the start and the later
+    # request both read the 2026 rate and only the 23:10 request reads the high one.
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    spiked = {}
+    for key, rows in model_pricing._PRICE_SCHEDULE.items():
+        if key.endswith("gemini-3.7-flash"):
+            (first, low), (_, high) = rows
+            rows = ((first, low), (SPIKE_FROM, high), (SPIKE_UNTIL, low))
+        spiked[key] = rows
+    monkeypatch.setattr(model_pricing, "_PRICE_SCHEDULE", spiked)
+    inside = datetime(2026, 12, 31, 23, 10, tzinfo=UTC)
+    after = datetime(2026, 12, 31, 23, 40, tzinfo=UTC)
+    assert cost_at(inside) == pytest.approx(2 * cost_at(after))
+
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=datetime(2026, 12, 31, 22, 0, tzinfo=UTC),
+        observed=(inside, after),
+        stage=doubled(LEDGER_STAGE),
+    )
+    assert lines == []
