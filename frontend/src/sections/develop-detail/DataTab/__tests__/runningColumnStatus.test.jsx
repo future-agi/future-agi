@@ -5,7 +5,9 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   isRunningPromptOrEvalColumn,
+  needsColumnRefresh,
   summarizeRunningColumns,
+  syncAndCheckRefresh,
 } from "../runningColumnStatus";
 
 const { mockApi } = vi.hoisted(() => ({
@@ -185,10 +187,78 @@ describe("DataTabStatusBar live running status", () => {
 
     renderBar(queryClient, "/datasets/ds-1?version=1");
 
+    expect(
+      screen.queryByTestId("dataset-running-columns-status"),
+    ).toBeNull();
+  });
+
+  it("updates page-0 cache and clears eval badge via syncAndCheckRefresh when evals finish", async () => {
+    const queryClient = new QueryClient();
+    const key = getDatasetQueryKey("ds-1", 0, [], [], "");
+    queryClient.setQueryData(key, {
+      data: {
+        result: {
+          metadata: { total_rows: 12, version: { number: 2 } },
+          column_config: [
+            { id: "e1", name: "Faithfulness", origin_type: "evaluation", status: "Running" },
+            { id: "e2", name: "Toxicity", origin_type: "optimisation_evaluation", status: "Queued" },
+          ],
+          table: [],
+        },
+      },
+    });
+
+    renderBar(queryClient);
+    expect(
+      screen.getByTestId("dataset-running-columns-status").textContent,
+    ).toContain("Running 2 evals");
+
+    // First poll: Faithfulness finishes, Toxicity is still Queued -> polling stays active
+    let stillRefreshing;
+    act(() => {
+      const before = queryClient.getQueryState(key);
+      stillRefreshing = syncAndCheckRefresh(queryClient, key, before, [
+        { id: "e1", name: "Faithfulness", origin_type: "evaluation", status: "Completed" },
+        { id: "e2", name: "Toxicity", origin_type: "optimisation_evaluation", status: "Queued" },
+      ]);
+    });
+    expect(stillRefreshing).toBe(true);
+    await waitFor(() => {
+      expect(
+        screen.getByTestId("dataset-running-columns-status").textContent,
+      ).toContain("Queued: 1 eval");
+    });
+
+    // Second poll: Toxicity fails/stops -> badge clears and polling stops
+    act(() => {
+      const before = queryClient.getQueryState(key);
+      stillRefreshing = syncAndCheckRefresh(queryClient, key, before, [
+        { id: "e1", name: "Faithfulness", origin_type: "evaluation", status: "Completed" },
+        { id: "e2", name: "Toxicity", origin_type: "optimisation_evaluation", status: "Failed" },
+      ]);
+    });
+    expect(stillRefreshing).toBe(false);
     await waitFor(() => {
       expect(
         screen.queryByTestId("dataset-running-columns-status"),
       ).toBeNull();
     });
+  });
+
+  it("keeps polling for queued eval columns via needsColumnRefresh", () => {
+    expect(
+      needsColumnRefresh({
+        id: "e1",
+        origin_type: "evaluation",
+        status: "Queued",
+      }),
+    ).toBe(true);
+    expect(
+      needsColumnRefresh({
+        id: "e1",
+        origin_type: "evaluation",
+        status: "Completed",
+      }),
+    ).toBe(false);
   });
 });

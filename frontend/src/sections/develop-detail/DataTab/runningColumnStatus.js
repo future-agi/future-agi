@@ -18,6 +18,93 @@ const isVisibleColumn = (column) =>
   column?.is_visible !== false && column?.isVisible !== false;
 
 /**
+ * Whether a dataset column represents a prompt or evaluation job whose
+ * lifecycle status should be polled and synced into the page-0 header cache.
+ */
+export function isTrackedJobColumn(column) {
+  const origin = getOriginType(column);
+  return PROMPT_ORIGINS.has(origin) || EVAL_ORIGINS.has(origin);
+}
+
+/**
+ * Whether a column is still actively running or queued and needs grid polling.
+ */
+export function needsColumnRefresh(column) {
+  return (
+    RefreshStatus.includes(column?.status) ||
+    (column?.status === "Queued" && isTrackedJobColumn(column))
+  );
+}
+
+/**
+ * Copy updated prompt/eval job statuses from a fresh page response into the
+ * cached page-0 header entry without overwriting its rows.
+ */
+export function syncColumnStatuses(page, columns) {
+  const result = page?.data?.result;
+  const cached = result?.column_config;
+  if (!Array.isArray(cached) || !Array.isArray(columns)) return;
+  const statuses = new Map(
+    columns
+      .filter((c) => isTrackedJobColumn(c))
+      .map((c) => [c.id, c.status]),
+  );
+  let changed = false;
+  const next = cached.map((c) => {
+    if (!statuses.has(c.id) || c.status === statuses.get(c.id)) return c;
+    changed = true;
+    return { ...c, status: statuses.get(c.id) };
+  });
+  if (!changed) return;
+  return {
+    ...page,
+    data: { ...page.data, result: { ...result, column_config: next } },
+  };
+}
+
+/**
+ * Sync prompt and eval column statuses into the unfiltered page-0 cache entry
+ * so subscribers (column headers and DataTabStatusBar) update live when a run
+ * finishes, and return whether any column still requires polling.
+ */
+export function syncAndCheckRefresh(
+  client,
+  key,
+  before,
+  columns,
+  cached = false,
+) {
+  const current = client.getQueryState(key);
+  const headers = current?.data?.data?.result?.column_config ?? [];
+  if (!headers.some(isTrackedJobColumn)) {
+    return columns.some(needsColumnRefresh);
+  }
+
+  if (cached || current.dataUpdateCount !== before?.dataUpdateCount) {
+    return (
+      headers.some((c) => isTrackedJobColumn(c) && needsColumnRefresh(c)) ||
+      columns.some((c) => !isTrackedJobColumn(c) && needsColumnRefresh(c))
+    );
+  }
+  const updated = client.setQueryData(
+    key,
+    (page) => syncColumnStatuses(page, columns),
+    {
+      updatedAt: current.dataUpdatedAt,
+    },
+  );
+  // setQueryData marks the page fresh, but we didn't refresh its rows.
+  if (updated && current.isInvalidated) {
+    client.invalidateQueries({
+      queryKey: key,
+      exact: true,
+      refetchType: "none",
+    });
+  }
+  return columns.some(needsColumnRefresh);
+}
+
+/**
  * Whether a dataset column represents an active (running or queued) prompt or
  * evaluation execution. Companion `evaluation_reason` columns and hidden
  * columns are excluded so each logical run is counted once.
