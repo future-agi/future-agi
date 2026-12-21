@@ -115,6 +115,12 @@ def _is_terminal_span_status(status):
 
 def _automation_rule_filter_error_message(exc):
     """Return a short public error while full exception details stay in logs."""
+    from tracer.services.clickhouse.query_builders.filters import (
+        FilterTranslationError,
+    )
+
+    if isinstance(exc, FilterTranslationError):
+        return "One or more filter conditions are unsupported or invalid."
     message = str(exc).strip()
     if isinstance(exc, ValueError) and message and "\n" not in message:
         return message[:240]
@@ -5507,7 +5513,7 @@ def _evaluate_filter_mode_rule(
 
     # Custom queue scope is authoritative for trace/span/session/call_execution
     # too. Default queues are flexible and prefer the rule's selected scope.
-    resolver = None
+    resolver: Any = None
     scope_project_id = scope.get("project_id")
     if source_type == QueueItemSourceType.CALL_EXECUTION.value:
         if (
@@ -5586,6 +5592,12 @@ def _evaluate_filter_mode_rule(
         "cap": cap,
         "user": user,
     }
+    if source_type in (
+        QueueItemSourceType.TRACE.value,
+        QueueItemSourceType.OBSERVATION_SPAN.value,
+        QueueItemSourceType.TRACE_SESSION.value,
+    ):
+        resolver_kwargs["strict_filters"] = True
     if source_type == QueueItemSourceType.TRACE.value:
         resolver_kwargs["is_voice_call"] = bool(scope.get("is_voice_call", False))
         resolver_kwargs["remove_simulation_calls"] = bool(
