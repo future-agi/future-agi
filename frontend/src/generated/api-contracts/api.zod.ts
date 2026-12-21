@@ -149496,6 +149496,10 @@ export const SimulateV3TestExecutionAskCheckResponse = zod.object({
           present: zod.number(),
           not_applicable: zod.number(),
           not_captured: zod.record(zod.string(), zod.number()),
+          trials_by_cause: zod
+            .record(zod.string(), zod.array(zod.string().min(1)))
+            .optional(),
+          not_applicable_trials: zod.array(zod.string().min(1)).optional(),
         }),
       ),
       fingerprint: zod.string().min(1),
