@@ -3625,11 +3625,16 @@ class CHSpanReader:
         exclude_ids: list[str] | None = None,
         observation_type: str | None = None,
         project_version_id: str | None = None,
+        limit: int | None = None,
     ) -> list[str]:
         """Live span ids of a project in (start_time, id) order. Reads no
         content, so nothing is hydrated. ``observation_type`` and
-        ``project_version_id`` narrow it as ``list_by_project`` does."""
+        ``project_version_id`` narrow it as ``list_by_project`` does.
+        ``limit`` returns at most that many ids, so a request-path caller can
+        bound how many ids it holds (read ``cap + 1`` to detect overflow)."""
         if not project_id:
+            return []
+        if limit is not None and limit <= 0:
             return []
         where = ["project_id = %(pid)s", "is_deleted = 0"]
         params: dict[str, Any] = {"pid": str(project_id)}
@@ -3645,10 +3650,14 @@ class CHSpanReader:
         if exclude_ids:
             where.append("id NOT IN %(exclude_ids)s")
             params["exclude_ids"] = tuple(exclude_ids)
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT %(lim)s"
+            params["lim"] = int(limit)
         rows = self._client.query(
             "SELECT id FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            "ORDER BY start_time, id",
+            f"ORDER BY start_time, id{limit_sql}",
             parameters=params,
         ).result_rows
         return [str(row[0]) for row in rows]
