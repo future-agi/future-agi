@@ -153,9 +153,7 @@ def format_eval_value(
                     )
                     if s is not None
                 ]
-                mean = (
-                    sum(picked_scores) / len(picked_scores) if picked_scores else 0.0
-                )
+                mean = sum(picked_scores) / len(picked_scores) if picked_scores else 0.0
                 value = {
                     "score": mean,
                     "choices": unique_choices,
