@@ -179,20 +179,37 @@ def _protect_runtime_verdict(value, response, eval_template):
 def _resolve_effective_multi_choice(
     eval_instance: Any,
     eval_template: Any,
-    request: EvalRequest,
+    request: EvalRequest | None = None,
+    *,
+    runtime_config: dict[str, Any] | None = None,
+    config_overrides: dict[str, Any] | None = None,
 ) -> bool:
     """Resolve effective multi_choice matching instance creation."""
     for attr in ("_multi_choice", "multi_choice"):
         val = getattr(eval_instance, attr, None)
         if isinstance(val, bool):
             return val
-    run_config = (request.runtime_config or {}).get("run_config")
+    effective_runtime_config = (
+        runtime_config
+        if runtime_config is not None
+        else (request.runtime_config if request is not None else None)
+    )
+    run_config = (
+        effective_runtime_config.get("run_config")
+        if isinstance(effective_runtime_config, dict)
+        else None
+    )
     if isinstance(run_config, dict):
         run_mc = run_config.get("multi_choice")
         if isinstance(run_mc, bool):
             return run_mc
-    if isinstance(request.config_overrides, dict):
-        override_mc = request.config_overrides.get("multi_choice")
+    effective_overrides = (
+        config_overrides
+        if config_overrides is not None
+        else (request.config_overrides if request is not None else None)
+    )
+    if isinstance(effective_overrides, dict):
+        override_mc = effective_overrides.get("multi_choice")
         if isinstance(override_mc, bool):
             return override_mc
     return bool(getattr(eval_template, "multi_choice", False))

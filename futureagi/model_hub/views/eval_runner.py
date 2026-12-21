@@ -2926,7 +2926,9 @@ class EvaluationRunner:
         """The selected-base-plus-overlay map used by every dataset consumer."""
         return self._effective_choice_config()["choice_scores"]
 
-    def format_output(self, result_data, row=None, eval_template=None):
+    def format_output(
+        self, result_data, row=None, eval_template=None, *, multi_choice=None
+    ):
         if not self.eval_template:
             self.eval_template = self._prepare_template(eval_template)
 
@@ -2934,7 +2936,18 @@ class EvaluationRunner:
         if row is None:
             from evaluations.engine.formatting import format_eval_value
 
-            return format_eval_value(result_data, self.eval_template)
+            if multi_choice is None:
+                from evaluations.engine.runner import _resolve_effective_multi_choice
+
+                multi_choice = _resolve_effective_multi_choice(
+                    getattr(self, "eval_instance", None),
+                    self.eval_template,
+                )
+            return format_eval_value(
+                result_data,
+                self.eval_template,
+                multi_choice=multi_choice,
+            )
         output_type = result_data.get("output")
         # If choice_scores exist, force choices processing
         if (
