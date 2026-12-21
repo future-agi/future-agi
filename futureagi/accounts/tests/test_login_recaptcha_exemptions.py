@@ -5,10 +5,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework import status
 from structlog.testing import capture_logs
 
+from accounts.authentication import generate_encrypted_message
 from accounts.models import User
+from accounts.models.auth_token import AuthToken, AuthTokenType
 
 PASSWORD = "testpassword123"
 
@@ -128,11 +131,6 @@ def test_install_without_recaptcha_keys_still_signs_in(
 def test_refresh_skips_recaptcha_and_ignores_legacy_field(
     api_client, organization, settings, payload
 ):
-    from django.utils import timezone
-    from utils.encryption import generate_encrypted_message
-
-    from accounts.models.auth_token import AuthToken, AuthTokenType
-
     settings.CLOUD_DEPLOYMENT = "US"
     user = _account(organization, "refresh-member@example.com")
     refresh_obj = AuthToken.objects.create(
