@@ -143,6 +143,8 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
         ["get"],
+      "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/":
+        ["post"],
       "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
         "patch",
       ],
@@ -2166,6 +2168,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/custom-eval-config/{id}/": ["delete", "get", "patch", "put"],
       "/tracer/dashboard/": ["get", "post"],
       "/tracer/dashboard/filter_values/": ["get", "post"],
+      "/tracer/dashboard/import/": ["post"],
       "/tracer/dashboard/metrics/": ["get", "post"],
       "/tracer/dashboard/query/": ["post"],
       "/tracer/dashboard/simulation-agents/": ["get"],
@@ -2181,6 +2184,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/tracer/dashboard/{dashboard_pk}/widgets/{id}/duplicate/": ["post"],
       "/tracer/dashboard/{dashboard_pk}/widgets/{id}/query/": ["post"],
       "/tracer/dashboard/{id}/": ["delete", "get", "patch", "put"],
+      "/tracer/dashboard/{id}/export/": ["get"],
       "/tracer/dashboard/{id}/resolve-workspace/": ["get"],
       "/tracer/dataset/": ["get", "post"],
       "/tracer/dataset/add_to_existing_dataset/": ["post"],
@@ -2870,6 +2874,9 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/possible-edge-mappings/":
     ["get"],
+  "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/": [
+    "post",
+  ],
   "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": [
     "patch",
   ],
@@ -4737,6 +4744,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/custom-eval-config/{id}/": ["delete", "get", "patch", "put"],
   "/tracer/dashboard/": ["get", "post"],
   "/tracer/dashboard/filter_values/": ["get", "post"],
+  "/tracer/dashboard/import/": ["post"],
   "/tracer/dashboard/metrics/": ["get", "post"],
   "/tracer/dashboard/query/": ["post"],
   "/tracer/dashboard/simulation-agents/": ["get"],
@@ -4752,6 +4760,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/tracer/dashboard/{dashboard_pk}/widgets/{id}/duplicate/": ["post"],
   "/tracer/dashboard/{dashboard_pk}/widgets/{id}/query/": ["post"],
   "/tracer/dashboard/{id}/": ["delete", "get", "patch", "put"],
+  "/tracer/dashboard/{id}/export/": ["get"],
   "/tracer/dashboard/{id}/resolve-workspace/": ["get"],
   "/tracer/dataset/": ["get", "post"],
   "/tracer/dataset/add_to_existing_dataset/": ["post"],

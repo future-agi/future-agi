@@ -1680,8 +1680,12 @@ class _OutsideAttemptFields(serializers.Serializer):
         help_text="A GitHub agent's change is refused unless this is the brief's "
         "base_commit.",
     )
+
     # Added to the previous attempt's locked paths: an attempt never unlocks one.
-    locked_paths = serializers.ListField(
+    class _RepeatedFormStringListField(serializers.ListField):
+        swagger_collection_format = "multi"
+
+    locked_paths = _RepeatedFormStringListField(
         child=serializers.CharField(max_length=512), required=False
     )
     budget_credits = serializers.IntegerField(

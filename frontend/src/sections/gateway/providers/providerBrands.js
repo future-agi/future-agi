@@ -233,7 +233,11 @@ export const OFFICIAL_16_PROVIDERS = [
     authBadge: "OAuth · API Key",
     placeholder: "sk-ant-...",
     defaultBase: "https://api.anthropic.com/v1",
-    models: ["claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514"],
+    models: [
+      "claude-opus-4-5",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-20250514",
+    ],
   },
   {
     id: "openai",
@@ -265,7 +269,12 @@ export const OFFICIAL_16_PROVIDERS = [
     authBadge: "OAuth · API Key",
     placeholder: "AIza...",
     defaultBase: "https://generativelanguage.googleapis.com/v1beta",
-    models: ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro", "gemini-4-pro"],
+    models: [
+      "gemini-2.5-pro",
+      "gemini-2.5-flash",
+      "gemini-3-pro",
+      "gemini-4-pro",
+    ],
   },
   {
     id: "github-models",
@@ -397,7 +406,10 @@ export const OFFICIAL_16_PROVIDERS = [
     authBadge: "API Key · IAM",
     placeholder: "Bedrock bearer / IAM key",
     defaultBase: "https://bedrock-runtime.us-east-1.amazonaws.com",
-    models: ["anthropic.claude-sonnet-4-5-20250929-v1:0", "meta.llama4-maverick-17b-instruct-v1:0"],
+    models: [
+      "anthropic.claude-sonnet-4-5-20250929-v1:0",
+      "meta.llama4-maverick-17b-instruct-v1:0",
+    ],
   },
   {
     id: "custom",
@@ -422,7 +434,11 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthProvider: "anthropic-oauth",
     oauthCta: "Sign in with Claude",
     continueLabel: "Continue to Claude Sign-In ↗",
-    models: ["claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514"],
+    models: [
+      "claude-opus-4-5",
+      "claude-sonnet-4-5",
+      "claude-sonnet-4-20250514",
+    ],
   },
   {
     id: "openai",
@@ -476,6 +492,17 @@ export const OAUTH_SUBSCRIPTION_PROVIDERS = [
     oauthCta: "Connect via OAuth",
     continueLabel: "Continue to OpenRouter Sign-In ↗",
     models: ["openrouter/auto", "anthropic/claude-sonnet-4.5", "openai/gpt-5"],
+  },
+  {
+    id: "xai",
+    name: "xAI Grok",
+    shortName: "xAI Grok",
+    subtitle: "xAI / SuperGrok OAuth subscription",
+    tier: "more",
+    oauthProvider: "xai-oauth",
+    oauthCta: "Connect via OAuth",
+    continueLabel: "Continue to xAI Sign-In ↗",
+    models: ["grok-4.7", "grok-4.6", "grok-4.5"],
   },
   {
     id: "kimi",

@@ -33,12 +33,13 @@ func (p *Provider) parseError(status int, body []byte, sentSecret string) *model
 	if strings.TrimSpace(sentSecret) == "" {
 		return parseGeminiError(status, body, p.apiKey, sentSecret)
 	}
-	oversized := p.vertexAI && len(body) > maxVertexErrorInspectionBytes
+	withholdMode := p.vertexAI || p.oauthBearer
+	oversized := withholdMode && len(body) > maxVertexErrorInspectionBytes
 	if oversized {
 		body = body[:maxVertexErrorInspectionBytes]
 	}
 	effectiveStatus := effectiveGeminiErrorStatus(status, body)
-	withholdAuthStatus := p.vertexAI && (vertexRefusalStatus(status) || vertexRefusalStatus(effectiveStatus))
+	withholdAuthStatus := withholdMode && (vertexRefusalStatus(status) || vertexRefusalStatus(effectiveStatus))
 	if oversized || withholdAuthStatus || errorBodyEchoesSecret(body, sentSecret) {
 		slog.Warn("gemini: upstream error body withheld",
 			"provider", p.id,
