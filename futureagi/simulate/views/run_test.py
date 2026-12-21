@@ -1865,14 +1865,15 @@ class TestExecutionCancelView(APIView):
                     organization=user_organization,
                     deleted=False,
                 )
-                test_execution = (
+                latest_execution = (
                     user_executions()
                     .filter(run_test=run_test)
                     .order_by("-created_at")
                     .first()
                 )
-                if test_execution is None:
+                if latest_execution is None:
                     return self.gm.not_found("Test execution not found")
+                test_execution = latest_execution
             else:
                 return self.gm.bad_request(
                     "Either run_test_id or test_execution_id must be provided"
