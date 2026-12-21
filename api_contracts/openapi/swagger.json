@@ -330290,6 +330290,13 @@
                     "type": "string",
                     "maxLength": 2000,
                     "minLength": 1
+                },
+                "cause": {
+                    "title": "Cause",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "x-nullable": true

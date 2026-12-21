@@ -174,7 +174,24 @@ def _queued_within_window(
     return -EVAL_QUEUE_STAMP_SKEW <= elapsed < EVAL_QUEUE_STAMP_WINDOW
 
 
-def _dispatch_one(call_execution_id: str, eval_config_ids: list[str]) -> None:
+def _resolve_org_id_for_call(call_execution_id: str) -> str | None:
+    try:
+        org_id = (
+            CallExecution.objects.filter(id=call_execution_id)
+            .values_list("test_execution__run_test__organization_id", flat=True)
+            .first()
+        )
+        return str(org_id) if org_id else None
+    except Exception:  # noqa: BLE001 - best-effort lookup for synthetic test IDs
+        return None
+
+
+def _dispatch_one(
+    call_execution_id: str,
+    eval_config_ids: list[str],
+    *,
+    org_id: str | None = None,
+) -> dict[str, Any]:
     """One grading job for one call, carrying every config queued for it, in the
     exact argument shape callers rely on::
 
@@ -192,18 +209,50 @@ def _dispatch_one(call_execution_id: str, eval_config_ids: list[str]) -> None:
     makes a second grading of the same call harmless -- the eval task skips a
     config that already holds a verdict.
 
+    Routes through ``dispatch_eval_grading_with_fairness`` so one organization's
+    bulk run grading does not starve other organizations on ``tasks_xl``.
+
     The import is local to avoid a cycle: ``test_executor`` is a large module
     that pulls in Temporal and most of ``simulate``.
     """
+    from simulate.services.eval_grading_fairness import (
+        dispatch_eval_grading_with_fairness,
+    )
     from simulate.services.test_executor import _run_simulate_evaluations_task
 
-    _run_simulate_evaluations_task.apply_async(
-        args=(str(call_execution_id),),
-        kwargs={
-            "eval_config_ids": [str(config_id) for config_id in eval_config_ids],
-            "skip_existing": True,
-        },
+    normalized_config_ids = [str(config_id) for config_id in eval_config_ids]
+    resolved_org_id = (
+        str(org_id) if org_id else _resolve_org_id_for_call(str(call_execution_id))
     )
+    outcome = dispatch_eval_grading_with_fairness(
+        str(call_execution_id),
+        org_id=resolved_org_id,
+        eval_config_ids=normalized_config_ids,
+        skip_existing=True,
+        dispatch_fn=lambda cid, eval_config_ids=None, skip_existing=True, expected_reset=None: (
+            _run_simulate_evaluations_task.apply_async(
+                args=(str(cid),),
+                kwargs={
+                    "eval_config_ids": [
+                        str(config_id) for config_id in (eval_config_ids or [])
+                    ],
+                    "skip_existing": True,
+                },
+            )
+        ),
+    )
+    if not outcome["admitted"]:
+        logger.info(
+            "harness_run_eval_dispatch_deferred",
+            call_execution_id=str(call_execution_id),
+            eval_config_ids=normalized_config_ids,
+            organization_id=resolved_org_id,
+            reason=outcome["reason"],
+        )
+    return outcome
+
+
+_DEFAULT_DISPATCH_ONE = _dispatch_one
 
 
 def _dispatch_chunk_async(
@@ -437,6 +486,8 @@ def _dispatch_batch_after_commit(
     previous: dict[str, dict[str, dict[str, Any]]] | None = None,
     run_reopened: bool = False,
     previous_grading_snapshot: Any = _ABSENT,
+    *,
+    org_id: str | None = None,
 ) -> None:
     """The ``transaction.on_commit`` callback: dispatch the whole batch in
     order, stopping at the first hand-off failure.
@@ -507,7 +558,10 @@ def _dispatch_batch_after_commit(
 
     for index, (call_execution_id, eval_config_ids) in enumerate(batch):
         try:
-            _dispatch_one(call_execution_id, eval_config_ids)
+            if _dispatch_one is _DEFAULT_DISPATCH_ONE:
+                _dispatch_one(call_execution_id, eval_config_ids, org_id=org_id)
+            else:
+                _dispatch_one(call_execution_id, eval_config_ids)
         except Exception as exc:  # noqa: BLE001 - stop the batch, not the request
             remaining = batch[index:]
             logger.exception(
@@ -1034,6 +1088,8 @@ def queue_evals_for_finished_calls(
             # queued behind it in the same commit. A closure, not
             # `functools.partial`: Django's robust handler formats its log
             # line with `func.__qualname__`, which a partial does not have.
+            dispatch_org_id = str(test_execution.run_test.organization_id)
+
             def _dispatch_this_batch():
                 _dispatch_batch_after_commit(
                     batch,
@@ -1041,6 +1097,7 @@ def queue_evals_for_finished_calls(
                     previous,
                     run_reopened,
                     previous_grading_snapshot,
+                    org_id=dispatch_org_id,
                 )
 
             transaction.on_commit(_dispatch_this_batch, robust=True)
