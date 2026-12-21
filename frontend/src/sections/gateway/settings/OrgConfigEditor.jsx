@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useState, useEffect, useId, useRef } from "react";
+import React, { useState, useEffect, useId, useMemo, useRef } from "react";
 import { isEqual } from "lodash";
 import {
   Alert,
@@ -43,7 +43,10 @@ import { useOrgConfig } from "../providers/hooks/useOrgConfig";
 import { isOrgConfigTabHidden } from "../shell/page-status";
 import { editorTabId, editorTabsFor } from "./orgConfigTabs";
 import ProviderConfigTab from "./ProviderConfigTab";
-import GuardrailConfigTab from "./GuardrailConfigTab";
+import { enabledChecksMissingCredentials } from "../guardrails/catalog";
+import GuardrailConfigTab, {
+  MODEL_GUARDRAIL_CHECKS,
+} from "./GuardrailConfigTab";
 import RoutingConfigTab from "./RoutingConfigTab";
 import CacheConfigTab from "./CacheConfigTab";
 import { cacheSemanticThresholdInvalid } from "./semanticThreshold";
@@ -392,11 +395,19 @@ const ScopedOrgConfigEditor = ({
     onSaved?.(next);
   };
 
+  const missingGuardrailCredentials = useMemo(
+    () =>
+      enabledChecksMissingCredentials(draft.guardrails, MODEL_GUARDRAIL_CHECKS),
+    [draft.guardrails],
+  );
+  const guardrailCredentialsInvalid = missingGuardrailCredentials.length > 0;
+
   const handleSave = () => {
     if (
       !canEdit ||
       budgetAlert.blocksSave ||
       cacheThresholdInvalid ||
+      guardrailCredentialsInvalid ||
       admissionBusy ||
       applyBusy ||
       saveConfig.isPending
@@ -834,6 +845,23 @@ const ScopedOrgConfigEditor = ({
               : "Turn budgets back on to fix the alert threshold."}
           </Typography>
         )}
+        {canEdit &&
+          !budgetAlert.blocksSave &&
+          guardrailCredentialsInvalid && (
+            <Alert
+              severity="error"
+              data-testid="org-config-guardrail-missing-credentials"
+              sx={{ mx: 3, mb: 1.5 }}
+            >
+              Configure required credentials before saving:{" "}
+              {missingGuardrailCredentials
+                .map(
+                  (item) => `${item.label} (${item.missingLabels.join(", ")})`,
+                )
+                .join("; ")}
+              .
+            </Alert>
+          )}
         {canEdit && !budgetAlert.blocksSave && cacheThresholdInvalid && (
           <Typography
             variant="caption"
@@ -866,6 +894,7 @@ const ScopedOrgConfigEditor = ({
             disabled={
               budgetAlert.blocksSave ||
               cacheThresholdInvalid ||
+              guardrailCredentialsInvalid ||
               isSaving ||
               admissionBusy ||
               applyBusy ||

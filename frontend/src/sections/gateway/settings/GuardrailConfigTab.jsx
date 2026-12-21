@@ -1208,8 +1208,8 @@ const GuardrailConfigTab = ({
     const threshold = storedThreshold(check, absent.threshold);
     const hasMeta = Boolean(meta);
     const summary = meta?.provider ? getProviderSummary(check, meta) : null;
-    const canEnable =
-      !meta?.provider || enabled || partnerConfigured(meta, check);
+    const isPartnerReady = !meta?.provider || partnerConfigured(meta, check);
+    const canEnable = isPartnerReady || enabled;
     const isProtectLocked =
       protectDenied &&
       (name === "futureagi-eval" || meta?.provider === "futureagi");
@@ -1255,13 +1255,15 @@ const GuardrailConfigTab = ({
                   {meta.description}
                 </Typography>
               )}
-              {meta?.provider && !canEnable && (
+              {meta?.provider && !isPartnerReady && (
                 <Typography
                   variant="caption"
-                  color="text.secondary"
+                  color={enabled ? "error.main" : "text.secondary"}
                   data-testid={`partner-needs-setup-${name}`}
                 >
-                  Configure required credentials to enable
+                  {enabled
+                    ? "Missing required credentials — configure or disable before saving"
+                    : "Configure required credentials to enable"}
                 </Typography>
               )}
             </Stack>

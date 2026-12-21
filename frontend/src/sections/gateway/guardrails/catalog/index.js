@@ -151,3 +151,99 @@ export function needsSetup(meta, check) {
   }
   return false;
 }
+
+export const PROVIDER_CREDENTIAL_KEYS = new Set([
+  "api_key",
+  "secret_key",
+  "access_key",
+  "token",
+  "client_id",
+  "client_secret",
+]);
+
+function hasFieldValue(value) {
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "string") return value.trim().length > 0;
+  return value !== undefined && value !== null && value !== "";
+}
+
+/**
+ * Returns inline validation errors keyed by field name for required fields
+ * missing on an enabled AI-powered guardrail check.
+ */
+export function missingRequiredFieldErrors(meta, cfg = {}) {
+  if (!meta?.provider || !Array.isArray(meta.fields)) return {};
+  const errors = {};
+  meta.fields.forEach((field) => {
+    if (!field.required) return;
+    if (!hasFieldValue(cfg[field.key])) {
+      errors[field.key] = `${field.label} is required to enable this check.`;
+    }
+  });
+  return errors;
+}
+
+/**
+ * Lists enabled AI-powered guardrail checks in a guardrails config that are
+ * missing required provider credentials.
+ */
+export function enabledChecksMissingCredentials(guardrails, modelChecks = []) {
+  if (!guardrails || typeof guardrails !== "object") return [];
+  const metaByName = new Map(modelChecks.map((m) => [m.name, m]));
+  const metaByProvider = new Map(
+    modelChecks.filter((m) => m.provider).map((m) => [m.provider, m]),
+  );
+
+  const entries = [];
+  if (
+    guardrails.checks &&
+    typeof guardrails.checks === "object" &&
+    !Array.isArray(guardrails.checks) &&
+    Object.keys(guardrails.checks).length > 0
+  ) {
+    Object.entries(guardrails.checks).forEach(([name, check]) => {
+      if (check && typeof check === "object") entries.push([name, check]);
+    });
+  } else {
+    const list =
+      Array.isArray(guardrails.checks) && guardrails.checks.length > 0
+        ? guardrails.checks
+        : Array.isArray(guardrails.rules)
+          ? guardrails.rules
+          : [];
+    list.forEach((entry) => {
+      if (entry && typeof entry === "object" && entry.name) {
+        entries.push([entry.name, entry]);
+      }
+    });
+  }
+
+  const invalid = [];
+  entries.forEach(([name, check]) => {
+    const enabled =
+      check.enabled !== undefined
+        ? check.enabled === true
+        : !guardrails.checks || Array.isArray(guardrails.checks);
+    if (!enabled) return;
+    const cfg =
+      check.config && typeof check.config === "object" ? check.config : {};
+    const provider = cfg.provider || check.provider;
+    const meta =
+      metaByName.get(name) || (provider ? metaByProvider.get(provider) : null);
+    if (!meta?.provider || !Array.isArray(meta.fields)) return;
+
+    const missingLabels = meta.fields
+      .filter((field) => field.required && isCredentialField(field))
+      .filter((field) => !hasFieldValue(check[field.key] ?? cfg[field.key]))
+      .map((field) => field.label);
+
+    if (missingLabels.length > 0) {
+      invalid.push({
+        name,
+        label: meta.label || name,
+        missingLabels,
+      });
+    }
+  });
+  return invalid;
+}
