@@ -354,12 +354,14 @@ const FallbackChainEditor = ({
             flexWrap="nowrap"
             sx={{ minWidth: 0 }}
           >
-            <Chip
-              label="Primary"
-              size="small"
-              variant="outlined"
+            <Typography
+              typography="s1"
+              fontWeight={500}
+              color="text.primary"
               sx={{ flexShrink: 0 }}
-            />
+            >
+              Primary
+            </Typography>
             <TextField
               select
               size="small"
@@ -398,12 +400,13 @@ const FallbackChainEditor = ({
                 name="arrow"
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               />
-              <Chip
-                label={`#${i + 1}`}
-                size="small"
-                variant="outlined"
-                sx={{ minWidth: 32, flexShrink: 0 }}
-              />
+              <Typography
+                typography="s1"
+                color="text.secondary"
+                sx={{ flexShrink: 0 }}
+              >
+                {i + 1}
+              </Typography>
               <TextField
                 select
                 size="small"
