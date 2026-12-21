@@ -1581,6 +1581,70 @@ def schema_statements(content):
             for match in DDL_DISCOVERY.finditer(text)]
 
 
+TARGET_TABLE_KW = re.compile(
+    r"\b(?:(?:CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:MATERIALIZED|LIVE|WINDOW|TEMPORARY)\s+)?|"
+    r"ALTER\s+|DROP\s+(?:TEMPORARY\s+)?|RENAME\s+|ATTACH\s+|DETACH\s+)(?:TABLE|VIEW)|"
+    r"TRUNCATE(?:\s+TABLE)?|OPTIMIZE\s+TABLE|DELETE\s+FROM)\b",
+    re.I,
+)
+TARGET_TABLE_IDENT = re.compile(
+    r"^\s*(?:IF\s+(?:NOT\s+)?EXISTS\s+)?"
+    r"(?:(?:`?[A-Za-z_][A-Za-z_0-9]*`?|\{[^{}\s]+\}|\$\{?[A-Za-z_][A-Za-z_0-9]*\}?)\s*\.\s*)?"
+    r"`?([A-Za-z_][A-Za-z_0-9]*)`?",
+    re.I,
+)
+ALTER_MUTATION_RE = re.compile(
+    r"^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?\S+(?:\s+ON\s+CLUSTER\s+\S+)?\s+(?:DELETE|UPDATE)\b",
+    re.I,
+)
+CLICKHOUSE_REWRITE_RE = re.compile(
+    r"^(?:TRUNCATE(?:\s+TABLE)?|OPTIMIZE\s+TABLE)\b|"
+    r"^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?\S+(?:\s+ON\s+CLUSTER\s+\S+)?\s+"
+    r"(?:MODIFY\s+ORDER\s+BY|MATERIALIZE\s+(?:INDEX|PROJECTION|TTL|COLUMN)|CLEAR\s+(?:INDEX|PROJECTION|COLUMN))\b",
+    re.I,
+)
+_SQL_NON_TABLE_IDENTS = frozenset({
+    "IF", "EXISTS", "NOT", "ON", "CLUSTER", "AS", "SELECT", "FROM",
+    "WHERE", "SET", "TO", "TEMP", "TEMPORARY",
+})
+
+
+def clickhouse_statement_risks(content):
+    """Derive minimum required risk classes and literal target tables from a ClickHouse blob."""
+    if content is None:
+        return [{"risk_class": "clickhouse_change"}]
+    text = content.decode("utf-8", errors="strict")
+    text = re.sub(r"(?m)^[ \t]*(?:#|//|--)[^\n]*", lambda m: " " * len(m.group()), text)
+    matches = list(DDL_DISCOVERY.finditer(text))
+    if not matches:
+        return [{"risk_class": "clickhouse_change"}]
+    risks = []
+    for idx, match in enumerate(matches):
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+        stmt = text[match.start():min(end, match.start() + 500)]
+        semi = stmt.find(";")
+        if semi != -1:
+            stmt = stmt[:semi]
+        table = None
+        kw_match = TARGET_TABLE_KW.search(stmt)
+        if kw_match:
+            ident = TARGET_TABLE_IDENT.match(stmt[kw_match.end():])
+            if ident and ident.group(1).upper() not in _SQL_NON_TABLE_IDENTS:
+                table = f"clickhouse:{ident.group(1)}"
+        stripped = stmt.lstrip(" \t;\"'`")
+        classes = {"clickhouse_change"}
+        if re.match(r"^DELETE\s+FROM\b", stripped, re.I) or ALTER_MUTATION_RE.match(stripped):
+            classes.add("clickhouse_mutation")
+        if CLICKHOUSE_REWRITE_RE.match(stripped):
+            classes.add("clickhouse_rewrite")
+        for risk_class in sorted(classes):
+            entry = {"risk_class": risk_class}
+            if table:
+                entry["table"] = table
+            risks.append(entry)
+    return risks
+
+
 def test_directory_pattern(pattern):
     # No filename heuristics: simulate/services/test_executor.py ships. Only
     # concrete reviewed test directories can exclude future fixture blobs.
@@ -1848,6 +1912,15 @@ def check_clickhouse_changes(root, changes, baseline, sources, reviews, registry
             declarations = chain
         # Every reviewed link's tables are retained, not only the latest one's,
         # in first-declared order (one declaration: exactly as declared).
+        after_path = root / relative
+        after_blob = after_path.read_bytes() if after_path.is_file() else None
+        if source_blob(relative, after_blob):
+            validate_declaration(
+                row["declaration"],
+                clickhouse_statement_risks(after_blob),
+                registry,
+                str(path),
+            )
         tables = list(dict.fromkeys(table for value in declarations for table in value["tables"]))
         classes = list(dict.fromkeys(risk for value in declarations for risk in value["risk_classes"]))
         required.append({"path": relative, "tables": tables, "risk_classes": classes, "large_volume_rehearsal": True})

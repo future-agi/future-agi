@@ -398,7 +398,9 @@ class ClickHouseReviewChainTests(unittest.TestCase):
         # A -> B declares spans, B -> C declares events: the release keeps both.
         base = self.commit("A", self.sources_by_name["A"], [])
         self.commit("B", self.sources_by_name["B"], [self.declared("A", "B", "clickhouse:spans")])
-        self.commit("C", self.sources_by_name["C"], [self.declared("B", "C", "clickhouse:events")])
+        events_c = "ALTER TABLE events ADD COLUMN c String\n"
+        self.blobs["C_events"] = gate.content_sha(events_c.encode())
+        self.commit("C", events_c, [self.declared("B", "C_events", "clickhouse:events")])
         [required] = self.check(base)
         self.assertEqual(required["tables"], ["clickhouse:spans", "clickhouse:events"])
 
@@ -481,11 +483,17 @@ class ClickHouseRegistryTests(unittest.TestCase):
         with patch.object(gate, 'base_bytes', side_effect=blob):
             return gate.check_clickhouse_changes(self.root, [(status, self.path)], 'fixture-base', self.sources, self.reviews, registry())
 
-    def review(self):
-        value = reviewed([{'table': 'clickhouse:spans', 'risk_class': 'clickhouse_change'}])
+    def review(self, risks=None):
         target = self.root / self.path
+        blob = target.read_bytes() if target.exists() else None
+        if risks is None:
+            derived = gate.clickhouse_statement_risks(blob) if gate.source_blob(self.path, blob) else []
+            risks = derived or [{'table': 'clickhouse:spans', 'risk_class': 'clickhouse_change'}]
+            if not any('table' in r for r in risks):
+                risks = [{**r, 'table': 'clickhouse:spans'} for r in risks]
+        value = reviewed(risks)
         self.reviews['changes'] = [{'path': self.path, 'before_sha256': gate.content_sha(self.before),
-            'after_sha256': gate.content_sha(target.read_bytes() if target.exists() else None), 'declaration': value}]
+            'after_sha256': gate.content_sha(blob), 'declaration': value}]
 
     def test_literal_schema_and_mutation_statements_require_review_in_all_languages(self):
         statements = ['ALTER TABLE spans ADD COLUMN x String', 'CREATE TABLE spans (x UInt64)',
@@ -504,7 +512,8 @@ class ClickHouseRegistryTests(unittest.TestCase):
                 with self.subTest(path=self.path, statement=statement), self.assertRaisesRegex(gate.GateError, 'human-reviewed declarations'):
                     self.check()
                 self.review()
-                self.assertEqual(self.check()[0]['tables'], ['clickhouse:spans'])
+                expected_table = 'clickhouse:v' if 'VIEW v ' in statement else 'clickhouse:spans'
+                self.assertEqual(self.check()[0]['tables'], [expected_table])
 
     def test_truncate_without_table_with_modifiers_requires_review(self):
         statements = ('TRUNCATE spans SYNC', 'TRUNCATE spans ON CLUSTER analytics',
@@ -724,6 +733,53 @@ class ClickHouseRegistryTests(unittest.TestCase):
         self.reviews['changes'][0]['declaration']['reviewer'] = 'PENDING-OWNER'
         with self.assertRaisesRegex(gate.GateError, 'placeholder'):
             gate.review_rows(self.reviews, registry(), 'reviews.json')
+
+    def test_clickhouse_review_row_under_declaring_tables_or_classes_fails(self):
+        self.path = 'product/retention.py'
+        self.write(
+            'def purge(store):\n'
+            '    store.execute("ALTER TABLE metric_field_values DELETE WHERE 1 SETTINGS mutations_sync = 2")\n'
+            '    store.execute("ALTER TABLE metric_bucket_totals DELETE WHERE 1 SETTINGS mutations_sync = 2")\n'
+        )
+        # Under-declaring a risk class (missing clickhouse_mutation) fails.
+        self.review([
+            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_change'},
+            {'table': 'clickhouse:metric_bucket_totals', 'risk_class': 'clickhouse_change'},
+        ])
+        with self.assertRaisesRegex(gate.GateError, 'does not cover detected tables/classes'):
+            self.check()
+
+        # Under-declaring a target table fails.
+        self.review([
+            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_change'},
+            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_mutation'},
+        ])
+        with self.assertRaisesRegex(gate.GateError, 'does not cover detected tables/classes'):
+            self.check()
+
+        # Exact roster passes.
+        self.review([
+            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_change'},
+            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_mutation'},
+            {'table': 'clickhouse:metric_bucket_totals', 'risk_class': 'clickhouse_change'},
+            {'table': 'clickhouse:metric_bucket_totals', 'risk_class': 'clickhouse_mutation'},
+        ])
+        self.assertEqual(len(self.check()), 1)
+
+        # Conservative over-declaration (extra class + extra table) passes.
+        self.review([
+            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_change'},
+            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_mutation'},
+            {'table': 'clickhouse:metric_field_values', 'risk_class': 'clickhouse_rewrite'},
+            {'table': 'clickhouse:metric_bucket_totals', 'risk_class': 'clickhouse_change'},
+            {'table': 'clickhouse:derived_metrics', 'risk_class': 'clickhouse_change'},
+        ])
+        self.assertEqual(len(self.check()), 1)
+
+    def test_current_clickhouse_review_register_remains_valid(self):
+        reviews = gate.document(ROOT / 'deploy/update/clickhouse-change-reviews.json')
+        entries = gate.review_rows(reviews, registry(), 'deploy/update/clickhouse-change-reviews.json')
+        self.assertGreater(len(entries), 0)
 
     def test_repository_inventory_covers_literal_statements_not_readonly_client_sources(self):
         sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
