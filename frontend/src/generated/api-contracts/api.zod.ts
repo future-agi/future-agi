@@ -4230,6 +4230,26 @@ export const AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsResponse =
   });
 
 /**
+ * Runs the node's registered runner with caller-supplied (possibly
+unsaved) configuration and sample inputs, and returns its output.
+
+This never persists anything: it does not write to Node.config,
+create a GraphExecution/ExecutionData record, or otherwise affect
+the saved workflow. It works regardless of version status (draft or
+active) since nothing is mutated.
+ * @summary POST /graphs/{pk}/versions/{version_id}/nodes/{node_id}/test/
+ */
+export const AgentPlaygroundGraphsVersionsNodesTestRunParams = zod.object({
+  id: zod.string(),
+  version_id: zod.string(),
+  node_id: zod.string(),
+});
+
+export const AgentPlaygroundGraphsVersionsNodesTestRunBody = zod.looseObject(
+  {},
+);
+
+/**
  * PATCH /graphs/{pk}/versions/{version_id}/ports/{port_id}/
  */
 export const AgentPlaygroundGraphsVersionsPortsPartialUpdateParams = zod.object(

@@ -9373,6 +9373,78 @@
                 }
             ]
         },
+        "/agent-playground/graphs/{id}/versions/{version_id}/nodes/{node_id}/test/": {
+            "post": {
+                "operationId": "agent-playground_graphs_versions_nodes_test_run",
+                "summary": "POST /graphs/{pk}/versions/{version_id}/nodes/{node_id}/test/",
+                "description": "Runs the node's registered runner with caller-supplied (possibly\nunsaved) configuration and sample inputs, and returns its output.\n\nThis never persists anything: it does not write to Node.config,\ncreate a GraphExecution/ExecutionData record, or otherwise affect\nthe saved workflow. It works regardless of version status (draft or\nactive) since nothing is mutated.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/NodeRead"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/NodeRead"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentPlaygroundErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agent-playground"
+                ]
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "version_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "node_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agent-playground/graphs/{id}/versions/{version_id}/ports/{port_id}/": {
             "patch": {
                 "operationId": "agent-playground_graphs_versions_ports_partial_update",
