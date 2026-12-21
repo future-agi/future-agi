@@ -7,7 +7,7 @@ import {
 } from "src/utils/test-utils";
 
 import GuardrailCheckDialog from "./GuardrailCheckDialog";
-import { MASK_ACTION_WARNING } from "./guardrailChecks";
+import { GUARDRAIL_CHECKS, MASK_ACTION_WARNING } from "./guardrailChecks";
 
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: 8 }),
@@ -200,11 +200,12 @@ describe("GuardrailCheckDialog action", () => {
     });
   });
 
-  it("preserves config.remediation on org/provider saves when providerMeta defines fields", async () => {
+  it("preserves config.remediation on org/provider saves with the real PII field meta", async () => {
     const onSave = vi.fn();
+    const realPiiMeta = GUARDRAIL_CHECKS.find((c) => c.name === "pii-detection");
     renderDialog({
       checkName: "pii-detection",
-      providerMeta: { label: "PII Detection", fields: [] },
+      providerMeta: realPiiMeta,
       onSave,
       initialData: {
         enabled: false,
@@ -213,6 +214,11 @@ describe("GuardrailCheckDialog action", () => {
         config: { remediation: "redact" },
       },
     });
+
+    const remediationSelect = screen.getByRole("combobox", {
+      name: "PII Remediation",
+    });
+    expect(remediationSelect).toHaveTextContent(/Redact/);
 
     await userEvent.click(actionSelect());
     await userEvent.click(screen.getByRole("option", { name: "Warn" }));
