@@ -369,6 +369,8 @@ def test_single_reference_is_linear_on_long_whitespace() -> None:
     started = time.monotonic()
     assert conditions.single_reference(hostile) is None
     assert time.monotonic() - started < 1.0
+
+
 @pytest.mark.unit
 def test_mustache_templating_renders_left_and_right_and_extracts_ports() -> None:
     config = {
@@ -455,17 +457,9 @@ def test_jinja2_templating_supports_filters_and_control_expressions() -> None:
     assert config_errors(config, strict=True) == []
     assert conditions.config_references(config) == ["A.items", "A.role"]
     assert (
-        select_branch(
-            config, {"A.items": [1, 2, 3], "A.role": "admin"}
-        )
-        == "long_list"
+        select_branch(config, {"A.items": [1, 2, 3], "A.role": "admin"}) == "long_list"
     )
-    assert (
-        select_branch(
-            config, {"A.items": [1, 2], "A.role": "admin"}
-        )
-        == "else"
-    )
+    assert select_branch(config, {"A.items": [1, 2], "A.role": "admin"}) == "else"
 
 
 @pytest.mark.unit
@@ -475,9 +469,7 @@ def test_jinja2_templating_is_sandboxed_and_validates_syntax() -> None:
             {
                 "id": "if",
                 "template_format": "jinja2",
-                "conditions": [
-                    {"left": "{{ A.x | ", "operator": "==", "right": "1"}
-                ],
+                "conditions": [{"left": "{{ A.x | ", "operator": "==", "right": "1"}],
             }
         ]
     }
