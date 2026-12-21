@@ -167,7 +167,7 @@ def extract_raw_result(eval_result, eval_template):
 
     Returns:
         Dict with keys: data, failure, reason, runtime, model, metrics,
-                       metadata, output
+                       metadata, cost, token_usage, output
     """
     from collections.abc import Mapping
 
@@ -194,5 +194,7 @@ def extract_raw_result(eval_result, eval_template):
         "model": first.get("model"),
         "metrics": first.get("metrics"),
         "metadata": first.get("metadata"),
+        "cost": first.get("cost"),
+        "token_usage": first.get("token_usage"),
         "output": template_config.get("output", "score"),
     }
