@@ -59701,6 +59701,11 @@ export interface HarnessFailureApi {
    * @maxLength 2000
    */
   message: string;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  cause?: string;
 }
 
 export type HarnessBenchmarkVerdictApiSchemaVersion =
@@ -61074,12 +61079,16 @@ export interface RlAccessSessionApi {
   split?: string;
   release?: RlAccessSessionApiRelease;
   reward_version?: string | null;
+  weighted_reward_definition?: string | null;
   grading?: RlAccessSessionApiGrading;
   status?: string | null;
   ended?: string | null;
   reward?: number | null;
   scored?: boolean;
   cancel_reason?: string | null;
+  training_run?: string | null;
+  round?: number | null;
+  checkpoint?: string | null;
   opened_at?: string | null;
   finished_at?: string | null;
   ended_at?: string | null;
@@ -61105,6 +61114,24 @@ export interface RlAccessErrorApi {
   retryable?: boolean;
 }
 
+export type RlUiWeightedRewardApiProgress = { [key: string]: string };
+
+export type RlUiWeightedRewardApiSubGoals = { [key: string]: string };
+
+export type RlUiWeightedRewardApiScore = { [key: string]: string };
+
+export interface RlUiWeightedRewardApi {
+  /** @minLength 1 */
+  definition: string;
+  value: number;
+  /** @minLength 1 */
+  reason?: string;
+  partial_cap?: number;
+  progress?: RlUiWeightedRewardApiProgress;
+  sub_goals?: RlUiWeightedRewardApiSubGoals;
+  score?: RlUiWeightedRewardApiScore;
+}
+
 export interface RlUiAttemptRowApi {
   /** @minLength 1 */
   attempt_ref: string;
@@ -61121,6 +61148,9 @@ export interface RlUiAttemptRowApi {
   /** @minLength 1 */
   result: string;
   reward: number;
+  weighted_reward?: RlUiWeightedRewardApi;
+  /** @minLength 1 */
+  weighted_reward_definition?: string;
   /** @minLength 1 */
   status: string;
   /** @minLength 1 */
@@ -61178,6 +61208,9 @@ export interface RlUiAttemptDetailApi {
   reward: number;
   /** @minLength 1 */
   reward_version: string;
+  weighted_reward?: RlUiWeightedRewardApi;
+  /** @minLength 1 */
+  weighted_reward_definition?: string;
   /** @minLength 1 */
   credits: string;
   round: number;
