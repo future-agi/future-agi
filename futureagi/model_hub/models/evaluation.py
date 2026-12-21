@@ -131,7 +131,9 @@ class Evaluation(BaseModel):
                     choice = data.get("choice")
                     choices = data.get("choices")
                     if isinstance(choices, list):
-                        self.output_str_list = [str(c) for c in choices if c is not None]
+                        self.output_str_list = [
+                            str(c) for c in choices if c is not None
+                        ]
                     elif isinstance(choice, str) and choice:
                         self.output_str_list = [choice]
                         if self.output_bool is None and choice in ("Passed", "Failed"):
