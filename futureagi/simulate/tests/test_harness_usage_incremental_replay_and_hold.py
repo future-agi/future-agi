@@ -38,7 +38,11 @@ def _extract(names: set[str], extra_ns: dict[str, Any]) -> dict[str, Any]:
     return ns
 
 
-def test_replay_harness_usage_emits_only_unemitted_record_ids() -> None:
+def test_replay_harness_usage_emits_only_unemitted_record_ids(monkeypatch) -> None:
+    from simulate.services import harness_authoring_meter
+
+    # This attempt has no metered authoring key; the meter is not under test here.
+    monkeypatch.setattr(harness_authoring_meter, "scope_is_metered", lambda _s: False)
     emitted_store: dict[str, set[str]] = {}
     emit_calls: list[frozenset[str] | None] = []
 

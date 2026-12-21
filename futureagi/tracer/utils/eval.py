@@ -2259,6 +2259,32 @@ def _process_mapping(
     return parsed_mapping
 
 
+def mapping_resolution_coverage(mapping, spans, eval_template_id) -> int:
+    """How many of ``spans`` an eval run could read ``mapping`` on.
+
+    Resolves through ``_process_mapping``, as the run does. A span is a miss
+    when the resolver refuses it (a required attribute is absent, or a mapping
+    value is not a path) or when every mapped value it reads is empty: the
+    two cases where the run errors or skips the row. A span where only some
+    values are empty still counts, because a custom eval runs those with a
+    partial-input warning.
+
+    ``eval_template_id`` takes what ``_mapping_template_for`` returns.
+    """
+    if not mapping:
+        return len(spans)
+    hits = 0
+    for span in spans:
+        try:
+            # _process_mapping drops empty optional keys from the dict it gets.
+            resolved = _process_mapping(dict(mapping), span, eval_template_id)
+        except ValueError:
+            continue
+        if not resolved or any(not is_empty_value(v) for v in resolved.values()):
+            hits += 1
+    return hits
+
+
 def _dedupe_preserve_order(items):
     """Return ``items`` with duplicates removed, keeping first-seen order.
 

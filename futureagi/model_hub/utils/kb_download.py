@@ -4,7 +4,6 @@ import mimetypes
 import re
 from uuid import UUID
 
-from django.conf import settings
 from django.utils.http import content_disposition_header
 from minio.error import S3Error
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -15,6 +14,7 @@ from accounts.stream_access import IncrementalStreamingHttpResponse, recheck_acc
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from tfc.constants.levels import Level
+from tfc.utils.private_storage import get_private_object
 from tfc.utils.storage_client import get_storage_client
 
 
@@ -127,7 +127,7 @@ def download_knowledge_base_file(request, kb_id, file_id):
     filename = filename or f"download.{extension}"
     key = knowledge_base_object_key(kb, file)
     try:
-        stored = get_storage_client().get_object(settings.UPLOAD_BUCKET_NAME, key)
+        stored = get_private_object(key, client=get_storage_client())
     except S3Error as exc:
         if exc.code in {"NoSuchKey", "NoSuchObject", "NoSuchBucket"}:
             raise NotFound("Knowledge base file not found.") from exc
