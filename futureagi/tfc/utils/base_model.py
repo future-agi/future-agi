@@ -266,7 +266,7 @@ class BaseModel(models.Model):
             self.save()
         finally:
             if had_opt_out:
-                self.disable_auto_workspace_assignment = prev_opt_out
+                self.disable_auto_workspace_assignment = bool(prev_opt_out)
             else:
                 self.__dict__.pop("disable_auto_workspace_assignment", None)
 
