@@ -61,7 +61,10 @@ def _record(key: str, *, passed: bool, trial: int = 1) -> CheckRecord:
         scenario_key=key,
         trial=trial,
         status="ok",
+        error="",
         sub_goals={"resolved": passed},
+        reasons={},
+        transcript="",
     )
 
 
