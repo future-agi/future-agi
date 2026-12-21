@@ -206,7 +206,8 @@ describe("SharedView dashboard rendering", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("renders a resolved project share with an open project action", () => {
+  it("renders a resolved project share with an open project action for signed-in viewers", () => {
+    mocks.auth = { authenticated: true, loading: false };
     mocks.useResolveSharedLink.mockReturnValue({
       data: {
         resource_type: "project",
@@ -240,6 +241,38 @@ describe("SharedView dashboard rendering", () => {
       "href",
       "/dashboard/observe/project-1234567890/llm-tracing",
     );
+  });
+
+  it("hides the Open project dashboard link for unauthenticated shared viewers", () => {
+    mocks.useResolveSharedLink.mockReturnValue({
+      data: {
+        resource_type: "project",
+        resource_id: "project-1234567890",
+        data: {
+          id: "project-1234567890",
+          name: "Production observe",
+          trace_type: "observe",
+          model_type: "GenerativeLLM",
+          workspace: "workspace-123",
+          created_at: "2026-05-30T10:00:00Z",
+          updated_at: "2026-05-30T11:00:00Z",
+          url_path: "/dashboard/observe/project-1234567890/llm-tracing",
+        },
+      },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+
+    render(<SharedView />);
+
+    expect(screen.getByText("Shared project")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "Production observe" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Open project/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps unsupported shared resource types bounded instead of crashing", () => {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
@@ -43,6 +44,11 @@ func exclusionOf(err error) *targetExclusion {
 		return policy
 	}
 	return nil
+}
+
+func isRateLimitExclusion(err error) bool {
+	var apiErr *models.APIError
+	return errors.As(err, &apiErr) && apiErr != nil && apiErr.Status == http.StatusTooManyRequests
 }
 
 // FailoverCallFunc is called for each failover attempt.
@@ -303,9 +309,9 @@ func (f *Failover) ExecuteObserved(ctx context.Context, model string, call Failo
 func (f *Failover) executeObserved(ctx context.Context, model string, call FailoverCallFunc, onExclude func(models.Attempt), transfer bool) (*FailoverResult, *ProbeLease, error) {
 	excluded := make(map[string]bool)
 	res := &FailoverResult{}
-	var lastErr error     // the run's error: the latest provider failure
-	var prevErr error     // what triggered the next attempt, for its reason
-	var excludedErr error // first admission exclusion error if no target ran
+	var lastErr error       // the run's error: the latest provider failure
+	var prevErr error       // what triggered the next attempt, for its reason
+	var lastExclusion error // exhaustion error from ExcludeTarget if no candidate runs
 
 	preferred := PreferredProviderFromContext(ctx)
 	attempt, tried := 0, 0
@@ -331,8 +337,8 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 			if lastErr != nil {
 				return nil, nil, lastErr
 			}
-			if excludedErr != nil {
-				return nil, nil, excludedErr
+			if lastExclusion != nil {
+				return nil, nil, lastExclusion
 			}
 			var refusal *models.APIError
 			if errors.As(err, &refusal) {
@@ -362,10 +368,21 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		if f.admit != nil {
 			lease, admitErr := f.admit(ctx, target.ProviderID, target.ModelOverride)
 			if admitErr != nil {
-				if ex := exclusionOf(admitErr); ex != nil || IsCircuitOpen(admitErr) {
-					if ex != nil && excludedErr == nil && ex.exhausted != nil {
-						excludedErr = ex.exhausted
+				if ex := exclusionOf(admitErr); ex != nil {
+					if ex.exhausted != nil {
+						if lastExclusion == nil || isRateLimitExclusion(ex.exhausted) || !isRateLimitExclusion(lastExclusion) {
+							lastExclusion = ex.exhausted
+						}
 					}
+					a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
+					if onExclude != nil {
+						onExclude(a)
+					}
+					prevErr = ErrCircuitOpen
+					excluded[target.ProviderID] = true
+					continue
+				}
+				if IsCircuitOpen(admitErr) {
 					a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
 					if onExclude != nil {
 						onExclude(a)
@@ -476,8 +493,13 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 		}
 	}
 
-	if lastErr == nil && errors.Is(prevErr, ErrCircuitOpen) {
-		return nil, nil, models.ErrServiceUnavailable(fmt.Sprintf("every provider tried for model %q has an open circuit", model))
+	if lastErr == nil {
+		if lastExclusion != nil {
+			return nil, nil, lastExclusion
+		}
+		if errors.Is(prevErr, ErrCircuitOpen) {
+			return nil, nil, models.ErrServiceUnavailable(fmt.Sprintf("every provider tried for model %q has an open circuit", model))
+		}
 	}
 	return nil, nil, lastErr
 }
