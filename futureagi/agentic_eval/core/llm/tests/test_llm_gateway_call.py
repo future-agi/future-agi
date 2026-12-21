@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import litellm
 import pytest
 
+from agentic_eval.core.llm import llm as llm_module
 from agentic_eval.core.llm import platform_model
 from agentic_eval.core.llm.completion_result import (
     EmptyCompletionError,
@@ -224,12 +225,27 @@ class _RecordedLLM:
 
 @pytest.fixture
 def platform_llms(monkeypatch):
+    """Real ``LLM`` objects for the platform's Vertex models: the constructor
+    wants the Vertex environment and builds a Google client, neither of which a
+    test has, so both are stood in."""
+
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", "/nonexistent/key.json")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
+    monkeypatch.setattr(llm_module.genai, "Client", MagicMock())
     recorded = _RecordedLLM()
     monkeypatch.setattr(platform_model, "LLM", recorded)
     return recorded
 
 
-@pytest.mark.parametrize("feature", list(PlatformFeature))
+# The two features that call ``call_platform_model`` today; both run a Vertex
+# model.
+@pytest.mark.parametrize(
+    "feature",
+    [
+        PlatformFeature.CHAT_SIMULATOR_FIRST_MESSAGE,
+        PlatformFeature.VOICE_BACKGROUND_CHOICE,
+    ],
+)
 class TestPlatformModelCall:
     def test_the_gateway_answers_for_the_feature_with_its_own_model(
         self, gateway, platform_llms, feature
