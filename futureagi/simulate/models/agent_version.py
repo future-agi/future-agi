@@ -264,6 +264,7 @@ class AgentVersion(BaseModel):
             observability_enabled=observability_is_on(agent),
             model=agent.model,
             model_details=agent.model_details,
+            websocket_url=agent.websocket_url,
             livekit_url=livekit_url,
             livekit_agent_name=livekit_agent_name,
             livekit_config_json=livekit_config_json or None,

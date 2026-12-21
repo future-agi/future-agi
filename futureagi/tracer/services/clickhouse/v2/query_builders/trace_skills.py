@@ -203,6 +203,12 @@ class TraceSkillsQueryBuilder(SkillRuntimeQueryBuilder):
         A failed-load-only cohort is still a trace population. It must not be
         restricted to verified successful versions. Date filters define the
         load window; roots and costs are never clipped to that window.
+
+        Known limit: the witness source, each exclusion source and the skill
+        filter predicates embed the one-batch replay (SKILL_REPLAY_BATCH_SIZE
+        = 1024 load keys each); this summary is not paged. Above that the
+        read fails closed with the typed 503 runtime_read_too_large (via
+        RuntimeReadSession.execute), never a partial population.
         """
         project_id = self.project_ids[0]
         try:
