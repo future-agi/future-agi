@@ -35,7 +35,8 @@ const AddNewDataset = ({
   const [dataset, setDataset] = useState("");
   const theme = useTheme();
   const navigate = useNavigate();
-  const { observeId } = useParams();
+  const { observeId, projectId } = useParams();
+  const activeProjectId = observeId || projectId;
 
   const generateNewDatasetMapping = (observationFields) => {
     const newMappedColumns = observationFields.map((field) => ({
@@ -176,14 +177,18 @@ const AddNewDataset = ({
       ...(selectAll && Array.isArray(selectAllFilters)
         ? { filters: selectAllFilters }
         : {}),
-      project: observeId,
-      ...(currentTab === LLM_TABS.TRACE
+      ...(activeProjectId ? { project: activeProjectId } : {}),
+      ...(selectedNode
         ? {
-            trace_ids: selectedTraces,
+            span_ids: [selectedNode],
           }
-        : {
-            span_ids: selectedNode ? [selectedNode] : selectedSpans,
-          }),
+        : currentTab === LLM_TABS.TRACE
+          ? {
+              trace_ids: selectedTraces,
+            }
+          : {
+              span_ids: selectedSpans,
+            }),
     });
   };
 

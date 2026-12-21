@@ -143,9 +143,5 @@ func (a *Authenticator) KnownGRPCCredentials(md metadata.MD) bool {
 }
 
 func firstMD(md metadata.MD, key string) string {
-	vals := md.Get(key)
-	if len(vals) == 0 {
-		return ""
-	}
-	return vals[0]
+	return firstNonEmpty(md.Get(key))
 }
