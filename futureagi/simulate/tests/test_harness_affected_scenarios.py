@@ -13,7 +13,10 @@ from simulate.models import (
 from simulate.services import harness_readiness
 from simulate.services.harness_readiness import selection
 from simulate.services.harness_scenario_lifecycle import scenario_lifecycle
-from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    execution_manifest_for_job,
+)
 from simulate.tests.test_harness_readiness import (
     NOT_PROBED,
     PASSED,
@@ -1192,7 +1195,7 @@ class TestHoldBack:
             "by_key": dict.fromkeys(REFUND_KEYS, "tool_routing"),
         }
         assert "issue_refund reaches production" in chosen["reasons"]["tool_routing"]
-        sent = [entry["scenario_key"] for entry in metadata["execution_manifest"]]
+        sent = [entry["scenario_key"] for entry in execution_manifest_for_job(run)]
         assert sent == LOOKUP_KEYS
         assert metadata["selected_scenario_keys"] == LOOKUP_KEYS
         assert metadata["requested_scenario_keys"] == REFUND_KEYS + LOOKUP_KEYS
@@ -1287,7 +1290,7 @@ class TestHoldBack:
         assert report["selection"]["blocked"] == 0
         metadata = _run_metadata(run)
         assert metadata["readiness_selection"]["held_back"]["count"] == 0
-        assert len(metadata["execution_manifest"]) == 10
+        assert len(execution_manifest_for_job(run)) == 10
 
     def test_nothing_blocked_sends_every_case(self, user, workspace, storage):
         environment = _ten_certified(user, workspace, storage, "hb-none")
@@ -1296,7 +1299,7 @@ class TestHoldBack:
 
         metadata = _run_metadata(run)
         assert metadata["readiness_selection"]["held_back"]["count"] == 0
-        assert len(metadata["execution_manifest"]) == 10
+        assert len(execution_manifest_for_job(run)) == 10
 
     def test_pins_moved_after_readiness_was_read_is_refused(
         self, user, workspace, storage, monkeypatch
@@ -1761,7 +1764,7 @@ def test_a_production_only_tool_holds_its_cases_for_another_agent_version_too(
         idempotency_key="prod-a2",
         picks=VersionPicks(agent_version_id=a2.id),
     )
-    sent = [one["scenario_key"] for one in _run_metadata(run)["execution_manifest"]]
+    sent = [one["scenario_key"] for one in execution_manifest_for_job(run)]
 
     assert (routing["status"], routing["reason_code"]) == ("blocked", "production_only")
     # Only a new agent version moves the tool off production: the fix opens the agent's versions, never a re-check.

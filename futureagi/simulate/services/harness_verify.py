@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from hashlib import sha256
-from typing import TypeVar
+from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
 import structlog
@@ -18,6 +18,7 @@ from simulate.models.harness_versioning import HarnessTaskSplit, TaskSplit
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_SHARE
 from simulate.selectors.held_back import (
     HELD_BACK_METADATA_KEY,
+    VERIFY_HELD_BACK_TOTAL_KEY,
     VERIFY_LOCKED_VERSION_KEY,
     VERIFY_READ_LEFT_OUT_KEY,
     HeldBack,
@@ -462,10 +463,17 @@ def start_verify(
             "this environment's scenarios include no held-back case to verify on",
             status_code=409,
         )
-    # Fewer trials keep every held-back case inside a run's execution cap; the
-    # result reports the trials that ran.
+    # Fewer trials keep every held-back case inside a run's execution cap; when
+    # even one trial per case exceeds the cap, freeze a deterministic sample of
+    # ``cap`` cases (seeded by environment so every version checks the same subset)
+    # and record the full held-back count in run metadata.
     cap = max_executions_per_run()
-    trials = max(1, min(trials, cap // len(cases)))
+    held_back_total = len(cases)
+    if held_back_total > cap:
+        cases = _pick(f"{environment.id}:verify-cap", cases, cap)
+        trials = 1
+    else:
+        trials = max(1, min(trials, cap // held_back_total))
     # Outside the transaction: the check may call the usage service.
     require_harness_call_usage(environment)
     with transaction.atomic():
@@ -496,15 +504,19 @@ def start_verify(
             apply_policy=False,
         )
         if created:
+            extra_meta: dict[str, Any] = {}
             if chosen.locked_version_id is not None:
                 # The verify result says the cases were the lock's test split, and
                 # how many of it a coding agent had read, so it left out.
                 test_keys = locked_version_splits(chosen.locked_version_id).test_keys
-                metadata = {
-                    **run.payload["metadata"],
-                    VERIFY_LOCKED_VERSION_KEY: str(chosen.locked_version_id),
-                    VERIFY_READ_LEFT_OUT_KEY: len(test_keys & set(chosen.read_keys)),
-                }
+                extra_meta[VERIFY_LOCKED_VERSION_KEY] = str(chosen.locked_version_id)
+                extra_meta[VERIFY_READ_LEFT_OUT_KEY] = len(
+                    test_keys & set(chosen.read_keys)
+                )
+            if held_back_total > len(cases):
+                extra_meta[VERIFY_HELD_BACK_TOTAL_KEY] = held_back_total
+            if extra_meta:
+                metadata = {**run.payload["metadata"], **extra_meta}
                 run.payload = {**run.payload, "metadata": metadata}
                 run.save(update_fields=["payload", "updated_at"])
             transaction.on_commit(lambda: _dispatch(run))

@@ -218,5 +218,43 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             self.assertEqual(key_file.read_text().strip(), first)
 
 
+    def test_distributed_peerdb_minio_uses_env_credentials_not_hardcoded_defaults(self):
+        distributed = (ROOT / "docker-compose.distributed.yml").read_text()
+        self.assertIn(
+            "PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_ACCESS_KEY_ID: "
+            "${PEERDB_MINIO_ROOT_USER:-_peerdb_minioadmin}",
+            distributed,
+        )
+        self.assertIn(
+            "PEERDB_CLICKHOUSE_AWS_CREDENTIALS_AWS_SECRET_ACCESS_KEY: "
+            "${PEERDB_MINIO_ROOT_PASSWORD:-_peerdb_minioadmin}",
+            distributed,
+        )
+        match = re.search(
+            r"^  peerdb-minio:\n(?P<body>(?:    .*\n|\n)+?)(?=^  \S|\Z)",
+            distributed,
+            re.MULTILINE,
+        )
+        self.assertIsNotNone(match)
+        block = match.group("body")
+        self.assertIn(
+            "MINIO_ROOT_USER: ${PEERDB_MINIO_ROOT_USER:-_peerdb_minioadmin}",
+            block,
+        )
+        self.assertIn(
+            "MINIO_ROOT_PASSWORD: ${PEERDB_MINIO_ROOT_PASSWORD:-_peerdb_minioadmin}",
+            block,
+        )
+        self.assertIn(
+            'mc alias set myminiopeerdb http://localhost:9000 '
+            '"$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"',
+            block,
+        )
+        self.assertNotIn(
+            "mc alias set myminiopeerdb http://localhost:9000 "
+            "_peerdb_minioadmin _peerdb_minioadmin",
+            block,
+        )
+
 if __name__ == "__main__":
     unittest.main()

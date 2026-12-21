@@ -40,7 +40,11 @@ async function editText(page: Page, value: string) {
   await expect(editor).toBeVisible({ timeout: UI_READY });
   await editor.focus();
   await editor.press('Control+a');
-  await page.keyboard.insertText(value);
+  // Paste through the real clipboard. Typed text (keyboard.insertText) goes through
+  // Monaco's auto-indent, so a line after an indented one gains its indentation and
+  // the saved draft never equals the expected files.
+  await page.evaluate(text => navigator.clipboard.writeText(text), value);
+  await editor.press('Control+v');
 }
 
 const sortedFiles = (files: SkillFile[]) => [...files].sort((a, b) => a.path.localeCompare(b.path));
