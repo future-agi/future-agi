@@ -1147,6 +1147,7 @@ class EvaluationRunner:
         self.base_column = None  # Base column for "output" resolution in base evals
         self.eval_template = None
         self.eval_class = None
+        self.eval_instance = None
         self.optimize = optimize
         self.replace_column_id = None
         self.is_only_eval = is_only_eval
@@ -3577,7 +3578,8 @@ class EvaluationRunner:
             }
         instance, criteria = create_eval_instance(**create_kwargs)
 
-        # Preserve side effects that dataset path reads via self
+        # Preserve side effects that dataset path and format_output read via self
+        self.eval_instance = instance
         if criteria:
             self.criteria = criteria
 

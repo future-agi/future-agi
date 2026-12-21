@@ -200,3 +200,112 @@ def test_eval_runner_format_output_row_none_forwards_effective_multi_choice():
         eval_template=template,
     )
     assert formatted_implicit == {"score": 0.5, "choices": ["Anger", "Love"]}
+
+
+def test_run_eval_func_forwards_binding_multi_choice_override():
+    """run_eval_func sets runner.eval_instance via _create_eval_instance so
+    runner.format_output(result_data=response, eval_template=template) honors
+    a binding run_config.multi_choice=True override on a single-choice template."""
+    from contextlib import ExitStack
+    from unittest.mock import MagicMock, patch
+
+    from model_hub.views.utils.evals import run_eval_func
+
+    template = SimpleNamespace(
+        id="tpl-1",
+        name="Single Choice Template",
+        eval_type="llm",
+        config={
+            "eval_type_id": "CustomPromptEvaluator",
+            "output": "choices",
+            "required_keys": ["input"],
+        },
+        choice_scores=CHOICE_SCORES,
+        choices=list(CHOICE_SCORES.keys()),
+        multi_choice=False,
+    )
+    org = SimpleNamespace(id="org-1")
+
+    inst = MagicMock(spec=["run", "cost", "token_usage", "_multi_choice"])
+    inst._multi_choice = True
+    inst.run.return_value = SimpleNamespace(
+        eval_results=[
+            {
+                "data": {"result": ["Anger", "Love", "Love"]},
+                "failure": False,
+                "reason": "ok",
+                "output": "choices",
+            }
+        ]
+    )
+    inst.cost = None
+    inst.token_usage = None
+
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch(
+                "model_hub.views.utils.evals._prepare_eval_template_for_call",
+                return_value=(template, None, False),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "evaluations.engine.registry.get_eval_class",
+                return_value=MagicMock(),
+            )
+        )
+        create_inst = stack.enter_context(
+            patch(
+                "evaluations.engine.instance.create_eval_instance",
+                return_value=(inst, None),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "evaluations.engine.version_switch.build_from_version_enabled",
+                return_value=False,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "model_hub.views.utils.evals.log_and_deduct_cost_for_api_request",
+                None,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "model_hub.utils.eval_input_validation.validate_eval_inputs",
+                side_effect=lambda _t, kw: (None, kw),
+            )
+        )
+        stack.enter_context(
+            patch("model_hub.views.utils.evals.validate_eval_configuration")
+        )
+        stack.enter_context(
+            patch(
+                "model_hub.views.utils.evals._get_api_call_type",
+                return_value="llm_eval",
+            )
+        )
+        try:
+            import ee.usage.services.metering  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            stack.enter_context(
+                patch(
+                    "ee.usage.services.metering.check_usage",
+                    return_value=SimpleNamespace(allowed=True),
+                )
+            )
+        result = run_eval_func(
+            config={"run_config": {"multi_choice": True}},
+            mappings={"input": "hello"},
+            template=template,
+            org=org,
+            use_working_copy=True,
+            with_examples=False,
+        )
+
+    assert create_inst.called
+    assert result["output"] == {"score": 0.5, "choices": ["Anger", "Love"]}
