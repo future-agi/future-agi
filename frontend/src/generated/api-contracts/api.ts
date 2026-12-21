@@ -469,6 +469,8 @@ import type {
   ClickHouseHealthResponseApi,
   ClientLibrariesResponseApi,
   CloneDatasetRequestApi,
+  CodeTestRunRequestApi,
+  CodeTestRunResponseApi,
   ColumnConfigResponseApi,
   ColumnTypeConversionResponseApi,
   ColumnValuesRequestApi,
@@ -1107,6 +1109,8 @@ import type {
   HarnessConversationTranscriptAppendApi,
   HarnessConversationTranscriptAppendResponseApi,
   HarnessConversationWorkspaceResponseApi,
+  HarnessCorpusRegisterRequestApi,
+  HarnessCorpusRegisterResponseApi,
   HarnessDefaultMoveApi,
   HarnessDefaultMoveValidatingApi,
   HarnessDesignContinueRequestApi,
@@ -13820,6 +13824,88 @@ export const agentPlaygroundGraphsVersionsNodesPossibleEdgeMappings = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse200 = {
+  data: CodeTestRunResponseApi;
+  status: 200;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse400 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 400;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 404;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 500;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503 = {
+  data: AgentPlaygroundErrorResponseApi;
+  status: 503;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess =
+  agentPlaygroundGraphsVersionsNodesTestRunCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponseError = (
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse400
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse404
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse500
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponse503
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentPlaygroundGraphsVersionsNodesTestRunCreateResponse =
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseSuccess
+  | agentPlaygroundGraphsVersionsNodesTestRunCreateResponseError;
+
+export const getAgentPlaygroundGraphsVersionsNodesTestRunCreateUrl = (
+  id: string,
+  versionId: string,
+  nodeId: string,
+) => {
+  return `/agent-playground/graphs/${id}/versions/${versionId}/nodes/${nodeId}/test-run/`;
+};
+
+/**
+ * Runs a code node's saved code once with sample inputs. Nothing is stored.
+ * @summary POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
+ */
+export const agentPlaygroundGraphsVersionsNodesTestRunCreate = async (
+  id: string,
+  versionId: string,
+  nodeId: string,
+  codeTestRunRequestApi: CodeTestRunRequestApi,
+  options?: RequestInit,
+): Promise<agentPlaygroundGraphsVersionsNodesTestRunCreateResponse> => {
+  return apiMutator<agentPlaygroundGraphsVersionsNodesTestRunCreateResponse>(
+    getAgentPlaygroundGraphsVersionsNodesTestRunCreateUrl(
+      id,
+      versionId,
+      nodeId,
+    ),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(codeTestRunRequestApi),
     },
   );
 };
@@ -118842,6 +118928,78 @@ export const simulateApiHarnessBenchmarksImportsParityFix = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(harnessBenchmarkParityFixRequestApi),
+    },
+  );
+};
+
+export type simulateApiHarnessCorporaCreateResponse201 = {
+  data: HarnessCorpusRegisterResponseApi;
+  status: 201;
+};
+
+export type simulateApiHarnessCorporaCreateResponse400 = {
+  data: RlAccessErrorApi;
+  status: 400;
+};
+
+export type simulateApiHarnessCorporaCreateResponse403 = {
+  data: RlAccessErrorApi;
+  status: 403;
+};
+
+export type simulateApiHarnessCorporaCreateResponse404 = {
+  data: RlAccessErrorApi;
+  status: 404;
+};
+
+export type simulateApiHarnessCorporaCreateResponse409 = {
+  data: RlAccessErrorApi;
+  status: 409;
+};
+
+export type simulateApiHarnessCorporaCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404 | 409>;
+};
+
+export type simulateApiHarnessCorporaCreateResponseSuccess =
+  simulateApiHarnessCorporaCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessCorporaCreateResponseError = (
+  | simulateApiHarnessCorporaCreateResponse400
+  | simulateApiHarnessCorporaCreateResponse403
+  | simulateApiHarnessCorporaCreateResponse404
+  | simulateApiHarnessCorporaCreateResponse409
+  | simulateApiHarnessCorporaCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessCorporaCreateResponse =
+  | simulateApiHarnessCorporaCreateResponseSuccess
+  | simulateApiHarnessCorporaCreateResponseError;
+
+export const getSimulateApiHarnessCorporaCreateUrl = () => {
+  return `/simulate/api/harness-corpora/`;
+};
+
+/**
+ * Requires a signed-in user (never an API key alone) so license acknowledgements are
+attributable to a person.
+ * @summary Register a customer's BYO corpus release + bucket source (gated on RL_BYO_CORPORA).
+ */
+export const simulateApiHarnessCorporaCreate = async (
+  harnessCorpusRegisterRequestApi: NonReadonly<HarnessCorpusRegisterRequestApi>,
+  options?: RequestInit,
+): Promise<simulateApiHarnessCorporaCreateResponse> => {
+  return apiMutator<simulateApiHarnessCorporaCreateResponse>(
+    getSimulateApiHarnessCorporaCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(harnessCorpusRegisterRequestApi),
     },
   );
 };

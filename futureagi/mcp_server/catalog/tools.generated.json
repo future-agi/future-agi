@@ -20137,6 +20137,9 @@
           "policy": {
             "$ref": "#/definitions/RlPolicy"
           },
+          "harness": {
+            "$ref": "#/definitions/RlHarness"
+          },
           "training_run": {
             "anyOf": [
               {
@@ -20199,6 +20202,54 @@
           "idempotency_key"
         ],
         "definitions": {
+          "RlHarness": {
+            "anyOf": [
+              {
+                "required": [
+                  "names"
+                ],
+                "type": "object",
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "opencode",
+                        "claude-code",
+                        "codex",
+                        "mini-swe-agent"
+                      ]
+                    }
+                  },
+                  "max_calls": {
+                    "title": "Max calls",
+                    "type": "integer",
+                    "default": 17,
+                    "maximum": 100,
+                    "minimum": 1
+                  },
+                  "timeout_seconds": {
+                    "title": "Timeout seconds",
+                    "type": "integer",
+                    "default": 600,
+                    "maximum": 1800,
+                    "minimum": 60
+                  },
+                  "context_tokens": {
+                    "title": "Context tokens",
+                    "type": "integer",
+                    "default": 131072,
+                    "maximum": 1048576,
+                    "minimum": 8192
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "RlPolicy": {
             "required": [
               "base_url",
@@ -20255,6 +20306,7 @@
             "release_digest",
             "parallelism",
             "policy",
+            "harness",
             "training_run",
             "round",
             "checkpoint",
