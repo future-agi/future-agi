@@ -701,7 +701,12 @@ def _run_eval(
 
         refusal = input_too_large_refusal(e)
         unsupported_protect = _is_unsupported_protect_rule(e)
-        if refusal is not None:
+        if isinstance(e, UpstreamUnavailableError):
+            logger.warning(
+                "standalone_eval_upstream_unavailable",
+                user_id=str(user.id),
+            )
+        elif refusal is not None:
             logger.warning(
                 "Standalone Eval | Refused: input too large to grade",
                 user_id=str(user.id),

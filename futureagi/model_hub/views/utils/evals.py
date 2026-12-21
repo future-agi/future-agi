@@ -17,6 +17,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     CodeEvalUserScriptError,
     MediaNotAccessibleError,
+    UpstreamUnavailableError,
 )
 from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_models import (
@@ -1077,6 +1078,11 @@ def run_eval_func(
                 error_type=type(e).__name__,
                 fault_category=e.fault_category,
                 language=e.language,
+            )
+        elif isinstance(e, UpstreamUnavailableError):
+            logger.warning(
+                "evaluation_upstream_unavailable",
+                error_type=type(e).__name__,
             )
         else:
             logger.error(
