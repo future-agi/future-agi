@@ -2898,6 +2898,8 @@ export const endpoints = {
     metrics: apiPath("/tracer/dashboard/metrics/"),
     filterValues: apiPath("/tracer/dashboard/filter_values/"),
     simulationAgents: apiPath("/tracer/dashboard/simulation-agents/"),
+    resolveWorkspace: (id) =>
+      apiPath("/tracer/dashboard/{id}/resolve-workspace/", { id }),
     widgets: (dashboardId) =>
       apiPath("/tracer/dashboard/{dashboard_pk}/widgets/", {
         dashboard_pk: dashboardId,
@@ -3195,7 +3197,7 @@ export const endpoints = {
         session_id: sessionId,
       }),
     requestLogExport: apiPath("/agentcc/request-logs/export/"),
-    requestLogVolume: uncontractedApiPath("/agentcc/request-logs/volume/"),
+    requestLogVolume: apiPath("/agentcc/request-logs/volume/"),
     analyticsOverview: apiPath("/agentcc/analytics/overview/"),
     analyticsUsage: apiPath("/agentcc/analytics/usage-timeseries/"),
     analyticsCost: apiPath("/agentcc/analytics/cost-breakdown/"),

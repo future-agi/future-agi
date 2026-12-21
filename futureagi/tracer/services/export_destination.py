@@ -197,24 +197,28 @@ class StorageExportDestination(ExportDestination):
     def write(self, path: str, content: bytes | BinaryIO) -> None:
         from minio.error import S3Error
 
+        from tfc.utils import storage_client
         from tfc.utils.storage_client import get_storage_client
 
         bucket = self._bucket(path)
         client = get_storage_client()
-        policy = {
-            "Version": "2012-10-17",
-            "Statement": [
-                {
-                    "Effect": "Deny",
-                    "Principal": "*",
-                    "Action": ["s3:GetObject"],
-                    "Resource": [f"arn:aws:s3:::{bucket}/*"],
-                    "Condition": {
-                        "StringNotEquals": {"s3:signatureversion": "AWS4-HMAC-SHA256"}
-                    },
-                }
-            ],
+        statement: dict[str, Any] = {
+            "Effect": "Deny",
+            "Principal": "*",
+            "Action": ["s3:GetObject"],
+            "Resource": [f"arn:aws:s3:::{bucket}/*"],
         }
+        # The bundled VersityGW (standalone image) refuses a policy naming
+        # s3:signatureversion, and needs no condition: it applies a bucket
+        # policy to unsigned requests only, while the app signs and presigns
+        # with the gateway's root keys. Elsewhere an unconditional Deny would
+        # also refuse the app's own signed reads, so keep the condition there.
+        # Same rule as tfc.utils.storage_client._private_objects_statement.
+        if not storage_client.BUNDLED_VERSITYGW:
+            statement["Condition"] = {
+                "StringNotEquals": {"s3:signatureversion": "AWS4-HMAC-SHA256"}
+            }
+        policy = {"Version": "2012-10-17", "Statement": [statement]}
         # A destination that opts in does not ask again about a bucket this
         # process already set or verified: three round trips per upload add up
         # on a synchronous ingest path. Exports keep checking every write.

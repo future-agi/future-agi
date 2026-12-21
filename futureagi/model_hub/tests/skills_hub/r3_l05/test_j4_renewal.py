@@ -19,11 +19,14 @@ from model_hub.models.skills_hub_r3 import (
     HubSkillReleaseRequest,
 )
 from model_hub.models.skills_hub_v12 import HubSkillContextBinding
+from model_hub.serializers.skills_hub import SkillsConflictError, SkillsError
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.labels import set_label
 from model_hub.services.skills_hub.r3.human_review import append_annotation
 from model_hub.services.skills_hub.r3.release_requests import (
     decide_release_request,
+    execute_release_request,
+    get_release_request,
     release_renewal_preview,
     renew_release_request,
 )
@@ -384,7 +387,9 @@ def test_review_responses_are_never_cacheable(
     ]
 
 
-@pytest.mark.parametrize("closed_status", ["changes_requested", "superseded"])
+@pytest.mark.parametrize(
+    "closed_status", ["changes_requested", "superseded", "released"]
+)
 def test_closed_release_requests_cannot_be_renewed_or_flagged_for_renewal(
     actors, hub_skill, candidate, hub_actor, closed_status
 ):
@@ -415,6 +420,23 @@ def test_closed_release_requests_cannot_be_renewed_or_flagged_for_renewal(
             actor=hub_actor,
             name="production",
             version_number=candidate[0].number,
+        )
+    elif closed_status == "released":
+        decide_release_request(
+            principal=reviewer,
+            request_id=request_id,
+            revision=request["revision"],
+            expected_fingerprint=review["fingerprint"],
+            decision="approve",
+            comment="Approved for release.",
+            idempotency_key=uuid4(),
+        )
+        execute_release_request(
+            principal=reviewer,
+            request_id=request_id,
+            revision=request["revision"],
+            expected_fingerprint=review["fingerprint"],
+            idempotency_key=uuid4(),
         )
     else:
         set_label(
@@ -452,6 +474,24 @@ def test_closed_release_requests_cannot_be_renewed_or_flagged_for_renewal(
         "review_conflict",
         409,
     )
+    assert preview_err.value.detail == {
+        "request_id": str(request_id),
+        "revision": before.revision,
+        "status": closed_status,
+        "subject_id": str(hub_skill.pk),
+        "subject_kind": hub_skill.kind,
+        "name": hub_skill.name,
+        "author_id": str(author.user_id),
+    }
+
+    for actor in (author, reviewer):
+        with pytest.raises(SkillsHubError) as detail_err:
+            get_release_request(principal=actor, request_id=request_id)
+        assert (detail_err.value.code, detail_err.value.status) == (
+            "evidence_expired",
+            410,
+        )
+        assert detail_err.value.detail == preview_err.value.detail
 
     with pytest.raises(SkillsHubError) as renew_err:
         renew_release_request(
@@ -471,3 +511,54 @@ def test_closed_release_requests_cannot_be_renewed_or_flagged_for_renewal(
     matching = [row for row in inbox["results"] if row["id"] == str(request_id)]
     assert len(matching) == 1
     assert matching[0]["renewal_required"] is False
+
+
+def test_closed_release_request_http_errors_match_openapi_serializers(
+    actors, hub_skill, candidate, organization, workspace
+):
+    author, reviewer = actors
+    run = fixtures.text_run(author, hub_skill, candidate[1])
+    review = fixtures.preview(
+        author,
+        hub_skill,
+        candidate[1],
+        evidence=[
+            {"source": "skills_text", "source_id": run.pk, "annotation_revision": 0}
+        ],
+    )
+    request = fixtures.submit(author, reviewer, review)
+    request_id = UUID(request["id"])
+    decide_release_request(
+        principal=reviewer,
+        request_id=request_id,
+        revision=request["revision"],
+        expected_fingerprint=review["fingerprint"],
+        decision="request_changes",
+        comment="Close this request before evidence expires.",
+        idempotency_key=uuid4(),
+    )
+    run.payload_expires_at = timezone.now() - timedelta(seconds=1)
+    run.save(update_fields=["payload_expires_at"])
+
+    key = OrgApiKey.objects.create(
+        name="Synthetic reviewer",
+        type="user",
+        user_id=reviewer.user_id,
+        api_key=f"test-{uuid4()}",
+        secret_key=f"test-{uuid4()}",
+        organization=organization,
+        workspace=workspace,
+    )
+    client = APIClient()
+    client.credentials(HTTP_X_API_KEY=key.api_key, HTTP_X_SECRET_KEY=key.secret_key)
+    path = f"/model-hub/skills/release-requests/{request_id}/"
+
+    expired = client.get(path)
+    assert expired.status_code == 410
+    assert SkillsError(data=expired.data).is_valid(raise_exception=True)
+    assert expired.data["detail"]["status"] == "changes_requested"
+
+    conflict = client.get(path + "renewal/")
+    assert conflict.status_code == 409
+    assert SkillsConflictError(data=conflict.data).is_valid(raise_exception=True)
+    assert conflict.data["detail"]["status"] == "changes_requested"

@@ -66,30 +66,15 @@ def _is_access_token(token) -> bool:
 def close_sockets_when_token_turned_off(sender, instance, created, **kwargs):
     """Sockets opened with an access token close once it is saved inactive
     or deleted. ``AuthToken.delete()`` marks the row deleted and saves it, so
-    a single delete (the admin's delete button) arrives here."""
+    a single delete (the admin's delete button) arrives here. Bulk deletes
+    notify once per user in ``AuthTokenQuerySet.delete()``, and cascade
+    deletes from a deleted user are covered by membership ``post_delete``
+    and delivery revalidation."""
 
     if created or not _is_access_token(instance):
         return
     if instance.is_active and not instance.deleted:
         return
     if not _touches(kwargs.get("update_fields"), "is_active", "deleted"):
-        return
-    revalidate_user_sockets(instance.user_id)
-
-
-@receiver(
-    post_delete,
-    sender="accounts.AuthToken",
-    dispatch_uid="sockets_close_on_token_deleted",
-)
-def close_sockets_when_token_deleted(sender, instance, **kwargs):
-    """Sockets opened with an access token close once its row is removed
-    (``QuerySet.delete``, for example the admin's bulk delete action).
-
-    A removed token that was already inactive cannot hold an open socket, so
-    it sends nothing; removing a user's history of tokens stays quiet.
-    """
-
-    if not instance.is_active or instance.deleted or not _is_access_token(instance):
         return
     revalidate_user_sockets(instance.user_id)
