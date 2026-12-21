@@ -14,6 +14,7 @@ infrastructure errors below let a run go on, and each is logged as an error.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -42,7 +43,7 @@ ALLOWED = UsageDecision(allowed=True)
 
 def check_synthetic_data_usage(
     activity: str,
-    organization: str | Callable[[], str | None] | None,
+    organization: str | uuid.UUID | Callable[[], str | uuid.UUID | None] | None,
     *,
     observe: bool = False,
 ) -> UsageDecision:
