@@ -68,13 +68,13 @@ test(
       steps: [
         'seed a built, versioned environment with 12 scorable scenarios, lock its default versions, publish the lock as sealed releases, and mint a workspace API key',
         'call GET /simulate/api/rl/v1/{env_name}/task_groups/ as the trainer and verify 200 with env_name and groups array',
-        'call GET /simulate/api/rl/v1/{env_name}/task_groups/?split=test and verify 400 invalid_split refusal',
+        'call GET /simulate/api/rl/v1/{env_name}/task_groups/?split=test and verify 403 test_split_refused refusal',
         'call POST /simulate/api/harness-corpora/ while RL_BYO_CORPORA is disabled and verify 404 byo_corpora_disabled with zero rows in simulate_harness_corpus_source',
         'verify GET /simulate/api/harness-releases/catalogue/ answers 200 and open /dashboard/simulate/environments?view=worlds in the browser',
       ],
       backendChecks: [
         'GET /simulate/api/rl/v1/{env_name}/task_groups/ returns 200 with env_name matching the published release and a groups array',
-        'GET /simulate/api/rl/v1/{env_name}/task_groups/?split=test returns 400 invalid_split so held-out test tasks never leak',
+        'GET /simulate/api/rl/v1/{env_name}/task_groups/?split=test returns 403 test_split_refused so held-out test tasks never leak',
         'POST /simulate/api/harness-corpora/ returns 404 byo_corpora_disabled when RL_BYO_CORPORA is off and writes 0 rows to simulate_harness_corpus_source',
         'GET /simulate/api/harness-releases/catalogue/ returns 200 with a valid results list',
       ],
@@ -138,8 +138,11 @@ test(
         headers: trainerHeaders,
       });
       const refusedBody = (await refused.json()) as Refusal;
-      expect(refused.status(), JSON.stringify(refusedBody)).toBe(400);
-      expect(refusedBody.error).toBe('invalid_split');
+      // A held-out test split is refused with 403 test_split_refused
+      // (rl_sessions.require_train_split); 400 invalid_split is only for a
+      // split that is neither train nor test.
+      expect(refused.status(), JSON.stringify(refusedBody)).toBe(403);
+      expect(refusedBody.error).toBe('test_split_refused');
     });
 
     await test.step('api: BYO corpus registration fails closed when feature flag is off', async () => {
