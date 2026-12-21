@@ -185,4 +185,50 @@ describe("WidgetEditorView Query tab section order", () => {
       }),
     ).toBe(true);
   });
+
+  it("hides incompatible dataset metrics in the Metric picker after adding a trace filter", () => {
+    h.catalog = {
+      metrics: [
+        {
+          name: "service.name",
+          displayName: "Service Name",
+          propertyId: "attr:service.name",
+          category: "system",
+          source: "traces",
+          dataType: "string",
+        },
+        {
+          name: "latency",
+          displayName: "Latency",
+          propertyId: "attr:latency",
+          category: "system",
+          source: "traces",
+          dataType: "number",
+        },
+        {
+          name: "row_count",
+          displayName: "Dataset Row Count",
+          propertyId: "attr:row_count",
+          category: "system",
+          source: "datasets",
+          dataType: "number",
+        },
+      ],
+      isLoading: false,
+      hasNextPage: false,
+      fetchNextPage: vi.fn(),
+    };
+
+    const { container } = render(<WidgetEditorView />);
+
+    const filterTitle = container.querySelector(".filter-section-title");
+    fireEvent.click(filterTitle);
+    fireEvent.click(screen.getByText("Service Name"));
+
+    const metricTitle = container.querySelector(".metric-section-title");
+    fireEvent.click(metricTitle);
+
+    expect(screen.getByText("Latency")).toBeInTheDocument();
+    expect(screen.queryByText("Dataset Row Count")).toBeNull();
+  });
 });
