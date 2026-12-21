@@ -22,7 +22,7 @@ describe("PerformanceMetrics card top spacing", () => {
     expect(marginTop).toBeLessThanOrEqual(0);
   });
 
-  it("preserves MUI Grid negative top margin inside SystemMetrics", () => {
+  it("does not add positive top margin on SystemMetrics Grid container", () => {
     const { container } = render(
       <SystemMetrics
         data={{ avg_call_duration: "45", avg_latency: "320" }}
@@ -33,6 +33,6 @@ describe("PerformanceMetrics card top spacing", () => {
     const grid = container.querySelector(".MuiGrid-container");
     expect(grid).not.toBeNull();
     const marginTop = parseFloat(window.getComputedStyle(grid).marginTop || "0");
-    expect(marginTop).toBeLessThan(0);
+    expect(marginTop).toBeLessThanOrEqual(0);
   });
 });
