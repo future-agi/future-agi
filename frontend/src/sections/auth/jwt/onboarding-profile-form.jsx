@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
+  BackLink,
   Button,
   Head,
   Ic,
@@ -21,6 +22,7 @@ export default function OnboardingProfileForm({
   setActiveStep,
   saveUserData,
   isSavingUserData,
+  onRoleContinue,
 }) {
   const { statusOf } = useOmegaProducts();
   const hasHostedAgentAccess =
@@ -46,6 +48,9 @@ export default function OnboardingProfileForm({
   });
   const customRoleValue = userForm.watch("customRole");
   const roleValue = userForm.watch("role");
+  const hasRoleSelection = Boolean(
+    roleValue?.trim() || customRoleValue?.trim(),
+  );
 
   useEffect(() => {
     if (customRoleValue) {
@@ -59,18 +64,47 @@ export default function OnboardingProfileForm({
     }
   }, [roleValue, userForm]);
 
+  const handleRoleContinue = async () => {
+    if (hasRoleSelection) {
+      userForm.clearErrors("role");
+      onRoleContinue?.(customRoleValue?.trim() || roleValue?.trim());
+      setActiveStep(1);
+      return;
+    }
+    await userForm.trigger("role");
+  };
+
   const onSubmitUserData = (data, isSkipped = false) => {
     if (isSavingUserData) {
       return;
     }
     saveUserData({
-      role: data.customRole || data.role,
+      role: (data.customRole || data.role || "").trim(),
       goals: isSkipped
         ? []
         : GOALS_LIST.filter(
             (goal, index) => isGoalVisible(goal) && data.goals[index],
           ).map((goal) => goal.label),
     });
+  };
+
+  const handleGoalsSubmit = (isSkipped = false) => {
+    if (isSavingUserData) {
+      return;
+    }
+    if (!hasRoleSelection) {
+      setActiveStep(0);
+      userForm.trigger("role");
+      return;
+    }
+    userForm.handleSubmit(
+      (data) => onSubmitUserData(data, isSkipped),
+      (errors) => {
+        if (errors?.role) {
+          setActiveStep(0);
+        }
+      },
+    )();
   };
 
   switch (activeStep) {
@@ -118,61 +152,54 @@ export default function OnboardingProfileForm({
             label="Don’t see your role?"
             placeholder="Tell us about your role"
           />
-          <Button
-            disabled={!roleValue && !customRoleValue}
-            onClick={() => setActiveStep(1)}
-          >
-            Continue
-          </Button>
+          <Button onClick={handleRoleContinue}>Continue</Button>
         </>
       );
 
     case 1:
       return (
         <>
+          <BackLink onClick={() => setActiveStep(0)}>Back to role</BackLink>
           <Head title="Tell us about your goals" sub="Pick all that apply." />
           <div className="sg-opts">
             {GOALS_LIST.map((goal, index) =>
               isGoalVisible(goal) ? (
                 <Controller
-                key={goal.id}
-                name={`goals.${index}`}
-                control={userForm.control}
-                render={({ field }) => (
-                  <label className={`sg-opt goal ${field.value ? "on" : ""}`}>
-                    <input
-                      type="checkbox"
-                      name={field.name}
-                      checked={!!field.value}
-                      onChange={(e) => field.onChange(e.target.checked)}
-                    />
-                    <span className="sg-box">{Ic.tick(9)}</span>
-                    <div>
-                      <b>{goal.label}</b>
-                      <span className="d">{goal.description}</span>
-                    </div>
-                  </label>
-                )}
-              />
+                  key={goal.id}
+                  name={`goals.${index}`}
+                  control={userForm.control}
+                  render={({ field }) => (
+                    <label
+                      className={`sg-opt goal ${field.value ? "on" : ""}`}
+                    >
+                      <input
+                        type="checkbox"
+                        name={field.name}
+                        checked={!!field.value}
+                        onChange={(e) => field.onChange(e.target.checked)}
+                      />
+                      <span className="sg-box">{Ic.tick(9)}</span>
+                      <div>
+                        <b>{goal.label}</b>
+                        <span className="d">{goal.description}</span>
+                      </div>
+                    </label>
+                  )}
+                />
               ) : null,
             )}
           </div>
           <Button
             busy={isSavingUserData}
             busyLabel="Saving"
-            disabled={!roleValue && !customRoleValue}
-            onClick={userForm.handleSubmit((data) =>
-              onSubmitUserData(data, false),
-            )}
+            onClick={() => handleGoalsSubmit(false)}
           >
             Continue
           </Button>
           <p className="sg-foot sg-center">
             <LinkBtn
               disabled={isSavingUserData}
-              onClick={userForm.handleSubmit((data) =>
-                onSubmitUserData(data, true),
-              )}
+              onClick={() => handleGoalsSubmit(true)}
             >
               Skip for now
             </LinkBtn>
@@ -194,4 +221,6 @@ OnboardingProfileForm.propTypes = {
   setActiveStep: PropTypes.func.isRequired,
   saveUserData: PropTypes.func.isRequired,
   isSavingUserData: PropTypes.bool.isRequired,
+  // Optional: called with the chosen role when the role step continues.
+  onRoleContinue: PropTypes.func,
 };

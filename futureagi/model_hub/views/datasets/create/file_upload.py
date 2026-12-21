@@ -15,7 +15,7 @@ from django.db.models import Q
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.generics import CreateAPIView
-from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -54,6 +54,7 @@ from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import no_workspace_q
+from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.storage import (
@@ -112,17 +113,30 @@ def _request_dataset_queryset(request):
     )
 
 
-def normalize_cell_value(value):
+_JSON_CONTAINER_DATA_TYPES = frozenset(
+    {
+        DataTypeChoices.JSON.value,
+        DataTypeChoices.ARRAY.value,
+    }
+)
+
+
+def normalize_cell_value(value, *, data_type=None):
     """
     Normalize a cell value by converting empty strings, NaN, and None to None.
-    Handles pandas Series/arrays and regular values safely.
+    Handles pandas Series/arrays and regular values safely. For JSON and ARRAY
+    columns, preserves native dict/list containers as strict JSON text.
 
     Args:
         value: The value to normalize (can be pandas Series, string, number, etc.)
+        data_type: Optional target column DataTypeChoices value.
 
     Returns:
-        Normalized value (None for empty/null values, str(value) otherwise)
+        Normalized value (None for empty/null values, strict JSON for native
+        containers in JSON/ARRAY columns, str(value) otherwise)
     """
+    if data_type in _JSON_CONTAINER_DATA_TYPES and isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
     try:
         # Check for NaN/None values first (works for pandas Series and regular values)
         if pd.isna(value):
@@ -398,7 +412,9 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                                 )
                             else:
                                 # Handle pandas Series/arrays and regular values safely
-                                cell_value = normalize_cell_value(value)
+                                cell_value = normalize_cell_value(
+                                    value, data_type=column.data_type
+                                )
 
                             cells_to_create.append(
                                 Cell(
@@ -533,9 +549,15 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
             data.columns = data.columns.str.strip()
 
-            # Strip whitespace and convert empty strings to None (pandas will convert to NaN)
-            # This ensures empty cells are properly handled as null values instead of empty strings
+            # Convert empty or whitespace-only strings to None (pandas will convert to NaN)
+            # while preserving legitimate leading/trailing whitespace in non-empty cells
+            # so persisted text values match the upload preview parser.
             def process_value(x):
+                if isinstance(x, str):
+                    return None if x.strip() == "" else x
+                return x
+
+            def strip_value(x):
                 if isinstance(x, str):
                     stripped = x.strip()
                     return None if stripped == "" else stripped
@@ -555,7 +577,10 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             # Prepare columns
             for column_name in data.columns:
                 column_id = uuid.uuid4()
-                data_type = determine_data_type(data[column_name])
+                stripped_column = data[column_name].map(strip_value)
+                data_type = determine_data_type(stripped_column)
+                if data_type != DataTypeChoices.TEXT.value:
+                    data[column_name] = stripped_column
                 status = StatusType.RUNNING.value
                 if data_type in [
                     DataTypeChoices.IMAGE.value,

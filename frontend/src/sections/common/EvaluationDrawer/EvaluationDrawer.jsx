@@ -21,6 +21,7 @@ import React, {
 import SvgColor from "../../../components/svg-color";
 import { LoadingButton } from "@mui/lab";
 import EvaluationsSelectionGrid from "./EvaluationsSelectionGrid";
+import { buildRunConfig } from "./buildRunConfig";
 import { useEvalsList, getUserEvalListKey } from "./getEvalsList";
 import SavedEvalsList from "./SavedEvalsList";
 import ApplyEvalGroupButton from "src/sections/common/EvalHandoffs/ApplyEvalGroupDialog";
@@ -664,6 +665,89 @@ const EvaluationDrawerChild = ({
                         );
                       }
                     }}
+                    onBulkDeleteEvalClick={async (evalItems) => {
+                      const evalIds = evalItems
+                        .map((item) => item?.id)
+                        .filter(Boolean);
+                      if (evalIds.length === 0) {
+                        return { deletedIds: [], failed: [] };
+                      }
+                      const nameById = new Map(
+                        evalItems.map((item) => [item.id, item.name || item.id]),
+                      );
+                      try {
+                        const response =
+                          module === "workbench"
+                            ? await axios.post(
+                                endpoints.develop.runPrompt.bulkDeleteEvalConfigs(
+                                  id,
+                                ),
+                                { eval_ids: evalIds },
+                              )
+                            : await axios.post(
+                                endpoints.develop.eval.bulkDeleteEvals(id),
+                                {
+                                  eval_ids: evalIds,
+                                  delete_column: true,
+                                  ...(module === "experiment" && experimentId
+                                    ? { experiment_id: experimentId }
+                                    : {}),
+                                },
+                              );
+                        const result = response?.data?.result || {};
+                        const deletedIds = Array.isArray(result.deleted_ids)
+                          ? result.deleted_ids
+                          : evalIds;
+                        const failed = Array.isArray(result.failed)
+                          ? result.failed
+                          : [];
+
+                        if (deletedIds.length > 0) {
+                          invalidateEvalCaches();
+                          refreshGrid?.(null, true);
+                        }
+
+                        if (failed.length === 0) {
+                          enqueueSnackbar(
+                            `${deletedIds.length} evaluation${
+                              deletedIds.length === 1 ? "" : "s"
+                            } deleted`,
+                            { variant: "success" },
+                          );
+                        } else {
+                          const failedLabels = failed.map(
+                            (f) => nameById.get(f?.id) || f?.id || "unknown",
+                          );
+                          if (deletedIds.length > 0) {
+                            enqueueSnackbar(
+                              `Deleted ${deletedIds.length} evaluation${
+                                deletedIds.length === 1 ? "" : "s"
+                              }; failed to delete: ${failedLabels.join(", ")}`,
+                              { variant: "warning" },
+                            );
+                          } else {
+                            enqueueSnackbar(
+                              `Failed to delete: ${failedLabels.join(", ")}`,
+                              { variant: "error" },
+                            );
+                          }
+                        }
+
+                        return { deletedIds, failed };
+                      } catch (err) {
+                        const msg =
+                          err?.response?.data?.result ||
+                          "Failed to delete evaluations";
+                        enqueueSnackbar(msg, { variant: "error" });
+                        return {
+                          deletedIds: [],
+                          failed: evalIds.map((eid) => ({
+                            id: eid,
+                            error: msg,
+                          })),
+                        };
+                      }
+                    }}
                     onRunEvalsClick={rescoreShown ? rescoreEvals : undefined}
                     onRunEvalClick={(evalItem) => runEvaluations([evalItem])}
                     onBulkRunClick={
@@ -831,44 +915,15 @@ const EvaluationDrawerChild = ({
           // should be forwarded so eval_runner can apply it at run time.
           const isComposite = evalConfig.templateType === "composite";
 
-          const runConfig = isComposite
-            ? {}
-            : getDecisionRunConfigOverrides(evalConfig);
-          if (!isComposite) {
-            // Single-eval runtime overrides. Composite children each
-            // carry their own model/mode/tools — none of this applies
-            // at the composite binding level.
-            if (evalConfig.model) runConfig.model = evalConfig.model;
-            if (evalConfig.agent_mode)
-              runConfig.agent_mode = evalConfig.agent_mode;
-            if (evalConfig.check_internet !== undefined)
-              runConfig.check_internet = !!evalConfig.check_internet;
-            if (evalConfig.summary) runConfig.summary = evalConfig.summary;
-            if (evalConfig.knowledge_base_id)
-              runConfig.knowledge_base_id = evalConfig.knowledge_base_id;
-            if (evalConfig.knowledge_bases)
-              runConfig.knowledge_bases = evalConfig.knowledge_bases;
-            if (evalConfig.tools) runConfig.tools = evalConfig.tools;
-            if (evalConfig.pass_threshold !== undefined)
-              runConfig.pass_threshold = evalConfig.pass_threshold;
-            if (
-              evalConfig.choice_scores &&
-              Object.keys(evalConfig.choice_scores).length
-            )
-              runConfig.choice_scores = evalConfig.choice_scores;
-            if (evalConfig.multi_choice !== undefined)
-              runConfig.multi_choice = !!evalConfig.multi_choice;
-          }
-          // Data injection applies to both single and composite — the
-          // backend resolves it at row-evaluation time.
-          if (evalConfig.data_injection)
-            runConfig.data_injection = evalConfig.data_injection;
-          // Error localizer toggle was previously dropped between
-          // EvalPickerConfigFull and the backend. It now flows through
-          // for both single and composite bindings.
-          if (evalConfig.error_localizer_enabled !== undefined)
-            runConfig.error_localizer_enabled =
-              !!evalConfig.error_localizer_enabled;
+          // Key whitelist extracted to buildRunConfig.js so it stays
+          // unit-tested — anything not forwarded there is silently dropped
+          // before the API call.
+          // Decision models seed their typed overrides first (empty for any
+          // other model); composites carry none at the binding level.
+          const runConfig = buildRunConfig(evalConfig, {
+            isComposite,
+            base: isComposite ? {} : getDecisionRunConfigOverrides(evalConfig),
+          });
 
           // Code-eval static params (function_params_schema values).
           // `EvalPickerConfigFull.handleSave` hands them back on

@@ -32,7 +32,6 @@ import {
   useSkillVersions,
 } from "src/api/skills";
 import { useSkillV11Scope } from "src/api/skills/testing";
-import { HOST_API } from "src/config-global";
 import { paths } from "src/routes/paths";
 import ContentSkeleton from "src/components/content-skeleton";
 import EmptyState from "src/components/empty-state";
@@ -49,7 +48,7 @@ import OperationFeedback from "../components/OperationFeedback";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { usePreviewState } from "../components/SkillsStatePreview";
-import { buildInstallCommand } from "../utils/install";
+import { copyInstallPlan, installShortcut } from "../utils/installShortcut";
 import TestsTab from "../tests/TestsTab";
 import ContextDependentsPanel from "../contexts/ContextDependentsPanel";
 import GitHubSourcePanel, {
@@ -110,6 +109,7 @@ function SkillRuntimeSection({
   skill,
   productionVersion,
   viewingVersion,
+  viewedVersionId,
   onRollback,
   onCheckTracing,
 }) {
@@ -121,6 +121,7 @@ function SkillRuntimeSection({
       versions={versions.data?.results || []}
       productionVersion={productionVersion}
       viewingVersion={viewingVersion}
+      viewingVersionId={viewedVersionId}
       onRollback={onRollback}
       onCheckTracing={onCheckTracing}
     />
@@ -131,6 +132,7 @@ SkillRuntimeSection.propTypes = {
   skill: PropTypes.object.isRequired,
   productionVersion: PropTypes.number,
   viewingVersion: PropTypes.number,
+  viewedVersionId: PropTypes.string,
   onRollback: PropTypes.func,
   onCheckTracing: PropTypes.func,
 };
@@ -172,7 +174,8 @@ function decideLanding({
 
 function DetailContent({ skill, preview }) {
   const navigate = useNavigate();
-  const { isViewer, canWrite, canAdmin } = useSkillsAccess();
+  const access = useSkillsAccess();
+  const { isViewer, canWrite, canAdmin } = access;
   const [sourceOpen, setSourceOpen] = useState(false);
   const [params, setParams] = useSearchParams();
   const archive = useArchiveSkill();
@@ -240,25 +243,7 @@ function DetailContent({ skill, preview }) {
       next.delete("window");
       return next;
     });
-  const copyCommand = async () => {
-    setMenuAnchor(null);
-    if (!production) return;
-    try {
-      await navigator.clipboard.writeText(
-        buildInstallCommand({
-          hostApi: HOST_API,
-          names: [skill.name],
-          label: "production",
-          dir: ".claude/skills",
-        }),
-      );
-      enqueueSnackbar("Install command copied", { variant: "success" });
-    } catch {
-      enqueueSnackbar("Could not copy. Open Install to view the command.", {
-        variant: "error",
-      });
-    }
-  };
+  const install = menuAnchor ? installShortcut(skill, access) : {};
   const download = async () => {
     setMenuAnchor(null);
     setDownloading(true);
@@ -458,6 +443,7 @@ function DetailContent({ skill, preview }) {
             skill={skill}
             productionVersion={production?.version}
             viewingVersion={downloadNumber}
+            viewedVersionId={viewedVersion.data?.id}
             onRollback={openRollback}
             onCheckTracing={() => changeTab("use")}
           />
@@ -505,10 +491,13 @@ function DetailContent({ skill, preview }) {
           Download ZIP
         </MenuItem>
         <MenuItem
-          disabled={!production}
-          onClick={copyCommand}
+          disabled={!install.command}
+          onClick={() => {
+            setMenuAnchor(null);
+            copyInstallPlan(install.command);
+          }}
           aria-describedby={
-            !production ? "install-command-guidance" : undefined
+            install.reason ? "install-command-guidance" : undefined
           }
         >
           <ListItemIcon>
@@ -516,7 +505,7 @@ function DetailContent({ skill, preview }) {
           </ListItemIcon>
           Copy install command
         </MenuItem>
-        {!production && (
+        {install.reason && (
           <Typography
             id="install-command-guidance"
             component="li"
@@ -525,8 +514,7 @@ function DetailContent({ skill, preview }) {
             color="text.secondary"
             sx={{ px: 2, py: 1, maxWidth: 280, listStyle: "none" }}
           >
-            Assign production, or open Install to choose an existing label or
-            pinned version.
+            {install.reason}
           </Typography>
         )}
         <MenuItem

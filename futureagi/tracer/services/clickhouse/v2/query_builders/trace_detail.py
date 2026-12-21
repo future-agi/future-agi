@@ -20,6 +20,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 
+from agentic_eval.core_evals.fi_utils.code_sandbox_cause import (
+    code_sandbox_error_code,
+)
 from tracer.services.clickhouse.query_builders.trace_detail import (
     TraceDetail,
     TraceDetailHandler,
@@ -35,6 +38,7 @@ from tracer.services.clickhouse.v2.trajectory_hydration import (
 from tracer.services.eval_tiles import build_eval_rollup
 from tracer.utils.helper import _normalize_eval_output_type
 from tracer.utils.semantic_conventions import AttributeAliases
+from tracer.utils.skill_files_read import nonspan_attributes, stored_events
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -94,6 +98,20 @@ def _span_total_tokens(row: dict[str, Any], span_attrs: dict[str, Any]) -> Any:
     if any(_is_reported_count(span_attrs.get(key)) for key in _TOKEN_USAGE_KEYS):
         return total
     return None
+
+
+def _eval_error_fields(row, explanation, *, is_errored: bool) -> dict:
+    """An errored eval's stored error message, and the code of the code
+    sandbox's sentence when the message (or, without one, the explanation)
+    carries one, so the Evals tab names that cause. None for both otherwise."""
+    if not is_errored:
+        return {"error_code": None, "error_message": None}
+    message = row.get("error_message") or None
+    return {
+        "error_code": code_sandbox_error_code(message)
+        or code_sandbox_error_code(explanation),
+        "error_message": message,
+    }
 
 
 def _parse_output_str_list(raw) -> list[str]:
@@ -655,8 +673,7 @@ def retrieve_trace_detail_ch(
             row.get("span_attributes"),
         )
         # Build metadata from CH JSON column
-        metadata_raw = row.get("metadata_json") or "{}"
-        metadata = _parse_json(metadata_raw, default={})
+        metadata = nonspan_attributes(row.get("metadata_json"))
 
         raw_custom_eval_config_id = (
             str(row["custom_eval_config_id"])
@@ -700,7 +717,7 @@ def retrieve_trace_detail_ch(
             "status_message": row.get("status_message"),
             "tags": saved_span_tags.get(span_id, ingested_span_tags[span_id]),
             "metadata": metadata,
-            "span_events": _parse_json(row.get("span_events"), default=[]),
+            "span_events": stored_events(row.get("span_events")),
             "provider": provider,
             "provider_logo": (
                 PROVIDER_LOGOS.get(provider.lower()) if provider else None
@@ -867,6 +884,7 @@ def retrieve_trace_detail_ch(
                     ),
                     "status": status or None,
                     "error": is_errored,
+                    **_eval_error_fields(row, explanation, is_errored=is_errored),
                     "skipped": status == "skipped",
                     "skipped_reason": skipped_reason,
                     "target_type": row.get("target_type"),

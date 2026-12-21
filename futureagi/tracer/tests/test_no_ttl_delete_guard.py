@@ -187,10 +187,27 @@ MUTATION_ALLOWLIST = {
         "by eval_id and organization_id (reviewed in #12384); to move to the "
         "existing soft_delete_vectors path",
     ),
+    "futureagi/tfc/temporal/backfill/minimal_backfill.py": (
+        {_DROP_TABLE: 1},
+        "Vapi recording backfill drops its own per-run scratch mapping table "
+        "(vapi-drop-observability-mapping) after the run; no customer table",
+    ),
     # Not ClickHouse: PostgreSQL DELETE FROM.
+    "futureagi/accounts/services/envelope_store.py": (
+        {_DELETE_FROM: 1},
+        "PostgreSQL: bounded cleanup of expired envelope replay nonces "
+        "(exp < now-300, LIMIT 500); no tenant or customer data",
+    ),
     "futureagi/tracer/services/instant_eval_answers.py": (
         {_DELETE_FROM: 1},
         "PostgreSQL: DELETE ... USING on the eval answer table",
+    ),
+    "futureagi/model_hub/migrations/0144_datasets_experiments_v2_triggers.py": (
+        {_DELETE_FROM: 1},
+        "Owner: Datasets/Model Hub (migration review signed off in PR #12971 "
+        "discussion_r4976312478). PostgreSQL: mh_row_activity_purge AFTER DELETE "
+        "trigger purges orphan model_hub_rowactivity rows for hard-deleted "
+        "model_hub_row records",
     ),
     # Not ClickHouse: Snowflake staging/target table replacement in export sink.
     "futureagi/tracer/services/export_destination.py": (

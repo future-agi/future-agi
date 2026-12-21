@@ -53,6 +53,7 @@ from tracer.services.clickhouse.v2.query_builders.env_release_sql import (
 from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
 from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
 from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
+from tracer.utils.input_output_search import INPUT_OUTPUT_SEARCH_COLUMN
 
 # ─── Simple column-name renames ───────────────────────────────────────────────
 # These are tokens; word-boundary regex substitutes them safely.
@@ -481,7 +482,9 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 return plain
             # The scope has no item: the stored column is the content, but a
             # compacted row the gate could not see fails rather than match.
-            return trajectory_sql.inline_scope_guard_sql(side, plain)
+            return trajectory_sql.inline_scope_guard_sql(
+                side, plain, project_sql=self._project_scope_predicate()
+            )
         if message:
             from tracer.services.clickhouse.v2.trajectory_hydration import (
                 TrajectoryHydrationUnavailable,
@@ -520,6 +523,29 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
                 "logical_system_metric_content_unsupported"
             )
 
+    def _system_metric_content_guard(
+        self, col_id: str, inner: str | None
+    ) -> str | None:
+        """The input/output system-metric comparison in a scope the gate found
+        without items (a compacted scope has refused by then,
+        ``_refuse_system_metric_content_filter``): the dev predicate under the
+        inline-scope guard, as for the column filter, so a compacted row the
+        gate could not see fails rather than match its preview. NOT_READY
+        keeps the dev SQL."""
+        from tracer.services.clickhouse.v2 import trajectory_sql
+
+        if (
+            not inner
+            or trajectory_sql.trajectory_read_state()
+            is trajectory_sql.TrajectoryReadState.NOT_READY
+        ):
+            return inner
+        return trajectory_sql.inline_scope_guard_sql(
+            trajectory_sql.CONTENT_SIDES[col_id],
+            inner,
+            project_sql=self._project_scope_predicate(),
+        )
+
     # Environment and release read the stored column when it holds a value and
     # otherwise the OTEL attributes (ENVIRONMENT_READ_SQL / RELEASE_READ_SQL):
     # rows stored with the 028 constants keep matching after 039.
@@ -545,6 +571,8 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
     ) -> str | None:
         if col_id in ("input", "output"):
             self._refuse_system_metric_content_filter(filter_op)
+        elif col_id == INPUT_OUTPUT_SEARCH_COLUMN:
+            self._refuse_system_metric_content_filter("contains")
         if col_id in ("environment", "release"):
             expr = (
                 self._environment_expr()
@@ -895,14 +923,14 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             "AND start_time < %(end_date)s + INTERVAL 1 DAY"
         )
 
-    def translate(self, filters):  # type: ignore[override]
+    def translate(self, filters, *, strict: bool = False):  # type: ignore[override]
         # `translate` returns a WHERE fragment that gets stitched into a larger
         # SELECT statement by callers. Do NOT append SETTINGS here — that
         # happens at the full-SELECT boundary in the per-builder `build()`
         # methods (SpanListQueryBuilderV2.build, TraceListQueryBuilderV2.build,
         # etc.). Otherwise we'd end up with `WHERE ... SETTINGS ... AND ...`
         # which is a syntax error.
-        sql, params = super().translate(filters)
+        sql, params = super().translate(filters, strict=strict)
         return self._rewrite_filter_fragment(sql), params
 
     def translate_sort(self, sort_params, *args, **kwargs):  # type: ignore[override]

@@ -14,6 +14,7 @@ from accounts.authentication import APIKeyAuthentication, decode_token
 from accounts.models import User
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.waitlist.gate import enforce_waitlist_gate
 from tfc.constants.levels import Level
 from tfc.ee_loader import is_cloud_env
 from tfc.middleware.workspace_context import set_workspace_context
@@ -70,6 +71,8 @@ class HostUpdateAuthentication(APIKeyAuthentication):
         # Do not publish analytics attribution scope until active organization
         # membership is verified in CanReadHostUpdateStatus.
         request.organization = organization
+        # This override skips the parent's hook; the real request carries the route.
+        enforce_waitlist_gate(request, organization)
         request.workspace = None
         set_workspace_context(workspace=None, organization=organization, user=user)
 

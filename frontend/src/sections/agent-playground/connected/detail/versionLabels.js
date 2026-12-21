@@ -123,6 +123,8 @@ const PROVIDER_FAILURE_TEXT = {
     "The model provider is busy right now. Try Retry read in a few minutes.",
   provider_refused:
     "The model provider refused the request, which is often a temporary limit. Try Retry read in a few minutes. If it keeps failing, check the model key.",
+  gateway_denied:
+    "The gateway key is not allowed for this model. Retrying won't help until the gateway key permissions are updated.",
 };
 
 const modelErrorText = (failure) =>
@@ -130,6 +132,9 @@ const modelErrorText = (failure) =>
   (failure.retryable === false
     ? FAILURE_TEXT.agent_reading_model_error
     : `${FAILURE_TEXT.agent_reading_model_error} Try Retry read.`);
+
+export const CHECK_FAILED_FALLBACK =
+  "Check failed without returning a detail. Try Retry to check again.";
 
 export const failureText = (failure) => {
   if (!failure) return "";

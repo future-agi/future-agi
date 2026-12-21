@@ -92,3 +92,16 @@ export const DEFAULT_ROLES = [
   "Product Manager / Analyst",
   "Customer Success / Business / Operations Manager",
 ];
+
+// Profiling step 3 (waitlist). Values match the backend choices.
+export const BUILDING_MAX_CHARS = 200;
+export const STAGE_OPTIONS = [
+  { value: "exploring", label: "Exploring" },
+  { value: "prototype", label: "Prototype" },
+  { value: "production", label: "In production" },
+];
+export const NEEDED_BY_OPTIONS = [
+  { value: "this_week", label: "This week" },
+  { value: "this_month", label: "This month" },
+  { value: "exploring", label: "Just exploring" },
+];

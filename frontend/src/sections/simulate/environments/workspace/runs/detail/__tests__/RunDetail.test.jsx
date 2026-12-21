@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
   waitForElementToBeRemoved,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -1226,7 +1227,8 @@ describe("RunDetail", () => {
           .setup()
           .click(screen.getByRole("button", { name: "Run Epoch" }));
         expect(screen.getByText("launch-fix:ex1")).toBeInTheDocument();
-        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1");
+        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1", { poll: false });
+        expect(useDebugAnalysis).toHaveBeenCalledWith("ex1", { poll: true });
         expect(launchFix.props.diagnosisUnavailable).toBe(
           status !== "completed",
         );
@@ -1293,6 +1295,25 @@ describe("RunDetail", () => {
     for (const name of [/Run evals/, /Export/, /Debug failures/]) {
       expect(screen.getByRole("button", { name })).toBeEnabled();
     }
+  });
+
+  it("keeps Debug failures enabled to retry a failed diagnosis read even when counts block a new diagnosis", () => {
+    useRunDetail.mockReturnValue({
+      identity: IDENTITY,
+      stats: { ...STATS, connected: null },
+      isLoading: false,
+    });
+    useDebugAnalysis.mockReturnValue(
+      debugHook(
+        { ...ANALYSIS, status: "not_requested" },
+        { loadError: new Error("Network Error") },
+      ),
+    );
+    renderDetail();
+
+    expect(
+      screen.getByRole("button", { name: /Debug failures/ }),
+    ).toBeEnabled();
   });
 
   it("shows terminal execution failure despite partial call success", () => {
@@ -2771,7 +2792,14 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
 
       const button = screen.getByRole("button", { name: "Debug failures" });
       expect(button).toBeDisabled();
-      // The reason reaches the keyboard through the focusable wrapper.
+      // The reason is visible without hover and linked via aria-describedby.
+      const visibleReason = screen.getByText(reason);
+      expect(visibleReason).toBeVisible();
+      expect(button.parentElement).toHaveAttribute(
+        "aria-describedby",
+        visibleReason.id,
+      );
+      // The reason also reaches the keyboard through the focusable wrapper.
       expect(button.parentElement).toHaveAttribute("tabindex", "0");
       await user.hover(button.parentElement);
       expect(await screen.findByRole("tooltip")).toHaveTextContent(reason);
@@ -2780,6 +2808,46 @@ describe("RunDetail Debug failures needs connected calls and a failure", () => {
       expect(hook.request).not.toHaveBeenCalled();
     },
   );
+
+  it("disables Debug failures with a loading indicator while the run summary or existing diagnosis check loads", () => {
+    useRunDetail.mockReturnValue({
+      identity: null,
+      stats: {},
+      isLoading: true,
+      error: null,
+    });
+    unanalyzed();
+    const { unmount } = renderDetail();
+
+    const loadingButton = screen.getByRole("button", {
+      name: "Debug failures",
+    });
+    expect(loadingButton).toBeDisabled();
+    expect(loadingButton).toHaveAttribute("aria-busy", "true");
+    expect(within(loadingButton).getByRole("progressbar")).toBeInTheDocument();
+    unmount();
+
+    withCounts(14, 4);
+    useDebugAnalysis.mockReturnValue(
+      debugHook(
+        { ...ANALYSIS, status: "not_requested", goals: [], oneOffs: [] },
+        { isLoading: true },
+      ),
+    );
+    renderDetail();
+
+    const checkingButton = screen.getByRole("button", {
+      name: "Debug failures",
+    });
+    expect(checkingButton).toBeDisabled();
+    expect(checkingButton).toHaveAttribute("aria-busy", "true");
+    expect(within(checkingButton).getByRole("progressbar")).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "You need at least 15 connected calls to debug failures.",
+      ),
+    ).toBeNull();
+  });
 
   it("does not offer a new diagnosis without its authoritative count", () => {
     withCounts(15, undefined);
@@ -3277,5 +3345,75 @@ describe("RunDetail — waiting for capacity", () => {
     const fallbackNotice = screen.getByTestId("run-capacity-queue-notice");
     expect(fallbackNotice).toHaveTextContent(/Waiting longer than expected/i);
     expect(fallbackNotice).not.toHaveTextContent(/NaN/);
+  });
+});
+
+describe("RunDetail header layout", () => {
+  it("groups the Back button with the shrinkable run status bar and wraps header actions separately", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: 2,
+        letter: "2",
+        status: "failed",
+        executionStatus: "failed",
+        runCost: { credits: 0, state: "final" },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun: vi.fn() });
+
+    const header = screen.getByTestId("run-detail-header");
+    const identityGroup = screen.getByTestId("run-detail-header-identity");
+    const actionsGroup = screen.getByTestId("run-detail-header-actions");
+
+    expect(window.getComputedStyle(header).flexWrap).toBe("wrap");
+    expect(window.getComputedStyle(identityGroup).minWidth).toMatch(/^0(px)?$/);
+    expect(window.getComputedStyle(actionsGroup).flexWrap).toBe("wrap");
+
+    expect(
+      within(identityGroup).getByRole("button", { name: "Back" }),
+    ).toBeInTheDocument();
+    expect(within(identityGroup).getByText("2")).toBeInTheDocument();
+    expect(within(identityGroup).getByText("Run 2")).toBeInTheDocument();
+    expect(within(identityGroup).getByText("Completed")).toBeInTheDocument();
+
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Run evals/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Export/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(actionsGroup).getByRole("button", { name: /Run again/ }),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the Back button paired with a long subtitle inside the identity container", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        ordinal: 2,
+        letter: "2",
+        agentName: "Very Long Customer Support Voice Agent Name v12",
+        environmentVersionLabel: "env v14",
+        suiteVersionLabel: "scenarios v22",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail({ onStartRun: vi.fn() });
+
+    const header = screen.getByTestId("run-detail-header");
+    const identityGroup = screen.getByTestId("run-detail-header-identity");
+    const actionsGroup = screen.getByTestId("run-detail-header-actions");
+
+    expect(header.children).toHaveLength(2);
+    expect(header.children[0]).toBe(identityGroup);
+    expect(header.children[1]).toBe(actionsGroup);
+    expect(
+      within(identityGroup).getByRole("button", { name: "Back" }),
+    ).toBeInTheDocument();
   });
 });

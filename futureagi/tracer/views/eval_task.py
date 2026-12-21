@@ -24,6 +24,7 @@ from django.db.models import (
 from django.db.models.functions import Cast, Coalesce, Left, Length, NullIf
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
 from rest_framework import status as drf_status
@@ -84,6 +85,7 @@ from tracer.serializers.eval_task import (
     EvalTaskIdQuerySerializer,
     EvalTaskListQuerySerializer,
     EvalTaskListWithProjectNameQuerySerializer,
+    EvalTaskLogsResponseSerializer,
     EvalTaskMessageResponseSerializer,
     EvalTaskSerializer,
     EvalTaskUpdateRequestSerializer,
@@ -256,6 +258,7 @@ class _EvalTaskListRowResponseSerializer(serializers.Serializer):
     name = serializers.CharField(allow_null=True)
     project_name = serializers.CharField(required=False)
     status = serializers.CharField(allow_null=True)
+    failure_reason = serializers.CharField(allow_null=True, required=False)
     run_type = serializers.CharField(allow_null=True)
     row_type = serializers.CharField(allow_null=True)
     filters_applied = serializers.JSONField(allow_null=True)
@@ -350,6 +353,7 @@ def _bounded_eval_task_compatibility_rows(queryset):
             "project__name",
             "name",
             "status",
+            "failure_reason",
             "run_type",
             "row_type",
             "filters",
@@ -1611,6 +1615,7 @@ def _serialize_eval_task_list_page(tasks, *, include_project_name):
             "id": str(eval_task.id),
             "name": eval_task.name,
             "status": eval_task.status,
+            "failure_reason": eval_task.visible_failure_reason,
             "run_type": eval_task.run_type,
             "row_type": eval_task.row_type,
             "filters_applied": eval_task.filters,
@@ -1675,6 +1680,149 @@ def _eval_task_view_context(request):
 
 def _eval_task_edit_preflight_context(request):
     return {**_eval_task_view_context(request), "sampling_edit_preflight": True}
+
+
+class EvalTaskCreateRefused(Exception):
+    """The app's 400 answer to an eval task create; ``detail`` is its body.
+
+    ``task`` is the saved task when the refusal came after the save (its
+    workflow did not start), else None.
+    """
+
+    def __init__(self, detail, task=None):
+        super().__init__(detail)
+        self.detail = detail
+        self.task = task
+
+
+def _unresolved_mapping_refusal(validated_data):
+    """Why a new task's evaluators would read nothing on its spans, if they
+    would. See ``tracer.services.eval_tasks.mapping_preflight``."""
+    from tracer.services.eval_tasks.mapping_preflight import (
+        unresolved_mapping_refusal,
+    )
+
+    return unresolved_mapping_refusal(
+        project=validated_data.get("project"),
+        evals=validated_data.get("evals") or [],
+        filters=validated_data.get("filters"),
+        run_type=validated_data.get("run_type"),
+        row_type=validated_data.get("row_type"),
+        sampling_policy=validated_data.get("sampling_policy"),
+    )
+
+
+def create_eval_task(view, data):
+    """Validate, save and start an eval task as the app's create does.
+
+    ``view`` is an ``EvalTaskView`` bound to the caller's request: it scopes
+    the project and the eval configs to the caller. ``data`` is the app's
+    create body and is changed in place. Returns the saved task, or raises
+    ``EvalTaskCreateRefused`` with the message the app answers 400 with.
+    """
+    eval_task = None
+    try:
+        data["status"] = EvalTaskStatus.PENDING
+        filters = dict(data.get("filters") or {})
+        project_id = data.get("project")
+        if (
+            project_id
+            and not view._scope_project_queryset(Project.objects.all())
+            .filter(id=project_id)
+            .exists()
+        ):
+            raise EvalTaskCreateRefused("Project not found")
+        if project_id:
+            filters["project_id"] = project_id
+
+        source_type = data.pop("source_type", None) or filters.get("source_type")
+        is_dataset_source = source_type == "dataset"
+        if is_dataset_source:
+            from tracer.services.eval_tasks.dataset_source import (
+                SOURCE_TYPE_DATASET,
+                DatasetSourceError,
+                attach_dataset_source_to_filters,
+                resolve_tenant_scoped_dataset,
+                score_dataset_for_task,
+                validate_dataset_source_config,
+            )
+
+            raw_dataset_source = {
+                "source_type": SOURCE_TYPE_DATASET,
+                "dataset_id": data.pop("dataset_id", None) or filters.get("dataset_id"),
+                "dataset_name": data.pop("dataset_name", None)
+                or filters.get("dataset_name"),
+                "dataset_version_id": data.pop("dataset_version_id", None)
+                or filters.get("dataset_version_id"),
+                "row_ids": data.pop("row_ids", None)
+                if "row_ids" in data
+                else filters.get("row_ids"),
+                "column_mapping": data.pop("column_mapping", None)
+                or filters.get("column_mapping"),
+            }
+            organization = view._get_request_organization()
+            workspace = getattr(view.request, "workspace", None)
+            try:
+                config = validate_dataset_source_config(raw_dataset_source)
+                dataset = resolve_tenant_scoped_dataset(
+                    config.dataset_id,
+                    organization_id=getattr(organization, "id", None),
+                    workspace_id=getattr(workspace, "id", None),
+                    workspace_is_default=bool(getattr(workspace, "is_default", False)),
+                )
+                if not config.dataset_name and getattr(dataset, "name", None):
+                    config = validate_dataset_source_config(
+                        {**config.to_dict(), "dataset_name": dataset.name}
+                    )
+            except DatasetSourceError as exc:
+                raise EvalTaskCreateRefused(str(exc)) from exc
+            filters = attach_dataset_source_to_filters(filters, config)
+        data["filters"] = filters
+
+        data["last_run"] = timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        serializer = view.get_serializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        invalid_eval_ids = view._invalid_eval_ids_for_project(
+            [eval_config.id for eval_config in serializer.validated_data["evals"]],
+            project_id,
+        )
+        if invalid_eval_ids:
+            raise EvalTaskCreateRefused(
+                "Eval configs not found for project: " + ", ".join(invalid_eval_ids)
+            )
+        refusal = _unresolved_mapping_refusal(serializer.validated_data)
+        if refusal:
+            raise EvalTaskCreateRefused(refusal)
+        eval_task = serializer.save()
+
+        if is_dataset_source:
+            organization = view._get_request_organization()
+            workspace = getattr(view.request, "workspace", None)
+            score_dataset_for_task(
+                eval_task,
+                organization_id=getattr(organization, "id", None),
+                workspace_id=getattr(workspace, "id", None),
+                workspace_is_default=bool(getattr(workspace, "is_default", False)),
+            )
+        else:
+            start_eval_task_workflow_sync(eval_task)
+
+        return eval_task
+
+    except EvalTaskCreateRefused:
+        raise
+    except ValidationError as exc:
+        raise EvalTaskCreateRefused(exc.detail) from exc
+    except FilterPrincipalContextError as exc:
+        raise EvalTaskCreateRefused(str(exc)) from exc
+    except Exception as exc:
+        logger.exception(
+            "eval_task.create_failed",
+            error_type=type(exc).__name__,
+        )
+        raise EvalTaskCreateRefused(
+            "Evaluation task could not be created", task=eval_task
+        ) from exc
 
 
 class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
@@ -2255,6 +2403,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         "Eval configs not found for project: "
                         + ", ".join(invalid_eval_ids)
                     )
+                if not reuse_existing:
+                    refusal = _unresolved_mapping_refusal(serializer.validated_data)
+                    if refusal:
+                        return self._gm.bad_request(refusal)
 
                 def can_see_project(locked_id):
                     # Read again on the primary, under the project lock. A
@@ -2299,6 +2451,10 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                         return self._gm.success_response(
                             {"id": existing_id, "matched_status": existing_status}
                         )
+                    if reuse_existing:
+                        refusal = _unresolved_mapping_refusal(serializer.validated_data)
+                        if refusal:
+                            return self._gm.bad_request(refusal)
                     eval_task = serializer.save()
 
         except ValidationError as exc:
@@ -2445,14 +2601,24 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
     _WARNING_LOG_SCAN_LIMIT = settings.EVAL_TASK_WARNING_LOG_SCAN_LIMIT
 
     @validated_request(
+        manual_parameters=[
+            openapi.Parameter(
+                "eval_task_id",
+                openapi.IN_QUERY,
+                type=openapi.TYPE_STRING,
+                format=openapi.FORMAT_UUID,
+                required=True,
+            )
+        ],
         responses={
+            200: EvalTaskLogsResponseSerializer,
             400: ApiErrorResponseSerializer,
             422: ApiErrorResponseSerializer,
             503: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
-        }
+        },
     )
-    @action(detail=False, methods=["get"])
+    @action(detail=False, methods=["get"], pagination_class=None)
     @_bounded_eval_task_read
     def get_eval_task_logs(self, request, *args, **kwargs):
         try:
@@ -2465,6 +2631,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     "start_time",
                     "end_time",
                     "status",
+                    "failure_reason",
                     "run_type",
                     "row_type",
                 )
@@ -2575,6 +2742,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 # and the fetch that first sees "completed" already carries the
                 # final tallies — no off-by-one-tick stale count.
                 "status": eval_task.status,
+                "failure_reason": eval_task.visible_failure_reason,
                 # Duration is only meaningful for historical runs (which finalize
                 # with an end_time). Continuous tasks never end, so the frontend
                 # hides the Duration card based on this.
@@ -3163,6 +3331,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                     deleted=True,
                     deleted_at=timezone.now(),
                     status=EvalTaskStatus.DELETED,
+                    failure_reason=None,
                 )
 
                 EvalTaskLogger.objects.filter(eval_task_id__in=scoped_task_ids).update(
@@ -3213,7 +3382,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 )
 
             eval_task.status = EvalTaskStatus.PAUSED
-            eval_task.save(update_fields=["status", "updated_at"])
+            eval_task.failure_reason = None
+            eval_task.save(update_fields=["status", "failure_reason", "updated_at"])
 
             # Nudge the running workflow to stop launching new evals immediately.
             # Best-effort: the paused status above is the durable signal the
@@ -3268,7 +3438,8 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 status__in=[EvalEntryStatus.PENDING, EvalEntryStatus.RUNNING],
             ).count()
             eval_task.status = EvalTaskStatus.PENDING
-            eval_task.save(update_fields=["status"])
+            eval_task.failure_reason = None
+            eval_task.save(update_fields=["status", "failure_reason"])
 
             # Pause exits the workflow; resuming starts a fresh run that picks up
             # the remaining pending/running entries.
@@ -3785,6 +3956,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
                 "project_id": queryset.project.id,
                 "project_name": queryset.project.name,
                 "status": queryset.status,
+                "failure_reason": queryset.visible_failure_reason,
                 "filters_applied": queryset.filters,
                 "created_at": queryset.created_at,
                 "evals_applied": evals_rich,

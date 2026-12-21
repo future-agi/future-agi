@@ -136,15 +136,17 @@ export default function RunDialog({
       ? env.benchmarkRelease.repeats
       : null;
   const effectiveTrials = benchmarkLockedRepeats ?? trials;
-  const versions = useEnvironmentVersions(env?.id, { enabled: open });
-  const { data } = versions;
   const versioned = Boolean(env?.versioning?.enabled);
+  const versions = useEnvironmentVersions(env?.id, {
+    enabled: open && versioned,
+  });
+  const { data } = versions;
   // Sealed release compositions have their own run plan; authored readiness
   // requires draft/default pointers that these environments intentionally lack.
   const authored = versioned && !env?.composition;
   const lookupFailed = versioned && versions.isError;
   const versionsReady =
-    !versions.isLoading && (!versioned || (Boolean(data) && !lookupFailed));
+    !versioned || (!versions.isLoading && Boolean(data) && !lookupFailed);
   const { data: drafts } = useDrafts(env?.id, {
     enabled: open && authored,
   });
@@ -748,7 +750,7 @@ export default function RunDialog({
     .find(Boolean);
 
   const body = (close) => {
-    if (versions.isLoading) {
+    if (versioned && versions.isLoading) {
       return (
         <Box role="progressbar" aria-busy="true" aria-label={COPY.loading}>
           {ROW_ORDER.map((piece) => (
@@ -768,6 +770,7 @@ export default function RunDialog({
           severity="warning"
           action={
             <Button
+              variant="outlined"
               size="small"
               color="inherit"
               onClick={() => versions.refetch()}
@@ -780,7 +783,7 @@ export default function RunDialog({
         </RunPlanNote>
       );
     }
-    if (!data) {
+    if (versioned && !data) {
       return (
         <>
           <Typography sx={{ typography: "s2", color: "text.secondary" }}>
@@ -796,22 +799,23 @@ export default function RunDialog({
     return (
       <>
         <Box>
-          {ROW_ORDER.filter(
-            (piece) =>
-              piece !== "agent" || !env?.composition || options.agent.length,
-          ).map((piece) => (
-            <VersionPickerRow
-              key={piece}
-              piece={piece}
-              agentName={agentName}
-              value={selected[piece]}
-              options={options[piece]}
-              unoffered={piece === "agent" ? unoffered : []}
-              disabled={submitting || rerun === "fellBack"}
-              errorText={pickerError === piece ? errorText : null}
-              onChange={(id) => pick(piece, id)}
-            />
-          ))}
+          {versioned &&
+            ROW_ORDER.filter(
+              (piece) =>
+                piece !== "agent" || !env?.composition || options.agent.length,
+            ).map((piece) => (
+              <VersionPickerRow
+                key={piece}
+                piece={piece}
+                agentName={agentName}
+                value={selected[piece]}
+                options={options[piece]}
+                unoffered={piece === "agent" ? unoffered : []}
+                disabled={submitting || rerun === "fellBack"}
+                errorText={pickerError === piece ? errorText : null}
+                onChange={(id) => pick(piece, id)}
+              />
+            ))}
           {lockedVersion && (
             <SplitRow
               lockedVersion={lockedVersion}
@@ -829,6 +833,7 @@ export default function RunDialog({
           {authored && (
             <ReadyToRunSection
               envId={env?.id}
+              isBenchmark={Boolean(env?.benchmarkRelease)}
               picks={picks}
               keys={selectionKeys}
               exclude={askLeftOut}
@@ -982,7 +987,7 @@ export default function RunDialog({
             severity="warning"
             data-testid="rerun-fallback"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {
@@ -1012,7 +1017,7 @@ export default function RunDialog({
             data-testid="run-drafts-note"
             action={
               fixOffered && onReviewChanges && !drafts.stale ? (
-                <Button size="small" onClick={onReviewChanges}>
+                <Button variant="outlined" size="small" onClick={onReviewChanges}>
                   {RUN_PLAN_COPY.reviewChanges}
                 </Button>
               ) : null
@@ -1065,7 +1070,7 @@ export default function RunDialog({
             action={
               // A refused read (4xx) fails the same way again; only a server failure is worth retrying.
               !membersRefused && (
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() =>
@@ -1085,7 +1090,7 @@ export default function RunDialog({
             severity="warning"
             data-testid="run-split-failed"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => splitPlan.refetch()}
@@ -1114,7 +1119,7 @@ export default function RunDialog({
               severity="warning"
               data-testid="run-plan-failed"
               action={
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() => plan.refetch()}

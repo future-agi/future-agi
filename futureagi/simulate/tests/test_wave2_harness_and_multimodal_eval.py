@@ -277,7 +277,7 @@ def test_receipt_reward_enforces_harness_not_run() -> None:
             "call": {"policy_calls": 5, "reward_definition": rl_runs.REWARD_DEFINITION}
         },
     )
-    val, code = rl_runs.receipt_reward(harness_run, receipt_without_cli)
+    val, code = rl_runs.receipt_reward(receipt_without_cli, run=harness_run)
     assert val is None
     assert code == rl_runs.HARNESS_NOT_RUN
 
@@ -298,7 +298,7 @@ def test_receipt_reward_enforces_harness_not_run() -> None:
             }
         },
     )
-    val2, code2 = rl_runs.receipt_reward(harness_run, receipt_with_cli)
+    val2, code2 = rl_runs.receipt_reward(receipt_with_cli, run=harness_run)
     assert val2 == 1.0
     assert code2 is None
 

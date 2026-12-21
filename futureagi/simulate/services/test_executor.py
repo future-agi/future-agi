@@ -560,7 +560,10 @@ from simulate.models import (
 )
 from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.run_test import CreateCallExecution
-from simulate.models.scenarios import run_test_scenario_scope
+from simulate.models.scenarios import (
+    run_test_column_scope,
+    run_test_scenario_scope,
+)
 from simulate.models.simulator_agent import (
     SimulatorAgent,
     run_test_simulator_agent_scope,
@@ -586,6 +589,7 @@ except ImportError:
     ConversationMetricsCalculator = None
     PhoneNumberService = None
     decide_processing_skip = None
+from simulate.services.eval_rate_limit_retry import run_with_rate_limit_retry
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.temporal.activities.xl import (
     PATH_MISSING,
@@ -657,6 +661,145 @@ except ImportError:
 
     def log_and_deduct_cost_for_api_request(*args, **kwargs):
         return None
+
+
+def conversation_presence_signals(
+    call_execution: CallExecution,
+) -> tuple[int, bool, bool]:
+    """Collect transcript coverage data for skip decision logic."""
+    message_count = 0
+    has_agent_message = False
+    has_customer_message = False
+
+    from simulate.utils.speaker_roles import SpeakerRoleResolver
+
+    is_outbound = SpeakerRoleResolver.detect_is_outbound(call_execution)
+
+    if call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT:
+        agent_roles = frozenset({ChatMessageModel.RoleChoices.ASSISTANT})
+        customer_roles = frozenset({ChatMessageModel.RoleChoices.USER})
+        for chat_message in call_execution.chat_messages.all().order_by("created_at"):
+            role_lower = str(getattr(chat_message, "role", "") or "").lower()
+            messages = getattr(chat_message, "messages", None) or []
+            raw_content = getattr(chat_message, "content", None)
+            structured_items = (
+                [item for item in raw_content if isinstance(item, dict)]
+                if isinstance(raw_content, list)
+                else []
+            )
+            if role_lower in agent_roles and structured_items:
+                for item in structured_items:
+                    if item.get("tool_calls"):
+                        has_agent_message = True
+                    elif (
+                        str(item.get("kind") or "").lower()
+                        not in {"system", "tool_call_result"}
+                        and str(item.get("content") or "").strip()
+                    ):
+                        has_agent_message = True
+                message_count += len(messages)
+            else:
+                for message in messages:
+                    message_count += 1
+                    text = str(message or "")
+                    has_content = bool(text.strip())
+                    if has_content and role_lower in agent_roles:
+                        has_agent_message = True
+                    if has_content and role_lower in customer_roles:
+                        has_customer_message = True
+    else:
+        provider = SpeakerRoleResolver.detect_provider(
+            call_execution.provider_call_data,
+            call_metadata=call_execution.call_metadata,
+        )
+        agent_roles, customer_roles = SpeakerRoleResolver.get_skip_decision_role_sets(
+            provider=provider,
+            is_outbound=is_outbound,
+        )
+
+        for role, content in call_execution.transcripts.values_list(
+            "speaker_role", "content"
+        ):
+            message_count += 1
+            role_lower = str(role or "").lower()
+            has_content = bool(content and content.strip())
+            if has_content and role_lower in agent_roles:
+                has_agent_message = True
+            if has_content and role_lower in customer_roles:
+                has_customer_message = True
+
+    return message_count, has_agent_message, has_customer_message
+
+
+MAX_TOOL_CALLS_PER_EVALUATION = 25
+MAX_TOOL_EVAL_CONTEXT_CHARS = 12_000
+MAX_TOOL_EVAL_NEIGHBOR_CALLS = 10
+
+
+def _bound_tool_eval_context(
+    conversation_context: Any, max_chars: int = MAX_TOOL_EVAL_CONTEXT_CHARS
+) -> Any:
+    """Bound conversation context size to keep per-tool-call judge prompts O(1)."""
+    if isinstance(conversation_context, str):
+        if len(conversation_context) <= max_chars:
+            return conversation_context
+        sep = "\n...\n"
+        if max_chars <= len(sep) + 2:
+            return conversation_context[-max_chars:]
+        head_len = max(1, (max_chars - len(sep)) // 3)
+        tail_len = max(1, max_chars - len(sep) - head_len)
+        return (
+            f"{conversation_context[:head_len]}{sep}{conversation_context[-tail_len:]}"
+        )
+    if isinstance(conversation_context, list):
+        kept: list[Any] = []
+        total = 0
+        for item in reversed(conversation_context):
+            item_len = len(str(item))
+            if kept and total + item_len > max_chars:
+                break
+            kept.append(item)
+            total += item_len
+        kept.reverse()
+        return kept
+    return conversation_context
+
+
+def _bound_all_tool_calls(
+    all_tool_calls: list[dict[str, Any]],
+    current_idx: int,
+    window: int = MAX_TOOL_EVAL_NEIGHBOR_CALLS,
+) -> list[dict[str, Any]]:
+    """Return a bounded window of neighboring tool calls centered on current_idx."""
+    if len(all_tool_calls) <= window:
+        return all_tool_calls
+    half = window // 2
+    start = max(0, min(current_idx - half, len(all_tool_calls) - window))
+    return all_tool_calls[start : start + window]
+
+
+def _persist_tool_outputs(call_execution: Any, expected_reset: Any) -> bool:
+    """Persist tool_outputs incrementally, honoring rerun reset guards when active."""
+    if expected_reset is not None and isinstance(call_execution, CallExecution):
+        from simulate.services.scoring_status import locked_call_fields_update
+
+        new_tool_outputs = dict(call_execution.tool_outputs or {})
+
+        def _save_tools(locked: CallExecution) -> None:
+            locked.tool_outputs = new_tool_outputs
+
+        updated_tools = locked_call_fields_update(
+            call_execution.id,
+            _save_tools,
+            update_fields=["tool_outputs"],
+            expected_reset=expected_reset,
+        )
+        if updated_tools is None:
+            return False
+        call_execution.tool_outputs = updated_tools.tool_outputs
+        return True
+    call_execution.save(update_fields=["tool_outputs"])
+    return True
 
 
 class TestExecutor:
@@ -1406,12 +1549,41 @@ class TestExecutor:
             )
             return []
 
+    def prefetch_row_data(
+        self, row_ids: list[Any] | tuple[Any, ...] | set[Any]
+    ) -> dict[str, tuple[dict[str, Any], str | None]]:
+        """Bulk-load dataset row metadata and cell values in two queries."""
+        unique_ids = list(dict.fromkeys(row_id for row_id in row_ids if row_id))
+        if not unique_ids:
+            return {}
+        dataset_by_row: dict[str, str | None] = {}
+        for found_row_id, dataset_id in Row.objects.filter(
+            id__in=unique_ids
+        ).values_list("id", "dataset_id"):
+            dataset_by_row[str(found_row_id)] = (
+                str(dataset_id) if dataset_id is not None else None
+            )
+        if not dataset_by_row:
+            return {}
+        cells_by_row: dict[str, dict[str, Any]] = {rid: {} for rid in dataset_by_row}
+        for cell_row_id, column_name, cell_value in (
+            Cell.objects.filter(row_id__in=unique_ids)
+            .select_related("column")
+            .values_list("row_id", "column__name", "value")
+        ):
+            rid = str(cell_row_id)
+            if rid in cells_by_row:
+                cells_by_row[rid][column_name] = cell_value
+        return {rid: (cells_by_row[rid], dataset_by_row[rid]) for rid in dataset_by_row}
+
     def _get_row_data_and_generate_prompt(
         self,
         row_id: str,
         base_prompt: str,
         agent_version: AgentVersion | None,
         call_type: str | None = None,
+        *,
+        prefetched_rows: dict[str, tuple[dict[str, Any], str | None]] | None = None,
     ) -> dict[str, Any]:
         """
         Get row data from dataset and generate dynamic prompt
@@ -1424,17 +1596,16 @@ class TestExecutor:
             Dict containing row data and dynamic prompt
         """
         try:
-            # Get the row
-            row = Row.objects.get(id=row_id)
-
-            # Get all cells for this row
-            cells = Cell.objects.filter(row=row)
-            row_data = {}
-
-            # Build row data dictionary
-            for cell in cells:
-                column_name = cell.column.name
-                row_data[column_name] = cell.value
+            row_key = str(row_id)
+            if prefetched_rows is not None and row_key in prefetched_rows:
+                row_data, dataset_id_str = prefetched_rows[row_key]
+            else:
+                row = Row.objects.only("id", "dataset_id").get(id=row_id)
+                dataset_id_str = (
+                    str(row.dataset_id) if row.dataset_id is not None else None
+                )
+                cells = Cell.objects.filter(row=row).select_related("column")
+                row_data = {cell.column.name: cell.value for cell in cells}
 
             # Generate dynamic prompt by substituting variables
             dynamic_prompt = self._generate_dynamic_prompt(
@@ -1445,7 +1616,7 @@ class TestExecutor:
                 "row_data": row_data,
                 "dynamic_prompt": dynamic_prompt,
                 "row_id": row_id,
-                "dataset_id": str(row.dataset.id),
+                "dataset_id": dataset_id_str,
             }
 
         except Exception as e:
@@ -3423,100 +3594,164 @@ class TestExecutor:
             Dict containing cancellation status
         """
         try:
-            test_execution_record = TestExecution.objects.filter(
-                id=test_execution_id
-            ).get()
-
-            logger.info(f"Cancelling test execution {test_execution_record.id}")
-
-            # 1. Cancel all CreateCallExecution records (prevents new calls from being created)
-            create_call_executions = CreateCallExecution.objects.filter(
-                call_execution__test_execution=test_execution_record,
-                status__in=[
-                    CreateCallExecution.CallStatus.PENDING,
-                    CreateCallExecution.CallStatus.REGISTERED,
-                ],
+            from simulate.services.call_rerun import (
+                EVAL_ONLY_PRIOR_STATUS_KEY,
+                EVAL_ONLY_RERUN_ID_KEY,
+                clear_eval_only_rerun_stamps,
             )
 
-            cancelled_create_calls = create_call_executions.update(
-                status=CreateCallExecution.CallStatus.CANCELLED
+            call_phase_statuses = (
+                CallExecution.CallStatus.PENDING,
+                CallExecution.CallStatus.REGISTERED,
+                CallExecution.CallStatus.ONGOING,
             )
+
+            with transaction.atomic():
+                test_execution_record = (
+                    TestExecution.no_workspace_objects.select_for_update()
+                    .filter(id=test_execution_id)
+                    .first()
+                )
+                if test_execution_record is None:
+                    raise TestExecution.DoesNotExist(
+                        f"TestExecution {test_execution_id} not found"
+                    )
+
+                logger.info(f"Cancelling test execution {test_execution_record.id}")
+
+                locked_calls = list(
+                    CallExecution.objects.select_for_update()
+                    .filter(
+                        Q(
+                            test_execution=test_execution_record,
+                            status__in=call_phase_statuses,
+                        )
+                        | Q(
+                            test_execution=test_execution_record,
+                            call_metadata__has_any_keys=[
+                                EVAL_ONLY_RERUN_ID_KEY,
+                                EVAL_ONLY_PRIOR_STATUS_KEY,
+                            ],
+                        )
+                    )
+                    .order_by("id")
+                )
+
+                active_calls = [
+                    call for call in locked_calls if call.status in call_phase_statuses
+                ]
+                cancel_ids = [
+                    call.id
+                    for call in locked_calls
+                    if call.status in call_phase_statuses
+                    or (
+                        call.status == CallExecution.CallStatus.ANALYZING
+                        and isinstance(call.call_metadata, dict)
+                        and EVAL_ONLY_RERUN_ID_KEY in call.call_metadata
+                    )
+                ]
+                locked_ids = [call.id for call in locked_calls]
+
+                # 1. Cancel all CreateCallExecution records
+                cancelled_create_calls = CreateCallExecution.objects.filter(
+                    call_execution__test_execution=test_execution_record,
+                    status__in=[
+                        CreateCallExecution.CallStatus.PENDING,
+                        CreateCallExecution.CallStatus.REGISTERED,
+                    ],
+                ).update(status=CreateCallExecution.CallStatus.CANCELLED)
+                logger.info(
+                    f"Cancelled {cancelled_create_calls} pending "
+                    "CreateCallExecution records"
+                )
+
+                # 2. Cancel locked CallExecution rows and strip eval-only stamps
+                cancelled_calls = (
+                    CallExecution.objects.filter(id__in=cancel_ids).update(
+                        status=CallExecution.CallStatus.CANCELLED,
+                        ended_reason="Cancelled by user",
+                    )
+                    if cancel_ids
+                    else 0
+                )
+                if locked_ids:
+                    clear_eval_only_rerun_stamps(
+                        CallExecution.objects.filter(id__in=locked_ids)
+                    )
+
+                # 3. Update TestExecution status, unless the run has finished meanwhile:
+                # its outcome and completion time stay as they are.
+                now = timezone.now()
+                cancelled_status = TestExecution.ExecutionStatus.CANCELLED
+                if test_execution_record.status not in (
+                    TestExecution.ExecutionStatus.COMPLETED,
+                    TestExecution.ExecutionStatus.FAILED,
+                ):
+                    update_fields: list[str] = []
+                    if test_execution_record.status != cancelled_status:
+                        test_execution_record.status = cancelled_status
+                        test_execution_record.completed_at = now
+                        test_execution_record.picked_up_by_executor = False
+                        update_fields = [
+                            "status",
+                            "completed_at",
+                            "picked_up_by_executor",
+                        ]
+                    exec_meta = (
+                        dict(test_execution_record.execution_metadata)
+                        if isinstance(test_execution_record.execution_metadata, dict)
+                        else {}
+                    )
+                    if "active_rerun_workflow_id" in exec_meta:
+                        # Keep any in-flight eval_only_rerun_claim intact so Tx2
+                        # matches its token and observes CANCELLED.
+                        exec_meta.pop("active_rerun_workflow_id", None)
+                        test_execution_record.execution_metadata = exec_meta
+                        update_fields.append("execution_metadata")
+                    if update_fields:
+                        test_execution_record.updated_at = now
+                        update_fields.append("updated_at")
+                        test_execution_record.save(update_fields=update_fields)
+                if cancelled_calls or test_execution_record.status == cancelled_status:
+                    # Queryset writes fire no post_save; tell open Run views.
+                    from simulate.utils.websocket_notifications import (
+                        schedule_test_execution_update,
+                    )
+
+                    schedule_test_execution_update(test_execution_record.id)
+
+            test_execution_record.refresh_from_db()
             logger.info(
-                f"Cancelled {cancelled_create_calls} pending CreateCallExecution records"
+                f"Successfully cancelled test execution {test_execution_record.id} "
+                f"({cancelled_calls} calls)"
             )
 
-            # 2. Cancel all active CallExecution records
-            call_executions = CallExecution.objects.filter(
-                test_execution=test_execution_record,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.REGISTERED,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-            )
-            # Read once: update() below clears the queryset's cache, and the calls it
-            # cancels no longer match, so iterating it again would end no provider call.
-            active_calls = list(call_executions)
-
-            # Release phone numbers for outbound calls before cancelling (if phone was acquired)
-
+            # Release phone numbers and end provider calls post-commit for
+            # call-phase calls only (never holding DB locks across external I/O).
+            failed_cancellations = 0
             for call_execution in active_calls:
                 try:
-                    is_outbound = (
-                        call_execution.call_metadata.get("call_direction") == "outbound"
+                    call_meta = (
+                        call_execution.call_metadata
+                        if isinstance(call_execution.call_metadata, dict)
+                        else {}
                     )
+                    is_outbound = call_meta.get("call_direction") == "outbound"
                     if is_outbound:
-                        # Only release if phone was actually acquired (check if phone_id exists in metadata)
-                        simulation_phone_id = call_execution.call_metadata.get(
-                            "simulation_phone_id"
-                        )
+                        simulation_phone_id = call_meta.get("simulation_phone_id")
                         if simulation_phone_id:
                             PhoneNumberService.release_phone_number(simulation_phone_id)
                             logger.info(
-                                f"Released phone number for cancelled call {call_execution.id}"
+                                f"Released phone number for cancelled call "
+                                f"{call_execution.id}"
                             )
                 except Exception as e:
                     logger.error(
-                        f"Error releasing phone for cancelled call {call_execution.id}: {str(e)}"
+                        f"Error releasing phone for cancelled call "
+                        f"{call_execution.id}: {str(e)}"
                     )
 
-            cancelled_calls = 0
-            failed_cancellations = 0
-            call_executions.update(
-                status=CallExecution.CallStatus.CANCELLED,
-                ended_reason="Cancelled by user",
-            )
-
-            logger.info(
-                f"Cancelled {cancelled_calls} CallExecution records, {failed_cancellations} failed"
-            )
-
-            # 3. Update TestExecution status, unless the run has finished meanwhile:
-            # its outcome and completion time stay as they are.
-            now = timezone.now()
-            TestExecution.no_workspace_objects.filter(
-                id=test_execution_record.id
-            ).exclude(
-                status__in=[
-                    TestExecution.ExecutionStatus.COMPLETED,
-                    TestExecution.ExecutionStatus.FAILED,
-                    TestExecution.ExecutionStatus.CANCELLED,
-                ]
-            ).update(
-                status=TestExecution.ExecutionStatus.CANCELLED,
-                completed_at=now,
-                picked_up_by_executor=False,
-                updated_at=now,
-            )
-            test_execution_record.refresh_from_db()
-
-            logger.info(
-                f"Successfully cancelled test execution {test_execution_record.id}"
-            )
-
-            for call_execution in active_calls:
                 try:
-                    # If call has a service_provider_call_id and is ongoing, try to cancel it via API
                     if call_execution.service_provider_call_id:
                         try:
                             provider_payload = None
@@ -3532,13 +3767,14 @@ class TestExecutor:
                                 EndCallInput(provider_call_payload=provider_payload)
                             )
                             logger.info(
-                                f"Cancelled provider call {call_execution.service_provider_call_id}"
+                                f"Cancelled provider call "
+                                f"{call_execution.service_provider_call_id}"
                             )
                         except Exception as e:
                             logger.warning(
-                                f"Failed to cancel provider call {call_execution.service_provider_call_id}: {str(e)}"
+                                f"Failed to cancel provider call "
+                                f"{call_execution.service_provider_call_id}: {str(e)}"
                             )
-                            # Continue anyway to mark as cancelled in database
 
                 except Exception as e:
                     logger.error(
@@ -3955,6 +4191,17 @@ class TestExecutor:
                     call_execution.vapi_cost_cents = int(
                         float(cost_breakdown.get("vapi", 0)) * 100
                     )
+
+                from simulate.services.voice_billing import (
+                    SYSTEM_ENGINE_COSTS_METADATA_KEY,
+                )
+
+                cost_meta = dict(call_execution.call_metadata or {})
+                if not is_outbound:
+                    cost_meta[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+                else:
+                    cost_meta.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
+                call_execution.call_metadata = cost_meta
 
                 # Store analysis and evaluation data
                 if call_data.analysis_data.get(self.system_voice_provider):
@@ -4554,6 +4801,7 @@ class TestExecutor:
                 from simulate.services.voice_billing import (
                     billable_voice_sim_minutes,
                     billable_voice_sim_seconds,
+                    emit_native_voice_model_usage,
                 )
 
                 billable_secs = billable_voice_sim_seconds(
@@ -4562,7 +4810,13 @@ class TestExecutor:
                 billable_mins = billable_voice_sim_minutes(
                     call_execution.duration_seconds
                 )
-                if billable_secs > 0 and billable_mins > 0:
+                if (
+                    billable_secs > 0
+                    and billable_mins > 0
+                    and emit is not None
+                    and UsageEvent is not None
+                    and BillingEventType is not None
+                ):
                     emit(
                         UsageEvent(
                             event_id=voice_call_usage_event_id(call_execution),
@@ -4579,6 +4833,23 @@ class TestExecutor:
                             },
                         )
                     )
+                if billable_secs > 0:
+                    try:
+                        model_usage_emitted = emit_native_voice_model_usage(
+                            call_execution,
+                            org_id=str(organization.id),
+                        )
+                        if not model_usage_emitted:
+                            logger.warning(
+                                "native_voice_model_usage_not_emitted",
+                                call_execution_id=str(call_execution.id),
+                                org_id=str(organization.id),
+                            )
+                    except Exception:
+                        logger.exception(
+                            "native_voice_model_usage_emit_failed",
+                            call_execution_id=str(call_execution.id),
+                        )
             except Exception:
                 pass
 
@@ -4840,15 +5111,47 @@ class TestExecutor:
                                     f"All evaluations completed for call {call_execution_locked.id} "
                                     f"({len(expected_eval_configs)} eval configs)"
                                 )
-
+                                settled = False
                                 if not skip_status_update:
                                     # Check if all calls in this test_execution have eval_completed = True
-                                    self._check_and_update_test_execution_completion(
+                                    check_completion = (
+                                        self._check_and_update_test_execution_completion
+                                    )
+                                    settled = check_completion(
                                         call_execution_locked.test_execution_id
+                                    )
+                                if not settled:
+                                    from simulate.utils.websocket_notifications import (
+                                        EnvironmentUpdateResource,
+                                        schedule_environment_update,
+                                    )
+
+                                    schedule_environment_update(
+                                        organization_id=run_test.organization_id,
+                                        workspace_id=run_test.workspace_id,
+                                        resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                                        run_test_id=run_test.id,
+                                        test_execution_id=call_execution_locked.test_execution_id,
+                                        call_execution_id=call_execution_locked.id,
+                                        state=str(call_execution_locked.status),
                                     )
                         else:
                             self._mark_summary_out_of_date(
                                 call_execution_locked.test_execution_id
+                            )
+                            from simulate.utils.websocket_notifications import (
+                                EnvironmentUpdateResource,
+                                schedule_environment_update,
+                            )
+
+                            schedule_environment_update(
+                                organization_id=run_test.organization_id,
+                                workspace_id=run_test.workspace_id,
+                                resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                                run_test_id=run_test.id,
+                                test_execution_id=call_execution_locked.test_execution_id,
+                                call_execution_id=call_execution_locked.id,
+                                state=str(call_execution_locked.status),
                             )
                 except Exception as e:
                     # If select_for_update fails (e.g., outside transaction), fall back to regular update
@@ -4893,12 +5196,44 @@ class TestExecutor:
                                 f"All evaluations completed for call {call_execution.id} "
                                 f"({len(expected_eval_configs)} eval configs) - fallback path"
                             )
+                            settled = False
                             if not skip_status_update:
-                                self._check_and_update_test_execution_completion(
-                                    call_execution.test_execution_id
+                                settled = (
+                                    self._check_and_update_test_execution_completion(
+                                        call_execution.test_execution_id
+                                    )
+                                )
+                            if not settled:
+                                from simulate.utils.websocket_notifications import (
+                                    EnvironmentUpdateResource,
+                                    schedule_environment_update,
+                                )
+
+                                schedule_environment_update(
+                                    organization_id=run_test.organization_id,
+                                    workspace_id=run_test.workspace_id,
+                                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                                    run_test_id=run_test.id,
+                                    test_execution_id=call_execution.test_execution_id,
+                                    call_execution_id=call_execution.id,
+                                    state=str(call_execution.status),
                                 )
                     else:
                         self._mark_summary_out_of_date(call_execution.test_execution_id)
+                        from simulate.utils.websocket_notifications import (
+                            EnvironmentUpdateResource,
+                            schedule_environment_update,
+                        )
+
+                        schedule_environment_update(
+                            organization_id=run_test.organization_id,
+                            workspace_id=run_test.workspace_id,
+                            resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                            run_test_id=run_test.id,
+                            test_execution_id=call_execution.test_execution_id,
+                            call_execution_id=call_execution.id,
+                            state=str(call_execution.status),
+                        )
             else:
                 logger.debug(
                     f"Not all eval configs completed for call {call_execution.id}. "
@@ -4981,6 +5316,14 @@ class TestExecutor:
                             self._finalize_run_cost_after_commit, test_execution_id
                         ),
                         robust=True,
+                    )
+                    from simulate.utils.websocket_notifications import (
+                        schedule_test_execution_update,
+                    )
+
+                    schedule_test_execution_update(
+                        test_execution_id,
+                        state=TestExecution.ExecutionStatus.CANCELLED,
                     )
                     return True
 
@@ -5086,6 +5429,9 @@ class TestExecutor:
                 organization_id=execution.run_test.organization_id,
                 run_test_id=str(execution.run_test_id),
                 test_execution_id=str(execution.id),
+                workspace_id=execution.run_test.workspace_id,
+                status=str(execution.status),
+                publish_environment=True,
             )
             harness_job = (
                 HostedHarnessJob.no_workspace_objects.filter(
@@ -5757,53 +6103,7 @@ class TestExecutor:
         call_execution: CallExecution,
     ) -> tuple[int, bool, bool]:
         """Collect transcript coverage data for skip decision logic."""
-        message_count = 0
-        has_agent_message = False
-        has_customer_message = False
-
-        from simulate.utils.speaker_roles import SpeakerRoleResolver
-
-        is_outbound = SpeakerRoleResolver.detect_is_outbound(call_execution)
-
-        if call_execution.simulation_call_type == CallExecution.SimulationCallType.TEXT:
-            agent_roles = frozenset({ChatMessageModel.RoleChoices.ASSISTANT})
-            customer_roles = frozenset({ChatMessageModel.RoleChoices.USER})
-            for chat_message in call_execution.chat_messages.all().order_by(
-                "created_at"
-            ):
-                role_lower = str(getattr(chat_message, "role", "") or "").lower()
-                messages = getattr(chat_message, "messages", None) or []
-                for message in messages:
-                    message_count += 1
-                    text = str(message or "")
-                    has_content = bool(text.strip())
-                    if has_content and role_lower in agent_roles:
-                        has_agent_message = True
-                    if has_content and role_lower in customer_roles:
-                        has_customer_message = True
-        else:
-            provider = SpeakerRoleResolver.detect_provider(
-                call_execution.provider_call_data
-            )
-            agent_roles, customer_roles = (
-                SpeakerRoleResolver.get_skip_decision_role_sets(
-                    provider=provider,
-                    is_outbound=is_outbound,
-                )
-            )
-
-            for role, content in call_execution.transcripts.values_list(
-                "speaker_role", "content"
-            ):
-                message_count += 1
-                role_lower = str(role or "").lower()
-                has_content = bool(content and content.strip())
-                if has_content and role_lower in agent_roles:
-                    has_agent_message = True
-                if has_content and role_lower in customer_roles:
-                    has_customer_message = True
-
-        return message_count, has_agent_message, has_customer_message
+        return conversation_presence_signals(call_execution)
 
     def _get_call_transcript_data(self, call_execution, url_save_only=False):
         """
@@ -5850,14 +6150,33 @@ class TestExecutor:
                     assistant_chat_transcript_text = []
 
                     # Add context information at the beginning for evaluation agent
+                    from simulate.services.call_metadata_prompts import (
+                        resolve_call_metadata_prompt,
+                    )
+
                     context_info = []
-                    if call_execution.call_metadata.get("agent_description"):
-                        context_info.append(
-                            f"AGENT PROMPT: {call_execution.call_metadata.get('agent_description')}"
+                    exec_meta = (
+                        getattr(
+                            call_execution.test_execution, "execution_metadata", None
                         )
-                    if call_execution.call_metadata.get("dynamic_prompt"):
+                        if call_execution.test_execution_id
+                        else None
+                    )
+                    agent_desc = resolve_call_metadata_prompt(
+                        call_execution.call_metadata,
+                        "agent_description",
+                        execution_metadata=exec_meta,
+                    )
+                    if agent_desc:
+                        context_info.append(f"AGENT PROMPT: {agent_desc}")
+                    dyn_prompt = resolve_call_metadata_prompt(
+                        call_execution.call_metadata,
+                        "dynamic_prompt",
+                        execution_metadata=exec_meta,
+                    )
+                    if dyn_prompt:
                         context_info.append(
-                            f"SIMULATOR AGENT PROMPT USED: {call_execution.call_metadata.get('dynamic_prompt')}"
+                            f"SIMULATOR AGENT PROMPT USED: {dyn_prompt}"
                         )
                     if call_execution.call_metadata.get("language"):
                         context_info.append(
@@ -5912,7 +6231,8 @@ class TestExecutor:
                         )
 
                         eval_provider = SpeakerRoleResolver.detect_provider(
-                            call_execution.provider_call_data
+                            call_execution.provider_call_data,
+                            call_metadata=call_execution.call_metadata,
                         )
                         eval_is_outbound = SpeakerRoleResolver.detect_is_outbound(
                             call_execution
@@ -6263,7 +6583,11 @@ class TestExecutor:
                         column_scenario_name = None
                         try:
                             column = Column.objects.select_related("dataset").get(
-                                id=value, deleted=False
+                                run_test_column_scope(
+                                    call_execution.test_execution.run_test
+                                ),
+                                id=value,
+                                deleted=False,
                             )
                             column_name = column.name
                             if column.dataset:
@@ -6406,22 +6730,46 @@ class TestExecutor:
             payer = top_up_payer(
                 (call_execution.eval_outputs or {}).get(str(eval_config.id))
             )
-            eval_result = run_eval_func(
-                config=config,
-                mappings=updated_mapping,
-                template=eval_template,
-                org=organization,
-                model=eval_config.model,
-                kb_id=resolve_eval_config_kb_id(eval_config),
-                error_localizer=eval_config.error_localizer and not check_run,
-                workspace=call_execution.test_execution.run_test.workspace,
-                source=source,
-                call_context=_call_context,
-                on_billed=partial(
-                    accrue_run_eval_cost,
-                    call_execution.test_execution_id,
-                    **({"top_up_for": payer} if payer else {}),
+            retry_reset = getattr(self, "_eval_expected_reset", None)
+
+            def _still_this_attempt() -> bool:
+                # A rerun reset while waiting owns the slot now; this attempt
+                # stops and its refusal write is dropped by the reset check.
+                from simulate.services.scoring_status import (
+                    _attempt_matches_locked,
+                    mark_eval_progress,
+                )
+
+                if retry_reset is not None and not _attempt_matches_locked(
+                    call_execution.id, retry_reset
+                ):
+                    return False
+                if isinstance(call_execution, CallExecution):
+                    mark_eval_progress(call_execution, expected_reset=retry_reset)
+                return True
+
+            eval_result = run_with_rate_limit_retry(
+                partial(
+                    run_eval_func,
+                    config=config,
+                    mappings=updated_mapping,
+                    template=eval_template,
+                    org=organization,
+                    model=eval_config.model,
+                    kb_id=resolve_eval_config_kb_id(eval_config),
+                    error_localizer=eval_config.error_localizer and not check_run,
+                    workspace=call_execution.test_execution.run_test.workspace,
+                    source=source,
+                    call_context=_call_context,
+                    on_billed=partial(
+                        accrue_run_eval_cost,
+                        call_execution.test_execution_id,
+                        **({"top_up_for": payer} if payer else {}),
+                    ),
                 ),
+                before_retry=_still_this_attempt,
+                call_execution_id=str(call_execution.id),
+                eval_config_id=str(eval_config.id),
             )
 
             if isinstance(eval_result, str):
@@ -6481,11 +6829,12 @@ class TestExecutor:
                             f"Error triggering error localization for evaluation {eval_config.id}: {str(e)}"
                         )
 
-                eval_config.status = StatusType.COMPLETED.value
-                # Only the status: this instance was loaded before grading
-                # began, so a full save would write back a removal or rename
-                # made while the eval was running.
-                eval_config.save(update_fields=["status", "updated_at"])
+                if getattr(eval_config, "status", None) != StatusType.COMPLETED.value:
+                    eval_config.status = StatusType.COMPLETED.value
+                    # Only the status: this instance was loaded before grading
+                    # began, so a full save would write back a removal or rename
+                    # made while the eval was running.
+                    eval_config.save(update_fields=["status", "updated_at"])
 
                 logger.info(f"Successfully completed evaluation {eval_config.id}")
             else:
@@ -6567,8 +6916,10 @@ class TestExecutor:
             if not stored_err and expected_reset is not None:
                 return
 
-            eval_config.status = StatusType.FAILED.value
-            eval_config.save(update_fields=["status", "updated_at"])
+            if getattr(eval_config, "status", None) != StatusType.FAILED.value:
+                eval_config.status = StatusType.FAILED.value
+                eval_config.save(update_fields=["status", "updated_at"])
+
             raise
 
     def _aggregate_tool_columns_to_test_execution(self, test_execution):
@@ -6723,6 +7074,23 @@ class TestExecutor:
             call_execution: CallExecution instance
             test_execution: TestExecution instance
         """
+        expected_reset = getattr(self, "_eval_expected_reset", None)
+        livekit: bool | None = None
+        running: dict[str, Any] | None = None
+
+        def persist_outputs() -> bool:
+            nonlocal running
+            if livekit is False:
+                return _persist_tool_outputs(call_execution, expected_reset)
+            # Never clean up another worker's placeholders before claiming.
+            if running is None or not store_livekit_tools(
+                call_execution, expected_reset=reset, running=running
+            ):
+                return False
+            # The next write must match the last successful checkpoint.
+            running = dict(call_execution.tool_outputs)
+            return True
+
         try:
             # Check if tool evaluation is enabled for this run test
             if not test_execution.run_test.enable_tool_evaluation:
@@ -6731,8 +7099,24 @@ class TestExecutor:
                 )
                 return
 
-            # Skip if no service_provider_call_id
-            if (
+            from simulate.services.livekit_tool_evaluation import (
+                is_livekit_voice_call,
+                livekit_tool_input,
+                prepare_livekit_tools,
+                store_livekit_tools,
+            )
+
+            livekit = is_livekit_voice_call(call_execution, test_execution)
+            if livekit:
+                prepared = livekit_tool_input(
+                    call_execution,
+                    test_execution,
+                    expected_reset,
+                )
+                if prepared is None:
+                    return
+                reset, messages = prepared
+            elif (
                 call_execution.simulation_call_type
                 != CallExecution.SimulationCallType.TEXT
                 and not call_execution.service_provider_call_id
@@ -6751,23 +7135,14 @@ class TestExecutor:
 
             # Get API key and customer info from agent definition for customer call evaluation
             agent_definition = test_execution.run_test.agent_definition
-            selected_version = test_execution.agent_version
-            agent_version = None
-            if not selected_version:
-                agent_version = agent_definition.latest_version
-            else:
-                agent_version = agent_definition.get_version(selected_version.id)
-
-            # A harness `AgentDefinition` has no `AgentVersion`, so
-            # `latest_version` is None. Only the voice branch reads
-            # `snapshot`, and it already treats `{}` as absent.
-            snapshot = agent_version.configuration_snapshot if agent_version else {}
-            # Check if this is a TEXT (chat) agent
             agent_type = agent_definition.agent_type
             is_text_agent = agent_type == AgentDefinition.AgentTypeChoices.TEXT
 
             # Handle TEXT (chat) agents differently
-            if is_text_agent:
+            if livekit:
+                call_data = agent.evaluate_tool_calls(messages)
+                tool_calls_data = call_data["tool_calls_data"]
+            elif is_text_agent:
                 logger.info("Processing TEXT agent - using chat session data")
 
                 # Get chat data from database (ChatMessageModel)
@@ -6780,6 +7155,13 @@ class TestExecutor:
                 # Extract tool calls from chat messages
                 tool_calls_data = agent._extract_tool_calls(call_data)
             else:
+                selected_version = test_execution.agent_version
+                agent_version = (
+                    agent_definition.get_version(selected_version.id)
+                    if selected_version
+                    else agent_definition.latest_version
+                )
+                snapshot = agent_version.configuration_snapshot if agent_version else {}
                 if not snapshot:
                     logger.info(
                         f"Skipping tool evaluation for voice call {call_execution.id} - "
@@ -6894,7 +7276,10 @@ class TestExecutor:
                 if not call_execution.evaluation_data:
                     call_execution.evaluation_data = {}
                 call_execution.evaluation_data["tool_column_order"] = []
-                call_execution.save(update_fields=["evaluation_data"])
+                if livekit:
+                    store_livekit_tools(call_execution, expected_reset=reset)
+                else:
+                    call_execution.save(update_fields=["evaluation_data"])
                 return
 
             # Initialize tool_outputs if it doesn't exist
@@ -6978,6 +7363,20 @@ class TestExecutor:
                     # Store in call's column_order (for aggregation/verification later)
                     call_column_order.append(column_def)
 
+                    if idx >= MAX_TOOL_CALLS_PER_EVALUATION:
+                        call_execution.tool_outputs[tool_eval_id] = {
+                            "value": "Skipped",
+                            "reason": (
+                                f"Skipped: exceeded max {MAX_TOOL_CALLS_PER_EVALUATION}"
+                                " tool calls per call"
+                            ),
+                            "type": "Pass/Fail",
+                            "name": column_name,
+                            "error": False,
+                            "status": "skipped",
+                        }
+                        continue
+
                     # Store mapping for second phase
                     tool_eval_ids_map[idx] = {
                         "tool_eval_id": tool_eval_id,
@@ -7004,7 +7403,7 @@ class TestExecutor:
 
             # Merge new tool columns into the locked row's execution_metadata
             # so concurrent keys and columns are never overwritten.
-            if new_tool_columns:
+            if new_tool_columns and not livekit:
                 append_tool_columns_to_execution_metadata(
                     test_execution, new_tool_columns
                 )
@@ -7016,11 +7415,21 @@ class TestExecutor:
             call_execution.evaluation_data["tool_column_order"] = call_column_order
 
             # Save call_execution with tool_outputs and evaluation_data
-            call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
+            if livekit:
+                if not prepare_livekit_tools(
+                    call_execution, test_execution, new_tool_columns, reset
+                ):
+                    return
+                running = dict(call_execution.tool_outputs)
+            else:
+                call_execution.save(update_fields=["tool_outputs", "evaluation_data"])
 
             # PHASE 2: Now run the evaluations and update status to "completed" or "error"
             from simulate.services.scoring_status import mark_eval_progress
 
+            bounded_context = _bound_tool_eval_context(
+                call_data.get("conversation_context")
+            )
             for idx, tool_eval_info in tool_eval_ids_map.items():
                 try:
                     tool_eval_id = tool_eval_info["tool_eval_id"]
@@ -7074,6 +7483,8 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not persist_outputs():
+                            return
                         continue
 
                     if api_call_log_row.status != APICallStatusChoices.PROCESSING.value:
@@ -7088,6 +7499,8 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not persist_outputs():
+                            return
                         continue
 
                     # Each tool call is its own slow model call, so the job
@@ -7110,8 +7523,8 @@ class TestExecutor:
                     # Now run the evaluation for this specific tool call
                     evaluation = agent._evaluate_single_tool_call(
                         tool_call=tool_call,
-                        conversation_context=call_data["conversation_context"],
-                        all_tool_calls=tool_calls_data,
+                        conversation_context=bounded_context,
+                        all_tool_calls=_bound_all_tool_calls(tool_calls_data, idx),
                     )
 
                     # Store result for this individual tool call in tool_outputs with status "completed"
@@ -7152,6 +7565,8 @@ class TestExecutor:
                             "simulate_tool_eval_cost_accrual_failed",
                             test_execution_id=str(test_execution.id),
                         )
+                    if not persist_outputs():
+                        return
 
                 except Exception as e:
                     logger.error(
@@ -7174,30 +7589,14 @@ class TestExecutor:
                             "error": True,
                             "status": "failed",
                         }
+                        if not persist_outputs():
+                            return
 
-            # Save all results in tool_outputs
-            expected_reset = getattr(self, "_eval_expected_reset", None)
-            if expected_reset is not None and isinstance(call_execution, CallExecution):
-                from simulate.services.scoring_status import locked_call_fields_update
-
-                new_tool_outputs = dict(call_execution.tool_outputs or {})
-
-                def _save_tools(locked: CallExecution) -> None:
-                    locked.tool_outputs = new_tool_outputs
-
-                updated_tools = locked_call_fields_update(
-                    call_execution.id,
-                    _save_tools,
-                    update_fields=["tool_outputs"],
-                    expected_reset=expected_reset,
-                )
-                if updated_tools is None:
-                    return
-                call_execution.tool_outputs = updated_tools.tool_outputs
-            else:
-                call_execution.save(update_fields=["tool_outputs"])
+            # Final persistence in case no per-item save ran (e.g. all skipped)
+            if not persist_outputs():
+                return
             logger.info(
-                f"Successfully completed tool evaluation for call {call_execution.id} - evaluated {len(tool_calls_data)} tool call(s)"
+                f"Successfully completed tool evaluation for call {call_execution.id} - evaluated {len(tool_eval_ids_map)} tool call(s)"
             )
 
         except Exception as e:
@@ -7205,7 +7604,25 @@ class TestExecutor:
                 f"Error in _run_tool_evaluation for call {call_execution.id}: {str(e)}"
             )
             traceback.print_exc()
-            # Error is logged but we don't store partial results - evaluation just skipped for this call
+            if isinstance(getattr(call_execution, "tool_outputs", None), dict):
+                changed = False
+                for key, entry in call_execution.tool_outputs.items():
+                    if isinstance(entry, dict) and entry.get("status") == "running":
+                        # Keep the last persisted claim intact for the guarded write.
+                        entry = call_execution.tool_outputs[key] = dict(entry)
+                        entry["value"] = ""
+                        entry["reason"] = failed_evaluation_reason(e)
+                        entry["error"] = True
+                        entry["status"] = "failed"
+                        changed = True
+                if changed:
+                    try:
+                        persist_outputs()
+                    except Exception:
+                        logger.exception(
+                            "simulate_tool_evaluation_abort_persist_failed",
+                            call_execution_id=str(call_execution.id),
+                        )
 
 
 @temporal_activity(
@@ -7229,6 +7646,7 @@ def _run_simulate_evaluations_task(
         skip_existing: If True, skip evaluations that already exist for this call execution
         expected_reset: Optional call attempt reset token; when supplied, writes are declined if a rerun reset occurred
     """
+    org_id: str | None = None
     try:
         close_old_connections()
         logger.info(
@@ -7238,6 +7656,11 @@ def _run_simulate_evaluations_task(
             "test_execution",
             "test_execution__run_test",
         ).get(id=call_execution_id)
+        run_test = getattr(
+            getattr(call_execution, "test_execution", None), "run_test", None
+        )
+        raw_org = getattr(run_test, "organization_id", None)
+        org_id = str(raw_org) if raw_org else None
 
         # Evaluation only needs transcript/eval helpers. Initializing the
         # configured voice provider here makes otherwise provider-neutral
@@ -7261,6 +7684,17 @@ def _run_simulate_evaluations_task(
         traceback.print_exc()
         return False
     finally:
+        if org_id:
+            try:
+                from simulate.services.eval_grading_fairness import (
+                    on_grading_job_finished,
+                )
+
+                on_grading_job_finished(org_id, str(call_execution_id))
+            except Exception as release_err:
+                logger.warning(
+                    f"Error releasing grading fairness slot for {call_execution_id}: {release_err}"
+                )
         close_old_connections()
 
 
@@ -7296,7 +7730,7 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         dict: Summary of dispatched tasks
     """
 
-    results = {
+    results: dict[str, Any] = {
         "dispatched_tasks": [],
         "total_call_executions": 0,
         "total_eval_configs": len(eval_config_ids),
@@ -7357,23 +7791,59 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
             call_executions = tool_only_calls
 
         # Note: eval_started flag should be updated in bulk before calling this task (in the view)
-        # Dispatch individual tasks for each call execution using the unified evaluation task
+        # Dispatch individual tasks for each call execution under per-org fairness admission
+        from simulate.services.eval_grading_fairness import (
+            dispatch_eval_grading_with_fairness,
+        )
+
+        def _dispatch_call_eval(
+            cid, eval_config_ids=None, skip_existing=False, expected_reset=None
+        ):
+            return _run_simulate_evaluations_task.apply_async(
+                args=(str(cid),),
+                kwargs={
+                    "eval_config_ids": eval_config_ids,
+                    "skip_existing": skip_existing,
+                },
+            )
+
         for call_execution in call_executions:
             try:
-                # Use the unified _run_simulate_evaluations_task with skip_existing=False to overwrite
-                task = _run_simulate_evaluations_task.apply_async(
-                    args=(str(call_execution.id),),
-                    kwargs={"eval_config_ids": eval_config_ids, "skip_existing": False},
+                run_test = getattr(
+                    getattr(call_execution, "test_execution", None), "run_test", None
                 )
-                results["dispatched_tasks"].append(
-                    {"call_execution_id": str(call_execution.id), "task_id": task.id}
+                org_id = getattr(run_test, "organization_id", None)
+                outcome = dispatch_eval_grading_with_fairness(
+                    str(call_execution.id),
+                    org_id=str(org_id) if org_id else None,
+                    eval_config_ids=eval_config_ids,
+                    skip_existing=False,
+                    dispatch_fn=_dispatch_call_eval,
                 )
+                if outcome["admitted"]:
+                    task = outcome["task"]
+                    results["dispatched_tasks"].append(
+                        {
+                            "call_execution_id": str(call_execution.id),
+                            "task_id": getattr(task, "id", None),
+                        }
+                    )
+                    logger.info(
+                        f"Dispatched evaluation task {getattr(task, 'id', None)} for call execution "
+                        f"{call_execution.id} with {len(eval_config_ids)} eval configs"
+                    )
+                else:
+                    results.setdefault("deferred_tasks", []).append(
+                        {
+                            "call_execution_id": str(call_execution.id),
+                            "reason": outcome["reason"],
+                        }
+                    )
+                    logger.info(
+                        f"Deferred evaluation task for call execution {call_execution.id} "
+                        f"under per-org fairness cap ({outcome['reason']})"
+                    )
                 results["total_call_executions"] += 1
-
-                logger.info(
-                    f"Dispatched evaluation task {task.id} for call execution {call_execution.id} "
-                    f"with {len(eval_config_ids)} eval configs"
-                )
 
             except Exception as e:
                 logger.error(
@@ -7395,5 +7865,53 @@ def run_new_evals_on_call_executions_task(call_execution_ids, eval_config_ids):
         logger.error(f"Error in run_new_evals_on_call_executions_task: {str(e)}")
         traceback.print_exc()
         return results
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(
+    time_limit=600,
+    max_retries=0,
+    retry_delay=300,
+    queue="tasks_xl",
+)
+def dispatch_harness_run_eval_batch_task(batch, test_execution_id):
+    """Dispatch per-call evaluation tasks for a bounded chunk of stamped calls."""
+    from simulate.services.harness_run_evals import (
+        _clear_queued_stamps,
+        _dispatch_one,
+    )
+
+    dispatched = 0
+    try:
+        close_old_connections()
+        for index, entry in enumerate(batch):
+            call_execution_id, eval_config_ids = str(entry[0]), list(entry[1])
+            try:
+                _dispatch_one(call_execution_id, eval_config_ids)
+                dispatched += 1
+            except Exception as exc:  # noqa: BLE001 - stop chunk and unstamp rest
+                remaining = batch[index:]
+                logger.exception(
+                    "harness_run_eval_dispatch_failed",
+                    call_execution_id=call_execution_id,
+                    eval_config_ids=eval_config_ids,
+                    test_execution_id=str(test_execution_id),
+                    remaining_count=len(remaining),
+                    error=str(exc),
+                )
+                unreached: dict[str, list[str]] = {}
+                for rem_entry in remaining:
+                    rem_call_id, rem_cfg_ids = str(rem_entry[0]), rem_entry[1]
+                    for cfg_id in rem_cfg_ids:
+                        unreached.setdefault(str(cfg_id), []).append(rem_call_id)
+                for cfg_id, call_ids in unreached.items():
+                    _clear_queued_stamps(
+                        call_ids,
+                        cfg_id,
+                        test_execution_id=str(test_execution_id),
+                    )
+                break
+        return {"dispatched": dispatched, "total": len(batch)}
     finally:
         close_old_connections()

@@ -75,6 +75,9 @@ _RUNTIME_ALLOWED_KEYS = {
         "reverse_output",
         "knowledge_base_id",
         "knowledge_bases",
+        # Judge generation params (temperature / max_tokens); validated and
+        # applied by CustomPromptEvaluator, ignored for built-in judges.
+        "model_params",
     },
 }
 
@@ -205,7 +208,13 @@ def resolve_pass_threshold(
     runtime_config: dict | None = None,
     resolved_version=None,
 ) -> float:
-    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold > eval_template.pass_threshold > 0.5."""
+    """Priority: runtime_config[run_config][pass_threshold] > runtime_config[pass_threshold] > resolved_version.pass_threshold (or config_snapshot fallback) > eval_template.pass_threshold > 0.5.
+
+    When building from saved versions is enabled and a non-composite template
+    has a resolved version whose pass_threshold (and config_snapshot fallback)
+    is None, stop at the version and return 0.5 instead of falling through to
+    eval_template.pass_threshold.
+    """
     if isinstance(runtime_config, dict):
         run_config = runtime_config.get("run_config") or {}
         if (
@@ -217,9 +226,21 @@ def resolve_pass_threshold(
             return float(runtime_config["pass_threshold"])
 
     if resolved_version is not None:
-        version_threshold = getattr(resolved_version, "pass_threshold", None)
+        from model_hub.services.eval_template_as_of import (
+            COMPOSITE,
+            resolve_version_snapshot_field,
+        )
+
+        version_threshold = resolve_version_snapshot_field(
+            resolved_version, "pass_threshold"
+        )
         if version_threshold is not None:
             return float(version_threshold)
+        from evaluations.engine.version_switch import build_from_version_enabled
+
+        if build_from_version_enabled():
+            if getattr(eval_template, "template_type", None) != COMPOSITE:
+                return 0.5
 
     template_threshold = getattr(eval_template, "pass_threshold", None)
     if template_threshold is not None:
@@ -658,6 +679,13 @@ def prepare_eval_config(
 
     eval_type_id = eval_template.config.get("eval_type_id", "")
 
+    # Trace-derived deterministic evaluator needs no LLM configuration.
+    if eval_type_id == "ToolCallErrorRecovery":
+        criteria = criteria_override
+        if criteria is None:
+            criteria = config.pop("criteria", None)
+        return {}, criteria
+
     # CustomCodeEval — only needs the code string
     if eval_type_id == "CustomCodeEval":
         config = {
@@ -718,6 +746,21 @@ def prepare_eval_config(
                 run_org_id = None
         config["organization_id"] = run_org_id
         config["workspace_id"] = run_ws_id
+        if eval_template.config.get("few_shot_examples"):
+            from model_hub.utils.few_shot_examples import (
+                expand_static_few_shot_examples,
+            )
+
+            config["few_shot_examples"] = expand_static_few_shot_examples(
+                eval_template.config.get("few_shot_examples"),
+                organization=organization_id
+                or getattr(eval_template, "organization", None),
+                workspace_id=(
+                    workspace_id
+                    if organization_id is not None or workspace_id is not None
+                    else getattr(eval_template, "workspace_id", None)
+                ),
+            )
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
@@ -1051,6 +1094,15 @@ def create_eval_instance(
         else:
             effective_template = eval_template
 
+    # Trace-derived deterministic evaluator does not use model dispatch.
+    if (eval_template.config or {}).get("eval_type_id") == "ToolCallErrorRecovery":
+        config, criteria = prepare_eval_config(
+            eval_template=eval_template,
+            config=config,
+        )
+        config, criteria = apply_version_overrides(config, resolved_version, criteria)
+        return eval_class(), criteria
+
     from tfc.ee_gates import is_jev_model
 
     template_model = (effective_template.config or {}).get("model")
@@ -1150,6 +1202,10 @@ def create_eval_instance(
         kb_id=kb_id,
         is_futureagi=is_futureagi,
     )
+    has_authorized_org = isinstance(config, dict) and "organization_id" in config
+    has_authorized_ws = isinstance(config, dict) and "workspace_id" in config
+    authorized_org_id = config.get("organization_id") if has_authorized_org else None
+    authorized_ws_id = config.get("workspace_id") if has_authorized_ws else None
 
     if pinned_run:
         # A pinned version's prompt overrides; its model was chosen above.
@@ -1208,7 +1264,12 @@ def create_eval_instance(
         and not has_function_params_schema(_template_config)
         and eval_type_id_check != "CustomCodeEval"
     ):
-        config = _template_config.get("config")
+        raw_func_config = _template_config.get("config")
+        config = (
+            dict(raw_func_config)
+            if isinstance(raw_func_config, dict)
+            else raw_func_config
+        )
 
     # Add knowledge base if provided
     if kb_id and config:
@@ -1242,8 +1303,17 @@ def create_eval_instance(
         config.pop("user_id", None)
     elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
         # A user id in a stored or request-supplied configuration never names
-        # the member an evaluator acts as.
+        # the member an evaluator acts as, and a template's function_eval config
+        # must not replace the run's authorized organization or workspace.
         config.pop("user_id", None)
+        if has_authorized_org:
+            config["organization_id"] = authorized_org_id
+        else:
+            config.pop("organization_id", None)
+        if has_authorized_ws:
+            config["workspace_id"] = authorized_ws_id
+        else:
+            config.pop("workspace_id", None)
         if eval_type_id == "AgentEvaluator" and actor_user_id is not None:
             config["user_id"] = str(actor_user_id)
 

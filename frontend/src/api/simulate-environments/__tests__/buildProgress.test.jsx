@@ -106,6 +106,21 @@ describe("jobToBuildProgress", () => {
     expect(out.failure.detail).toBe(
       "the build asked for folder 'agents/support' but the harness read the repository root",
     );
+    expect(out.failure.retryable).toBe(false);
+  });
+
+  it("honors explicit retryable: true even when domain is not infrastructure", () => {
+    const out = jobToBuildProgress(
+      jobAt("failed", {
+        failure: {
+          stage: "building_environment",
+          domain: "environment",
+          retryable: true,
+          message: "Temporary upstream failure.",
+        },
+      }),
+    );
+    expect(out.failure.retryable).toBe(true);
   });
 
   it("leaves a failure with no cause outside our infrastructure as recorded", () => {

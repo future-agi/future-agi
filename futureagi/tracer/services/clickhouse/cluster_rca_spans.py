@@ -5,8 +5,13 @@ Covers both single-trace reads (trace summarizer bundle, ``read(trace)``,
 aggregate, timeline). CH ``spans`` is the source of truth for tracing
 telemetry; the PG table is the legacy mirror.
 
-Reads are project-scoped, dedup the ReplacingMergeTree via ``LIMIT 1 BY id``,
-and filter ``is_deleted = 0`` — mirroring the prod span_list builder.
+Reads are project-scoped. The list, aggregate, root, session and error reads
+resolve the ReplacingMergeTree with ``_latest_spans``: the newest ``_version``
+of each span (``trace_id, id``) first, then ``is_deleted = 0`` and every
+predicate on a column an update can change, on that newest version. The text
+searches (``_rca_text_search``) keep the dev statement, with the text
+predicate in the scan: they are not yet version-resolved, so an older live
+version of an updated or deleted span can still match.
 Returns are column-keyed dicts (the natural DB-row shape); the agent reshapes
 them into LLM-facing payloads with aliases.
 """
@@ -59,6 +64,79 @@ _SPAN_COLS = (
     "trace_name",
     "toString(trace_session_id) AS trace_session_id",
 )
+# The stored columns behind _SPAN_COLS, in the same order: what the
+# newest-version subquery must carry for the outer _SPAN_COLS projection.
+_SPAN_STORED_COLS = (
+    "id",
+    "trace_id",
+    "parent_span_id",
+    "name",
+    "observation_type",
+    "operation_name",
+    "status",
+    "status_message",
+    "latency_ms",
+    "start_time",
+    "end_time",
+    "input",
+    "output",
+    "model",
+    "provider",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "cost",
+    "tags",
+    "trace_name",
+    "trace_session_id",
+)
+
+# The columns the dedup subquery always carries under their own names: the
+# spans sorting key, so the enclosing reads can filter, order and group on
+# any key column (observation_type, start_time, trace_id, id).
+_LATEST_SPANS_KEY_COLS = (
+    "project_id",
+    "observation_type",
+    "service_name",
+    "start_time",
+    "trace_id",
+    "id",
+)
+
+
+def _latest_spans(
+    where: str, columns: Iterable[str] = (), *, alias: str = "latest_spans"
+) -> str:
+    """The newest version of each span that ``where`` admits, as a derived
+    table named ``alias`` (``CHSpanReader._dedup_sql`` semantics, keyed per
+    span).
+
+    Versions collapse per span, ``ORDER BY _version DESC LIMIT 1 BY
+    trace_id, id``: the newest ``_version`` of an id wins even when an
+    older row of it sits under another sorting key (a moved key the writer
+    could not retire), and a tombstone the writer leaves on an old key, one
+    version below the new row, loses to the new row.
+
+    ``where`` (a ``WHERE`` or ``PREWHERE`` clause) may only bound the rows
+    by what every version of a span shares: the project, the trace set, or
+    an id set. ``is_deleted = 0`` and any filter on a column an update can
+    change (status, text, session) belong on the enclosing query. Applied
+    before the dedup, they bring back an older version of a span whose
+    newest version is deleted or changed. The subquery carries ``columns``,
+    the key columns and ``is_deleted``, all under their stored names.
+    """
+    cols = ", ".join(dict.fromkeys((*columns, *_LATEST_SPANS_KEY_COLS, "is_deleted")))
+    return (
+        f"(SELECT {cols} FROM spans {where}"
+        f" ORDER BY _version DESC LIMIT 1 BY trace_id, id) AS {alias}"
+    )
+
+
+# The project and trace-set scope of the newest-version subquery.
+_RCA_SET_WHERE = "WHERE project_id = %(pid)s AND trace_id IN %(tids)s"
+# A span page's order: the stored start_time column of the derived table, not
+# the toString() alias _SPAN_COLS projects.
+_RCA_SPAN_ORDER = "trace_id, latest_spans.start_time"
 
 
 def _rows_to_dicts(rows: list, cols: tuple) -> list[dict[str, Any]]:
@@ -311,15 +389,17 @@ def list_spans_in_traces(
     query_cols = (
         _SPAN_COLS + TRAJECTORY_HYDRATION_COLUMNS if include_traj else _SPAN_COLS
     )
-    cols = ", ".join(query_cols)
-    base = (
-        "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND trace_id IN %(tids)s"
+    stored_cols = (
+        _SPAN_STORED_COLS + TRAJECTORY_HYDRATION_COLUMNS
+        if include_traj
+        else _SPAN_STORED_COLS
     )
+    cols = ", ".join(query_cols)
     params = {"pid": str(project_id), "tids": ids, "limit": limit, "offset": offset}
     page = _rows_to_dicts(
         _execute_read(
-            f"SELECT {cols} {base} ORDER BY trace_id, spans.start_time "
+            f"SELECT {cols} FROM {_latest_spans(_RCA_SET_WHERE, stored_cols)} "
+            f"WHERE is_deleted = 0 ORDER BY {_RCA_SPAN_ORDER} "
             "LIMIT 1 BY id LIMIT %(limit)s OFFSET %(offset)s",
             params,
         ),
@@ -327,14 +407,20 @@ def list_spans_in_traces(
     )
     if include_traj:
         _hydrate_rca_rows(project_id, page, read_state)
-    total_rows = _execute_read(f"SELECT uniqExact(id) {base}", params)
+    # The count needs only the key columns, not the payloads.
+    total_rows = _execute_read(
+        f"SELECT uniqExact(id) FROM {_latest_spans(_RCA_SET_WHERE)} "
+        "WHERE is_deleted = 0",
+        params,
+    )
     return page, (int(total_rows[0][0]) if total_rows else 0)
 
 
 _RCA_TRACE_SCOPE_CTE = "WITH rca_traces AS (SELECT arrayJoin(%(tids)s) AS rca_trace_id)"
 # trace_id is a String column; a bare predicate keeps its bloom index usable.
 _RCA_TRACE_SCOPE = "trace_id IN (SELECT rca_trace_id FROM rca_traces)"
-_RCA_ROW_SCOPE = f"project_id = %(pid)s AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
+_RCA_PROJECT_SCOPE = "project_id = %(pid)s"
+_RCA_ROW_SCOPE = f"{_RCA_PROJECT_SCOPE} AND is_deleted = 0 AND {_RCA_TRACE_SCOPE}"
 
 
 def _rca_logical_text_preds(project_id: str) -> list[str] | None:
@@ -360,7 +446,7 @@ def _rca_logical_text_preds(project_id: str) -> list[str] | None:
         pred = trajectory_sql.logical_text_predicate(
             side,
             lambda expression: f"positionCaseInsensitive({expression}, %(q)s) > 0",
-            project_sql="project_id = %(pid)s",
+            project_sql=_RCA_PROJECT_SCOPE,
             span_scope_sql=_RCA_TRACE_SCOPE,
             row_scope_sql=_RCA_ROW_SCOPE,
         )
@@ -431,8 +517,12 @@ def _rca_dev_text_preds(include_traj: bool) -> tuple[str, str]:
     from tracer.services.clickhouse.v2 import trajectory_sql
 
     return (
-        trajectory_sql.inline_scope_guard_sql(trajectory_sql.INPUT_SIDE, preds[0]),
-        trajectory_sql.inline_scope_guard_sql(trajectory_sql.OUTPUT_SIDE, preds[1]),
+        trajectory_sql.inline_scope_guard_sql(
+            trajectory_sql.INPUT_SIDE, preds[0], project_sql=_RCA_PROJECT_SCOPE
+        ),
+        trajectory_sql.inline_scope_guard_sql(
+            trajectory_sql.OUTPUT_SIDE, preds[1], project_sql=_RCA_PROJECT_SCOPE
+        ),
     )
 
 
@@ -541,7 +631,12 @@ def _rca_text_search(
     ``inline_scope_guard_sql`` and reads through ``_execute_guarded_read``.
     On both, a compacted row whose content is gone or not yet visible fails
     the statement (a typed error, the page and the count alike) instead of
-    matching its preview."""
+    matching its preview.
+
+    The searches are not version-resolved (unlike ``_latest_spans``): the
+    text predicate stays in the scan, after ``is_deleted = 0`` in PREWHERE,
+    so an older live version of a span can still match, an updated span's
+    and a deleted span's (whose tombstone is a newer version) alike."""
     if not include_traj:
         return _RcaTextSearch(
             "",
@@ -660,8 +755,9 @@ def aggregate_span_field(
     trace_ids: Iterable[str],
     group_by: str,
 ) -> tuple[list[dict[str, Any]], int] | None:
-    """span_count grouped by a whitelisted field (deduped via LIMIT 1 BY id).
-    Returns (buckets, total) or None if group_by isn't whitelisted."""
+    """span_count grouped by a whitelisted field, over each span's newest
+    live version. Returns (buckets, total) or None if group_by isn't
+    whitelisted."""
     if group_by not in _SPAN_AGG_FIELDS:
         return None
     ids = _ids_list(trace_ids)
@@ -669,13 +765,13 @@ def aggregate_span_field(
         return [], 0
     field, extra = _SPAN_AGG_FIELDS[group_by]
     extra_pred = f"AND {extra}" if extra else ""
+    latest = _latest_spans(_RCA_SET_WHERE, (field,))
     query = f"""
         SELECT {field} AS k, count() AS c
         FROM (
             SELECT id, {field}
-            FROM spans
-            WHERE project_id = %(pid)s AND is_deleted = 0
-              AND trace_id IN %(tids)s
+            FROM {latest}
+            WHERE is_deleted = 0
               {extra_pred}
             LIMIT 1 BY id
         )
@@ -694,6 +790,7 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
     batched query instead of N per-trace fetches.
     """
     from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TRAJECTORY_SPAN_COLUMNS,
         trajectory_read_state,
     )
 
@@ -701,8 +798,10 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
     if not ids:
         return {}
     read_state = trajectory_read_state()
+    root_cols = ("input", "output", "trace_name", "trace_session_id", "status")
     if not read_state.projects_pointers:
-        query = """
+        latest = _latest_spans(_RCA_SET_WHERE, root_cols)
+        query = f"""
             SELECT
                 trace_id,
                 argMin(input, start_time)       AS input,
@@ -714,9 +813,8 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
             FROM (
                 SELECT trace_id, input, output, trace_name, trace_session_id,
                        status, start_time, id
-                FROM spans
-                WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND trace_id IN %(tids)s
+                FROM {latest}
+                WHERE is_deleted = 0
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -737,7 +835,8 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
     # Pack I/O and trajectory pointer columns into a single argMin tuple keyed
     # on (start_time, id) so equal-timestamp spans can never mix pointers from
     # one span with previews from another.
-    query = """
+    latest = _latest_spans(_RCA_SET_WHERE, (*root_cols, *TRAJECTORY_SPAN_COLUMNS))
+    query = f"""
         SELECT
             trace_id,
             root_io.1 AS input,
@@ -770,9 +869,8 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
                        status, start_time, id,
                        input_item_hashes, output_item_hashes, tool_def_hashes,
                        item_scope_id, payload_encoding, payload_envelope
-                FROM spans
-                WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND trace_id IN %(tids)s
+                FROM {latest}
+                WHERE is_deleted = 0
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -806,10 +904,11 @@ def trace_roots(project_id: str, trace_ids: Iterable[str]) -> dict[str, dict[str
     return out
 
 
-# group_by token → CH trace-level column for trace_count aggregation.
-_TRACE_AGG_FIELDS: dict[str, str] = {
-    "version": "toString(project_version_id)",
-    "session_id": "toString(trace_session_id)",
+# group_by token → (stored CH trace-level column, its grouping expression)
+# for trace_count aggregation.
+_TRACE_AGG_FIELDS: dict[str, tuple[str, str]] = {
+    "version": ("project_version_id", "toString(project_version_id)"),
+    "session_id": ("trace_session_id", "toString(trace_session_id)"),
 }
 
 
@@ -819,19 +918,20 @@ def aggregate_trace_field(
     """trace_count grouped by a CH trace-level field (version / session_id).
     Counts distinct traces per value. Returns (buckets, total) or None if
     group_by isn't a CH trace field (caller falls back to PG/relational)."""
-    field = _TRACE_AGG_FIELDS.get(group_by)
-    if field is None:
+    agg_field = _TRACE_AGG_FIELDS.get(group_by)
+    if agg_field is None:
         return None
     ids = _ids_list(trace_ids)
     if not ids:
         return [], 0
+    column, field = agg_field
+    latest = _latest_spans(_RCA_SET_WHERE, (column,))
     query = f"""
         SELECT k, uniqExact(trace_id) AS c
         FROM (
             SELECT trace_id, {field} AS k, id
-            FROM spans
-            WHERE project_id = %(pid)s AND is_deleted = 0
-              AND trace_id IN %(tids)s
+            FROM {latest}
+            WHERE is_deleted = 0
             LIMIT 1 BY id
         )
         GROUP BY k ORDER BY c DESC
@@ -853,14 +953,14 @@ def timeline_trace_counts(
     ids = _ids_list(trace_ids)
     if not bucket_fn or not ids:
         return []
+    latest = _latest_spans(_RCA_SET_WHERE)
     query = f"""
         SELECT {bucket_fn}(first_start) AS b, count() AS c
         FROM (
             SELECT trace_id, min(start_time) AS first_start
             FROM (
-                SELECT trace_id, start_time, id FROM spans
-                WHERE project_id = %(pid)s AND is_deleted = 0
-                  AND trace_id IN %(tids)s
+                SELECT trace_id, start_time, id FROM {latest}
+                WHERE is_deleted = 0
                 LIMIT 1 BY id
             )
             GROUP BY trace_id
@@ -981,11 +1081,11 @@ def distinct_sessions(project_id: str, trace_ids: Iterable[str]) -> list[str]:
     ids = _ids_list(trace_ids)
     if not ids:
         return []
-    query = """
+    latest = _latest_spans(_RCA_SET_WHERE, ("trace_session_id",))
+    query = f"""
         SELECT DISTINCT toString(trace_session_id)
-        FROM spans
-        WHERE project_id = %(pid)s AND is_deleted = 0
-          AND trace_id IN %(tids)s
+        FROM {latest}
+        WHERE is_deleted = 0
           AND trace_session_id IS NOT NULL
           AND toString(trace_session_id) != ''
     """
@@ -997,14 +1097,26 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
     """Per-trace root info for all traces in one session (chronological via
     first_start). Powers read(session). Returns {trace_id: root-info}."""
     from tracer.services.clickhouse.v2.trajectory_hydration import (
+        TRAJECTORY_SPAN_COLUMNS,
         trajectory_read_state,
     )
 
     if not session_id:
         return {}
     read_state = trajectory_read_state()
+    # The session id can change between versions, so it is matched on the
+    # newest live version, outside the dedup. The spans any version stamps
+    # with the session only bound the dedup (the rows dev read): every
+    # version of a span shares its id.
+    session_where = (
+        "WHERE project_id = %(pid)s AND id IN ("
+        "SELECT id FROM spans WHERE project_id = %(pid)s "
+        "AND toString(trace_session_id) = %(sid)s)"
+    )
+    root_cols = ("input", "output", "trace_name", "trace_session_id", "status")
     if not read_state.projects_pointers:
-        query = """
+        latest = _latest_spans(session_where, root_cols)
+        query = f"""
             SELECT
                 trace_id,
                 argMin(input, start_time)  AS input,
@@ -1014,8 +1126,8 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
                 min(start_time)            AS first_start
             FROM (
                 SELECT trace_id, input, output, trace_name, status, start_time, id
-                FROM spans
-                WHERE project_id = %(pid)s AND is_deleted = 0
+                FROM {latest}
+                WHERE is_deleted = 0
                   AND toString(trace_session_id) = %(sid)s
                 LIMIT 1 BY id
             )
@@ -1034,7 +1146,8 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
             for r in rows
         }
 
-    query = """
+    latest = _latest_spans(session_where, (*root_cols, *TRAJECTORY_SPAN_COLUMNS))
+    query = f"""
         SELECT
             trace_id,
             root_io.1 AS input,
@@ -1064,8 +1177,8 @@ def traces_in_session(project_id: str, session_id: str) -> dict[str, dict[str, A
                 SELECT trace_id, input, output, trace_name, status, start_time, id,
                        input_item_hashes, output_item_hashes, tool_def_hashes,
                        item_scope_id, payload_encoding, payload_envelope
-                FROM spans
-                WHERE project_id = %(pid)s AND is_deleted = 0
+                FROM {latest}
+                WHERE is_deleted = 0
                   AND toString(trace_session_id) = %(sid)s
                 LIMIT 1 BY id
             )
@@ -1112,13 +1225,15 @@ def error_messages_in_traces(
     ids = _ids_list(trace_ids)
     if not ids:
         return [], 0
-    query = """
+    # status is matched on the newest version: filtered before the dedup, a
+    # span that was ERROR and was then fixed would still count.
+    latest = _latest_spans(_RCA_SET_WHERE, ("status", "status_message"))
+    query = f"""
         SELECT status_message AS k, count() AS c
         FROM (
             SELECT id, status_message
-            FROM spans
-            WHERE project_id = %(pid)s AND is_deleted = 0
-              AND trace_id IN %(tids)s
+            FROM {latest}
+            WHERE is_deleted = 0
               AND status = 'ERROR'
               AND notEmpty(ifNull(status_message, ''))
             LIMIT 1 BY id

@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 
 import structlog
 from django.core.cache import cache
@@ -12,7 +13,9 @@ from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 from webauthn.helpers import base64url_to_bytes
 
+from accounts.middleware.refresh_cookie import clear_refresh_cookie
 from accounts.middleware.require_2fa import org_2fa_grace_end
+from accounts.models.audit_log import AuditAction, AuditLog
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.user import OrgApiKey, User
@@ -47,6 +50,8 @@ from accounts.serializers.two_factor import (
     TwoFactorStatusSerializer,
     TwoFactorVerifySerializer,
 )
+from accounts.services.api_key_user import TWO_FACTOR_EXEMPT_KEY_TYPES
+from accounts.services.handoff_exchange import binder_cookie_name
 from accounts.services.recovery_service import (
     generate_recovery_codes,
     get_remaining_count,
@@ -54,7 +59,6 @@ from accounts.services.recovery_service import (
 )
 from accounts.services.token_service import (
     CredentialStateChanged,
-    issue_tokens,
     lock_current_user,
 )
 from accounts.services.totp_service import (
@@ -70,12 +74,18 @@ from accounts.services.two_factor_challenge import (
     log_challenge_outcome,
     validate_challenge,
 )
+from accounts.services.two_factor_login import (
+    TwoFactorLogin,
+    TwoFactorLoginRefused,
+    complete_two_factor_login,
+    refuse_two_factor_login,
+)
 from accounts.services.webauthn_service import (
     get_authentication_options,
     verify_authentication,
 )
+from accounts.views.handoff_exchange import delete_binder_cookie, presented_binders
 from model_hub.models.api_key import mask_key
-from tfc.constants.roles import OrganizationRoles
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
@@ -94,24 +104,34 @@ _TOTP_SETUP_ERRORS = frozenset(
 )
 
 
-def _compute_new_org_flag(user: User) -> bool:
-    """Match POST /accounts/token/: True only when login org is_new and user is Owner."""
-    membership = (
-        OrganizationMembership.no_workspace_objects.filter(
-            user=user,
-            is_active=True,
-            deleted=False,
-        )
-        .select_related("organization")
-        .order_by("created_at")
-        .first()
-    )
-    if membership is None or membership.organization is None:
-        return False
-    return bool(
-        membership.organization.is_new
-        and membership.role == OrganizationRoles.OWNER.value
-    )
+def _challenge_binders(request, challenge_id: str) -> tuple[str, ...]:
+    """The binder cookies the browser sent for an SSO challenge, if any."""
+    return presented_binders(request, binder_cookie_name(challenge_id))
+
+
+def _drop_challenge_binder(
+    response: Response, challenge_id: str, binders: tuple[str, ...]
+) -> Response:
+    """Delete the challenge's binder cookie once the challenge is spent."""
+    if binders:
+        delete_binder_cookie(response, challenge_id)
+    return response
+
+
+def _two_factor_login_response(
+    request,
+    challenge_id: str,
+    binders: tuple[str, ...],
+    login: TwoFactorLogin,
+    extra: dict[str, object] | None = None,
+) -> Response:
+    """The success response of a verify view. A SAML session has no refresh
+    token, so a stale ``fi_refresh`` must not renew it into a regular one."""
+    response = Response({**login["tokens"], **(extra or {})})
+    _drop_challenge_binder(response, challenge_id, binders)
+    if login["is_saml"]:
+        clear_refresh_cookie(request, response)
+    return response
 
 
 class TOTPRateThrottle(UserRateThrottle):
@@ -328,8 +348,8 @@ class TwoFactorVerifyTOTPView(APIView):
         challenge_id = str(request.validated_data["challenge_token"])
         code = request.validated_data["code"]
 
-        # Validate challenge
-        challenge_data = validate_challenge(challenge_id)
+        binders = _challenge_binders(request, challenge_id)
+        challenge_data = validate_challenge(challenge_id, binders=binders)
         if not challenge_data:
             return self._gm.bad_request("Invalid or expired verification session.")
 
@@ -347,12 +367,24 @@ class TwoFactorVerifyTOTPView(APIView):
         # Consume challenge and issue tokens
         consume_challenge(challenge_id)
         try:
-            tokens = issue_tokens(user, interactive=True)
+            login = complete_two_factor_login(user, challenge_data)
         except CredentialStateChanged:
             log_challenge_outcome("failed", user.id, method="totp")
-            return self._gm.bad_request("Credentials changed; sign in again.")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+        except TwoFactorLoginRefused as exc:
+            refuse_two_factor_login(challenge_id, exc)
+            log_challenge_outcome("failed", user.id, method="totp")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Invalid or expired verification session."),
+                challenge_id,
+                binders,
+            )
         log_challenge_outcome("passed", user.id, method="totp")
-        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
+        return _two_factor_login_response(request, challenge_id, binders, login)
 
 
 class TwoFactorVerifyRecoveryView(APIView):
@@ -374,7 +406,8 @@ class TwoFactorVerifyRecoveryView(APIView):
         challenge_id = str(request.validated_data["challenge_token"])
         code = request.validated_data["code"]
 
-        challenge_data = validate_challenge(challenge_id)
+        binders = _challenge_binders(request, challenge_id)
+        challenge_data = validate_challenge(challenge_id, binders=binders)
         if not challenge_data:
             return self._gm.bad_request("Invalid or expired verification session.")
 
@@ -392,22 +425,36 @@ class TwoFactorVerifyRecoveryView(APIView):
                         "Invalid or already used recovery code."
                     )
                 consume_challenge(challenge_id)
-                tokens = issue_tokens(user, interactive=True)
+                login = complete_two_factor_login(user, challenge_data)
         except CredentialStateChanged:
             consume_challenge(challenge_id)
             log_challenge_outcome("failed", user.id, method="recovery")
-            return self._gm.bad_request("Credentials changed; sign in again.")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+        except TwoFactorLoginRefused as exc:
+            # The rollback un-burned the recovery code; the refusal is
+            # recorded after it, so it is kept.
+            refuse_two_factor_login(challenge_id, exc)
+            log_challenge_outcome("failed", user.id, method="recovery")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Invalid or expired verification session."),
+                challenge_id,
+                binders,
+            )
         log_challenge_outcome("passed", user.id, method="recovery")
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
-        response_data = {**tokens, "new_org": _compute_new_org_flag(user)}
+        extra: dict[str, object] = {}
         if remaining <= 2:
-            response_data["recovery_codes_warning"] = (
+            extra["recovery_codes_warning"] = (
                 f"You have {remaining} recovery codes remaining."
             )
 
-        return Response(response_data)
+        return _two_factor_login_response(request, challenge_id, binders, login, extra)
 
 
 class TwoFactorVerifyPasskeyOptionsView(APIView):
@@ -425,7 +472,11 @@ class TwoFactorVerifyPasskeyOptionsView(APIView):
     def post(self, request):
         challenge_id = str(request.validated_data["challenge_token"])
 
-        challenge_data = validate_challenge(challenge_id, count_attempt=False)
+        # Mints nothing, and its call carries no cookies: the binding is
+        # checked by the passkey verify that follows.
+        challenge_data = validate_challenge(
+            challenge_id, count_attempt=False, check_binding=False
+        )
         if not challenge_data:
             return self._gm.bad_request("Invalid or expired verification session.")
 
@@ -458,7 +509,8 @@ class TwoFactorVerifyPasskeyView(APIView):
         challenge_id = str(request.validated_data["challenge_token"])
         credential_response = request.validated_data["credential"]
 
-        challenge_data = validate_challenge(challenge_id)
+        binders = _challenge_binders(request, challenge_id)
+        challenge_data = validate_challenge(challenge_id, binders=binders)
         if not challenge_data:
             return self._gm.bad_request("Invalid or expired verification session.")
 
@@ -509,12 +561,24 @@ class TwoFactorVerifyPasskeyView(APIView):
 
         consume_challenge(challenge_id)
         try:
-            tokens = issue_tokens(user, interactive=True)
+            login = complete_two_factor_login(user, challenge_data)
         except CredentialStateChanged:
             log_challenge_outcome("failed", user.id, method="passkey")
-            return self._gm.bad_request("Credentials changed; sign in again.")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Credentials changed; sign in again."),
+                challenge_id,
+                binders,
+            )
+        except TwoFactorLoginRefused as exc:
+            refuse_two_factor_login(challenge_id, exc)
+            log_challenge_outcome("failed", user.id, method="passkey")
+            return _drop_challenge_binder(
+                self._gm.bad_request("Invalid or expired verification session."),
+                challenge_id,
+                binders,
+            )
         log_challenge_outcome("passed", user.id, method="passkey")
-        return Response({**tokens, "new_org": _compute_new_org_flag(user)})
+        return _two_factor_login_response(request, challenge_id, binders, login)
 
 
 class RecoveryCodesView(APIView):
@@ -733,15 +797,18 @@ AFFECTED_KEYS_MAX_ROWS = 200
 
 
 class OrgTwoFactorAffectedKeysView(APIView):
-    """GET /accounts/organization/2fa-policy/affected-keys/ - Keys the policy stops.
+    """GET /accounts/organization/2fa-policy/affected-keys/ - 2FA affected keys.
 
     Lists the organization's usable personal API keys whose user has no second
-    factor (no confirmed authenticator app and no passkey), with that user.
-    Once the grace period ends these keys get ``2fa_required`` on the REST API
-    and over Langfuse Basic auth; machine keys are never listed. Keys are listed
-    whether or not the policy is on, so admins can preview it. Organization
-    admins and owners only, from an organization-wide caller: a workspace-bound
-    key and a support session cannot read it.
+    factor (no confirmed authenticator app and no passkey) in ``keys``, along
+    with machine keys (system, coding_agent, rl_trainer) created or read
+    without a second factor (or legacy system keys with no audit history) in
+    ``machine_keys`` and non-2FA reads of the active system key in
+    ``system_key_reads``. Once the grace period ends personal keys get
+    ``2fa_required`` on the REST API and over Langfuse Basic auth. Keys are
+    listed whether or not the policy is on, so admins can preview it.
+    Organization admins and owners only, from an organization-wide caller: a
+    workspace-bound key and a support session cannot read it.
     """
 
     permission_classes = [
@@ -820,11 +887,173 @@ class OrgTwoFactorAffectedKeysView(APIView):
                 }
             )
 
+        active_system_key = (
+            OrgApiKey.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                enabled=True,
+                type="system",
+            )
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .select_related("minted_by", "workspace")
+            .order_by("created_at", "id")
+            .first()
+        )
+        has_active_system_key = active_system_key is not None
+
+        non_system_machine_types = tuple(
+            key_type for key_type in TWO_FACTOR_EXEMPT_KEY_TYPES if key_type != "system"
+        )
+        is_active_minter_member = OrganizationMembership.no_workspace_objects.filter(
+            user_id=OuterRef("minted_by_id"),
+            organization=org,
+            is_active=True,
+            deleted=False,
+        )
+        other_machine_candidates = list(
+            OrgApiKey.no_workspace_objects.filter(
+                organization=org,
+                deleted=False,
+                enabled=True,
+                type__in=non_system_machine_types,
+                minted_by__is_active=True,
+            )
+            .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=now))
+            .filter(Exists(is_active_minter_member))
+            .select_related("minted_by", "workspace")
+            .order_by("created_at", "id")[:AFFECTED_KEYS_MAX_ROWS]
+        )
+        machine_candidates = (
+            [active_system_key, *other_machine_candidates]
+            if active_system_key is not None
+            else other_machine_candidates
+        )
+
+        candidate_ids = [key.id for key in machine_candidates]
+        mint_audit_2fa: dict[object, bool] = {}
+        mint_audit_actor: dict[object, User] = {}
+        if candidate_ids:
+            for entry in (
+                AuditLog.objects.filter(
+                    organization=org,
+                    action__in=(
+                        AuditAction.API_KEY_CREATED,
+                        AuditAction.SYSTEM_KEY_ROTATED,
+                    ),
+                    target_id__in=candidate_ids,
+                )
+                .select_related("actor")
+                .order_by("created_at")
+            ):
+                if entry.actor is not None:
+                    mint_audit_actor[entry.target_id] = entry.actor
+                changes = entry.changes
+                if not isinstance(changes, dict):
+                    continue
+                minted_with_2fa = changes.get("minted_with_2fa")
+                if isinstance(minted_with_2fa, bool):
+                    mint_audit_2fa[entry.target_id] = minted_with_2fa
+
+        fallback_minter_ids = {
+            key.minted_by_id
+            for key in machine_candidates
+            if key.id not in mint_audit_2fa and key.minted_by_id is not None
+        }
+        earliest_2fa_by_user: dict[object, datetime] = {}
+        if fallback_minter_ids:
+            for user_id, created_at in UserTOTPDevice.objects.filter(
+                user_id__in=fallback_minter_ids, confirmed=True
+            ).values_list("user_id", "created_at"):
+                prev = earliest_2fa_by_user.get(user_id)
+                if prev is None or created_at < prev:
+                    earliest_2fa_by_user[user_id] = created_at
+            for user_id, created_at in WebAuthnCredential.objects.filter(
+                user_id__in=fallback_minter_ids
+            ).values_list("user_id", "created_at"):
+                prev = earliest_2fa_by_user.get(user_id)
+                if prev is None or created_at < prev:
+                    earliest_2fa_by_user[user_id] = created_at
+
+        system_key_read_rows: list[dict[str, object]] = []
+        if active_system_key is not None:
+            masked_system_key = mask_key(active_system_key.api_key)
+            read_logs = (
+                AuditLog.objects.filter(
+                    organization=org,
+                    action=AuditAction.SYSTEM_KEY_READ,
+                    target_id=active_system_key.id,
+                    changes__had_2fa=False,
+                )
+                .select_related("actor")
+                .order_by("-created_at", "-id")[:AFFECTED_KEYS_MAX_ROWS]
+            )
+            for entry in read_logs:
+                actor = entry.actor
+                system_key_read_rows.append(
+                    {
+                        "id": entry.id,
+                        "key_id": active_system_key.id,
+                        "api_key": masked_system_key,
+                        "read_at": entry.created_at,
+                        "user_id": actor.id if actor is not None else None,
+                        "user_name": actor.name if actor is not None else None,
+                        "user_email": actor.email if actor is not None else None,
+                    }
+                )
+
+        machine_rows: list[dict[str, object]] = []
+        for key in machine_candidates:
+            has_audit = key.id in mint_audit_2fa
+            if has_audit:
+                minted_without_2fa = not mint_audit_2fa[key.id]
+            elif key.minted_by_id is None:
+                minted_without_2fa = False
+            else:
+                earliest = earliest_2fa_by_user.get(key.minted_by_id)
+                minted_without_2fa = earliest is None or earliest > key.created_at
+
+            reason: str | None = None
+            if minted_without_2fa:
+                reason = "minted_without_2fa"
+            elif key.type == "system":
+                if system_key_read_rows:
+                    reason = "read_without_2fa"
+                elif not has_audit:
+                    reason = "untraced_history"
+
+            if reason is None:
+                continue
+
+            minter = key.minted_by or mint_audit_actor.get(key.id)
+            workspace = key.workspace
+            machine_rows.append(
+                {
+                    "id": key.id,
+                    "name": key.name,
+                    "type": key.type,
+                    "api_key": mask_key(key.api_key),
+                    "workspace_id": key.workspace_id,
+                    "workspace_name": workspace.name if workspace is not None else None,
+                    "created_at": key.created_at,
+                    "expires_at": key.expires_at,
+                    "minted_by_id": minter.id if minter is not None else None,
+                    "minted_by_name": minter.name if minter is not None else None,
+                    "minted_by_email": minter.email if minter is not None else None,
+                    "reason": reason,
+                    "can_rotate": key.type == "system",
+                }
+            )
+            if len(machine_rows) >= AFFECTED_KEYS_MAX_ROWS:
+                break
+
         return Response(
             {
                 "require_2fa": org.require_2fa,
                 "status": policy_status,
                 "grace_ends_at": grace_end,
                 "keys": rows,
+                "machine_keys": machine_rows,
+                "system_key_reads": system_key_read_rows,
+                "has_active_system_key": has_active_system_key,
             }
         )

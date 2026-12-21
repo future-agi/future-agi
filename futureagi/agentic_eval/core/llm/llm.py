@@ -3,6 +3,7 @@ import base64
 import json
 import os
 import re
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -277,6 +278,7 @@ class LLM:
         optimizer: bool = False,
         org_id: str | None = None,
         workspace_id: str | None = None,
+        model_route: Any | None = None,
         *,
         is_judge: bool = False,
     ):
@@ -292,6 +294,15 @@ class LLM:
             api_key: API key for the provider.
             optimizer: Whether to use optimized model settings.
             org_id: Organization ID for gateway routing (X-Org-Id header).
+            workspace_id: Workspace ID of the caller (identity only).
+            model_route: From ``model_hub.services.model_route``. A
+                ``ManagedRouteBinding`` puts the instance in managed-route
+                mode: no provider key and no provider SDK or deployment
+                client; each call is admitted on its own and sent once
+                through the gateway managed client with the binding's
+                organization/workspace and a fresh request id; no fallback
+                of any kind. A BYOK ``ModelRoute`` supplies its credential
+                as ``api_key``.
             is_judge: Reject an empty verdict before accounting, retry or fallback.
         """
         self.provider = provider
@@ -304,6 +315,10 @@ class LLM:
         self.api_key = api_key
         self.org_id = org_id
         self.workspace_id = workspace_id
+        self.model_route: Any | None = None
+        if model_route is not None:
+            self._bind_model_route(model_route)
+            api_key = self.api_key
         self.is_judge = is_judge
         self.last_finish_reason: str | None = None
 
@@ -318,6 +333,18 @@ class LLM:
             "prompt_tokens": 0,
             "completion_tokens": 0,
         }
+        # The part of token_usage already priced, and the lock that counts and
+        # prices one call at a time. A judge copy (as_judge) shares both with
+        # the counters, so neither prices the other's calls, and callers that
+        # run a judge on several threads count and price each call once.
+        self._priced_usage: dict[str, int | float] = {}
+        self._usage_lock = threading.Lock()
+        if self._managed_route_active():
+            # One key: managed calls take their client from the gateway port
+            # per call; no provider SDK client, deployment key or retained
+            # gateway client is built (a key-less deployment can run them).
+            self._init_managed_route_clients()
+            return
         # Initialize the appropriate client
         self._init_client(api_key)
 
@@ -671,6 +698,283 @@ class LLM:
             return False
         return DeploymentMode.is_ee() and is_managed_model(model or self.model_name)
 
+    # One key: managed-route mode (model_hub.services.model_route). A managed
+    # binding carries no provider key. Each call is admitted on its own and
+    # sent once through the gateway managed client with the binding's
+    # organization and workspace and its own request id
+    # (managed_chat_completion); a refusal or failure is final: no retry on
+    # litellm, on the deployment's keys or on a fallback model.
+
+    def _init_managed_route_clients(self) -> None:
+        self.provider_api_keys = {}
+        self.llm_client = None  # type: ignore[assignment]
+        self.llm_client_async = None  # type: ignore[assignment]
+        self._gateway_client = None
+        self._async_gateway_client = None
+
+    def _bind_model_route(self, route: Any) -> None:
+        mode = getattr(route, "mode", None)
+        if mode == "byok":
+            if self.api_key is None:
+                self.api_key = route.credential
+            return
+        if mode != "managed":
+            raise ValueError("Unknown model route mode")
+        from model_hub.services.model_route import is_managed_route_binding
+
+        if not is_managed_route_binding(route):
+            # An admitted route is one request; an LLM makes many calls,
+            # each admitted on its own from the binding.
+            raise ValueError("A managed model route must be a ManagedRouteBinding")
+        if self.api_key:
+            raise ValueError("A managed model route carries no provider key")
+        route_org = getattr(route, "organization_id", None)
+        if not route_org:
+            raise ValueError("A managed model route needs an organization")
+        if self.org_id and str(self.org_id) != str(route_org):
+            raise ValueError("The model route belongs to another organization")
+        route_workspace = getattr(route, "workspace_id", None)
+        if (
+            self.workspace_id
+            and route_workspace
+            and str(self.workspace_id) != str(route_workspace)
+        ):
+            raise ValueError("The model route belongs to another workspace")
+        self.org_id = str(route_org)
+        self.workspace_id = route_workspace
+        self.model_route = route
+
+    def _managed_route_active(self) -> bool:
+        return getattr(self, "model_route", None) is not None
+
+    def _managed_route_request(
+        self, payload: dict, tools: list | None = None
+    ) -> dict[str, Any]:
+        """Gateway arguments for one managed call. The adapter refuses a
+        model other than the binding's (an override or a fallback) before
+        anything is admitted, and sets the identity headers for each
+        admitted request. The full response is returned, never a stream."""
+        kwargs = self._build_gateway_request_kwargs(payload=payload, extra_headers=None)
+        for name in ("extra_headers", "stream", "stream_options"):
+            kwargs.pop(name, None)
+        if tools:
+            kwargs["tools"] = tools
+        return kwargs
+
+    def _managed_route_completion(
+        self,
+        payload: dict,
+        tools: list | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> Any:
+        """One admitted gateway call (its own admission and request id), or
+        a typed refusal; never None and never another transport."""
+        from model_hub.services.model_route import managed_chat_completion
+
+        return managed_chat_completion(
+            self.model_route,
+            self._managed_route_request(payload, tools),
+            deadline_monotonic=deadline_monotonic,
+        )
+
+    async def _managed_route_completion_async(
+        self, payload: dict, tools: list | None = None
+    ) -> Any:
+        """The async one admitted gateway call; admission, access check and
+        client lookup run off the event loop."""
+        from model_hub.services.model_route import managed_chat_completion_async
+
+        return await managed_chat_completion_async(
+            self.model_route, self._managed_route_request(payload, tools)
+        )
+
+    def _managed_route_content(self, response: Any) -> str:
+        self._set_last_finish_reason_from_response(response)
+        self._update_token_usage(response)
+        self._update_cost(response)
+        content = response.choices[0].message.content
+        return content if content is not None else ""
+
+    def _refuse_fallback_on_managed_route(self) -> None:
+        """No fallback model or provider ever runs for a managed route."""
+        if self._managed_route_active():
+            from model_hub.services.model_route import ManagedRouteCallFailed
+
+            raise ManagedRouteCallFailed()
+
+    def _resolve_org_byok_gateway_headers(self) -> dict[str, str] | None:
+        """Build headers for routing an org BYOK call through the AI Gateway.
+
+        Covers both key stores:
+        * AI Gateway > Providers BYOK rows (routed natively via org provider config)
+        * Settings > AI Providers keys (passed per-request via X-Agentcc-Provider-Key
+          over the internal gateway URL using the org-bound platform key)
+        """
+        org_id = getattr(self, "org_id", None)
+        if not org_id:
+            return None
+        from agentcc.services.platform_key import (
+            build_platform_gateway_headers,
+            extract_plain_provider_key,
+        )
+
+        plain_key = extract_plain_provider_key(getattr(self, "api_key", None))
+        has_gw_byok = False
+        gw_plain_key: str | None = None
+        provider = getattr(self, "provider", None)
+        if provider:
+            try:
+                from django.core.exceptions import ImproperlyConfigured
+                from django.db import DatabaseError
+
+                from model_hub.services.gateway_provider_keys import (
+                    lookup_gateway_provider_credential,
+                )
+            except ImportError:
+                has_gw_byok = False
+            else:
+                try:
+                    gw_plain_key, gw_cfg = lookup_gateway_provider_credential(
+                        org_id,
+                        provider,
+                        workspace_id=getattr(self, "workspace_id", None),
+                    )
+                    has_gw_byok = bool(gw_plain_key or gw_cfg)
+                except (
+                    ImproperlyConfigured,
+                    DatabaseError,
+                    LookupError,
+                    ValueError,
+                    TypeError,
+                    RuntimeError,
+                    OSError,
+                ):
+                    has_gw_byok = False
+
+        if not has_gw_byok and not plain_key:
+            return None
+
+        # Send the per-request provider key header when using a Settings/direct key
+        # (not already backed by an identical Gateway BYOK provider row).
+        header_provider_key: str | None = None
+        if plain_key and (
+            not has_gw_byok or (gw_plain_key and plain_key != gw_plain_key)
+        ):
+            header_provider_key = plain_key
+
+        cfg = self.config if isinstance(getattr(self, "config", None), dict) else {}
+        source = str(
+            cfg.get("source")
+            or ("eval_judge" if getattr(self, "is_judge", False) else "platform_llm")
+        )
+        return build_platform_gateway_headers(
+            organization_id=org_id,
+            source=source,
+            workspace_id=getattr(self, "workspace_id", None),
+            run_type=cfg.get("run_type"),
+            template_id=cfg.get("template_id"),
+            dataset_id=cfg.get("dataset_id"),
+            run_id=cfg.get("run_id") or cfg.get("experiment_id"),
+            provider_api_key=header_provider_key,
+            provider=provider,
+        )
+
+    def _try_org_byok_gateway_completion(
+        self,
+        payload: dict,
+        tools: list | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> Any | None:
+        """Route a BYOK LLM call through the org's AI Gateway with its platform key."""
+        org_id = getattr(self, "org_id", None)
+        if not org_id:
+            return None
+        extra_headers = self._resolve_org_byok_gateway_headers()
+        if extra_headers is None:
+            return None
+        from agentcc.services.platform_key import (
+            get_org_gateway_client,
+            is_gateway_policy_refusal,
+        )
+
+        client_pair = get_org_gateway_client(org_id, async_client=False)
+        if client_pair is None:
+            return None
+        gateway_client, _ = client_pair
+
+        kwargs = self._build_gateway_request_kwargs(
+            payload=payload,
+            extra_headers=extra_headers,
+        )
+        if tools:
+            kwargs["tools"] = tools
+        if deadline_monotonic is not None:
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise GatewayDeadlineExceeded("gateway completion deadline exceeded")
+            kwargs["timeout"] = remaining
+
+        try:
+            return gateway_client.chat.completions.create(**kwargs)
+        except Exception as gw_err:
+            if is_gateway_policy_refusal(gw_err):
+                raise
+            logger.warning(
+                "org_byok_gateway_fallback",
+                error_type=type(gw_err).__name__,
+                model=payload.get("model", self.model_name),
+                organization_id=str(org_id),
+            )
+            return None
+
+    async def _try_org_byok_gateway_completion_async(
+        self,
+        payload: dict,
+        tools: list | None = None,
+    ) -> Any | None:
+        """Async twin of ``_try_org_byok_gateway_completion``."""
+        org_id = getattr(self, "org_id", None)
+        if not org_id:
+            return None
+        from asgiref.sync import sync_to_async
+
+        extra_headers = await sync_to_async(
+            self._resolve_org_byok_gateway_headers, thread_sensitive=True
+        )()
+        if extra_headers is None:
+            return None
+        from agentcc.services.platform_key import (
+            get_org_gateway_client,
+            is_gateway_policy_refusal,
+        )
+
+        client_pair = await sync_to_async(
+            get_org_gateway_client, thread_sensitive=True
+        )(org_id, async_client=True)
+        if client_pair is None:
+            return None
+        gateway_client, _ = client_pair
+
+        kwargs = self._build_gateway_request_kwargs(
+            payload=payload,
+            extra_headers=extra_headers,
+        )
+        if tools:
+            kwargs["tools"] = tools
+
+        try:
+            return await gateway_client.chat.completions.create(**kwargs)
+        except Exception as gw_err:
+            if is_gateway_policy_refusal(gw_err):
+                raise
+            logger.warning(
+                "org_byok_async_gateway_fallback",
+                error_type=type(gw_err).__name__,
+                model=payload.get("model", self.model_name),
+                organization_id=str(org_id),
+            )
+            return None
+
     def _try_gateway_completion(
         self,
         payload: dict,
@@ -684,6 +988,11 @@ class LLM:
         in transport (connection, timeout, gateway 5xx) raises
         ``GatewayTransportError`` instead of returning None. Any other
         failure, a missing client and a skipped gateway still return None."""
+        if self._managed_route_active():
+            # Managed route: the response, or a refusal; never None.
+            return self._managed_route_completion(
+                payload, tools=tools, deadline_monotonic=deadline_monotonic
+            )
         model = payload.get("model") or self.model_name
         is_protect = str(model).startswith("protect")
         if self._requires_managed_transport(model):
@@ -707,9 +1016,11 @@ class LLM:
                 payload, tools=tools, deadline_monotonic=deadline_monotonic
             )
 
-        if not getattr(self, "_gateway_client", None):
-            return None
         if getattr(self, "api_key", None):
+            return self._try_org_byok_gateway_completion(
+                payload, tools=tools, deadline_monotonic=deadline_monotonic
+            )
+        if not getattr(self, "_gateway_client", None):
             return None
 
         extra_headers = {}
@@ -868,6 +1179,8 @@ class LLM:
         self, payload: dict, tools: list | None = None
     ) -> Any | None:
         """Async version: attempt completion via Agentcc gateway."""
+        if self._managed_route_active():
+            return await self._managed_route_completion_async(payload, tools=tools)
         if isinstance(payload, dict) and "messages" in payload:
             from agentic_eval.core.llm.judge_text_sanitizer import (
                 sanitize_judge_messages,
@@ -883,9 +1196,11 @@ class LLM:
         if managed_response is not None:
             return managed_response
 
-        if not getattr(self, "_async_gateway_client", None):
-            return None
         if getattr(self, "api_key", None):
+            return await self._try_org_byok_gateway_completion_async(
+                payload, tools=tools
+            )
+        if not getattr(self, "_async_gateway_client", None):
             return None
 
         extra_headers = {}
@@ -937,6 +1252,10 @@ class LLM:
         Args:
             response: The completion response containing usage information.
         """
+        with self._accounting()[1]:
+            self._count_usage(response)
+
+    def _count_usage(self, response: Any) -> None:
         if hasattr(response, "usage") and response.usage:
             self.token_usage.update(
                 {
@@ -962,15 +1281,70 @@ class LLM:
                     self.token_usage.get("cache_read_input_tokens", 0) + cache_read
                 )
 
+    def _accounting(self) -> tuple[dict[str, int | float], Any]:
+        """The priced part of the usage and the accounting lock, made once
+        for an instance built without __init__ and shared by its judges."""
+        priced = self.__dict__.setdefault("_priced_usage", {})
+        lock = self.__dict__.setdefault("_usage_lock", threading.Lock())
+        return priced, lock
+
+    def _unpriced_usage(self) -> dict[str, int | float]:
+        """The usage added since the last pricing, now counted as priced.
+        The caller holds the accounting lock."""
+        priced = self._accounting()[0]
+        current = {
+            key: value
+            for key, value in self.token_usage.items()
+            if isinstance(value, (int, float)) and not isinstance(value, bool)
+        }
+        added = {key: value - priced.get(key, 0) for key, value in current.items()}
+        priced.update(current)
+        return added
+
+    def _cost_is_unknown(self) -> bool:
+        """A call on this object (or a judge sharing its cost) had an unknown
+        price: no price in the catalogue and no cost in its response."""
+        return (
+            self.cost.get("pricing_source") == "unknown"
+            and self.cost.get("total_cost") is None
+        )
+
+    def _add_cost(self, catalog: dict[str, Any]) -> None:
+        if catalog.get("total_cost") is None:
+            # An unknown price marks the whole cost unknown, so billing flags
+            # it; _update_cost keeps it so whatever comes after.
+            self.cost.update(catalog)
+            return
+        for key, value in catalog.items():
+            if key in ("total_cost", "prompt_cost", "completion_cost"):
+                self.cost[key] = (self.cost.get(key) or 0) + (value or 0)
+            else:
+                self.cost[key] = value
+
     def _update_cost(self, response: Any = None, model_name: str | None = None) -> None:
         """
-        Update cost statistics.
+        Update cost statistics with the call just counted: its usage is priced
+        once, at the rates in force now and at the model it ran on, and added.
+        The running usage is never priced again, so earlier calls keep their
+        own rates and models. Each pricing rounds to six decimals, so a sum of
+        calls can differ in its last decimals from one pricing of the total.
+
+        Once a call's price is unknown, the cost stays unknown (total, prompt
+        and completion None, source "unknown") whatever the later calls on
+        this object or its judges, in any order; their tokens still count.
         """
+        with self._accounting()[1]:
+            self._price_new_usage(response, model_name)
+
+    def _price_new_usage(self, response: Any, model_name: str | None) -> None:
+        added = self._unpriced_usage()
+        if self._cost_is_unknown():
+            return
         effective_model = model_name or self.model_name
-        catalog = calculate_total_cost(effective_model, self.token_usage)
+        catalog = calculate_total_cost(effective_model, added)
 
         if catalog.get("pricing_source") not in ("default", "unknown"):
-            self.cost.update(catalog)
+            self._add_cost(catalog)
             return
 
         response_cost = 0.0
@@ -983,12 +1357,13 @@ class LLM:
             self.cost["total_cost"] = (self.cost.get("total_cost") or 0) + response_cost
             self.cost["pricing_source"] = "response"
         else:
-            self.cost.update(catalog)
+            self._add_cost(catalog)
 
     def as_judge(self) -> "LLM":
         """Share clients and usage counters without changing the caller's policy."""
         if self.is_judge:
             return self
+        self._accounting()  # made before the copy, so the judge shares them
         judge = copy(self)
         judge.is_judge = True
         return judge
@@ -1086,7 +1461,7 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
-        if self.provider == "xai":
+        if self.provider == "xai" and not self._managed_route_active():
             self._require_direct_client("llm_client")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
@@ -1107,6 +1482,10 @@ class LLM:
 
         except Exception:
             pass
+
+        if self._managed_route_active():
+            # One key: one gateway call; a refusal or failure is final.
+            return self._managed_route_content(self._managed_route_completion(payload))
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -1270,11 +1649,11 @@ class LLM:
                     continue
 
                 if attempt == MAX_RETRIES - 1:
-                    return self._handle_final_fallback(messages, payload)
+                    break
 
                 time.sleep(RETRY_DELAY)
 
-        raise ValueError("FAILED_TO_PROCESS_EVALUATION")
+        return self._handle_final_fallback(messages, payload)
 
     def _get_completion_with_tools(
         self,
@@ -1328,6 +1707,25 @@ class LLM:
             if remaining <= 0:
                 raise TimeoutError("tool completion deadline exceeded")
             return remaining
+
+        if self._managed_route_active():
+            # One key: one gateway call under the caller's wall; a refusal or
+            # failure is final (no litellm attempt, no retry sleep).
+            for k in ("temperature", "max_tokens", "model", "provider"):
+                v = payload.get(k)
+                if isinstance(v, (list, tuple)) and len(v) == 1:
+                    payload[k] = v[0]
+            if "messages" in payload:
+                payload["messages"] = preprocess_messages_for_provider(
+                    payload["messages"], self.provider
+                )
+            response = self._managed_route_completion(
+                payload, tools=tools, deadline_monotonic=deadline_monotonic
+            )
+            self._set_last_finish_reason_from_response(response)
+            self._update_token_usage(response)
+            self._update_cost(response)
+            return response
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -1440,7 +1838,7 @@ class LLM:
         Raises:
             Exception: If all retry attempts and fallbacks fail.
         """
-        if self.provider == "xai":
+        if self.provider == "xai" and not self._managed_route_active():
             self._require_direct_client("llm_client_async")
         tried_alternate_format = False
         payload = self._prepare_completion_payload(
@@ -1451,6 +1849,11 @@ class LLM:
             thinking_budget,
             disable_thinking,
         )
+
+        if self._managed_route_active():
+            # One key: one gateway call; a refusal or failure is final.
+            response = await self._managed_route_completion_async(payload)
+            return self._managed_route_content(response)
 
         for attempt in range(MAX_RETRIES):
             try:
@@ -1711,16 +2114,17 @@ class LLM:
                     continue
 
                 if attempt == MAX_RETRIES - 1:
-                    return await self._handle_final_fallback_async(messages, payload)
+                    break
 
                 await asyncio.sleep(RETRY_DELAY)
 
-        raise ValueError("FAILED_TO_PROCESS_EVALUATION")
+        return await self._handle_final_fallback_async(messages, payload)
 
     async def _handle_final_fallback_async(
         self, messages: Messages, payload: Payload
     ) -> str:
         """Async version of final fallback handling."""
+        self._refuse_fallback_on_managed_route()
         payload = dict(payload)
         payload["drop_params"] = True
         payload.pop("max_output_tokens", None)
@@ -1800,7 +2204,7 @@ class LLM:
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             logger.error("Max retries reached for all APIs")
-            raise ValueError("FAILED_TO_PROCESS_EVALUATION")
+            raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
 
     def _prepare_completion_payload(
         self,
@@ -2210,6 +2614,7 @@ class LLM:
 
     def _handle_final_fallback(self, messages: Messages, payload: Payload) -> str:
         """Handle final fallback attempts when primary provider fails."""
+        self._refuse_fallback_on_managed_route()
         payload = dict(payload)
         payload["drop_params"] = True
         payload.pop("max_output_tokens", None)
@@ -2289,7 +2694,7 @@ class LLM:
         except Exception as openai_error:
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             logger.error("Max retries reached for all APIs")
-            raise ValueError("FAILED_TO_PROCESS_EVALUATION")
+            raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
 
     def _try_alternate_image_format(self, messages):
         new_messages = []
@@ -2710,6 +3115,32 @@ class LLM:
             max_tokens=self.max_tokens,
         )
 
+        if self._managed_route_active():
+            # One key: one admitted gateway call (its own admission and
+            # request id) with the binding's identity; a refusal or failure
+            # is final (no litellm, no provider or deployment key).
+            managed_payload: dict[str, Any] = {
+                "model": self.model_name,
+                "messages": prompt,
+                "temperature": self.temperature,
+                "max_tokens": self.max_tokens,
+            }
+            if response_format:
+                managed_payload["response_format"] = response_format
+            content = self._managed_route_content(
+                self._managed_route_completion(managed_payload)
+            )
+            logger.info(
+                "llm_call_complete",
+                model=self.model_name,
+                route="managed_gateway",
+                prompt_tokens=self.token_usage.get("prompt_tokens"),
+                completion_tokens=self.token_usage.get("completion_tokens"),
+                total_cost=self.cost.get("total_cost"),
+                response_length=len(content),
+            )
+            return content
+
         # User-supplied provider keys bypass the gateway only for non-managed
         # models. Self-hosted managed models always use the licensed transport.
         managed_transport = self._requires_managed_transport(self.model_name)
@@ -2788,7 +3219,11 @@ class LLM:
                 "messages": prompt,
                 "temperature": self.temperature,
             }
-            if not getattr(self, "api_key", None):
+            # A provider key leaves max_tokens to the provider unless the
+            # caller set one explicitly (a judge binding's model params).
+            if not getattr(self, "api_key", None) or getattr(
+                self, "max_tokens_explicit", False
+            ):
                 payload["max_tokens"] = self.max_tokens
             if response_format:
                 payload["response_format"] = response_format

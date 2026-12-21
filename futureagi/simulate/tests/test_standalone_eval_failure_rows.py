@@ -511,7 +511,9 @@ def test_standalone_loop_pre_single_eval_error_batches_fallback_and_isolates_con
         "name": cfg2.name,
     }
 
-    def single_eval_side_effect(eval_config, call_exec, _transcript, usage_run=None):
+    def single_eval_side_effect(
+        eval_config, call_exec, _transcript, usage_run=None, **_kwargs
+    ):
         if eval_config.id in (cfg1.id, cfg3.id):
             raise RuntimeError("failed before writing row")
         outputs = dict(call_exec.eval_outputs or {})
@@ -559,7 +561,7 @@ def test_standalone_loop_pre_single_eval_error_batches_fallback_and_isolates_con
         "name": iso_cfg2.name,
     }
 
-    def iso_single_eval(eval_config, call_exec, _transcript, usage_run=None):
+    def iso_single_eval(eval_config, call_exec, _transcript, usage_run=None, **_kwargs):
         if eval_config.id == iso_cfg1.id:
             raise RuntimeError("pre-save error")
         outputs = dict(call_exec.eval_outputs or {})

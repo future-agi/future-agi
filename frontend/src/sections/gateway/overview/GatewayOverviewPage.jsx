@@ -34,6 +34,7 @@ import {
   GatewayPageFrame,
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
 import StackedRowCards from "../components/StackedRowCards";
 import useCardLayout from "../components/useCardLayout";
 import { useGatewayContext } from "../context/useGatewayContext";
@@ -51,6 +52,7 @@ import {
 } from "../models/hooks/useManagedModels";
 import { modelPath } from "../models/modelLinks";
 import GettingStarted from "../onboarding/GettingStarted";
+import { resolveGatewayRequestCounter } from "../onboarding/requestCounter";
 import { setupReadiness } from "../onboarding/setupReadiness";
 import { useRequestCount } from "../onboarding/useRequestCount";
 import {
@@ -458,6 +460,28 @@ export default function GatewayOverviewPage() {
   const metricsQuery = useAnalyticsOverview(range, {
     enabled: Boolean(gatewayId),
   });
+  const requestCounter = useMemo(
+    () =>
+      resolveGatewayRequestCounter({
+        logCount:
+          typeof requestQuery.data === "number" ? requestQuery.data : null,
+        overviewTotalRequests: val(metricsQuery.data?.total_requests),
+        overviewErrorCount: val(metricsQuery.data?.error_count),
+        overviewErrorRate: val(metricsQuery.data?.error_rate),
+        providerData,
+        apiKeys: currentData(keysQuery),
+        logging: gatewayConfig?.logging,
+        storageMode: gatewayConfig?.gateway_log_storage_mode,
+      }),
+    [
+      requestQuery.data,
+      metricsQuery.data,
+      providerData,
+      keysQuery,
+      gatewayConfig?.logging,
+      gatewayConfig?.gateway_log_storage_mode,
+    ],
+  );
 
   const stacked = useCardLayout();
   const providers = useMemo(() => providerList(providerData), [providerData]);
@@ -595,6 +619,11 @@ export default function GatewayOverviewPage() {
     <>
       <GatewayQuickAccess />
 
+      <RequestLoggingOffBanner
+        logging={gatewayConfig?.logging}
+        storageMode={gatewayConfig?.gateway_log_storage_mode}
+      />
+
       {!healthy && checkedAddress && (
         <Alert severity="warning" action={checkButton("Check health")}>
           The gateway is not reachable from the platform: its last health check
@@ -616,7 +645,9 @@ export default function GatewayOverviewPage() {
         actions={
           <Stack direction="row" alignItems="center" gap={1}>
             <GatewayHealthChip
-              status={!endpointConfigured && healthy ? "degraded" : gateway.status}
+              status={
+                !endpointConfigured && healthy ? "degraded" : gateway.status
+              }
             />
             {healthy &&
               (canEdit ? (
@@ -715,7 +746,9 @@ export default function GatewayOverviewPage() {
               <Button
                 size="small"
                 variant="outlined"
-                sx={{ bgcolor: recipe === "request" ? "action.selected" : undefined }}
+                sx={{
+                  bgcolor: recipe === "request" ? "action.selected" : undefined,
+                }}
                 color={recipe === "request" ? "primary" : "inherit"}
                 aria-pressed={recipe === "request"}
                 onClick={() => setRecipe("request")}
@@ -725,7 +758,10 @@ export default function GatewayOverviewPage() {
               <Button
                 size="small"
                 variant="outlined"
-                sx={{ bgcolor: recipe === "discover" ? "action.selected" : undefined }}
+                sx={{
+                  bgcolor:
+                    recipe === "discover" ? "action.selected" : undefined,
+                }}
                 color={recipe === "discover" ? "primary" : "inherit"}
                 aria-pressed={recipe === "discover"}
                 onClick={() => setRecipe("discover")}
@@ -868,6 +904,8 @@ export default function GatewayOverviewPage() {
       <GettingStarted
         readiness={readiness}
         requestQuery={requestQuery}
+        gatewaySuccessfulRequestCount={requestCounter.observedSuccessfulCount}
+        loggingOff={requestCounter.loggingOff}
         onCheckAgain={checkSetup}
         canRunConsole={canEdit}
         tryModelHref={tryModelHref || undefined}
@@ -877,17 +915,37 @@ export default function GatewayOverviewPage() {
 
       <SettingsPanel
         title="Last 24 hours"
-        description="Every request through this gateway, from the request logs."
+        description={
+          requestCounter.loggingOff &&
+          (requestCounter.observedRequestCount > 0 ||
+            requestCounter.hasKeyActivity)
+            ? "Request logging is off; counts below reflect live gateway counters."
+            : "Every request through this gateway, from the request logs."
+        }
         sx={PANEL_SX}
         actions={
-          <Link
-            component={RouterLink}
-            href={gw.analytics}
-            typography="s2"
-            underline="hover"
-          >
-            Open analytics
-          </Link>
+          <Stack direction="row" spacing={2} alignItems="center">
+            {(requestCounter.effectiveRequestCount > 0 ||
+              requestCounter.hasKeyActivity) && (
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                data-testid="gateway-request-counter"
+              >
+                {requestCounter.effectiveRequestCount > 0
+                  ? `${requestCounter.effectiveRequestCount.toLocaleString()} ${requestCounter.effectiveRequestCount === 1 ? "request" : "requests"} observed`
+                  : "API key activity detected"}
+              </Typography>
+            )}
+            <Link
+              component={RouterLink}
+              href={gw.analytics}
+              typography="s2"
+              underline="hover"
+            >
+              Open analytics
+            </Link>
+          </Stack>
         }
       >
         <ReadPanel query={metricsQuery} label="metrics">

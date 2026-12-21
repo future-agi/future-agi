@@ -497,6 +497,8 @@ def start_run(
                 suite_version_id=lock.suite_version_id,
             ),
             extra_metadata=extra_metadata,
+            max_credits=body.get("max_credits"),
+            apply_policy=True,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -578,7 +580,8 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "task_specs": list(metadata.get("selected_scenario_keys") or []),
         "trials": int(metadata.get("trials") or 1),
         "parallelism": int(runtime.get("parallelism") or 1),
-        "episodes": len(metadata.get("execution_manifest") or []),
+        "episodes": len(metadata.get("execution_manifest") or [])
+        or int(run.scenario_count or 0),
         "policy": policy_view,
         "state": run.state,
         "training_run": metadata.get("training_run"),
@@ -731,30 +734,69 @@ def reward(
 
 
 def receipt_reward(
-    run: HostedHarnessJob, receipt: Any
+    receipt: Any,
+    *,
+    run: HostedHarnessJob | None = None,
+    call_metadata: Mapping[str, Any] | None = None,
 ) -> tuple[float | None, str | None]:
-    """Unified reward calculation for a receipt, enforcing ``harness_not_run`` when the run
-    requested a CLI harness and the receipt reports none."""
+    """Score a sealed receipt using the same graded outcome as run results.
+
+    Unmeasured or proof-withheld trials earn no reward (``no_score`` /
+    ``inconclusive``); agent-domain errored trials earn ``0.0``; platform-domain
+    errored trials remain ungraded (``None``). Enforces ``harness_not_run`` when
+    the run requested a CLI harness and the receipt reports none.
+    """
     if receipt is None:
         return None, None
-    body = receipt.body or {}
-    call = body.get("call") or {}
-    cli_harness_requested = bool(
-        ((run.payload or {}).get("metadata") or {}).get("cli_harness")
+    from simulate.services.hosted_harness_ingestion import (
+        graded_call_receipt,
+        receipt_outcome_status,
     )
-    if cli_harness_requested and receipt.status in REWARDS:
+
+    raw_body = getattr(receipt, "body", None) or {}
+    graded_body = (
+        graded_call_receipt(call_metadata)
+        if isinstance(call_metadata, Mapping)
+        and isinstance(call_metadata.get("hosted_harness_receipt"), Mapping)
+        else raw_body
+    )
+    if not isinstance(graded_body, Mapping):
+        graded_body = raw_body
+    call = graded_body.get("call") if isinstance(graded_body, Mapping) else None
+    call = call if isinstance(call, Mapping) else {}
+    failure = graded_body.get("failure") if isinstance(graded_body, Mapping) else None
+    failure = failure if isinstance(failure, Mapping) else {}
+
+    policy_calls = call.get("policy_calls")
+    reward_definition = call.get("reward_definition")
+    if (
+        reward_definition is not None
+        and reward_definition not in KNOWN_REWARD_DEFINITIONS
+    ):
+        return None, REWARD_DEFINITION_MISMATCH
+
+    outcome = (
+        receipt_outcome_status(dict(graded_body))
+        if isinstance(graded_body, Mapping) and "status" in graded_body
+        else str(getattr(receipt, "status", "") or "")
+    )
+    if outcome in ("no_score", "inconclusive"):
+        return None, outcome
+    cli_harness_requested = bool(
+        ((getattr(run, "payload", None) or {}).get("metadata") or {}).get("cli_harness")
+    )
+    if cli_harness_requested and outcome in REWARDS:
         cli_meta = call.get("cli_harness")
         if (
             not isinstance(cli_meta, Mapping)
             or not str(cli_meta.get("harness") or "").strip()
         ):
             return None, HARNESS_NOT_RUN
-    return reward(
-        receipt.status,
-        call.get("policy_calls"),
-        call.get("reward_definition"),
-    )
-
+    if outcome == "errored" and failure.get("domain") == "agent":
+        if not policy_calls:
+            return None, POLICY_NOT_CALLED
+        return 0.0, None
+    return reward(outcome, policy_calls, reward_definition)
 
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     """What was scored: the locked environment and suite versions, by content hash."""
@@ -846,8 +888,16 @@ def _episode(
     )
     policy_calls = call.get("policy_calls")
     reward_definition = call.get("reward_definition")
-    value, code = receipt_reward(run, receipt)
+    call_metadata = getattr(
+        getattr(execution, "call_execution", None), "call_metadata", None
+    )
+    value, code = receipt_reward(receipt, run=run, call_metadata=call_metadata)
     harness_name, tool_calls_count, stop_reason = rl_harness.episode_harness_info(body)
+    scored_definition = (
+        reward_definition
+        if code == REWARD_DEFINITION_MISMATCH and reward_definition
+        else REWARD_DEFINITION
+    )
     episode.update(
         attempt_number=attempt_number,
         attempt_id=attempt_id,
@@ -861,7 +911,7 @@ def _episode(
             "status": receipt.status,
             "code": code or failure.get("code"),
             "detail": failure.get("message") or body.get("reason"),
-            "reward_definition": reward_definition or REWARD_DEFINITION,
+            "reward_definition": scored_definition,
             "provenance": _provenance(run, task),
             # An episode with no label has no sub-goal outcomes to shape from either.
             "observations": _observations(body if value is not None else {}),
@@ -1295,7 +1345,9 @@ def fail_fast_if_policy_not_routed(
     )
     if not relevant_count:
         return None
-    total_episodes = len(metadata.get("execution_manifest") or [])
+    total_episodes = len(metadata.get("execution_manifest") or []) or int(
+        run.scenario_count or 0
+    )
     threshold = 1 if (has_explicit_bypass or total_episodes <= 1) else 2
     if relevant_count < threshold:
         return None
@@ -1388,8 +1440,12 @@ def _attempt_status(
 
     receipt = getattr(execution, "receipt", None)
     value = None
+    code = None
     if receipt is not None:
-        value, _ = receipt_reward(run, receipt)
+        call_metadata = getattr(
+            getattr(execution, "call_execution", None), "call_metadata", None
+        )
+        value, code = receipt_reward(receipt, run=run, call_metadata=call_metadata)
     if value is not None:
         return "complete", value, None
     # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
@@ -1400,7 +1456,9 @@ def _attempt_status(
     ):
         return "cancelled", None, (run.cancel_reason or run.state)
     if receipt is not None:
-        return "grading_error", None, None
+        if code in ("no_score", "inconclusive"):
+            return code, None, code
+        return "grading_error", None, code
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
@@ -1431,7 +1489,7 @@ def attempt_rows(
             Prefetch(
                 "scenario_executions",
                 queryset=HostedHarnessExecution.no_workspace_objects.select_related(
-                    "source_scenario", "receipt"
+                    "source_scenario", "receipt", "call_execution"
                 ).order_by("source_scenario__scenario_key", "trial_index"),
             )
         )

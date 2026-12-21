@@ -302,6 +302,10 @@ _OVERFLOW_MODES = (
     ("ev_leaf_overflow", "read_overflow_mode_leaf"),
     ("ev_timeout_overflow", "timeout_overflow_mode"),
     ("ev_timeout_leaf_overflow", "timeout_overflow_mode_leaf"),
+    ("ev_set_overflow", "set_overflow_mode"),
+    ("ev_group_by_overflow", "group_by_overflow_mode"),
+    ("ev_result_overflow", "result_overflow_mode"),
+    ("ev_distinct_overflow", "distinct_overflow_mode"),
 )
 _OVERFLOW_COLUMNS = tuple(name for name, _ in _OVERFLOW_MODES)
 
@@ -321,9 +325,18 @@ _STOPPING_MODES = [
 _ROW_SETTINGS = (
     ("ev_final", "getSetting('final')"),
     ("ev_table_filters", "toString(getSetting('additional_table_filters'))"),
+    ("ev_limit", "getSetting('limit')"),
+    ("ev_offset", "getSetting('offset')"),
+    ("ev_result_filter", "toString(getSetting('additional_result_filter'))"),
 )
 _ROW_SETTING_COLUMNS = tuple(name for name, _ in _ROW_SETTINGS)
-_ROW_DEFAULTS: dict[str, Any] = {"ev_final": 0, "ev_table_filters": "{}"}
+_ROW_DEFAULTS: dict[str, Any] = {
+    "ev_final": 0,
+    "ev_table_filters": "{}",
+    "ev_limit": 0,
+    "ev_offset": 0,
+    "ev_result_filter": "",
+}
 
 
 def _modes(given: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -347,6 +360,9 @@ _PROBE_COLUMNS = [
     *((name, "String") for name in _OVERFLOW_COLUMNS),
     ("ev_final", "Bool"),
     ("ev_table_filters", "String"),
+    ("ev_limit", "UInt64"),
+    ("ev_offset", "UInt64"),
+    ("ev_result_filter", "String"),
 ]
 
 
@@ -650,7 +666,10 @@ def test_the_evidence_statement_opens_with_every_candidate_alias_in_order() -> N
     )
     row_settings = (
         "any(getSetting('final')) AS ev_final, "
-        "any(toString(getSetting('additional_table_filters'))) AS ev_table_filters"
+        "any(toString(getSetting('additional_table_filters'))) AS ev_table_filters, "
+        "any(getSetting('limit')) AS ev_limit, "
+        "any(getSetting('offset')) AS ev_offset, "
+        "any(toString(getSetting('additional_result_filter'))) AS ev_result_filter"
     )
     assert row_settings == ", ".join(
         f"any({expression}) AS {name}" for name, expression in _ROW_SETTINGS
@@ -1183,6 +1202,9 @@ def test_the_detail_read_runs_where_the_candidate_probe_ran_with_a_table_filter(
         pytest.param({"ev_final": "false"}, id="final-false-text"),
         pytest.param({"ev_table_filters": "{}"}, id="filters-empty-map"),
         pytest.param({"ev_table_filters": ""}, id="filters-empty-text"),
+        pytest.param({"ev_limit": "0"}, id="limit-zero-text"),
+        pytest.param({"ev_offset": "0"}, id="offset-zero-text"),
+        pytest.param({"ev_result_filter": ""}, id="result-filter-empty"),
     ],
 )
 def test_the_detail_read_is_skipped_where_the_probe_ran_with_final_off_and_no_filter(
@@ -1980,6 +2002,9 @@ def test_trace_detail_is_unavailable_on_a_read_only_store_whose_probe_may_stop_e
             {"ev_table_filters": "{'futureagi.spans':'project_id = 0'}"},
             id="table-filter",
         ),
+        pytest.param({"ev_limit": 1}, id="limit-nonzero"),
+        pytest.param({"ev_offset": 1}, id="offset-nonzero"),
+        pytest.param({"ev_result_filter": "1 = 0"}, id="result-filter-nonempty"),
     ],
 )
 def test_trace_detail_is_unavailable_on_a_read_only_store_whose_probe_hides_rows(

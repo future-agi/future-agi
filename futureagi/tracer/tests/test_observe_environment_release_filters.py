@@ -266,7 +266,8 @@ def test_dashboard_maps_and_v2_queries_wire_environment_and_release():
     qualified_env = DashboardQueryBuilder._qualify_span_expression(
         ENVIRONMENT_READ_SQL, "s"
     )
-    assert "s.environment NOT IN ('', 'default')" in qualified_env
+    assert "trimBoth(toString(s.environment)," in qualified_env
+    assert "NOT IN ('', 'default')" in qualified_env
     assert "s.attrs_string['langfuse.environment']" in qualified_env
     assert "s.resource_attrs.environment.:String" in qualified_env
     assert "s.resource_attrs.s.environment" not in qualified_env
@@ -778,3 +779,240 @@ def test_fresh_interpreter_imports_without_circular_import_error():
             f"Fresh-interpreter import of {target_module} failed "
             f"(exit={proc.returncode}):\n{proc.stderr}"
         )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("expr", "resource_keys"),
+    [
+        (
+            ENVIRONMENT_READ_SQL,
+            (
+                "`langfuse.environment`",
+                "`deployment.environment.name`",
+                "`deployment.environment`",
+                "environment",
+            ),
+        ),
+        (
+            RELEASE_READ_SQL,
+            ("`langfuse.release`", "release", "`service.version`"),
+        ),
+    ],
+)
+def test_env_release_read_sql_trims_ascii_whitespace_and_reads_typed_dates_only(
+    expr, resource_keys
+):
+    # Every trimBoth call must pass the full ASCII whitespace character set.
+    trim_count = expr.count("trimBoth(")
+    assert trim_count > 0
+    assert expr.count(r", ' \t\n\r\v\f')") == trim_count
+
+    # Every resource key has typed String + Date/Date32/DateTime/DateTime64(9)
+    # arms and never falls back to a blanket toString(resource_attrs.<key>).
+    for key in resource_keys:
+        assert f"resource_attrs.{key}.:String" in expr
+        assert f"resource_attrs.{key}.:Date)" in expr
+        assert f"resource_attrs.{key}.:Date32)" in expr
+        assert f"resource_attrs.{key}.:DateTime)" in expr
+        assert f"resource_attrs.{key}.:`DateTime64(9)`)" in expr
+        assert f"toString(resource_attrs.{key})" not in expr
+
+    for forbidden in (":Int64", ":Float64", ":Bool"):
+        assert forbidden not in expr
+
+    qualified = DashboardQueryBuilder._qualify_span_expression(expr, "s")
+    assert "s.s." not in qualified
+    assert r"' \t\n\r\v\f'" in qualified
+    for key in resource_keys:
+        assert f"s.resource_attrs.{key}.:Date32" in qualified
+        assert f"s.resource_attrs.{key}.:`DateTime64(9)`" in qualified
+
+
+@pytest.mark.unit
+def test_chdb_env_release_read_whitespace_and_date_typed_resource_values():
+    chdb = pytest.importorskip("chdb")
+    session = chdb.session.Session()
+    session.query(
+        "CREATE TABLE spans_env_release_edge ("
+        "id String, "
+        "environment LowCardinality(String) DEFAULT 'default', "
+        "release LowCardinality(String) DEFAULT '', "
+        "attrs_string Map(String, String) DEFAULT map(), "
+        "resource_attrs JSON DEFAULT '{}'"
+        ") ENGINE = Memory"
+    )
+
+    rows = [
+        (
+            "span-ws",
+            "default",
+            "",
+            {
+                "langfuse.environment": "\t\n staging \r\v\f",
+                "release": "\f\v\r v2.1.0 \n\t",
+            },
+            {},
+        ),
+        (
+            "ws-fallthrough",
+            "default",
+            "",
+            {
+                "langfuse.environment": " \t\n\r\v\f ",
+                "langfuse.release": "\t\r\n",
+            },
+            {
+                "deployment.environment": "\n\t prod \v\f",
+                "service.version": "\r\t v3.0.0 \n",
+            },
+        ),
+        (
+            "res-date",
+            "default",
+            "",
+            {},
+            {
+                "deployment.environment": "2025-05-01",
+                "service.version": "2025-05-02",
+            },
+        ),
+        (
+            "res-datetime",
+            "default",
+            "",
+            {},
+            {
+                "environment": "2025-05-01 12:30:00",
+                "release": "2025-05-02 08:15:00",
+            },
+        ),
+        (
+            "res-datetime64",
+            "default",
+            "",
+            {},
+            {
+                "langfuse.environment": "2025-05-01T12:30:00.123",
+                "langfuse.release": "2025-05-02 08:15:00.456",
+            },
+        ),
+        (
+            "res-num-bool",
+            "default",
+            "",
+            {},
+            {
+                "langfuse.environment": 42,
+                "deployment.environment": True,
+                "release": 3.14,
+                "service.version": False,
+            },
+        ),
+        (
+            "stored-ws",
+            "\n\t staging-stored \t",
+            "\t\r v4.2.0 \n",
+            {},
+            {},
+        ),
+        (
+            "stored-ws-fallback",
+            "\t\n default \r",
+            "\t\n\f",
+            {
+                "langfuse.environment": "prod-fallback",
+                "release": "v5.0.0",
+            },
+            {},
+        ),
+    ]
+
+    for row_id, env_val, rel_val, attrs_str, res_attrs in rows:
+        attrs_pairs = ", ".join(
+            f"{_ch_literal(k)}, {_ch_literal(v)}" for k, v in attrs_str.items()
+        )
+        res_literal = _ch_literal(json.dumps(res_attrs))
+        session.query(
+            f"INSERT INTO spans_env_release_edge VALUES ("
+            f"{_ch_literal(row_id)}, {_ch_literal(env_val)}, {_ch_literal(rel_val)}, "
+            f"map({attrs_pairs}), {res_literal})"
+        )
+
+    out = _chdb_query_rows(
+        session,
+        f"SELECT id, {ENVIRONMENT_READ_SQL} AS env, {RELEASE_READ_SQL} AS rel "
+        "FROM spans_env_release_edge ORDER BY id",
+        {},
+    )
+    by_id = {str(r["id"]): (str(r["env"]), str(r["rel"])) for r in out}
+
+    assert by_id["span-ws"] == ("staging", "v2.1.0")
+    assert by_id["ws-fallthrough"] == ("prod", "v3.0.0")
+    assert by_id["res-date"] == ("2025-05-01", "2025-05-02")
+    assert by_id["res-datetime"] == ("2025-05-01 12:30:00", "2025-05-02 08:15:00")
+    assert by_id["res-datetime64"][0].startswith("2025-05-01 12:30:00.123")
+    assert by_id["res-datetime64"][1].startswith("2025-05-02 08:15:00.456")
+    assert by_id["res-num-bool"] == ("default", "")
+    assert by_id["stored-ws"] == ("staging-stored", "v4.2.0")
+    assert by_id["stored-ws-fallback"] == ("prod-fallback", "v5.0.0")
+
+    # Insert a row whose JSON subcolumns have actual DateTime dynamic types
+    # (not DateTime64(9) or String), proving the :DateTime arm is required.
+    session.query(
+        "INSERT INTO spans_env_release_edge "
+        "SELECT 'res-typed-datetime', 'default', '', map(), "
+        "CAST("
+        "tuple(toDateTime('2025-05-01 12:30:00', 'UTC'), toDateTime('2025-05-02 08:15:00', 'UTC')) "
+        "AS Tuple(`langfuse.environment` DateTime('UTC'), release DateTime('UTC'))"
+        ")::JSON"
+    )
+    typed_dt_rows = _chdb_query_rows(
+        session,
+        f"SELECT id, dynamicType(resource_attrs.`langfuse.environment`) AS env_type, "
+        f"dynamicType(resource_attrs.release) AS rel_type, "
+        f"{ENVIRONMENT_READ_SQL} AS env, {RELEASE_READ_SQL} AS rel "
+        "FROM spans_env_release_edge WHERE id = 'res-typed-datetime'",
+        {},
+    )
+    assert len(typed_dt_rows) == 1
+    assert typed_dt_rows[0]["env_type"] == "DateTime"
+    assert typed_dt_rows[0]["rel_type"] == "DateTime"
+    assert (str(typed_dt_rows[0]["env"]), str(typed_dt_rows[0]["rel"])) == (
+        "2025-05-01 12:30:00",
+        "2025-05-02 08:15:00",
+    )
+
+    # Verify a typed Date32 resource subcolumn is also readable via :Date32 and
+    # that both ENVIRONMENT_READ_SQL and RELEASE_READ_SQL emit :Date32 arms.
+    assert "resource_attrs.`langfuse.environment`.:Date32" in ENVIRONMENT_READ_SQL
+    assert "resource_attrs.release.:Date32" in RELEASE_READ_SQL
+    session.query(
+        "CREATE TABLE spans_env_release_date32 ("
+        "id String, env_dyn Dynamic, rel_dyn Dynamic"
+        ") ENGINE = Memory"
+    )
+    session.query(
+        "INSERT INTO spans_env_release_date32 VALUES ("
+        "'res-typed-date32', toDate32('1965-03-15'), toDate32('2025-05-02'))"
+    )
+    date32_rows = _chdb_query_rows(
+        session,
+        "SELECT dynamicType(env_dyn) AS env_type, dynamicType(rel_dyn) AS rel_type, "
+        "ifNull(toString(env_dyn.Date32), '') AS env_d32, "
+        "ifNull(toString(rel_dyn.Date32), '') AS rel_d32, "
+        "ifNull(toString(env_dyn.Date), '') AS env_d, "
+        "ifNull(toString(env_dyn.String), '') AS env_s "
+        "FROM spans_env_release_date32",
+        {},
+    )
+    assert date32_rows == [
+        {
+            "env_type": "Date32",
+            "rel_type": "Date32",
+            "env_d32": "1965-03-15",
+            "rel_d32": "2025-05-02",
+            "env_d": "",
+            "env_s": "",
+        }
+    ]

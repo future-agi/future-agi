@@ -246,10 +246,31 @@ def initiate_chat(
         chat_service = _get_chat_service(organization, workspace)
 
         # Get system prompt from CallExecution metadata (already enhanced with row data if applicable)
+        from simulate.services.call_metadata_prompts import (
+            resolve_call_metadata_prompt,
+        )
+
+        exec_meta = (
+            getattr(call_execution.test_execution, "execution_metadata", None)
+            if call_execution.test_execution_id
+            else None
+        )
         system_prompt = (
-            call_execution.call_metadata.get("system_prompt")
-            or call_execution.call_metadata.get("dynamic_prompt")
-            or call_execution.call_metadata.get("base_prompt")
+            resolve_call_metadata_prompt(
+                call_execution.call_metadata,
+                "system_prompt",
+                execution_metadata=exec_meta,
+            )
+            or resolve_call_metadata_prompt(
+                call_execution.call_metadata,
+                "dynamic_prompt",
+                execution_metadata=exec_meta,
+            )
+            or resolve_call_metadata_prompt(
+                call_execution.call_metadata,
+                "base_prompt",
+                execution_metadata=exec_meta,
+            )
         )
 
         if not system_prompt:
@@ -397,6 +418,10 @@ def initiate_chat(
             organization_id=str(organization.id),
             run_test_id=str(call_execution.test_execution.run_test_id),
             test_execution_id=str(call_execution.test_execution_id),
+            workspace_id=call_execution.test_execution.run_test.workspace_id,
+            call_execution_id=str(call_execution.id),
+            status=str(run.status),
+            publish_environment=True,
         )
 
         return [message]
@@ -1002,6 +1027,10 @@ def send_message_to_chat(
                 organization_id=str(organization.id),
                 run_test_id=str(call_execution.test_execution.run_test_id),
                 test_execution_id=str(call_execution.test_execution_id),
+                workspace_id=call_execution.test_execution.run_test.workspace_id,
+                call_execution_id=str(call_execution.id),
+                status=str(call_execution.status),
+                publish_environment=True,
             )
 
         # Build the full post-turn message history for the SDK.
@@ -1093,6 +1122,10 @@ def finalize_chat_execution(
         organization_id=str(call_execution.test_execution.run_test.organization_id),
         run_test_id=str(call_execution.test_execution.run_test_id),
         test_execution_id=str(call_execution.test_execution_id),
+        workspace_id=call_execution.test_execution.run_test.workspace_id,
+        call_execution_id=str(call_execution.id),
+        status=str(call_execution.status),
+        publish_environment=True,
     )
 
     try:

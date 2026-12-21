@@ -327,6 +327,10 @@ export const REVIEW_COPY = {
   editNamed: (name) => `Edit ${name}`,
   ruleN: (n) => `rule ${n}`,
   save: "Save",
+  addRule: "Add rule",
+  addRuleLabel: "New rule",
+  addRulePlaceholder: "Describe a rule the agent must follow",
+  addRuleSave: "Add",
   cancel: "Cancel",
   ruleLabel: "Rule",
   ruleEmpty: "The rule needs some text",
@@ -339,18 +343,14 @@ export const REVIEW_COPY = {
   undoNamed: (label) => `Undo removing ${label}`,
   removed: "Removed",
   removeTitle: (name) => `Remove ${name}?`,
-  removeContent: ({ tools, rules }) =>
-    [
-      tools.length
-        ? `${tools.map((tool) => `${tool.name} ${tool.reason}`).join("; ")}.`
-        : "",
-      rules.length
-        ? `${plural(rules.length, "rule")} ${rules.length === 1 ? "names" : "name"} it.`
-        : "",
-      "The scenarios that use these won't work well once it's removed.",
-    ]
-      .filter(Boolean)
-      .join(" "),
+  removeAffectedTools: (count) =>
+    `${plural(count, "tool")} ${count === 1 ? "depends" : "depend"} on it`,
+  removeAffectedRules: (count) =>
+    `${plural(count, "rule")} ${count === 1 ? "names" : "name"} it`,
+  removeAffectedUseCases: (count) =>
+    `${plural(count, "use case")} ${count === 1 ? "needs" : "need"} it`,
+  removeImpactFootnote:
+    "The scenarios that use these won't work well once it's removed.",
   removeAnyway: "Remove anyway",
   approvedAddingSources:
     "Approved. The sources are being added, then the build starts.",

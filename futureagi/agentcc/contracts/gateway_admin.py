@@ -629,6 +629,13 @@ class AlertRuleConfig(GatewayAdminContractModel):
     cooldown: str | None = None
     channels: list[str] | None = None
     severity: Literal["info", "warning", "critical"] | None = None
+    filters: AlertRuleFilter | None = None
+
+
+class AlertRuleFilter(GatewayAdminContractModel):
+    api_keys: Annotated[list[Annotated[str, Field(min_length=1, max_length=256)]], Field(max_length=50)] | None = Field(None, validation_alias=AliasChoices('api_keys', 'apiKeys'))
+    metadata: dict[Annotated[Any, Field(min_length=1, max_length=64)], Annotated[list[Annotated[str, Field(min_length=1, max_length=256)]], Field(max_length=50)]] | None = None
+    status_classes: list[Literal["4xx", "5xx", "provider"]] | None = Field(None, validation_alias=AliasChoices('status_classes', 'statusClasses'))
 
 
 class AlertChannelConfig(GatewayAdminContractModel):
@@ -1328,6 +1335,14 @@ class KeyResponse(GatewayAdminContractModel):
     last_used_at: str | None = Field(None, validation_alias=AliasChoices('last_used_at', 'lastUsedAt'))
     credit_balance: float | None = Field(None, validation_alias=AliasChoices('credit_balance', 'creditBalance'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    budget: KeyBudgetReport | None = None
+
+
+class KeyBudgetReport(GatewayAdminContractModel):
+    limit_usd: float | None = Field(None, validation_alias=AliasChoices('limit_usd', 'limitUsd', 'limitUSD'))
+    period: str
+    spent_usd: float | None = Field(None, validation_alias=AliasChoices('spent_usd', 'spentUsd', 'spentUSD'))
+    state: Literal["ok", "unreadable", "invalid"]
 
 
 class KeyListResponse(GatewayAdminContractModel):
@@ -1336,6 +1351,7 @@ class KeyListResponse(GatewayAdminContractModel):
 
 
 class SyncedKey(GatewayAdminContractModel):
+    key_type: Literal["byok", "internal"] | None = Field(None, validation_alias=AliasChoices('key_type', 'keyType'))
     metadata_enforcement: Literal["off", "log_only", "reject"] | None = Field(None, validation_alias=AliasChoices('metadata_enforcement', 'metadataEnforcement'))
     id: str
     name: str | None = None
@@ -1347,6 +1363,8 @@ class SyncedKey(GatewayAdminContractModel):
     metadata: dict[str, str] | None = None
     created_at: str | None = Field(None, validation_alias=AliasChoices('created_at', 'createdAt'))
     expires_at: str | None = Field(None, validation_alias=AliasChoices('expires_at', 'expiresAt'))
+    previous_key_hash: str | None = Field(None, validation_alias=AliasChoices('previous_key_hash', 'previousKeyHash'))
+    previous_key_expires_at: str | None = Field(None, validation_alias=AliasChoices('previous_key_expires_at', 'previousKeyExpiresAt'))
 
 
 class ImportKeysRequest(GatewayAdminContractModel):

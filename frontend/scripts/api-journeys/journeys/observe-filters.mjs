@@ -3003,12 +3003,13 @@ export const observeFilterJourneys = [
         );
       });
 
+      const sharedWidgetName = `api journey shared widget ${suffix}`;
       const widget = await client.post(
         apiPath("/tracer/dashboard/{dashboard_pk}/widgets/", {
           dashboard_pk: dashboardId,
         }),
         {
-          name: `api journey shared widget ${suffix}`,
+          name: sharedWidgetName,
           description: "Temporary widget for shared-link resolver coverage.",
           position: 0,
           width: 6,
@@ -3053,6 +3054,7 @@ export const observeFilterJourneys = [
       // is recognised by its name and its widget, and its id is not sent.
       assert(
         resolvedDashboard?.resource_type === "dashboard" &&
+          !Object.hasOwn(resolvedDashboard ?? {}, "resource_id") &&
           resolvedDashboard?.data?.name === sharedDashboardName &&
           !Object.hasOwn(resolvedDashboard?.data ?? {}, "id"),
         "Dashboard shared-link resolved the wrong resource.",
@@ -3061,7 +3063,9 @@ export const observeFilterJourneys = [
         resolvedDashboard?.data?.widget_count === 1 &&
           asArray(resolvedDashboard?.data?.widgets).some(
             (row) =>
-              row.id === widgetId && row.chart_config?.chart_type === "line",
+              row.name === sharedWidgetName &&
+              row.chart_config?.chart_type === "line" &&
+              !Object.hasOwn(row, "id"),
           ),
         "Dashboard shared-link did not return dashboard widget detail.",
       );

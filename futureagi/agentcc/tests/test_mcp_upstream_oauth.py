@@ -603,3 +603,54 @@ def test_a_declined_sign_in_says_so_and_nothing_was_connected(
     assert 'href="/dashboard/gateway/integrations"' in body
     assert f"?app={SERVER_ID}" not in body
     assert not _user_rows(organization, user).exists()
+
+
+def test_person_mode_vendor_server_error_returns_denied(
+    auth_client, organization, user, config, vendor, purges
+):
+    url, name, cookie = _started(auth_client)
+    browser = Client()
+    browser.cookies[name] = cookie.value
+    _, state = vendor.authorize(url)
+
+    response = _callback(browser, error="server_error", state=state, iss=ISSUER)
+
+    body = response.content.decode()
+    assert response.status_code == 400
+    assert "<h1>Sign-in did not finish</h1>" in body
+    assert "This sign-in did not finish. It did not connect a new account." in body
+    assert 'href="/dashboard/gateway/integrations"' in body
+    assert not _user_rows(organization, user).exists()
+
+
+def test_shared_mode_vendor_server_error_returns_denied(
+    organization, workspace, vendor, purges
+):
+    from tfc.constants.levels import Level
+
+    seed_config(
+        organization,
+        {
+            SERVER_ID: {
+                "url": SERVER_URL,
+                "transport": "http",
+                "credential": {"mode": "shared", "kind": "oauth"},
+            }
+        },
+    )
+    _, admin_client = member(organization, workspace, level=Level.ADMIN)
+    url, name, cookie = _started(admin_client, mode="shared")
+    browser = Client()
+    browser.cookies[name] = cookie.value
+    _, state = vendor.authorize(url)
+
+    response = _callback(browser, error="server_error", state=state, iss=ISSUER)
+
+    body = response.content.decode()
+    assert response.status_code == 400
+    assert "<h1>Sign-in did not finish</h1>" in body
+    assert "This sign-in did not finish. It did not connect a new account." in body
+    assert 'href="/dashboard/gateway/integrations"' in body
+    assert not AgentccMCPCredential.objects.filter(
+        organization=organization, server_id=SERVER_ID, scope="shared"
+    ).exists()

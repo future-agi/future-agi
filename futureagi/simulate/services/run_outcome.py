@@ -22,6 +22,7 @@ from simulate.services.run_results_v3_scoring import (
     HARNESS_ERROR,
     SKIPPED_HARNESS_STATUSES,
 )
+from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
 
 _TERMINAL = frozenset(
     {
@@ -215,6 +216,16 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
     ``.annotate(call_outcome=call_outcome, outcome=outcome)``. Named keywords let
     the type checker see the annotated fields.
     """
+    withheld_q = Q(
+        **{
+            f"execution__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+        }
+    ) | Q(
+        execution__isnull=True,
+        **{
+            f"scenario__call_execution__call_metadata__{HARNESS_VERDICT_WITHHELD_KEY}": True
+        },
+    )
     return (
         # A receipt with no execution (a registration's own call) reads its
         # registration's call.
@@ -265,6 +276,10 @@ def receipt_outcome_expressions() -> tuple[Coalesce, Case]:
             When(
                 Q(status__in=("passed", "failed")) & Q(call_outcome=NO_SCORE),
                 then=Value(NO_SCORE),
+            ),
+            When(
+                Q(status="passed") & withheld_q,
+                then=Value("skipped"),
             ),
             default=F("status"),
             output_field=CharField(),

@@ -53,6 +53,7 @@ import { formatDistanceToNow } from "date-fns";
 import CustomModelDropdownControl from "src/components/custom-model-dropdown/CustomModelDropdownControl";
 import { MODEL_TYPES } from "../../develop-detail/RunPrompt/common";
 import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
 import ProviderConnectionHealth from "./ProviderConnectionHealth.jsx";
 
 const EditAgentDetails = ({
@@ -230,12 +231,29 @@ const EditAgentDetails = ({
     }
   };
 
+  const {
+    data: capabilities,
+    isLoading: isLoadingCapabilities,
+    isError: isCapabilitiesError,
+  } = useCapabilities();
+  const voiceProviderImportEnabled =
+    !isLoadingCapabilities &&
+    !isCapabilitiesError &&
+    capabilities?.voice_provider_import_enabled === true;
+  const voiceProviderImportUnavailable =
+    !isSourceAgent && !isLoadingCapabilities && !voiceProviderImportEnabled;
+
   const canEnableObservability =
-    isSourceAgent || Boolean(apiKey && assistantId);
+    isSourceAgent ||
+    (voiceProviderImportEnabled && Boolean(apiKey && assistantId));
   const keysRequired = inbound === false;
   // "others" provider brings its own endpoint, so outbound has no
   // meaning (nothing to call). Lock the toggle to inbound.
   const outboundLocked = selectedProvider === "others";
+  // The form seeds an empty string, the API gives null, and a blank string is
+  // no provider either.
+  const hasProvider =
+    typeof selectedProvider === "string" && selectedProvider.trim() !== "";
 
   const { data: knowledgeBaseList } = useKnowledgeBaseList("", null);
 
@@ -256,10 +274,20 @@ const EditAgentDetails = ({
   useEffect(() => {
     // A code agent has no key or assistant id to wait for.
     if (isSourceAgent) return;
-    if (observabilityEnabled && (!apiKey || !assistantId)) {
+    if (
+      observabilityEnabled &&
+      (!apiKey || !assistantId || voiceProviderImportUnavailable)
+    ) {
       setValue("observabilityEnabled", false);
     }
-  }, [apiKey, assistantId, isSourceAgent, observabilityEnabled, setValue]);
+  }, [
+    apiKey,
+    assistantId,
+    isSourceAgent,
+    observabilityEnabled,
+    setValue,
+    voiceProviderImportUnavailable,
+  ]);
 
   return (
     <Box>
@@ -432,60 +460,118 @@ const EditAgentDetails = ({
                 !isLiveKitProvider(selectedProvider)
               }
             >
+              <FormTextFieldV2
+                control={control}
+                fieldName="assistantId"
+                placeholder="asst_xxx"
+                required={
+                  (!isSourceAgent && observabilityEnabled) || keysRequired
+                }
+                label="Assistant ID"
+                fullWidth
+                size="small"
+                disabled={isPending}
+                error={errors && !!errors.assistantId?.message}
+                helperText={errors && errors.assistantId?.message}
+                sx={{
+                  "& .MuiInputLabel-root": {
+                    fontWeight: 500,
+                  },
+                }}
+                onChange={(e) => {
+                  trigger("assistantId");
+                  const value = e.target.value;
+                  if (apiKey && value && hasProvider) {
+                    debouncedMutate({
+                      api_key: apiKey,
+                      assistant_id: value,
+                      provider: selectedProvider,
+                      agent_id: agentDefinitionId,
+                    });
+                  }
+                }}
+              />
+            </ShowComponent>
+            <ShowComponent
+              condition={
+                selectedProvider !== "others" &&
+                !isLiveKitProvider(selectedProvider)
+              }
+            >
+              <FormSearchSelectFieldControl
+                control={control}
+                fieldName="authenticationMethod"
+                label="Authentication Method"
+                placeholder="Select authentication method"
+                size="small"
+                fullWidth
+                sx={{
+                  "& .MuiInputLabel-root": {
+                    fontWeight: 500,
+                  },
+                }}
+                options={AUTH_METHODS_BY_PROVIDER[selectedProvider] || []}
+                required={!isSourceAgent && observabilityEnabled}
+              />
+            </ShowComponent>
+            <ShowComponent
+              condition={
+                selectedProvider !== "others" &&
+                !isLiveKitProvider(selectedProvider)
+              }
+            >
               <Stack direction={"column"} gap={0.75}>
                 <Stack direction={"row"} alignItems={"center"} gap={2}>
                   <FormTextFieldV2
                     control={control}
-                    fieldName="assistantId"
-                    placeholder="asst_xxx"
+                    fieldName="apiKey"
+                    fieldType="password"
+                    placeholder="Enter API key"
+                    label="Provider API Key"
                     required={
                       (!isSourceAgent && observabilityEnabled) || keysRequired
                     }
-                    label="Assistant ID"
+                    error={errors && !!errors.apiKey?.message}
+                    helperText={errors && errors.apiKey?.message}
                     fullWidth
                     size="small"
-                    disabled={isPending}
-                    error={errors && !!errors.assistantId?.message}
-                    helperText={errors && errors.assistantId?.message}
-                    sx={{
-                      "& .MuiInputLabel-root": {
-                        fontWeight: 500,
-                      },
-                    }}
                     onChange={(e) => {
-                      trigger("assistantId");
+                      trigger("apiKey");
                       const value = e.target.value;
-                      if (apiKey && value && selectedProvider) {
+                      if (assistantId && value && hasProvider) {
                         debouncedMutate({
-                          api_key: apiKey,
-                          assistant_id: value,
+                          api_key: value,
+                          assistant_id: assistantId,
                           provider: selectedProvider,
                           agent_id: agentDefinitionId,
                         });
                       }
                     }}
                   />
-                  <Button
-                    variant="outlined"
-                    color="primary"
-                    disabled={isPending}
-                    sx={{
-                      flexShrink: 0,
-                    }}
-                    startIcon={
-                      <SvgColor
-                        src="/assets/icons/ic_refresh.svg"
-                        sx={{
-                          animation: isPending
-                            ? `${spin} 1s linear infinite`
-                            : "none",
-                        }}
-                      />
-                    }
-                    onClick={handleSyncWithProvider}
-                  >
-                    Sync with provider
-                  </Button>
+                  {/* A repo or upload agent has no provider, so nothing to sync with. */}
+                  <ShowComponent condition={hasProvider}>
+                    <Button
+                      variant="outlined"
+                      color="primary"
+                      disabled={isPending}
+                      sx={{
+                        flexShrink: 0,
+                      }}
+                      startIcon={
+                        <SvgColor
+                          src="/assets/icons/ic_refresh.svg"
+                          sx={{
+                            animation: isPending
+                              ? `${spin} 1s linear infinite`
+                              : "none",
+                          }}
+                        />
+                      }
+                      onClick={handleSyncWithProvider}
+                    >
+                      Sync with provider
+                    </Button>
+                  </ShowComponent>
                 </Stack>
                 <ShowComponent condition={isPending}>
                   <Box
@@ -536,61 +622,6 @@ const EditAgentDetails = ({
                   </Box>
                 </ShowComponent>
               </Stack>
-            </ShowComponent>
-            <ShowComponent
-              condition={
-                selectedProvider !== "others" &&
-                !isLiveKitProvider(selectedProvider)
-              }
-            >
-              <FormSearchSelectFieldControl
-                control={control}
-                fieldName="authenticationMethod"
-                label="Authentication Method"
-                placeholder="Select authentication method"
-                size="small"
-                fullWidth
-                sx={{
-                  "& .MuiInputLabel-root": {
-                    fontWeight: 500,
-                  },
-                }}
-                options={AUTH_METHODS_BY_PROVIDER[selectedProvider] || []}
-                required={!isSourceAgent && observabilityEnabled}
-              />
-            </ShowComponent>
-            <ShowComponent
-              condition={
-                selectedProvider !== "others" &&
-                !isLiveKitProvider(selectedProvider)
-              }
-            >
-              <FormTextFieldV2
-                control={control}
-                fieldName="apiKey"
-                fieldType="password"
-                placeholder="Enter API key"
-                label="Provider API Key"
-                required={
-                  (!isSourceAgent && observabilityEnabled) || keysRequired
-                }
-                error={errors && !!errors.apiKey?.message}
-                helperText={errors && errors.apiKey?.message}
-                fullWidth
-                size="small"
-                onChange={(e) => {
-                  trigger("apiKey");
-                  const value = e.target.value;
-                  if (assistantId && value && selectedProvider) {
-                    debouncedMutate({
-                      api_key: value,
-                      assistant_id: assistantId,
-                      provider: selectedProvider,
-                      agent_id: agentDefinitionId,
-                    });
-                  }
-                }}
-              />
             </ShowComponent>
           </ShowComponent>
           {/* LiveKit-specific fields */}
@@ -1075,7 +1106,13 @@ const EditAgentDetails = ({
         >
           <Stack>
             <CustomTooltip
-              title="You need to add api key and assistant id to enable observability"
+              title={
+                voiceProviderImportUnavailable
+                  ? isCapabilitiesError
+                    ? "Unable to verify whether provider-import observability is enabled on this deployment"
+                    : "Provider-import observability is unavailable on this deployment"
+                  : "You need to add api key and assistant id to enable observability"
+              }
               show={!canEnableObservability}
               size="small"
               arrow
@@ -1089,12 +1126,18 @@ const EditAgentDetails = ({
                 <FormCheckboxField
                   control={control}
                   fieldName="observabilityEnabled"
-                  label="Enable Observability"
+                  label={
+                    voiceProviderImportUnavailable
+                      ? "Enable Observability (Unavailable on this deployment)"
+                      : "Enable Observability"
+                  }
                   labelPlacement="end"
                   helperText={""}
                   defaultValue={true}
                   onChange={() => {
-                    if (!isSourceAgent) trigger(["apiKey", "assistantId"]);
+                    if (!isSourceAgent && voiceProviderImportEnabled) {
+                      trigger(["apiKey", "assistantId"]);
+                    }
                   }}
                   disabled={!canEnableObservability}
                 />
@@ -1106,7 +1149,11 @@ const EditAgentDetails = ({
               sx={{ marginLeft: 1 }}
               fontWeight="500"
             >
-              Enable if you want to monitor this agent
+              {voiceProviderImportUnavailable
+                ? isCapabilitiesError
+                  ? "Unable to verify whether provider-import observability is enabled on this deployment."
+                  : "Provider-import observability is unavailable on this deployment. Enable COLLECTOR_SERVICE_GRANTS_ENABLED=true in the backend environment to pull calls into Observe, or instrument your voice app directly with traceAI."
+                : "Enable if you want to monitor this agent"}
             </Typography>
             {!isSourceAgent && (
               <ProviderConnectionHealth agentDefinitionId={agentDefinitionId} />

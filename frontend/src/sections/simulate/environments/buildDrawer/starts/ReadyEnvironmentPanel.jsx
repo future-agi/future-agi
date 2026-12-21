@@ -458,8 +458,10 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
       const next = { ...before, [worldTool]: agentTool };
       return { versionId, pairing: next };
     });
+  const startInFlightRef = useRef(false);
   const stopped = useCallback(
     (failure) => {
+      startInFlightRef.current = false;
       setSubmitting(false);
       setError(failure);
       onBusyChange?.(false);
@@ -467,6 +469,8 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
     [onBusyChange],
   );
   const start = async (mode) => {
+    if (startInFlightRef.current) return;
+    startInFlightRef.current = true;
     setSubmitting(true);
     onBusyChange?.(true);
     setError(null);
@@ -712,7 +716,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 severity="error"
                 sx={{ ...T12 }}
                 action={
-                  <Button
+                  <Button variant="outlined"
                     size="small"
                     color="inherit"
                     onClick={() => blocked.retry()}
@@ -775,7 +779,7 @@ function UseTab({ world, onBusyChange, onOtherWorld }) {
                 sx={{ ...T12 }}
                 action={
                   error.compositionId && (
-                    <Button
+                    <Button variant="outlined"
                       size="small"
                       color="inherit"
                       onClick={() =>
@@ -964,7 +968,10 @@ function CustomizeTab({ world }) {
     canEdit && !change.trim() && !sources.selection
       ? "Describe a change or attach your policies."
       : "";
+  const buildInFlightRef = useRef(false);
   const build = async () => {
+    if (buildInFlightRef.current) return;
+    buildInFlightRef.current = true;
     setSubmitting(true);
     setError(null);
     try {
@@ -993,6 +1000,7 @@ function CustomizeTab({ world }) {
       if (requestError?.error === "idempotency_conflict")
         submission.current = null;
       setError(errorMessage(requestError));
+      buildInFlightRef.current = false;
       setSubmitting(false);
     }
   };

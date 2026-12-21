@@ -216,6 +216,7 @@ from tracer.utils.helper import (
 )
 from tracer.utils.property_registry import validate_property_graph_namespace
 from tracer.utils.session import get_session_navigation
+from tracer.utils.skill_files_read import stored_file_attributes
 
 # Module loggers — declared AFTER all imports (E402). Both are the same
 # structlog logger bound to this module; the two names are kept for the
@@ -626,6 +627,8 @@ def _merge_session_attribute_sources(attr_row: dict) -> dict:
     and arrays remain in ``attributes_extra``.  Every physical source can be
     populated on the same span, so merge them unconditionally.  Structured
     JSON wins on duplicate keys, matching the other direct-write read paths.
+    Skill file-read evidence is taken out of the merged attributes, as every
+    other attribute reader takes it out.
     """
 
     raw = attr_row.get("span_attributes_raw", "{}")
@@ -643,7 +646,8 @@ def _merge_session_attribute_sources(attr_row: dict) -> dict:
             if map_name == "attrs_bool":
                 value = bool(value)
             attrs.setdefault(key, value)
-    return attrs
+    merged: dict = stored_file_attributes(attrs, ch_numbers=True)
+    return merged
 
 
 def _aggregate_session_attribute_rows(rows):
@@ -1126,6 +1130,10 @@ def _soft_delete_trace_session_tree(trace_sessions):
                 .values_list("pk", flat=True)
             )
             spans.filter(pk__in=span_ids).update(deleted=True, deleted_at=now)
+            # CH25: queue ClickHouse tombstones for the sessions' spans on commit.
+            from tracer.services.clickhouse.v2 import span_writer
+
+            span_writer.retire_trace_spans_on_commit(project_id, trace_ids)
 
             config_scope = Q(custom_eval_config__isnull=True) | Q(
                 custom_eval_config__project_id=project_id,
@@ -1178,7 +1186,10 @@ def _soft_delete_trace_session_tree(trace_sessions):
             )
 
             # The durable PG session marker denies grants even if CH cleanup fails.
-            run_deletion_hook(sweep_deleted_sessions, project_id=project_id)
+            def _run_sweep(target_project_id: object = project_id) -> None:
+                run_deletion_hook(sweep_deleted_sessions, project_id=target_project_id)
+
+            transaction.on_commit(_run_sweep)
 
 
 class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
@@ -1513,6 +1524,17 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
             retire_analysis_sources(
                 project_id=project_id, session_ids=[canonical_session_id]
+            )
+            # The session list, count and export aggregate live spans, so the
+            # session only leaves them once its spans are tombstoned, as the
+            # public thread delete does. Queued on commit; the task widens the
+            # survivor id to its remap group. Only the PG overlay marker and
+            # these ClickHouse tombstones are written: PG Trace rows stamped
+            # with this session id (if any) are not soft-deleted here.
+            from tracer.services.clickhouse.v2 import span_writer
+
+            span_writer.retire_session_spans_on_commit(
+                project_id, [canonical_session_id]
             )
 
         # Mark as deleted in the CH trace_sessions RMT: INSERT a row with
@@ -4131,6 +4153,14 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                     state=read_state,
                     surface="session_csv" if export else "session_list",
                     csv=bool(export),
+                    project_id=(
+                        None
+                        if org_scope
+                        else (str(project_id) if project_id is not None else "")
+                    ),
+                    project_ids=(
+                        [str(p) for p in org_project_ids] if org_scope else None
+                    ),
                 )
                 for row in hydration_rows:
                     sides = row.pop(SESSION_MESSAGES_UNAVAILABLE_KEY, None)

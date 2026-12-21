@@ -1,96 +1,161 @@
 import React from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { render, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
-import DivergenceRibbon from "../DivergenceRibbon";
+import DivergenceRibbon, { RibbonKey } from "../DivergenceRibbon";
 import CardsView from "../CardsView";
+import { KIND_WORD } from "../StepCell";
 import { stepKindColor } from "../stepKindColor";
 
 const makeTheme = (mode) => createTheme({ palette: palette(mode) });
 
-const STEPS = [
-  { n: 1, kind: "customer", name: "User prompt", ms: 10 },
-  { n: 2, kind: "retrieval", name: "Search docs", ms: 40 },
-  { n: 3, kind: "tool", name: "lookup", ms: 50 },
-  { n: 4, kind: "file_edit", name: "edit.py", ms: 30 },
-  { n: 5, kind: "command", name: "pytest", ms: 80 },
-  { n: 6, kind: "reply", name: "Answer", ms: 20 },
-  { n: 7, kind: "think", name: "Reason", ms: 15 },
-  { n: 8, kind: "end", name: "Done", ms: 5 },
-  { n: 9, kind: "unknown_custom", name: "Fallback", ms: 5 },
-];
+const UNKNOWN_KIND = "not_a_known_kind";
 
-describe("task-compare stepKindColor parity across DivergenceRibbon and CardsView (C0931)", () => {
-  for (const mode of ["light", "dark"]) {
-    it(`uses the exact same DS theme color for every non-error step kind in ${mode} mode`, () => {
+// The token every step kind must use. Categories read the DS data palette;
+// `end` reads the neutral status token; `think` and unknown kinds share the
+// neutral fallback. Every kind in the step model must be listed here.
+const fallbackToken = (theme) =>
+  theme.palette.border?.strong ?? theme.palette.divider;
+const kindTokens = (theme) => {
+  const { data, status, text } = theme.palette;
+  return {
+    retrieval: data[0],
+    reply: data[1],
+    tool: data[2],
+    file_edit: data[3],
+    command: data[3],
+    test: data[3],
+    subagent: data[3],
+    customer: data[7],
+    think: fallbackToken(theme),
+    end: status?.neutral?.solid ?? text.secondary,
+  };
+};
+const expectedToken = (theme, kind) => {
+  const tokens = kindTokens(theme);
+  return kind in tokens ? tokens[kind] : fallbackToken(theme);
+};
+
+// Legend label -> the kinds that swatch stands for.
+const LEGEND_KINDS = {
+  Customer: ["customer"],
+  Reply: ["reply"],
+  "Tool call": ["tool"],
+  Search: ["retrieval"],
+  "Code change": ["file_edit", "command", "test"],
+  Thinking: ["think"],
+  End: ["end"],
+};
+
+const KINDS = [...Object.keys(KIND_WORD), UNKNOWN_KIND];
+const STEPS = KINDS.map((kind, i) => ({
+  n: i + 1,
+  kind,
+  name: `Step ${i + 1}`,
+  ms: 10,
+}));
+
+// Normalise any CSS colour the way the browser reports computed colours.
+const cssColor = (value) => {
+  const el = document.createElement("div");
+  el.style.backgroundColor = value;
+  return el.style.backgroundColor;
+};
+const bg = (el) => window.getComputedStyle(el).backgroundColor;
+
+function renderViews(theme) {
+  const lane = {
+    id: "run-1",
+    label: "Run 1",
+    name: "Baseline",
+    color: { solid: theme.palette.data[0] },
+    checks: [],
+    steps: STEPS,
+    trial: { steps: STEPS, final_answer: "ok" },
+    verdict: { key: "pass", label: "Pass" },
+  };
+  const rows = STEPS.map((step) => ({
+    id: `row-${step.n}`,
+    cells: [{ type: "step", step }],
+  }));
+  const ribbon = render(
+    <ThemeProvider theme={theme}>
+      <DivergenceRibbon rows={rows} lanes={[lane]} onSelect={vi.fn()} />
+    </ThemeProvider>,
+  );
+  const cards = render(
+    <ThemeProvider theme={theme}>
+      <CardsView
+        lanes={[lane]}
+        defaultIds={["run-1"]}
+        onPromote={vi.fn()}
+        onOpenSteps={vi.fn()}
+      />
+    </ThemeProvider>,
+  );
+  const legend = render(
+    <ThemeProvider theme={theme}>
+      <RibbonKey />
+    </ThemeProvider>,
+  );
+  return { ribbon, cards, legend };
+}
+
+describe("task-compare step-kind colours match across ribbon, cards and legend", () => {
+  it("lists a token for every step kind in the step model", () => {
+    const tokens = kindTokens(makeTheme("light"));
+    for (const kind of Object.keys(KIND_WORD)) {
+      expect(tokens, kind).toHaveProperty(kind);
+    }
+  });
+
+  it.each(["light", "dark"])(
+    "uses the same token for every step kind in %s mode",
+    (mode) => {
       const theme = makeTheme(mode);
-      const lane = {
-        id: "run-1",
-        label: "Run 1",
-        name: "Baseline",
-        color: { solid: theme.palette.data[0] },
-        checks: [],
-        steps: STEPS,
-        trial: {
-          steps: STEPS,
-          final_answer: "ok",
-        },
-        verdict: { key: "pass", label: "Pass" },
-      };
-      const rows = STEPS.map((step) => ({
-        id: `row-${step.n}`,
-        cells: [{ type: "step", step }],
-      }));
+      const { ribbon, cards, legend } = renderViews(theme);
 
-      const ribbon = render(
-        <ThemeProvider theme={theme}>
-          <DivergenceRibbon
-            rows={rows}
-            lanes={[lane]}
-            onSelect={vi.fn()}
-          />
-        </ThemeProvider>,
-      );
+      for (const kind of KINDS) {
+        const want = expectedToken(theme, kind);
+        expect(cssColor(want), kind).not.toBe("");
+        expect(stepKindColor(theme, kind), kind).toBe(want);
 
-      const cards = render(
-        <ThemeProvider theme={theme}>
-          <CardsView
-            lanes={[lane]}
-            defaultIds={["run-1"]}
-            onPromote={vi.fn()}
-          />
-        </ThemeProvider>,
-      );
-
-      for (const step of STEPS) {
         const ribbonBlock = ribbon.container.querySelector(
-          `[data-step-kind="${step.kind}"]`,
+          `[data-step-kind="${kind}"]`,
         );
         const cardBlock = cards.container.querySelector(
-          `[data-step-kind="${step.kind}"]`,
+          `[data-step-kind="${kind}"]`,
         );
-        expect(ribbonBlock).not.toBeNull();
-        expect(cardBlock).not.toBeNull();
-
-        const ribbonBg = window.getComputedStyle(ribbonBlock).backgroundColor;
-        const cardBg = window.getComputedStyle(cardBlock).backgroundColor;
-        expect(ribbonBg).toBeTruthy();
-        expect(cardBg).toBe(ribbonBg);
+        expect(ribbonBlock, `ribbon ${kind}`).not.toBeNull();
+        expect(cardBlock, `cards ${kind}`).not.toBeNull();
+        expect(bg(ribbonBlock), `ribbon ${kind}`).toBe(cssColor(want));
+        expect(bg(cardBlock), `cards ${kind}`).toBe(cssColor(want));
       }
 
-      // Unknown kind uses the defined fallback (same as `think`).
-      expect(stepKindColor(theme, "unknown_custom")).toBe(
+      for (const [label, kinds] of Object.entries(LEGEND_KINDS)) {
+        const item = within(legend.container).getByText(label);
+        const swatch = item.querySelector("i");
+        expect(swatch, `legend ${label}`).not.toBeNull();
+        for (const kind of kinds) {
+          expect(bg(swatch), `legend ${label} / ${kind}`).toBe(
+            cssColor(expectedToken(theme, kind)),
+          );
+        }
+      }
+    },
+  );
+
+  it.each(["light", "dark"])(
+    "gives unknown kinds the defined fallback in %s mode",
+    (mode) => {
+      const theme = makeTheme(mode);
+      const fallback = fallbackToken(theme);
+      expect(stepKindColor(theme, UNKNOWN_KIND)).toBe(fallback);
+      expect(stepKindColor(theme, undefined)).toBe(fallback);
+      expect(stepKindColor(theme, UNKNOWN_KIND)).toBe(
         stepKindColor(theme, "think"),
       );
-      // Code-change kinds (file_edit, command, test) share one category color,
-      // distinct from `think`.
-      expect(stepKindColor(theme, "file_edit")).toBe(
-        stepKindColor(theme, "command"),
-      );
-      expect(stepKindColor(theme, "file_edit")).not.toBe(
-        stepKindColor(theme, "think"),
-      );
-    });
-  }
+    },
+  );
 });

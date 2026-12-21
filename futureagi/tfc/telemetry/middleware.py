@@ -39,6 +39,11 @@ from tfc.logging.checkout import scrub_checkout_payload
 from tfc.logging.share_paths import redact_share_path
 from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
+from tfc.utils.private_paths import (
+    INSIGHTS_PATH_PREFIXES,
+    is_insights_path,
+    sensitive_path_pattern,
+)
 from tfc.utils.redaction import redact_truncated_credential_urls
 from tfc.utils.request_id import ensure_request_id
 
@@ -101,6 +106,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/tracer/observation-span/create_otel_span/",
     # Carries a single-use AWS Marketplace link code, read before authentication.
     "/accounts/aws-marketplace/launch-claim/",
+    # Insights requests carry the customer's own trace text (see private_paths).
+    *INSIGHTS_PATH_PREFIXES,
     # A bulk span create carries every span's raw content, before PII redaction.
     "/tracer/observation-span/bulk_create/",
     # A bulk trace create carries each trace's raw input, output and metadata.
@@ -139,6 +146,9 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/usage/webhook/",
     "/usage/v2/stripe-webhook/",
     "/usage/webhooks/stripe/",
+    # Skills webhook settings: the destination URL can carry a receiver token,
+    # and a create response returns the one-time signing secret.
+    "/model-hub/skills/webhooks/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
@@ -156,15 +166,6 @@ ANY_ID_SEGMENT = r"[^/.]+"
 # A segment a UUID primary key accepts: 32 hex digits, with any hyphens, braces
 # or "urn:"/"uuid:" prefix that uuid.UUID ignores. No action name has this shape.
 UUID_ID_SEGMENT = r"(?i:(?:[{}-]|urn:|uuid:)*(?:[0-9a-f](?:[{}-]|urn:|uuid:)*){32})"
-
-
-def sensitive_path_pattern(prefix: str) -> re.Pattern[str]:
-    """``prefix`` as a pattern, ``*`` standing for one path segment. It ends at a
-    segment boundary rather than at the trailing slash, so every routed form of
-    the resource is covered: with no trailing slash (the body is read before
-    Django redirects it), with a format suffix such as ".json", or before a query."""
-    stem = re.escape(prefix.rstrip("/")).replace(r"\*", "[^/]+")
-    return re.compile(stem + r"(?:[/.?#]|$)")
 
 
 WHY_COMPARE_PATH_PATTERN = sensitive_path_pattern(WHY_COMPARE_PATH)
@@ -536,10 +537,13 @@ class OTelContextMiddleware:
                 span.set_attribute("http.target", request.path)
                 span.set_attribute("url.full", url)
                 span.set_attribute("url.query", "[REDACTED]")
+            # Query parameters (masked). An Insights query carries filter values,
+            # split labels and topic names, so none of it is recorded.
             elif (
                 path != WHY_COMPARE_PATH
                 and request.GET
                 and not request.path_info.startswith(QUERY_UNRECORDED_PATH_PREFIXES)
+                and not is_insights_path(request.path_info)
             ):
                 params = _mask_sensitive(dict(request.GET.items()))
                 span.set_attribute(

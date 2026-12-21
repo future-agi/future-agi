@@ -6,7 +6,7 @@ import uuid
 from copy import deepcopy
 
 import pytest
-from rest_framework import serializers
+from rest_framework import serializers, status
 
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
@@ -1478,3 +1478,144 @@ class TestSavedViewEdgeCases:
         views = response.json()["result"]["custom_views"]
         names = [v["name"] for v in views]
         assert names == ["First", "Second", "Third"]
+
+
+@pytest.mark.django_db
+class TestSavedViewDisplayTemplate:
+    def test_create_retrieve_list_update_and_duplicate_persist_display_template(
+        self, auth_client, project
+    ):
+        template_cfg = {
+            "enabled": True,
+            "mode": "template",
+            "template": "{{name}} :: {{input}} -> {{output}}",
+            "fields": ["name", "status", "input", "output"],
+            "match_field": "name",
+            "match_value": "chat",
+            "fallback_mode": "raw",
+        }
+        create_resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Templated Traces",
+                "tab_type": "traces",
+                "visibility": "project",
+                "config": {
+                    "display": {"viewMode": "graph"},
+                    "display_template": template_cfg,
+                },
+            },
+            format="json",
+        )
+        assert create_resp.status_code == status.HTTP_200_OK, create_resp.json()
+        created = create_resp.json()["result"]
+        view_id = created["id"]
+        assert created["config"]["display_template"] == template_cfg
+
+        # Survives list (page reload) and retrieve (reopen).
+        list_resp = auth_client.get(f"{BASE_URL}/", {"project_id": str(project.id)})
+        assert list_resp.status_code == status.HTTP_200_OK
+        listed = next(
+            v for v in list_resp.json()["result"]["custom_views"] if v["id"] == view_id
+        )
+        assert listed["config"]["display_template"] == template_cfg
+
+        detail_resp = auth_client.get(
+            f"{BASE_URL}/{view_id}/", {"project_id": str(project.id)}
+        )
+        assert detail_resp.status_code == status.HTTP_200_OK
+        assert (
+            detail_resp.json()["result"]["config"]["display_template"] == template_cfg
+        )
+
+        # Update to structured mode and verify persistence.
+        updated_cfg = {
+            "enabled": True,
+            "mode": "structured",
+            "template": "",
+            "fields": ["name", "model", "latency"],
+            "match_field": "",
+            "match_value": "",
+            "fallback_mode": "raw",
+        }
+        patch_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"config": {"display_template": updated_cfg}},
+            format="json",
+        )
+        assert patch_resp.status_code == status.HTTP_200_OK, patch_resp.json()
+        assert patch_resp.json()["result"]["config"]["display_template"] == updated_cfg
+
+        # Duplicate preserves display_template.
+        dup_resp = auth_client.post(
+            f"{BASE_URL}/{view_id}/duplicate/?project_id={project.id}",
+            {"name": "Templated Traces Copy"},
+            format="json",
+        )
+        assert dup_resp.status_code == status.HTTP_200_OK, dup_resp.json()
+        assert dup_resp.json()["result"]["config"]["display_template"] == updated_cfg
+
+        # Clearing display_template with null succeeds.
+        clear_resp = auth_client.patch(
+            f"{BASE_URL}/{view_id}/?project_id={project.id}",
+            {"config": {"display_template": None}},
+            format="json",
+        )
+        assert clear_resp.status_code == status.HTTP_200_OK
+        assert clear_resp.json()["result"]["config"]["display_template"] is None
+
+    @pytest.mark.parametrize(
+        "bad_template",
+        [
+            "not-an-object",
+            {"unknown_key": True},
+            {"enabled": "yes"},
+            {"mode": "eval"},
+            {"fallback_mode": "drop"},
+            {"enabled": True, "mode": "template", "template": "{{name"},
+            {"enabled": True, "mode": "template", "template": "name}}"},
+            {"enabled": True, "mode": "template", "template": "{{}}"},
+            {"enabled": True, "mode": "template", "template": "bad\x00value"},
+            {"enabled": True, "mode": "template", "template": "x" * 4001},
+            {"enabled": True, "mode": "structured", "fields": "name"},
+            {"enabled": True, "mode": "structured", "fields": [""]},
+            {
+                "enabled": True,
+                "mode": "structured",
+                "fields": [f"f{i}" for i in range(21)],
+            },
+        ],
+    )
+    def test_rejects_invalid_display_template_payloads(
+        self, auth_client, project, bad_template
+    ):
+        resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "project_id": str(project.id),
+                "name": "Invalid Template View",
+                "tab_type": "traces",
+                "config": {"display_template": bad_template},
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_rejects_display_template_on_workspace_scoped_view(self, auth_client):
+        resp = auth_client.post(
+            f"{BASE_URL}/",
+            {
+                "name": "Workspace View With Template",
+                "tab_type": "users",
+                "config": {
+                    "display_template": {
+                        "enabled": True,
+                        "mode": "template",
+                        "template": "{{name}}",
+                    }
+                },
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
