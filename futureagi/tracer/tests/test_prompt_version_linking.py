@@ -25,14 +25,10 @@ class TestPromptVersionLinking:
         v11 = PromptVersion.objects.create(
             original_template=template,
             template_version="v11",
-            organization=org,
-            workspace=ws,
         )
         v12 = PromptVersion.objects.create(
             original_template=template,
             template_version="v12",
-            organization=org,
-            workspace=ws,
         )
         prod_label = PromptLabel.no_workspace_objects.create(
             name="Production",
