@@ -62,17 +62,23 @@ export async function previewOwnTopic(body, signal) {
 // One read answers both the All projects overview and the pick cards'
 // headlines (``select``): the same key, so they share a single request.
 // `filters` (API filters of System fields) narrow every project; a filtered
-// read keeps the page it replaces on screen until it lands.
+// read keeps the page it replaces on screen until it lands. `part` "counts"
+// asks for the page's first answer under a filter: each project's numbers
+// without its topics, the shared topics or the movers, sent beside the full
+// read so the numbers paint first (the server reads the filter once for
+// both). It keeps nothing on screen in its place.
 export function useOrgOverview(
   range,
   enabled = true,
   select = undefined,
   filters = undefined,
+  part = "all",
 ) {
   const narrowed = filters?.length ? JSON.stringify(filters) : undefined;
+  const counts = part === "counts";
   return useQuery({
     queryKey: topicsKeys.org({
-      view: "overview",
+      view: counts ? "counts" : "overview",
       ...range,
       ...(narrowed && { filters: narrowed }),
     }),
@@ -80,13 +86,17 @@ export function useOrgOverview(
     queryFn: async ({ signal }) =>
       result(
         await axios.get(apiPath("/tracer/topics/org-overview/"), {
-          params: { ...range, filters: narrowed },
+          params: {
+            ...range,
+            filters: narrowed,
+            ...(counts && { part: "counts" }),
+          },
           signal,
         }),
       ),
     enabled: Boolean(enabled),
     staleTime: 60_000,
-    placeholderData: narrowed ? (previous) => previous : undefined,
+    placeholderData: narrowed && !counts ? (previous) => previous : undefined,
     retry,
     meta: { errorHandled: true },
   });

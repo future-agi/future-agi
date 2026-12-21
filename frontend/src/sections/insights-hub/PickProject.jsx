@@ -30,6 +30,7 @@ import {
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { headlineWindow, useOrgHeadlines } from "./orgHeadlines";
 import OrgOverview from "./OrgOverview";
+import { orgPage } from "./orgOverviewModel";
 import OrgScope from "./OrgScope";
 import { useOrgOverview } from "src/sections/topics/explore/live/customize/customizeApi";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
@@ -410,11 +411,13 @@ Content.propTypes = {
 };
 
 // The Filter panel's count over every project: what the filters keep of the
-// week's sessions, runs and calls, once the filtered read is in.
-function orgMatchCount(filters, org) {
+// week's sessions, runs and calls, once the counts (or the full read) are in.
+function orgMatchCount(filters, org, page) {
   if (!filters.length || org.isError) return null;
-  if (org.isPlaceholderData || org.isFetching) return { pending: true };
-  const total = org.data?.total;
+  if (page.counting || (!page.partial && org.isFetching)) {
+    return { pending: true };
+  }
+  const total = page.data?.total;
   return {
     matched: total?.matched_sessions,
     total: total?.sessions,
@@ -453,7 +456,17 @@ function PickFrame({ tab, topics }) {
   // overview.
   const onTopics = topics && tab === HUB_TABS.TOPICS && !preview;
   const org = useOrgOverview(range, onTopics && insightsOn, undefined, filters);
-  const overview = onTopics && org.data?.projects?.some((p) => p.topics_live);
+  // Under filters the counts are asked for beside the full read: each
+  // project's numbers paint as soon as they are in, its topics after.
+  const counts = useOrgOverview(
+    range,
+    onTopics && insightsOn && filters.length > 0,
+    undefined,
+    filters,
+    "counts",
+  );
+  const page = orgPage(filters.length > 0, org, counts);
+  const overview = onTopics && page.data?.projects?.some((p) => p.topics_live);
   // While the overview loads the page shows its outline, not the pick cards
   // it would then swap out.
   const kinds = new Map(
@@ -478,7 +491,7 @@ function PickFrame({ tab, topics }) {
           range={range}
           rows={rows}
           onApply={setRows}
-          matchCount={orgMatchCount(filters, org)}
+          matchCount={orgMatchCount(filters, org, page)}
           anchor={filterAnchor}
           onAnchor={setFilterAnchor}
         />
@@ -493,11 +506,12 @@ function PickFrame({ tab, topics }) {
           </Box>
         ) : (
           <OrgOverview
-            data={org.data}
+            data={page.data}
             range={range}
             kinds={kinds}
             filtered={filters.length > 0}
-            counting={filters.length > 0 && Boolean(org.isPlaceholderData)}
+            counting={page.counting}
+            partial={page.partial}
             filters={filters}
             chips={chips}
           />

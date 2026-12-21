@@ -30,6 +30,7 @@ import {
   measureText,
   outcomeTopic,
   pointsText,
+  topicsPending,
 } from "../orgOverviewModel";
 
 const theme = createTheme({ palette: palette("light"), typography });
@@ -294,6 +295,80 @@ describe("All projects", () => {
     );
     expect(screen.getByTestId("org-total")).toHaveTextContent("Counting…");
     expect(screen.getByTestId("org-total")).not.toHaveTextContent(" of ");
+  });
+
+  // The counts paint first: each row's numbers and "No match" at once, its
+  // topics held in place until the full read fills them in, row for row.
+  it("paints the counts first, then fills in each row's topics in place", () => {
+    const counts = {
+      ...DATA,
+      total: { sessions: 1500, matched_sessions: 1200 },
+      shared_topics: [],
+      movers: [],
+      projects: [
+        { ...DATA.projects[0], worth_a_look: null, new_topics: null },
+        {
+          ...DATA.projects[1],
+          matched: false,
+          sessions: 0,
+          worth_a_look: null,
+          new_topics: null,
+        },
+      ],
+    };
+    const full = {
+      ...counts,
+      projects: [DATA.projects[0], { ...counts.projects[1], new_topics: 0 }],
+    };
+    const page = (data, partial) => (
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <OrgOverview data={data} range={RANGE} filtered partial={partial} />
+        </ThemeProvider>
+      </MemoryRouter>
+    );
+    const { rerender } = render(page(counts, true));
+    expect(screen.getByTestId("org-total")).toHaveTextContent(
+      "1.2k of 1.5k this week",
+    );
+    const busy = screen.getByRole("row", {
+      name: "Open Topics for support-agent",
+    });
+    expect(busy).toHaveTextContent("1.2k");
+    expect(busy).toHaveTextContent("+20% vs last week");
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).not.toHaveTextContent("Nothing new");
+    // Worth a look and New topics hold their place.
+    expect(within(busy).getAllByTestId("org-topics-pending")).toHaveLength(2);
+    const none = screen.getByRole("row", {
+      name: "Open Topics for voice-clinic",
+    });
+    expect(none).toHaveTextContent("No match");
+    expect(none).not.toHaveAttribute("aria-busy");
+    expect(within(none).queryByTestId("org-topics-pending")).toBeNull();
+
+    rerender(page(full, false));
+    const done = screen.getByRole("row", {
+      name: "Open Topics for support-agent",
+    });
+    expect(screen.queryByTestId("org-topics-pending")).toBeNull();
+    expect(done).toHaveTextContent("1.2k");
+    expect(done).toHaveTextContent("Refund status got worse");
+    expect(done).not.toHaveAttribute("aria-busy");
+    expect(screen.getByTestId("org-total")).toHaveTextContent(
+      "1.2k of 1.5k this week",
+    );
+  });
+
+  it("holds a row's topics only while they are on their way", () => {
+    const counted = { ...DATA.projects[0], new_topics: null };
+    expect(topicsPending(counted, true)).toBe(true);
+    // The full read's row, a row with no match, an unread project.
+    expect(topicsPending(DATA.projects[0], true)).toBe(false);
+    expect(topicsPending({ ...counted, matched: false }, true)).toBe(false);
+    expect(topicsPending({ ...counted, sessions: null }, true)).toBe(false);
+    expect(topicsPending({ ...counted, topics_live: false }, true)).toBe(false);
+    expect(topicsPending(counted, false)).toBe(false);
   });
 
   // org.js:205: the view goes to Dashboards › Weekly AI review, with the

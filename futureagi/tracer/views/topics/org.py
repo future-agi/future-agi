@@ -1,7 +1,8 @@
 """
 The organization-wide Topics reads.
 
-GET    /tracer/topics/org-overview/?start=…&end=…&compare=…&filters=…   (E21)
+GET    /tracer/topics/org-overview/?start=…&end=…&compare=…&filters=…&part=…
+                                                                         (E21)
 GET    /tracer/topics/pricing/?project_id=…                            (E38)
 POST   /tracer/topics/dashboard-widget/                                (E43)
 
@@ -86,6 +87,7 @@ class TopicsOrgOverviewView(TopicsLicenseRequired, APIView):
                 window=(data["start"], data["end"]),
                 compare=data["compare"],
                 filters=filters,
+                part=data.get("part") or org_overview.ALL,
             )
         except scope.ScopeUnavailable as exc:
             return scope.unavailable_response(self._gm, exc)

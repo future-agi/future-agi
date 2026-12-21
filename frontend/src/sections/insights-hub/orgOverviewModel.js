@@ -22,6 +22,41 @@ export function changeText(now, before, { filtered = false } = {}) {
   return `${pct > 0 ? "+" : ""}${pct}% vs last week`;
 }
 
+/**
+ * What All projects shows under its filters, from the full read (`full`)
+ * and the counts read sent beside it (`counts`), each a query's state:
+ * - the full read, once it is in (it always wins);
+ * - else the counts, once they are in: every row's numbers, its topics
+ *   still out (`partial`);
+ * - else the last read's rows, while counting (`counting`).
+ * Without filters there is no counts read: the full read alone.
+ */
+export function orgPage(filtered, full, counts) {
+  const fullIn = Boolean(full?.data) && !full.isPlaceholderData;
+  if (!filtered || fullIn) {
+    return { data: full?.data, counting: false, partial: false };
+  }
+  if (counts?.data && !counts.isPlaceholderData) {
+    return { data: counts.data, counting: false, partial: true };
+  }
+  return { data: full?.data, counting: true, partial: false };
+}
+
+/**
+ * Whether a row's topics (Worth a look, New topics) are still being read:
+ * its numbers came with the counts, and something in it matches. A row the
+ * filters match nothing in says "No match" at once.
+ */
+export function topicsPending(row, partial) {
+  return Boolean(
+    partial &&
+      row?.topics_live &&
+      row.matched !== false &&
+      row.sessions != null &&
+      row.new_topics == null,
+  );
+}
+
 /** A rate between 0 and 1 as "71%"; any other number as it is. */
 export function measureText(value) {
   if (!Number.isFinite(value)) return "–";

@@ -5,6 +5,7 @@ import {
   Box,
   ButtonBase,
   Chip,
+  Skeleton,
   Stack,
   Table,
   TableBody,
@@ -36,6 +37,7 @@ import {
   orgTopicPath,
   outcomeTopic,
   pointsText,
+  topicsPending,
 } from "./orgOverviewModel";
 
 // Insights › Topics with the project picker on "All projects": every
@@ -111,12 +113,77 @@ Spark.propTypes = {
   tone: PropTypes.string,
 };
 
+// A cell whose words are still being read: a line of text's place, so the
+// row keeps its height and nothing moves when they land.
+function PendingText({ width }) {
+  return (
+    <Skeleton
+      variant="text"
+      width={width}
+      sx={{ typography: "s1", display: "inline-block" }}
+      data-testid="org-topics-pending"
+    />
+  );
+}
+PendingText.propTypes = { width: PropTypes.number.isRequired };
+
+// The one thing worth a look in a project, "No match" when the filters
+// match nothing in it, else "Nothing new".
+function WorthALook({ row, pending }) {
+  if (pending) return <PendingText width={160} />;
+  if (!row.worth_a_look) {
+    return (
+      <Typography variant="s1" color="text.tertiary">
+        {row.matched === false ? "No match" : "Nothing new"}
+      </Typography>
+    );
+  }
+  return (
+    <Stack direction="row" alignItems="center" gap={0.75}>
+      <Tooltip arrow title={row.worth_a_look.tooltip || ""}>
+        <Typography variant="s1" noWrap sx={{ minWidth: 0 }}>
+          {row.worth_a_look.text}
+        </Typography>
+      </Tooltip>
+      {row.worth_a_look.kind === "regression" && (
+        <DeltaChip
+          delta={row.worth_a_look.delta}
+          good={row.worth_a_look.delta > 0}
+        />
+      )}
+    </Stack>
+  );
+}
+WorthALook.propTypes = {
+  row: PropTypes.object.isRequired,
+  pending: PropTypes.bool,
+};
+
+// The project's new topics this week, with what waits in review.
+function NewTopics({ row, pending }) {
+  if (pending) return <PendingText width={24} />;
+  if (!row.new_topics) return "–";
+  return (
+    <Tooltip
+      arrow
+      title={`${formatCount(row.new_topics)} new this week, ${formatCount(row.suggested ?? 0)} suggested and waiting in Review new topics`}
+    >
+      <Chip size="small" label={row.new_topics} />
+    </Tooltip>
+  );
+}
+NewTopics.propTypes = {
+  row: PropTypes.object.isRequired,
+  pending: PropTypes.bool,
+};
+
 export default function OrgOverview({
   data,
   range,
   kinds = null,
   filtered = false,
   counting = false,
+  partial = false,
   filters = null,
   chips = null,
 }) {
@@ -225,12 +292,16 @@ export default function OrgOverview({
             <TableBody>
               {projects.map((row) => {
                 const ended = outcomeTopic(row.name, row.outcomes);
+                // Its numbers came with the counts; its topics are on the
+                // way and take their place when the full read lands.
+                const pending = topicsPending(row, partial);
                 return (
                   <TableRow
                     key={row.project_id}
                     hover
                     tabIndex={0}
                     aria-label={`Open Topics for ${row.name}`}
+                    aria-busy={pending || undefined}
                     onClick={() => open(row.project_id, row.name)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") open(row.project_id, row.name);
@@ -320,41 +391,10 @@ export default function OrgOverview({
                       </Stack>
                     </TableCell>
                     <TableCell sx={{ maxWidth: 320 }}>
-                      {row.worth_a_look ? (
-                        <Stack direction="row" alignItems="center" gap={0.75}>
-                          <Tooltip arrow title={row.worth_a_look.tooltip || ""}>
-                            <Typography
-                              variant="s1"
-                              noWrap
-                              sx={{ minWidth: 0 }}
-                            >
-                              {row.worth_a_look.text}
-                            </Typography>
-                          </Tooltip>
-                          {row.worth_a_look.kind === "regression" && (
-                            <DeltaChip
-                              delta={row.worth_a_look.delta}
-                              good={row.worth_a_look.delta > 0}
-                            />
-                          )}
-                        </Stack>
-                      ) : (
-                        <Typography variant="s1" color="text.tertiary">
-                          {row.matched === false ? "No match" : "Nothing new"}
-                        </Typography>
-                      )}
+                      <WorthALook row={row} pending={pending} />
                     </TableCell>
                     <TableCell align="right">
-                      {row.new_topics ? (
-                        <Tooltip
-                          arrow
-                          title={`${formatCount(row.new_topics)} new this week, ${formatCount(row.suggested ?? 0)} suggested and waiting in Review new topics`}
-                        >
-                          <Chip size="small" label={row.new_topics} />
-                        </Tooltip>
-                      ) : (
-                        "–"
-                      )}
+                      <NewTopics row={row} pending={pending} />
                     </TableCell>
                   </TableRow>
                 );
@@ -569,6 +609,9 @@ OrgOverview.propTypes = {
   // Whether the filtered read is still on its way (the last read's rows
   // are shown meanwhile).
   counting: PropTypes.bool,
+  // Whether `data` is the counts read: every row's numbers, its topics
+  // (Worth a look, New topics) still on their way.
+  partial: PropTypes.bool,
   // Those filters as the read sends them; a dashboard widget keeps them.
   filters: PropTypes.array,
   // The applied filters' chips, shown above the projects.

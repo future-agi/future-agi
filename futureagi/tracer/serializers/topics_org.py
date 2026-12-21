@@ -28,6 +28,12 @@ class TopicsOrgOverviewQuerySerializer(serializers.Serializer):
     compare = serializers.RegexField(COMPARE_PATTERN, required=False, default="prev7")
     # The All projects filters, in the Observe wire format (URL-encoded JSON).
     filters = SessionFilterListQueryParamField(required=False)
+    # "counts": the page's first answer under a new filter, each project's
+    # numbers without its topics, the shared topics or the movers; "all"
+    # (the default): the whole page.
+    part = serializers.ChoiceField(
+        choices=("all", "counts"), required=False, default="all"
+    )
 
     def validate(self, attrs):
         end = attrs.get("end") or timezone.now()

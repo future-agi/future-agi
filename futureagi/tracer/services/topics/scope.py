@@ -45,6 +45,15 @@ DATE_COLUMNS = ("created_at", "start_time")
 CACHE_MAX_IDS = 20000
 CACHE_MAX_BYTES = 16 * 1024 * 1024
 CACHE_SECONDS = 300
+# One read at a time per question: a request asking what another is reading
+# right now (All projects' counts and its full read, sent together) waits
+# up to READ_WAIT_S for that answer instead of reading ClickHouse again. The
+# mark that a read is under way lapses after READ_LOCK_S; a refusal is told
+# to the requests waiting on it for READ_REFUSED_S.
+READ_WAIT_S = 30.0
+READ_POLL_S = 0.05
+READ_LOCK_S = 120
+READ_REFUSED_S = 30
 # Every matching unit is read, so a filtered count is exact. A filter
 # keeping more than this many is refused (TOO_MANY), never sampled.
 MAX_MATCHED = 1_000_000
@@ -439,8 +448,10 @@ def matching_unit_ids(
     many ids.
 
     The window is widened to whole minutes, so a page's requests share one
-    read. Raises ScopeUnavailable when the filters can't be read, take too
-    long, or keep more than MAX_MATCHED units."""
+    read, and a request asking while another reads the same waits for its
+    answer (``_wait_for``) rather than reading it again. Raises
+    ScopeUnavailable when the filters can't be read, take too long, or keep
+    more than MAX_MATCHED units."""
     narrowing = [
         item
         for item in (filters or [])
@@ -452,15 +463,79 @@ def matching_unit_ids(
         raise ScopeUnavailable(BAD_UNIT)
     start, end = _floor_minute(window[0]), _ceil_minute(window[1])
     key = _cache_key(project_id, unit, narrowing, start, end, limit)
-    # A cache outage only costs a read.
-    try:
-        hit = cache.get(key)
-    except Exception:  # noqa: BLE001
-        logger.warning("topics_scope_cache_unreadable", exc_info=True)
-        hit = None
-    cached = _unpacked(hit) if hit is not None else None
+    cached = _kept(key)
     if cached is not None:
         return cached
+    # False: another request reads it now. None (the cache is down): nobody
+    # can be waited for, so read at once.
+    owner = _cache_call("add", f"{key}:running", 1, READ_LOCK_S) is not False
+    if not owner:
+        waited = _wait_for(key)
+        if waited is not None:
+            return waited
+    try:
+        return _read_unit_ids(project_id, unit, narrowing, (start, end), limit, key)
+    except ScopeUnavailable as exc:
+        if owner:
+            _cache_call("set", f"{key}:refused", str(exc), READ_REFUSED_S)
+        raise
+    finally:
+        if owner:
+            _cache_call("delete", f"{key}:running")
+
+
+def _cache_call(method: str, *args):
+    """``cache.<method>(*args)``, or None when the cache is down: an outage
+    only costs a read."""
+    try:
+        return getattr(cache, method)(*args)
+    except Exception:  # noqa: BLE001
+        logger.warning("topics_scope_cache_unavailable", method=method, exc_info=True)
+        return None
+
+
+def _kept(key: str) -> set[str] | None:
+    """The ids kept under ``key``, or None."""
+    hit = _cache_call("get", key)
+    return _unpacked(hit) if hit is not None else None
+
+
+def _wait_for(key: str) -> set[str] | None:
+    """The ids another request is reading under ``key``, once it keeps
+    them, waited for up to READ_WAIT_S. Raises its ScopeUnavailable when it
+    was refused. None when it ended without keeping any (ids too many to
+    keep, a failure) or took too long: the caller reads them itself."""
+    import time
+
+    deadline = time.monotonic() + READ_WAIT_S
+    while time.monotonic() < deadline:
+        time.sleep(READ_POLL_S)
+        found = _kept(key)
+        if found is not None:
+            return found
+        if _cache_call("get", f"{key}:running") is None:
+            # Done: kept just now, refused, or neither.
+            found = _kept(key)
+            if found is not None:
+                return found
+            refused = _cache_call("get", f"{key}:refused")
+            if isinstance(refused, str) and refused:
+                raise ScopeUnavailable(refused)
+            return None
+    return None
+
+
+def _read_unit_ids(
+    project_id: str,
+    unit: str,
+    narrowing: list[dict],
+    window: Window,
+    limit: int | None,
+    key: str,
+) -> set[str]:
+    """``matching_unit_ids``' read of ClickHouse over ``window`` (whole
+    minutes), kept under ``key``."""
+    start, end = window
 
     from tracer.services import instant_eval_rows as rows_service
     from tracer.services.clickhouse.read_budget import is_read_budget_error
