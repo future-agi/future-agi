@@ -278,7 +278,7 @@ class TestDatasetColumnSelection:
             "/simulate/scenarios/create/", payload, format="json"
         )
 
-        assert response.status_code in (status.HTTP_200_OK, status.HTTP_201_CREATED)
+        assert response.status_code == status.HTTP_202_ACCEPTED
         mock_workflow.assert_called_once()
         call_kwargs = mock_workflow.call_args.kwargs
         assert call_kwargs["validated_data"]["selected_column_ids"] == [str(col_a.id)]
