@@ -506,6 +506,14 @@ describe("JSON-stringified span attributes (_resolve_attr parity)", () => {
         path: "input.toString",
         expected: { status: "missing" },
       },
+      {
+        name: "rejects leading UTF-8 BOM JSON strings matching Python strip/json.loads",
+        spanAttributes: {
+          bom: '\uFEFF{"a":1}',
+        },
+        path: "bom.a",
+        expected: { status: "missing" },
+      },
     ];
 
     rowShapes.forEach(({ kind, wrap, prefix }) => {

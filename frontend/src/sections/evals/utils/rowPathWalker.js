@@ -113,7 +113,8 @@ const NOT_FOUND = { found: false, unknown: false };
 
 function tryParseJsonContainer(value) {
   if (typeof value !== "string") return null;
-  const trimmed = value.trim();
+  // Python str.strip() does not strip leading U+FEFF BOM and json.loads rejects it.
+  const trimmed = value.replace(/^[^\S\uFEFF]+|[^\S\uFEFF]+$/g, "");
   if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return null;
   try {
     const parsed = JSON.parse(trimmed);
