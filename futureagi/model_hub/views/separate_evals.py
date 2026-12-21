@@ -190,6 +190,7 @@ from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_eval_runtime_config,
 )
+from model_hub.utils.eval_usage_queries import get_all_usage_templates
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.views.utils.evals import (
     EVALUATION_FAILED_REASON,
@@ -2894,7 +2895,7 @@ class GetEvalTemplates(APIView):
                 sort_order = "ASC"
 
             # Paginate FIRST to get only the template IDs we need
-            rows = SQLQueryHandler.get_all_templates(
+            rows = get_all_usage_templates(
                 used_template_ids,
                 search_text,
                 (
