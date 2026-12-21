@@ -21,7 +21,7 @@ from simulate.authentication import (
     mint_execution_submit_token,
     verify_execution_submit_token,
 )
-from simulate.models import CallExecution, RunTest, TestExecution
+from simulate.models import CallExecution, RunTest, Scenarios, TestExecution
 from simulate.temporal.activities.hosted_runner import _child_environment
 from simulate.views.alk_simulate_ingestion import ALKSimulateIngestionViewSet
 
@@ -144,10 +144,20 @@ def test_ingestion_view_enforces_execution_and_organization_scope():
     rt_a = RunTest._base_manager.create(
         name="Run A", organization=org_a, workspace=ws_a
     )
+    scenario_a = Scenarios._base_manager.create(
+        name="Scoped Token Scenario A",
+        source="test",
+        organization=org_a,
+        workspace=ws_a,
+    )
     exec_a1 = TestExecution._base_manager.create(run_test=rt_a)
     exec_a2 = TestExecution._base_manager.create(run_test=rt_a)
-    call_a1 = CallExecution._base_manager.create(test_execution=exec_a1)
-    call_a2 = CallExecution._base_manager.create(test_execution=exec_a2)
+    call_a1 = CallExecution._base_manager.create(
+        test_execution=exec_a1, scenario=scenario_a
+    )
+    call_a2 = CallExecution._base_manager.create(
+        test_execution=exec_a2, scenario=scenario_a
+    )
 
     org_b = Organization.objects.create(name="Scoped Token Org B")
     ws_b = Workspace.objects.create(name="Default", organization=org_b, is_default=True)
