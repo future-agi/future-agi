@@ -88,6 +88,7 @@ import TypedEvalBindingConfig from "src/sections/common/EvalTypes/TypedEvalBindi
 import { useEvalPickerContext } from "./context/EvalPickerContext";
 import CompositeChildParams from "./CompositeChildParams";
 import CodeParamField from "./CodeParamField";
+import { isEvalTemplateReadOnly } from "./evalReadOnly";
 import {
   applyCompositeWeightChange,
   commitCompositeWeightBlur,
@@ -821,7 +822,13 @@ const EvalPickerConfigFull = ({
   //   - User evals:   full editing, BUT the output_type category is also locked
   //                   (you can't switch pass_fail → scoring after template creation
   //                   — that's a versioning concern). Scoring settings still editable.
-  const isInstructionsReadOnly = isSystemEval;
+  const isTemplateReadOnly = isEvalTemplateReadOnly(
+    normalizedFullEval,
+    normalizedEvalData,
+    fullEval,
+    evalData,
+  );
+  const isInstructionsReadOnly = isTemplateReadOnly;
   const isOutputTypeCategoryLocked = true; // locked for both system and user
   const currentVersion =
     normalizedFullEval?.currentVersion ||
@@ -3213,6 +3220,7 @@ const EvalPickerConfigFull = ({
                     setIsDirty(true);
                   }}
                   datasetColumns={datasetColumns}
+                  disabled={isTemplateReadOnly}
                 />
               )}
 
