@@ -481,3 +481,13 @@ EE_ONLY_AVAILABLE_MODELS = [
         "bias, privacy, and prompt injection.",
     },
 ]
+
+# EE-only internal model aliases retained for pricing without adding them to pickers.
+EE_ONLY_PRICING_MODELS = [
+    {
+        "model_name": "protect",
+        "providers": "futureagi",
+        "mode": "moderation",
+        "pricing": {"input_per_1M_tokens": 0.02, "output_per_1M_tokens": 0.02},
+    },
+]
