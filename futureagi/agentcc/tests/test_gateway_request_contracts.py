@@ -13,7 +13,6 @@ from agentcc.serializers.contracts import (
 )
 from tfc.utils.serializer_fields import JsonValueField
 
-
 REQUESTS = [
     (
         GatewayBudgetSetRequestSerializer,
@@ -75,6 +74,7 @@ PATCH_SECTIONS = [
     "a2a",
     "audit",
     "model_map",
+    "managed_models",
 ]
 
 
