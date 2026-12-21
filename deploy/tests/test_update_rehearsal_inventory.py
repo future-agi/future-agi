@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -392,16 +393,26 @@ class GitReadTests(unittest.TestCase):
 
 
 class MismatchTests(unittest.TestCase):
-    def mismatches(self, found, shapes, releases=("v1", "v2")):
-        reads = {revision: names for revision, names in found.items()}
-        with mock.patch.object(
-            sources,
-            "field_names",
-            lambda revision, app, name: frozenset(reads[revision]),
+    def mismatches(self, found, shapes, releases=("v1", "v2"), older=()):
+        def read(revision, app, name):
+            if found.get(revision) is None:
+                raise AssertionError(f"model {app}.{name} not in m.py at {revision}")
+            return frozenset(found[revision])
+
+        with (
+            mock.patch.object(sources, "field_names", read),
+            warnings.catch_warnings(record=True) as caught,
         ):
-            return sources.inventory_mismatches(
-                {"M": shapes}, {"M": ("app", "M")}, list(releases)
+            warnings.simplefilter("always")
+            problems = sources.inventory_mismatches(
+                {"M": shapes},
+                {"M": ("app", "M")},
+                list(releases),
+                older=list(older),
+                name="M_INVENTORY",
             )
+        self.warned = [str(w.message) for w in caught]
+        return problems
 
     def test_every_revision_and_this_checkout_must_be_a_reviewed_shape(self):
         shapes = {"v1": ("id",), "v2": ("id", "a")}
@@ -437,8 +448,88 @@ class MismatchTests(unittest.TestCase):
             self.mismatches(
                 {"v1": {"id"}, "v2": {"id", "a"}, None: {"id", "a"}}, shapes
             ),
-            ["stale shape M v0: no release, main or this checkout has it"],
+            ["stale shape M_INVENTORY M v0: no supported release has it; delete it"],
         )
+
+    def test_a_shape_only_an_older_supported_release_has_is_retired_not_stale(self):
+        # A new tag never turns a pull request red.
+        found = {"v1": {"id"}, "v2": {"id", "a"}, None: {"id", "a"}}
+        found["v0"] = {"id", "old"}
+        shapes = {"v0": ("id", "old"), "v1": ("id",), "v2": ("id", "a")}
+        self.assertEqual(self.mismatches(found, shapes, older=["v0"]), [])
+        self.assertEqual(
+            self.warned,
+            [
+                (
+                    "retired shape M_INVENTORY M v0: the newest supported release with "
+                    "it is v0; remove it with this model's next shape change"
+                )
+            ],
+        )
+
+    def test_the_newest_older_release_with_the_shape_is_named(self):
+        found = {"v1": {"id"}, "v2": {"id"}, None: {"id"}}
+        found.update(v0={"id", "old"}, vm1={"id", "old"}, vm2={"id"})
+        shapes = {"old": ("id", "old"), "v1": ("id",)}
+        with mock.patch.object(
+            sources, "field_names", lambda r, a, n: frozenset(found[r])
+        ):
+            self.assertEqual(
+                sources.retired_shapes(
+                    {"M": shapes},
+                    {"M": ("app", "M")},
+                    ["v1", "v2"],
+                    older=["vm2", "v0", "vm1"],
+                ),
+                [("M", "old", "v0")],
+            )
+
+    def test_a_shape_only_a_release_below_the_floor_has_stays_stale(self):
+        # Only releases at or above the floor are "older supported": the
+        # default list comes from the tags, and a tag below the floor is not in it.
+        found = {"v1": {"id"}, "v2": {"id"}, None: {"id"}, "v0": {"id", "old"}}
+        shapes = {"old": ("id", "old"), "v1": ("id",)}
+        tags = "v0.9.0\nv1.0.0\nv1.1.0\nv1.2.0\nv1.3.0"
+        with (
+            mock.patch.object(sources, "upgrade_floor", return_value="v1.0.0"),
+            mock.patch.object(sources, "_git", return_value=tags),
+        ):
+            self.assertEqual(sources.older_releases(), ["v1.0.0"])
+        self.assertEqual(
+            self.mismatches(found, shapes, older=[]),
+            ["stale shape M_INVENTORY M old: no supported release has it; delete it"],
+        )
+
+    def test_an_older_release_that_cannot_read_the_model_is_no_match(self):
+        found = {"v1": {"id"}, "v2": {"id"}, None: {"id"}, "v0": None}
+        shapes = {"old": ("id", "old"), "v1": ("id",)}
+        self.assertEqual(
+            self.mismatches(found, shapes, older=["v0"]),
+            ["stale shape M_INVENTORY M old: no supported release has it; delete it"],
+        )
+
+    def test_a_git_failure_at_an_older_release_is_not_no_match(self):
+        def read(revision, app, name):
+            if revision == "v0":
+                raise sources.GitReadError("git could not read m.py at v0: fatal")
+            return frozenset({"id"})
+
+        with (
+            mock.patch.object(sources, "field_names", read),
+            self.assertRaisesRegex(sources.GitReadError, "fatal"),
+        ):
+            sources.inventory_mismatches(
+                {"M": {"old": ("id", "old"), "v1": ("id",)}},
+                {"M": ("app", "M")},
+                ["v1"],
+                older=["v0"],
+                name="M_INVENTORY",
+            )
+
+    def test_older_releases_are_only_read_for_an_unmatched_shape(self):
+        found = {"v1": {"id"}, "v2": {"id", "a"}, None: {"id", "a"}}
+        shapes = {"v1": ("id",), "v2": ("id", "a")}
+        self.assertEqual(self.mismatches(found, shapes, older=["never-read"]), [])
 
 
 if __name__ == "__main__":

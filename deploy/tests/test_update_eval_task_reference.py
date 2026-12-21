@@ -632,7 +632,7 @@ class EvalTaskInventoryTests(unittest.TestCase):
         self.assertEqual(len(INVENTORY['EvalTask_evals']),1)
         names={model:{label:tuple(specs) for label,specs in shapes.items()}
             for model,shapes in INVENTORY.items() if model in SOURCE_MODELS}
-        problems=inventory_mismatches(names,SOURCE_MODELS)
+        problems=inventory_mismatches(names,SOURCE_MODELS,name='EVAL_TASK_REFERENCE_INVENTORY')
         self.assertFalse(problems,'\n'.join(problems))
 
     def test_every_source_revision_and_dev_has_a_reviewed_shape_s_specs(self):

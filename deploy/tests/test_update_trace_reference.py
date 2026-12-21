@@ -663,7 +663,7 @@ class TraceInventoryTests(unittest.TestCase):
     def test_every_seedable_release_and_dev_is_a_reviewed_shape(self):
         models = {name: ('tracer', name) for name in ('Project', 'TraceSession', 'Trace', 'ObservationSpan')}
         self.assertEqual(set(models), set(t.TRACE_REFERENCE_INVENTORY))
-        problems = inventory_mismatches(t.TRACE_REFERENCE_INVENTORY, models)
+        problems = inventory_mismatches(t.TRACE_REFERENCE_INVENTORY, models, name='TRACE_REFERENCE_INVENTORY')
         self.assertFalse(problems, '\n'.join(problems))
 
 

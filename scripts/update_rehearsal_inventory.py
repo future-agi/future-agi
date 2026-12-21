@@ -15,7 +15,13 @@ leaves the instance holding an expression, so it never compares equal).
 
 A shape that a release matches is never edited: a dev change adds a new shape.
 deploy/tests/reference_inventory_sources.py compares every shape list with the
-newest stable release tags and with this checkout.
+newest stable release tags, main and this checkout.
+
+A shape none of those has, but an older release at or above the upgrade floor
+still has, is retired: it never fails the comparison and the test log names it.
+Whoever next adds or removes a shape for that model removes the model's retired
+shapes in the same change, and the change that raises deploy/update/upgrade-floor
+removes every shape that falls below it. Nobody removes a shape when a tag is cut.
 """
 
 from __future__ import annotations

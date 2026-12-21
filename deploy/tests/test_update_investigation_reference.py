@@ -1388,7 +1388,8 @@ class InvestigationInventoryTests(unittest.TestCase):
     def test_every_seedable_release_main_and_dev_is_a_reviewed_shape(self):
         from deploy.tests.reference_inventory_sources import inventory_mismatches
         models = {name: ('tracer', name) for name in m.INVESTIGATION_REFERENCE_INVENTORY}
-        problems = inventory_mismatches(m.INVESTIGATION_REFERENCE_INVENTORY, models)
+        problems = inventory_mismatches(m.INVESTIGATION_REFERENCE_INVENTORY, models,
+                                        name='INVESTIGATION_REFERENCE_INVENTORY')
         self.assertFalse(problems, '\n'.join(problems))
 
     def test_the_plain_path_shapes_are_literals_not_the_backfill_list(self):

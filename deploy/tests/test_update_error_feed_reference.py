@@ -374,7 +374,9 @@ class ErrorFeedInventoryTests(unittest.TestCase):
         from deploy.tests.reference_inventory_sources import inventory_mismatches
         models = {name: (app, name) for app, name in s.ERROR_FEED_REFERENCE_MODELS}
         self.assertEqual(set(models), set(s.ERROR_FEED_REFERENCE_INVENTORY))
-        problems = inventory_mismatches(s.ERROR_FEED_REFERENCE_INVENTORY, models)
+        problems = inventory_mismatches(
+            s.ERROR_FEED_REFERENCE_INVENTORY, models, name="ERROR_FEED_REFERENCE_INVENTORY"
+        )
         self.assertFalse(problems, '\n'.join(problems))
 
 
