@@ -537,7 +537,7 @@ export function TrendLine({
             strokeWidth={2}
             dot={percentile ? false : { r: 2 }}
             isAnimationActive={false}
-            connectNulls={false}
+            connectNulls
           />
           {percentile &&
             [50, 90, 99].map((p) => (

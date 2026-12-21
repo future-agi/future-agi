@@ -31,6 +31,7 @@ from simulate.models.harness_versioning import (
 from simulate.selectors.held_back import (
     CAUSE_WORDS,
     START_TIMEOUT_LINE,
+    VERIFY_HELD_BACK_TOTAL_KEY,
     coding_agent_failure_message,
     coding_agent_run,
     failure_cause,
@@ -663,7 +664,50 @@ class TestVerify:
         run = _verify(environment, _second_agent(environment), trials=5)
 
         assert run.payload["metadata"]["trials"] == 2 // cases
+        assert VERIFY_HELD_BACK_TOTAL_KEY not in run.payload["metadata"]
         assert _executions(run).count() == cases * (2 // cases)
+
+    def test_held_back_set_larger_than_cap_freezes_deterministic_sample(
+        self, environment, user, settings
+    ):
+        _new_default_suite(
+            environment,
+            user,
+            [
+                *NAMES[:2],
+                "refund_late_order",
+                "update_home_address",
+                "report_lost_item",
+                "cancel_subscription",
+            ],
+        )
+        _proved_on(
+            environment, environment.environment_version, environment.suite_version
+        )
+        HarnessSuiteValidation.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).update(job=None)
+        all_held_back = _suite_keys(environment)[:4]
+        _hold(environment, all_held_back)
+        settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 2
+
+        first_run = _verify(environment, _second_agent(environment), trials=3)
+        first_run.state = HostedHarnessJob.State.COMPLETED
+        first_run.save(update_fields=["state"])
+        second_run = _verify(environment, environment.agent_version, trials=3)
+
+        first_meta = first_run.payload["metadata"]
+        second_meta = second_run.payload["metadata"]
+        assert first_meta["trials"] == 1
+        assert len(first_meta["selected_scenario_keys"]) == 2
+        assert set(first_meta["selected_scenario_keys"]).issubset(all_held_back)
+        assert first_meta[VERIFY_HELD_BACK_TOTAL_KEY] == 4
+        assert _executions(first_run).count() == 2
+        assert (
+            second_meta["selected_scenario_keys"]
+            == first_meta["selected_scenario_keys"]
+        )
+        assert second_meta[VERIFY_HELD_BACK_TOTAL_KEY] == 4
 
     def test_a_version_is_verified_once(self, environment, temporal):
         candidate = _second_agent(environment)
@@ -866,6 +910,40 @@ class TestVerifyApi:
         names = executions[0].source_scenario.scenario.name
         for hidden in (key, names, "refunded"):
             assert hidden not in text
+
+    def test_verify_result_zero_held_back_cases_is_not_limited_validation(
+        self, monkeypatch
+    ):
+        from types import SimpleNamespace
+
+        from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
+        from simulate.selectors.held_back import verify_result
+
+        class _EmptyExecs:
+            def select_related(self, *_args):
+                return self
+
+            def only(self, *_args):
+                return []
+
+        monkeypatch.setattr(
+            HostedHarnessExecution.no_workspace_objects,
+            "filter",
+            lambda **_kwargs: _EmptyExecs(),
+        )
+
+        def _run_for(keys):
+            return SimpleNamespace(
+                id="run-1",
+                state="completed",
+                run_test_id=None,
+                payload={"metadata": {"selected_scenario_keys": keys, "trials": 1}},
+            )
+
+        assert verify_result(_run_for([]))["limited_validation"] is False
+        assert verify_result(_run_for(["s1"]))["limited_validation"] is True
+        at_min = [f"s{i}" for i in range(HELD_BACK_VERIFIED_MIN)]
+        assert verify_result(_run_for(at_min))["limited_validation"] is False
 
     def test_held_back_range_treats_case_as_sampling_unit_and_hides_below_min(self):
         def _exec(case_id, passed_verdict):
