@@ -1207,12 +1207,18 @@ def check_render(name: str, docs: list[dict]) -> list[str]:
                     "(neither AGENTCC_REDIS_ADDRESS nor a PVC-mounted GATEWAY_POOL_STORE_PATH)"
                 )
             found_key = None
+            pool_key_optional = False
             for entry in container.get("env", []):
                 if entry["name"] == "GATEWAY_POOL_MASTER_KEY":
                     ref = entry.get("valueFrom", {}).get("secretKeyRef", {})
                     found_key = (ref.get("name"), ref.get("key"))
+                    pool_key_optional = bool(ref.get("optional"))
             if not found_key or not all(found_key):
                 failed.append(f"{name}: gateway is missing GATEWAY_POOL_MASTER_KEY")
+            elif pool_key_optional:
+                failed.append(
+                    f"{name}: gateway must not mark GATEWAY_POOL_MASTER_KEY optional: true"
+                )
             else:
                 pool_keys.append(found_key)
     pool_holders = {ref for ref in secret_keys if ref[1] == "GATEWAY_POOL_MASTER_KEY"}
@@ -1897,9 +1903,16 @@ def check_gitops(docs: list[dict]) -> list[str]:
                         f"{entry['name']} from {ref}, not secrets.existingSecret"
                     )
                 if (
+                    entry["name"] == "GATEWAY_POOL_MASTER_KEY"
+                    and ref.get("optional") is True
+                ):
+                    failed.append(
+                        f"gitops: {doc['kind']} {doc['metadata']['name']} must not mark "
+                        "GATEWAY_POOL_MASTER_KEY optional: true when using secrets.existingSecret"
+                    )
+                if (
                     entry["name"]
                     in (
-                        "GATEWAY_POOL_MASTER_KEY",
                         "FI_API_SECRET_PEPPER",
                         "FI_API_SECRET_PEPPERS_RETIRED",
                     )
