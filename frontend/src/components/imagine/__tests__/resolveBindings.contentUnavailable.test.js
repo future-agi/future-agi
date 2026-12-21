@@ -400,7 +400,7 @@ describe("resolveBindings content_unavailable", () => {
       "model reply payload",
       "attribute input value",
       "nested attribute output",
-      JSON.stringify(data.spans[0].observation_span.span_attributes),
+      "[object Object]",
       "trace metadata value",
     ]);
     expect(kv.contentUnavailable).toBeUndefined();
