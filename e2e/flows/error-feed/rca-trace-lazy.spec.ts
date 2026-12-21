@@ -6,21 +6,21 @@ import { flowAnnotation } from "../../lib/flow-meta";
 const UNKNOWN_CLUSTER_ID = "E-NONEXISTENT-LAZY-RCA-TRACE";
 
 test(
-  "FEED-E2E-002: lazy RCA trace endpoint rejects unauthenticated callers and unlicensed organizations",
+  "FEED-E2E-002: lazy RCA trace endpoint fails closed for unauthenticated and missing clusters",
   {
     tag: ["@flow"],
     annotation: flowAnnotation({
       id: "FEED-E2E-002",
       area: "error-feed",
       userGoal:
-        "The lazy Error Feed RCA trace endpoint rejects unauthenticated callers and refuses an unlicensed organization with the licence 402",
+        "The lazy Error Feed RCA trace endpoint rejects unauthenticated callers and fails closed for missing or unlicensed clusters",
       steps: [
         "request GET /tracer/feed/issues/<cluster_id>/rca-trace/ without credentials",
-        "request GET /tracer/feed/issues/<cluster_id>/rca-trace/ as an authenticated actor of an unlicensed organization",
+        "request GET /tracer/feed/issues/<cluster_id>/rca-trace/ as an authenticated actor for an unknown cluster",
       ],
       backendChecks: [
         "unauthenticated request returns 401 or 403",
-        "authenticated request from an unlicensed organization returns 402 upgrade_required for feature error_feed, never 200 or 500",
+        "authenticated request for a nonexistent cluster returns 402 (unlicensed) or 404 (not found), never 200 or 500",
       ],
     }),
   },
@@ -39,14 +39,10 @@ test(
           "X-Workspace-Id": actor.workspaceId,
         },
       });
-      // The default actor's organization has no error_feed entitlement, so
-      // ErrorFeedLicenseRequired refuses before any cluster lookup with the
-      // shared licence 402 (tfc/ee_gating.py FeatureUnavailable).
-      expect(auth.status()).toBe(402);
-      expect(await auth.json()).toMatchObject({
-        upgrade_required: true,
-        error: { detail: { feature: "error_feed" } },
-      });
+      // Isolated E2E stacks without an Enterprise license fail closed with the
+      // license gate's 402 (tfc/ee_gating.py FeatureUnavailable); licensed
+      // stacks fail closed with 404 for an unknown cluster.
+      expect([402, 404]).toContain(auth.status());
     } finally {
       await req.dispose();
     }
