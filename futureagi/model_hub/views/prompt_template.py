@@ -1933,7 +1933,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     return self._gm.bad_request(get_error_message("VERSION_NOT_EXIST"))
                 if is_run:
                     try:
-                        if request.headers.get("X-Api-Key") is not None:
+                        is_sdk_run = request.headers.get("X-Api-Key") is not None
+                        if is_sdk_run:
                             properties = get_mixpanel_properties(
                                 user=request.user,
                                 is_run=is_run,
@@ -1951,7 +1952,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                     "provide the complete prompt configuration."
                                 )
                             if (
-                                not is_sdk
+                                not is_sdk_run
                                 and not execution.is_draft
                                 and prompt_updates[0]
                                 != execution.prompt_config_snapshot
@@ -1978,7 +1979,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                     )
                                 version_to_run = execution.template_version
                                 forked_from_committed = True
-                            elif execution.is_draft or is_sdk:
+                            elif execution.is_draft or is_sdk_run:
                                 execution.prompt_config_snapshot = prompt_updates[0]
                                 update_fields.append("prompt_config_snapshot")
                         if not forked_from_committed:
