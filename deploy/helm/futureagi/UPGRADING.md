@@ -77,12 +77,14 @@ Review four release changes before upgrading an existing release:
    (32 random bytes, URL-safe base64). Chart-generated Secrets add and preserve this
    key automatically on upgrade. If you manage your own Secret via
    `secrets.existingSecret` (including Argo CD / Flux installs created with the
-   earlier seven-key template), the chart always mounts `GATEWAY_POOL_MASTER_KEY`
-   as a required `secretKeyRef` (never `optional: true`) for both cloud and
-   self-hosted installs so the gateway pod fails fast instead of starting with a
-   per-pod ephemeral key and losing encrypted Connected Accounts on restart. Before
-   upgrading, add `GATEWAY_POOL_MASTER_KEY` to your `secrets.existingSecret` or pass
-   `secrets.gatewayPoolMasterKey`.
+   earlier seven-key template), the chart marks `GATEWAY_POOL_MASTER_KEY` as
+   `optional: true` for self-hosted installs so the gateway pod upgrades cleanly
+   with a per-pod ephemeral key instead of stalling in `CreateContainerConfigError`.
+   With that ephemeral key, Connected Accounts are lost on every gateway restart,
+   and `helm install`/`helm upgrade` print a NOTE about it. Hosted/cloud mode
+   (`CLOUD_DEPLOYMENT`) always requires the key. A later release will require it
+   for self-hosted installs too, so add `GATEWAY_POOL_MASTER_KEY` to your
+   `secrets.existingSecret` (or pass `secrets.gatewayPoolMasterKey`) now.
 2. **Stricter `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` rules.** The chart now
    refuses wildcard `config.allowedHosts: "*"` or `config.corsAllowedOrigins: "*"`
    whenever a public URL, Ingress, or Gateway API route is configured, and requires
