@@ -20,6 +20,7 @@ import {
   TRACE_HEAD_WIDTH,
   callDetailsWidthSx,
   evalGrading,
+  formatBackgroundNoise,
   isBad,
   neutralCheckboxSx,
   pinnedEdgeSx,
@@ -47,6 +48,7 @@ const DESC_KEYS = [
   "subGoals",
   "idealOutcome",
   "conversationBranch",
+  "backgroundNoise",
 ];
 const rowHover = (t) =>
   `linear-gradient(${t.palette.action.hover}, ${t.palette.action.hover})`;
@@ -494,6 +496,18 @@ export default function TraceGroupHeaderRow({
       return `${group.count} outcome${group.count === 1 ? "" : "s"}`;
     if (key === "conversationBranch")
       return `${group.count} branch${group.count === 1 ? "" : "es"}`;
+    if (key === "backgroundNoise") {
+      if (group.rows.length < group.count) return "-";
+      const entries = group.rows.map(formatBackgroundNoise).filter(Boolean);
+      if (entries.length === 0) return "-";
+      const used = entries.filter((entry) => entry.used);
+      if (used.length === 0) return "Quiet line";
+      const labels = [...new Set(used.map((entry) => entry.label))];
+      if (used.length === entries.length && labels.length === 1) {
+        return labels[0];
+      }
+      return `${used.length}/${entries.length} with noise`;
+    }
     return "-";
   };
 

@@ -19,6 +19,7 @@ import {
   bodyCellSx,
   callDetailsWidthSx,
   callRowOutcome,
+  formatBackgroundNoise,
   isCallLive,
   isCallNotStarted,
   numCellSx,
@@ -469,6 +470,49 @@ export function TraceCell({
           <Box sx={clampSx}>{t.conversationBranch || "-"}</Box>
         </TableCell>
       );
+    case "backgroundNoise": {
+      const noise = formatBackgroundNoise(t);
+      return (
+        <TableCell sx={bodyCellSx} onClick={open}>
+          {noise ? (
+            <Stack
+              direction="row"
+              spacing={0.75}
+              alignItems="center"
+              sx={{ minWidth: 0 }}
+            >
+              <Iconify
+                icon={
+                  noise.used
+                    ? "solar:soundwave-linear"
+                    : "solar:volume-cross-linear"
+                }
+                width={14}
+                sx={{
+                  flexShrink: 0,
+                  color: noise.used ? "status.info.fg" : "text.disabled",
+                }}
+              />
+              <TruncTooltip title={noise.headline}>
+                <Typography
+                  noWrap
+                  sx={{
+                    typography: "s3",
+                    color: noise.used ? "text.primary" : "text.secondary",
+                  }}
+                >
+                  {noise.label}
+                </Typography>
+              </TruncTooltip>
+            </Stack>
+          ) : (
+            <Typography sx={{ typography: "s3", color: "text.disabled" }}>
+              -
+            </Typography>
+          )}
+        </TableCell>
+      );
+    }
     case "csat":
       return (
         <TableCell sx={figureSx} onClick={open}>

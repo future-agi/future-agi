@@ -85,6 +85,7 @@ from simulate.utils.test_execution_utils import (
     eval_source,
 )
 from simulate.utils.verdicts import (
+    eval_config_revision,
     has_stored_verdict,
     is_pending_placeholder,
     store_eval_row,
@@ -1629,6 +1630,7 @@ def _run_single_evaluation(
                 "reason": eval_reason,
                 "output_type": eval_result.get("output_type"),
                 "name": eval_config.name,
+                "eval_revision": eval_config_revision(eval_config),
             }
 
             if _is_persisted_call_execution(call_execution):
