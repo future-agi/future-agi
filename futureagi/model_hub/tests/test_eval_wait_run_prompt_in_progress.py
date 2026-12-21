@@ -39,7 +39,6 @@ def test_non_prompt_columns_do_not_query_run_prompter_or_cells(monkeypatch):
 @pytest.mark.parametrize(
     "status",
     [
-        StatusType.NOT_STARTED.value,
         StatusType.QUEUED.value,
         StatusType.RUNNING.value,
         StatusType.PROCESSING.value,
@@ -49,6 +48,13 @@ def test_non_prompt_columns_do_not_query_run_prompter_or_cells(monkeypatch):
 )
 def test_in_progress_run_prompt_statuses_are_covered(status):
     assert status in user_evaluation._IN_PROGRESS_RUN_PROMPT_STATUSES
+
+
+def test_not_started_is_excluded_from_in_progress_statuses():
+    assert (
+        StatusType.NOT_STARTED.value
+        not in user_evaluation._IN_PROGRESS_RUN_PROMPT_STATUSES
+    )
 
 
 def test_batches_multiple_prompt_columns_into_single_run_prompter_query(monkeypatch):
@@ -70,41 +76,60 @@ def test_batches_multiple_prompt_columns_into_single_run_prompter_query(monkeypa
     cell_filter.assert_not_called()
 
 
-def test_detects_running_prompt_cells_for_completed_run_prompter(monkeypatch):
-    rp_qs = _mock_queryset(False)
-    cell_qs = _mock_queryset(True)
-    rp_filter = MagicMock(return_value=rp_qs)
-    cell_filter = MagicMock(return_value=cell_qs)
-    monkeypatch.setattr(user_evaluation.RunPrompter.objects, "filter", rp_filter)
+@pytest.mark.parametrize(
+    "runner_status,cell_status",
+    [
+        (StatusType.COMPLETED.value, CellStatus.RUNNING.value),
+        (StatusType.FAILED.value, CellStatus.RUNNING.value),
+        (StatusType.NOT_STARTED.value, CellStatus.PASS.value),
+    ],
+)
+def test_does_not_defer_for_settled_or_not_started_runner_even_with_orphan_running_cell(
+    monkeypatch, runner_status, cell_status
+):
+    """Completed/Failed runner + orphan running cell, or NotStarted runner, must not defer."""
+    runners = {"rp-1": runner_status}
+    cells = {("ds-1", "c1"): cell_status}
+
+    def fake_rp_filter(*, id__in, status__in):
+        matched = any(runners.get(rid) in status__in for rid in id__in)
+        return _mock_queryset(matched)
+
+    cell_filter = MagicMock(
+        side_effect=lambda **kwargs: _mock_queryset(
+            cells.get((kwargs.get("dataset"), "c1")) == kwargs.get("status")
+        )
+    )
+    monkeypatch.setattr(user_evaluation.RunPrompter.objects, "filter", fake_rp_filter)
     monkeypatch.setattr(user_evaluation.Cell.objects, "filter", cell_filter)
 
     cols = [_column("c1", source_id="rp-1")]
-    assert (
-        user_evaluation._has_in_progress_run_prompt_dependency(
-            "ds-1", cols, row_ids=["r1", "r2"]
-        )
-        is True
-    )
-    cell_filter.assert_called_once_with(
-        dataset="ds-1",
-        column_id__in=["c1"],
-        status=CellStatus.RUNNING.value,
-        deleted=False,
-    )
-    cell_qs.filter.assert_called_once_with(row_id__in=["r1", "r2"])
+    assert user_evaluation._has_in_progress_run_prompt_dependency("ds-1", cols) is False
+    cell_filter.assert_not_called()
 
 
-def test_returns_false_when_prompts_and_cells_are_settled(monkeypatch):
+def test_defers_when_runner_is_actively_running(monkeypatch):
+    runners = {"rp-1": StatusType.RUNNING.value}
+
+    def fake_rp_filter(*, id__in, status__in):
+        matched = any(runners.get(rid) in status__in for rid in id__in)
+        return _mock_queryset(matched)
+
+    monkeypatch.setattr(user_evaluation.RunPrompter.objects, "filter", fake_rp_filter)
+
+    cols = [_column("c1", source_id="rp-1")]
+    assert user_evaluation._has_in_progress_run_prompt_dependency("ds-1", cols) is True
+
+
+def test_returns_false_when_prompts_are_settled(monkeypatch):
     monkeypatch.setattr(
         user_evaluation.RunPrompter.objects,
         "filter",
         MagicMock(return_value=_mock_queryset(False)),
     )
-    monkeypatch.setattr(
-        user_evaluation.Cell.objects,
-        "filter",
-        MagicMock(return_value=_mock_queryset(False)),
-    )
+    cell_filter = MagicMock()
+    monkeypatch.setattr(user_evaluation.Cell.objects, "filter", cell_filter)
 
     cols = [_column("c1", source_id="rp-1")]
     assert user_evaluation._has_in_progress_run_prompt_dependency("ds-1", cols) is False
+    cell_filter.assert_not_called()
