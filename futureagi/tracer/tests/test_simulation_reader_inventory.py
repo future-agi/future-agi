@@ -1218,25 +1218,11 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
                 "created, then buries or removes its spans, sessions and end users"
             ),
         ),
-        "purge_project": filed(
+        "_project_partitions": filed(
             NOT_A_USER_READ,
             why=(
-                "the Insights demo seed: counts the live spans of a project it "
-                "created, then removes its spans, sessions and end users outright"
-            ),
-        ),
-        "PURGE_ROWS": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: the template that removes the sessions or "
-                "end users of a project it created, before it writes them again"
-            ),
-        ),
-        "PURGE_ROLLUP": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: the template that removes a project's rows "
-                "from a span rollup when it writes a project it created again"
+                "the Insights demo seed: lists the partitions holding rows of a "
+                "project it created, to remove them through the retention remover"
             ),
         ),
     },
@@ -1246,15 +1232,6 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             why=(
                 "the Insights demo seed: counts the eval results of an eval config "
                 "it created, to wait until change-data capture has copied them"
-            ),
-        ),
-    },
-    "tracer.management.commands.seed_insights_demo": {
-        "_delete_project_rows": filed(
-            NOT_A_USER_READ,
-            why=(
-                "the Insights demo seed: deletes the Topics rows of a project it "
-                "created, in Postgres, before it seeds the project again"
             ),
         ),
     },

@@ -519,11 +519,13 @@ BUCKETS_OF_TIME = re.compile(
 class EveryClickHouse(FakeClickHouse):
     """The fake, answering what writing every unit asks of it too: how many
     spans of a project are live, and its burials (INSERT ... SELECT), done
-    as ClickHouse would do them."""
+    as ClickHouse would do them. Its ``remover`` is the retention remover's
+    client over the same tables."""
 
     def __init__(self):
         super().__init__()
         self.commands: list[tuple[str, dict]] = []
+        self.remover = FakeRemover(self)
 
     def _mine(self, table: str, project: str, live: bool = True) -> list[dict]:
         rows = self.live(table) if live else self.tables[table]
@@ -553,16 +555,6 @@ class EveryClickHouse(FakeClickHouse):
     def command(self, sql, parameters=None, settings=None):
         params = dict(parameters or {})
         self.commands.append((sql, params))
-        if sql == demo_spans.PURGE_TRACES:
-            self.tables["traces"] = [
-                row
-                for row in self.tables["traces"]
-                if str(row["project_id"]) != params["project"]
-            ]
-            return
-        if sql.startswith("DELETE FROM"):
-            # A rollup the fake keeps no rows of (``demo_spans.ROLLUPS``).
-            return
         table = INSERT_INTO.match(sql).group(1)
         _, version, since = TABLES[table]
         for row in self._mine(table, params["project"]):
@@ -576,11 +568,99 @@ class EveryClickHouse(FakeClickHouse):
             self.tables[table].append({**row, "is_deleted": 1, version: newer})
 
 
+# The partition a row of each table the retention remover covers sits in, by
+# that table's own partition key (a day of spans, a month of the rest).
+PARTITION_BY = {
+    "spans": ("start_time", "%Y%m%d"),
+    "traces": ("created_at", "%Y%m"),
+}
+PARTITIONS_OF = re.compile(r"^SELECT DISTINCT _partition_id FROM (\w+) WHERE ")
+REMOVAL = re.compile(r"^ALTER TABLE (\w+) DELETE IN PARTITION ID %\(pid\)s WHERE ")
+
+
+def _partition(table: str, row: dict) -> str:
+    column, shape = PARTITION_BY[table]
+    return row[column].astimezone(UTC).strftime(shape)
+
+
+class FakeRemover:
+    """The native client the retention remover is handed
+    (``demo_spans._remover``), over a fake's tables. It answers which tables
+    there are, the partitions holding a project's rows and their sizes, and
+    the remover's own guards (``retention.execute``), and its removal takes
+    the project's rows of one partition out of the fake. ``pending`` makes
+    the guard see another mutation of the table still running."""
+
+    def __init__(self, fake: FakeClickHouse, present=None):
+        self.fake = fake
+        self.present = set(present or (*TABLES, *demo_spans.ROLLUPS))
+        self.statements: list[tuple[str, dict]] = []
+        self.pending = False
+        self.closed = 0
+
+    def disconnect(self):
+        self.closed += 1
+
+    def _rows(self, table: str, projects) -> list[dict]:
+        wanted = {str(project) for project in projects}
+        return [
+            row
+            for row in self.fake.tables.get(table, [])
+            if str(row["project_id"]) in wanted
+        ]
+
+    def execute(self, sql, params=None, settings=None):
+        params = dict(params or {})
+        self.statements.append((sql, params))
+        if sql.startswith("SELECT name FROM system.tables"):
+            return [(name,) for name in params["names"] if name in self.present]
+        found = PARTITIONS_OF.match(sql)
+        if found:
+            table = found.group(1)
+            rows = self._rows(table, params["projects"])
+            return [(part,) for part in sorted({_partition(table, r) for r in rows})]
+        if sql.startswith("SELECT partition_id, sum(bytes_on_disk)"):
+            table = params["table"]
+            rows = self.fake.tables.get(table, [])
+            return [(part, 1_000) for part in {_partition(table, r) for r in rows}]
+        if sql == "SELECT currentDatabase()":
+            return [("default",)]
+        if sql.startswith("SELECT engine FROM system.tables"):
+            return [("ReplacingMergeTree",)]
+        if "FROM system.mutations" in sql:
+            return [(1, 0)] if self.pending else [(0, 0)]
+        if sql.startswith("SELECT DISTINCT disk_name FROM system.parts"):
+            return [("default",)]
+        if sql.startswith("SELECT min(free_space)"):
+            return [(10**12,)]
+        found = REMOVAL.match(sql)
+        assert found, sql
+        table = found.group(1)
+        assert sql.endswith("WHERE " + demo_spans.PROJECT_PREDICATE), sql
+        gone = {id(row) for row in self._rows(table, params["projects"])}
+        self.fake.tables[table] = [
+            row
+            for row in self.fake.tables[table]
+            if id(row) not in gone or _partition(table, row) != params["pid"]
+        ]
+        return []
+
+    def removals(self, project_id: str) -> list[tuple[str, str]]:
+        """``[(table, partition)]`` each removal of the project took out."""
+        return [
+            (REMOVAL.match(sql).group(1), params["pid"])
+            for sql, params in self.statements
+            if REMOVAL.match(sql) and params["projects"] == (project_id,)
+        ]
+
+
 @pytest.fixture
 def every_clickhouse():
     fake = EveryClickHouse()
     with (
         patch("clickhouse_connect.get_client", return_value=fake),
+        patch.object(demo_spans, "_remover", return_value=fake.remover),
+        patch.object(demo_spans, "REMOVE_POLL", 0.0),
         patch.object(demo_spans, "_tombstone", side_effect=fake.tombstone),
         # The Ask runs read a 7-day view the fake's sampler does not narrow;
         # they have their own tests.
@@ -649,47 +729,141 @@ def test_every_unit_is_the_default(organization, workspace, every_clickhouse):
     assert support.metadata[demo_spans.EVERY_KEY] is True
 
 
-def test_a_roomy_server_removes_an_earlier_run_outright():
-    """A buried span keeps its tombstone for good, so on a roomy server an
-    earlier run's rows are removed instead: its spans by one mutation scoped
-    to the project and waited for, its sessions and end users by lightweight
-    deletes, then its traces and its rows of the rollups. Nothing is
-    buried."""
-    project = str(uuid.uuid4())
-    commands: list[tuple[str, dict, dict]] = []
+def _bury_client(project: str, live_spans: int):
+    """A client for ``bury_project`` alone: it counts ``live_spans`` live
+    spans, one ten-minute bucket of rows in every table, and keeps the
+    statements it is sent."""
+    commands: list[tuple[str, dict]] = []
+
+    def query(sql, parameters=None):
+        assert dict(parameters or {})["project"] == project
+        if sql.startswith("SELECT count() FROM spans"):
+            return SimpleNamespace(result_rows=[(live_spans,)])
+        assert BUCKETS_OF_TIME.match(sql), sql
+        bucket = int(_end().timestamp()) // 600 * 600
+        return SimpleNamespace(result_rows=[(bucket, 3)])
 
     def command(sql, parameters=None, settings=None):
-        commands.append((sql, dict(parameters or {}), dict(settings or {})))
+        commands.append((sql, dict(parameters or {})))
 
-    client = SimpleNamespace(
-        command=command,
-        query=lambda sql, parameters=None: SimpleNamespace(result_rows=[(42,)]),
-    )
+    return SimpleNamespace(query=query, command=command, commands=commands)
 
-    class Slow(SimpleNamespace):
-        def __enter__(self):
-            return self
 
-        def __exit__(self, *exc):
-            return False
-
-    slow = Slow(command=command)
+def test_a_roomy_server_removes_an_earlier_runs_spans_outright():
+    """A buried span keeps its tombstone for good, so on a roomy server an
+    earlier run's spans are removed instead, with its traces and its rows of
+    the rollups, through the retention remover; its sessions and end users
+    are buried. A small server buries the spans too."""
+    project = str(uuid.uuid4())
     roomy = dataclasses.replace(demo_spans.SMALL_BUDGET, purge=True)
-    with patch.object(demo_spans, "_client", return_value=slow) as opened:
-        assert demo_spans.bury_project(client, project, roomy) == 42
-    opened.assert_called_once_with(timeout=demo_spans.PURGE_WAIT)
-    sqls = [sql for sql, _, _ in commands]
-    assert sqls[0] == demo_spans.PURGE_SPANS.format(project=project)
-    assert commands[0][2]["mutations_sync"] == 1
-    assert sqls[1:3] == [
-        demo_spans.PURGE_ROWS.format(table=table) for table in demo_spans.PURGE_TABLES
+    for budget, spans_buried in ((roomy, False), (demo_spans.SMALL_BUDGET, True)):
+        client = _bury_client(project, 42)
+        with patch.object(demo_spans, "remove_project_rows") as removed:
+            assert demo_spans.bury_project(client, project, budget) == 42
+        buried = [INSERT_INTO.match(sql).group(1) for sql, _ in client.commands]
+        expected = ["trace_sessions", "end_users"]
+        assert buried == (["spans", *expected] if spans_buried else expected)
+        assert all(params["project"] == project for _, params in client.commands)
+        outright = () if spans_buried else ("spans",)
+        removed.assert_called_once_with(project, (*outright, *demo_spans.REMOVED))
+    assert demo_spans.REMOVED == ("traces", *demo_spans.ROLLUPS)
+
+
+def _remover_fake(project: str, other: str) -> EveryClickHouse:
+    """A fake holding spans of ``project`` over two days and its traces in
+    one month, and the same of ``other``."""
+    fake = EveryClickHouse()
+    day = _end().astimezone(UTC).replace(hour=12)
+    for owner in (project, other):
+        for at in (day - timedelta(days=1), day):
+            fake.tables["spans"].append(
+                {"project_id": owner, "start_time": at, "is_deleted": 0}
+            )
+            fake.tables["traces"].append(
+                {"project_id": owner, "created_at": day, "is_deleted": 0}
+            )
+    return fake
+
+
+def test_rows_are_removed_by_the_retention_remover_alone():
+    """Each partition holding the project's rows gets one removal from the
+    app's own retention remover (``retention.execute``), scoped to the
+    project and passed its guards; a table the stack lacks is skipped, and
+    no other project's row goes."""
+    from tracer.services.clickhouse.v2 import retention
+
+    project, other = str(uuid.uuid4()), str(uuid.uuid4())
+    fake = _remover_fake(project, other)
+    present = {"spans", "traces", "spans_hourly_rollup"}
+    remover = FakeRemover(fake, present=present)
+    with (
+        patch.object(demo_spans, "_remover", return_value=remover),
+        patch.object(demo_spans, "REMOVE_POLL", 0.0),
+        patch.object(retention, "execute", wraps=retention.execute) as execute,
+    ):
+        done = demo_spans.remove_project_rows(project, ("spans", *demo_spans.REMOVED))
+    day = _end().astimezone(UTC).replace(hour=12)
+    before = day - timedelta(days=1)
+    assert remover.removals(project) == [
+        ("spans", before.strftime("%Y%m%d")),
+        ("spans", day.strftime("%Y%m%d")),
+        ("traces", day.strftime("%Y%m")),
     ]
-    assert sqls[3] == demo_spans.PURGE_TRACES
-    assert sqls[4:] == [
-        demo_spans.PURGE_ROLLUP.format(table=table) for table in demo_spans.ROLLUPS
+    assert done == 3
+    for call in execute.call_args_list:
+        action = call.args[1]
+        assert action.table is retention.TABLES_BY_NAME[action.table.name]
+        assert action.kind == "delete"
+        assert action.predicate == demo_spans.PROJECT_PREDICATE
+        assert dict(action.params) == {"projects": (project,)}
+        assert call.kwargs["poll_seconds"] == 0.0
+        assert call.kwargs["timeout_seconds"] == demo_spans.REMOVE_WAIT
+    for table in ("spans", "traces"):
+        owners = {str(row["project_id"]) for row in fake.tables[table]}
+        assert owners == {other}
+    # The rollup the stack lacks was never read; the one it has held none
+    # of the project's rows, so nothing was removed from it.
+    read = [sql for sql, _ in remover.statements if PARTITIONS_OF.match(sql)]
+    assert [PARTITIONS_OF.match(sql).group(1) for sql in read] == [
+        "spans",
+        "traces",
+        "spans_hourly_rollup",
     ]
-    assert not any(sql.startswith("INSERT INTO") for sql in sqls)
-    assert all(params.get("project", project) == project for _, params, _ in commands)
+    assert remover.closed == 1
+
+
+def test_a_refused_removal_is_refused_and_removes_nothing():
+    """While another mutation of the table runs, the remover's guard refuses
+    and nothing is removed; the client is still closed."""
+    from tracer.services.clickhouse.v2 import retention
+
+    project, other = str(uuid.uuid4()), str(uuid.uuid4())
+    fake = _remover_fake(project, other)
+    remover = FakeRemover(fake)
+    remover.pending = True
+    with (
+        patch.object(demo_spans, "_remover", return_value=remover),
+        pytest.raises(retention.RetentionRefused, match="pending mutation"),
+    ):
+        demo_spans.remove_project_rows(project, demo_spans.REMOVED)
+    assert not remover.removals(project)
+    assert len(fake.tables["traces"]) == 4
+    assert remover.closed == 1
+
+
+def test_a_refused_removal_keeps_the_topics_rows_and_says_how_to_finish(
+    organization, workspace, every_clickhouse
+):
+    end = _end()
+    _seed(organization, workspace, end=end, every_unit=True)
+    ids = _project_ids(organization, workspace)
+    every_clickhouse.remover.pending = True
+    later = end + timedelta(minutes=5)
+    with pytest.raises(CommandError, match="Topics rows are saved"):
+        _seed(organization, workspace, end=later, reset=True, every_unit=True)
+    facts = TopicSessionFact._base_manager.filter(project_id=ids["support"])
+    assert facts.exists()
+    assert not every_clickhouse.remover.removals(ids["support"])
 
 
 def test_the_budget_follows_the_servers_memory():
@@ -756,13 +930,19 @@ def test_a_rerun_buries_the_whole_earlier_run_in_clickhouse(
         if sql.startswith("INSERT INTO"):
             assert params["lo"] < params["hi"]
     # The project's rows of the spans' rollups go too, so a buried run's
-    # spans are no longer counted there.
-    for table in demo_spans.ROLLUPS:
-        rollup = demo_spans.PURGE_ROLLUP.format(table=table)
-        assert support.count(rollup) == 2
+    # spans are no longer counted there: each run looked for them, through
+    # the retention remover (the fake keeps no rollup rows).
+    remover = every_clickhouse.remover
+    looked = [
+        PARTITIONS_OF.match(sql).group(1)
+        for sql, params in remover.statements
+        if PARTITIONS_OF.match(sql) and params["projects"] == (ids["support"],)
+    ]
+    assert looked == [*demo_spans.REMOVED, *demo_spans.REMOVED]
     # The earlier run's traces are gone, not buried: the trace dictionary
-    # would hold buried ones in memory for good.
-    assert support.count(demo_spans.PURGE_TRACES) == 2
+    # would hold buried ones in memory for good. The first run found none.
+    removals = remover.removals(ids["support"])
+    assert removals and {table for table, _ in removals} == {"traces"}
     traces = [
         row
         for row in every_clickhouse.tables["traces"]

@@ -4529,14 +4529,23 @@ def already_seeded(projects: list[Project]) -> bool:
     )
 
 
-def _delete_project_rows(model, project_pk) -> int:
+def _delete_project_rows(model, project_pk, batch: int) -> int:
     """Deletes every row of ``model`` (a Topics table keyed by project) of
-    one seeded project in one statement. The table comes from the model."""
-    table = connection.ops.quote_name(model._meta.db_table)
-    with connection.cursor() as cursor:
-        cursor.execute(f"DELETE FROM {table} WHERE project_id = %s", [str(project_pk)])
-        deleted: int = cursor.rowcount
+    one seeded project through the ORM. A model no row points at goes in one
+    statement, as Django deletes a model with nothing to cascade to without
+    reading its rows; one that rows point at is read to cascade, so it goes
+    ``batch`` rows at a time, reading only their ids."""
+    rows = model._base_manager.filter(project_id=project_pk)
+    if not model._meta.related_objects:
+        deleted: int = rows.delete()[0]
         return deleted
+    removed = 0
+    while True:
+        ids = list(rows.order_by().values_list("pk", flat=True)[:batch])
+        if not ids:
+            return removed
+        chunk = model._base_manager.filter(pk__in=ids).only("pk")
+        removed += chunk.delete()[0]
 
 
 def reset(projects: list[Project], batch: int) -> int:
@@ -4572,14 +4581,14 @@ def reset(projects: list[Project], batch: int) -> int:
     for project in projects:
         pid = project.id
         # The map's points and the assignments are the only rows that point
-        # at a fact, and nothing points at them: the three tables, hundreds
-        # of thousands of rows at full size, go in one statement each, the
-        # rows that point first, rather than through Django's cascade, which
-        # loads every row it deletes.
-        removed += _delete_project_rows(TopicMapPoint, pid)
+        # at a fact, and nothing points at them: of the three tables,
+        # hundreds of thousands of rows at full size, those two go in one
+        # statement each, first, and the facts, which Django's cascade reads
+        # before it deletes them, ``batch`` at a time by id.
+        removed += _delete_project_rows(TopicMapPoint, pid, batch)
         removed += TopicMapLayout._base_manager.filter(project_id=pid).delete()[0]
-        removed += _delete_project_rows(TopicAssignment, pid)
-        removed += _delete_project_rows(TopicSessionFact, pid)
+        removed += _delete_project_rows(TopicAssignment, pid, batch)
+        removed += _delete_project_rows(TopicSessionFact, pid, batch)
         removed += TopicCentroid._base_manager.filter(project_id=pid).delete()[0]
         removed += TopicReviewItem._base_manager.filter(project_id=pid).delete()[0]
         removed += Topic._base_manager.filter(project_id=pid).delete()[0]
