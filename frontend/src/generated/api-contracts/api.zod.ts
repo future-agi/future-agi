@@ -109377,6 +109377,11 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                         zod.null(),
                       ]),
                       trial_index: zod.union([zod.number(), zod.null()]),
+                      attempt_number: zod
+                        .number()
+                        .default(
+                          simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemTrialsItemCallsItemAttemptNumberDefault,
+                        ),
                       outcome: zod.enum([
                         "queued",
                         "in_progress",
@@ -109621,11 +109626,6 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                           ),
                         zod.null(),
                       ]),
-                      attempt_number: zod
-                        .number()
-                        .default(
-                          simulateApiHarnessEnvironmentsCompareRunsResponseRowsItemTrialsItemCallsItemAttemptNumberDefault,
-                        ),
                     }),
                   ),
                 )
@@ -121792,17 +121792,11 @@ export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackCount
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseSelectionHeldBackByMinOne = 0;
 
-export const simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin = 0;
-
-export const simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin = 0;
-
-export const simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallLowOneMin = 0;
-
-export const simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallHighOneMin = 0;
-
-export const simulateApiHarnessEnvironmentsRunPlanResponseCostBasisRunsMin = 0;
-
 export const simulateApiHarnessEnvironmentsRunPlanResponseConversationsMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemCheckMax = 64;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemDetailMax = 500;
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemCodeMax = 128;
 
@@ -121812,9 +121806,15 @@ export const simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemMessageMax
 
 export const simulateApiHarnessEnvironmentsRunPlanResponseBlockersItemFixMax = 500;
 
-export const simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemCheckMax = 64;
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin = 0;
 
-export const simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemDetailMax = 500;
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallLowOneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallHighOneMin = 0;
+
+export const simulateApiHarnessEnvironmentsRunPlanResponseCostBasisRunsMin = 0;
 
 export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
   versions: zod.object({
@@ -121976,57 +121976,50 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .describe(
       "For ready-release environments, runnable cases and the binding proof's held-back reasons.",
     ),
-  trials: zod.number().describe("Trials per scenario, as asked."),
-  calls: zod
-    .number()
-    .describe("The calls the run would make: selected scenarios × trials."),
-  max_executions: zod
-    .number()
-    .describe("The most calls one run may make; a larger run is refused."),
-  cost: zod.object({
-    available: zod.boolean(),
-    reason: zod.union([
-      zod.enum(["no_history", "no_price", "billing_off"]),
-      zod.null(),
-    ]),
-    low: zod.union([
-      zod
-        .number()
-        .min(simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin),
-      zod.null(),
-    ]),
-    high: zod.union([
-      zod
-        .number()
-        .min(simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin),
-      zod.null(),
-    ]),
-    per_call_low: zod.union([
-      zod
-        .number()
-        .min(simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallLowOneMin),
-      zod.null(),
-    ]),
-    per_call_high: zod.union([
-      zod
-        .number()
-        .min(
-          simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallHighOneMin,
-        ),
-      zod.null(),
-    ]),
-    basis_runs: zod
-      .number()
-      .min(simulateApiHarnessEnvironmentsRunPlanResponseCostBasisRunsMin),
-    assumptions: zod.array(zod.string().min(1)),
-    max_allowed: zod.union([zod.number().min(1), zod.null()]),
-  }),
   conversations: zod
     .number()
     .min(simulateApiHarnessEnvironmentsRunPlanResponseConversationsMin)
     .optional()
     .describe(
       "Total conversations this run will execute (runnable scenarios multiplied by trials).",
+    ),
+  readiness_lines: zod
+    .array(
+      zod
+        .object({
+          check: zod
+            .string()
+            .min(1)
+            .max(
+              simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemCheckMax,
+            )
+            .describe(
+              "Readiness catalogue check identifier (e.g. start, message, continuity, cancel).",
+            ),
+          status: zod
+            .enum([
+              "supported",
+              "partial",
+              "blocked",
+              "unavailable",
+              "untested",
+              "stale",
+            ])
+            .describe("Measured readiness status for this check."),
+          detail: zod
+            .string()
+            .max(
+              simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemDetailMax,
+            )
+            .describe("Plain-English status detail displayed in the run plan."),
+        })
+        .describe(
+          "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+        ),
+    )
+    .optional()
+    .describe(
+      "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
     ),
   blockers: zod
     .array(
@@ -122076,44 +122069,51 @@ export const SimulateApiHarnessEnvironmentsRunPlanResponse = zod.object({
     .describe(
       "Actionable preflight blockers surfaced with optional inline field repair metadata.",
     ),
-  readiness_lines: zod
-    .array(
+  trials: zod.number().describe("Trials per scenario, as asked."),
+  calls: zod
+    .number()
+    .describe("The calls the run would make: selected scenarios × trials."),
+  max_executions: zod
+    .number()
+    .describe("The most calls one run may make; a larger run is refused."),
+  cost: zod.object({
+    available: zod.boolean(),
+    reason: zod.union([
+      zod.enum(["no_history", "no_price", "billing_off"]),
+      zod.null(),
+    ]),
+    low: zod.union([
       zod
-        .object({
-          check: zod
-            .string()
-            .min(1)
-            .max(
-              simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemCheckMax,
-            )
-            .describe(
-              "Readiness catalogue check identifier (e.g. start, message, continuity, cancel).",
-            ),
-          status: zod
-            .enum([
-              "supported",
-              "partial",
-              "blocked",
-              "unavailable",
-              "untested",
-              "stale",
-            ])
-            .describe("Measured readiness status for this check."),
-          detail: zod
-            .string()
-            .max(
-              simulateApiHarnessEnvironmentsRunPlanResponseReadinessLinesItemDetailMax,
-            )
-            .describe("Plain-English status detail displayed in the run plan."),
-        })
-        .describe(
-          "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
+        .number()
+        .min(simulateApiHarnessEnvironmentsRunPlanResponseCostLowOneMin),
+      zod.null(),
+    ]),
+    high: zod.union([
+      zod
+        .number()
+        .min(simulateApiHarnessEnvironmentsRunPlanResponseCostHighOneMin),
+      zod.null(),
+    ]),
+    per_call_low: zod.union([
+      zod
+        .number()
+        .min(simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallLowOneMin),
+      zod.null(),
+    ]),
+    per_call_high: zod.union([
+      zod
+        .number()
+        .min(
+          simulateApiHarnessEnvironmentsRunPlanResponseCostPerCallHighOneMin,
         ),
-    )
-    .optional()
-    .describe(
-      "Per-check readiness lines sourced from the readiness catalogue, including cancel status.",
-    ),
+      zod.null(),
+    ]),
+    basis_runs: zod
+      .number()
+      .min(simulateApiHarnessEnvironmentsRunPlanResponseCostBasisRunsMin),
+    assumptions: zod.array(zod.string().min(1)),
+    max_allowed: zod.union([zod.number().min(1), zod.null()]),
+  }),
 });
 
 /**
@@ -151456,6 +151456,11 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
           harness_outcome_status: zod.string().min(1),
           source_scenario_key: zod.string().min(1),
           trial_index: zod.number(),
+          attempt_number: zod
+            .number()
+            .default(
+              simulateV3TestExecutionCallsResponseResultsItemAttemptNumberDefault,
+            ),
           outcome: zod.enum([
             "queued",
             "in_progress",
@@ -151561,11 +151566,6 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
           background_noise: zod.string().min(1),
           background_noise_label: zod.string().min(1),
           background_noise_on: zod.boolean(),
-          attempt_number: zod
-            .number()
-            .default(
-              simulateV3TestExecutionCallsResponseResultsItemAttemptNumberDefault,
-            ),
         })
         .describe(
           "The page's calls; with rows=scenarios, every trial of its scenarios, scenario by scenario.",

@@ -53028,6 +53028,7 @@ export interface HarnessCompareCallApi {
   harness_outcome_status: string | null;
   source_scenario_key: string | null;
   trial_index: number | null;
+  attempt_number?: number;
   outcome: HarnessCompareCallApiOutcome;
   /** Names of the required evaluations this call failed; any one fails the call. */
   required_evals_failed: string[];
@@ -53071,7 +53072,6 @@ export interface HarnessCompareCallApi {
   background_noise_label: string | null;
   background_noise_on: boolean | null;
   diff: HarnessCompareCallDiffApi | null;
-  attempt_number?: number;
 }
 
 /**
@@ -55780,48 +55780,6 @@ export interface HarnessRunPlanSelectionApi {
   reasons: HarnessRunPlanSelectionApiReasons;
 }
 
-export interface HarnessRunCostEstimateApi {
-  available: boolean;
-  reason: "no_history" | "no_price" | "billing_off" | null;
-  low: number | null;
-  high: number | null;
-  per_call_low: number | null;
-  per_call_high: number | null;
-  /** @minimum 0 */
-  basis_runs: number;
-  assumptions: string[];
-  max_allowed: number | null;
-}
-
-/**
- * Actionable preflight blockers surfaced with optional inline field repair metadata.
- */
-export interface HarnessRunPlanBlockerApi {
-  /**
-   * Machine-readable blocker code (e.g. runtime_native_command_missing).
-   * @minLength 1
-   * @maxLength 128
-   */
-  code: string;
-  /**
-   * Inline editable agent field name (e.g. start_command, session_id), or null.
-   * @minLength 1
-   * @maxLength 128
-   */
-  field: string | null;
-  /**
-   * Plain-English explanation of what blocks this run.
-   * @minLength 1
-   * @maxLength 500
-   */
-  message: string;
-  /**
-   * Actionable fix instruction shown beside the inline control, or null.
-   * @maxLength 500
-   */
-  fix: string | null;
-}
-
 /**
  * Measured readiness status for this check.
  */
@@ -55856,6 +55814,48 @@ export interface HarnessRunPlanReadinessLineApi {
   detail: string;
 }
 
+/**
+ * Actionable preflight blockers surfaced with optional inline field repair metadata.
+ */
+export interface HarnessRunPlanBlockerApi {
+  /**
+   * Machine-readable blocker code (e.g. runtime_native_command_missing).
+   * @minLength 1
+   * @maxLength 128
+   */
+  code: string;
+  /**
+   * Inline editable agent field name (e.g. start_command, session_id), or null.
+   * @minLength 1
+   * @maxLength 128
+   */
+  field: string | null;
+  /**
+   * Plain-English explanation of what blocks this run.
+   * @minLength 1
+   * @maxLength 500
+   */
+  message: string;
+  /**
+   * Actionable fix instruction shown beside the inline control, or null.
+   * @maxLength 500
+   */
+  fix: string | null;
+}
+
+export interface HarnessRunCostEstimateApi {
+  available: boolean;
+  reason: "no_history" | "no_price" | "billing_off" | null;
+  low: number | null;
+  high: number | null;
+  per_call_low: number | null;
+  per_call_high: number | null;
+  /** @minimum 0 */
+  basis_runs: number;
+  assumptions: string[];
+  max_allowed: number | null;
+}
+
 export interface HarnessRunPlanApi {
   versions: HarnessRunPinnedVersionsApi;
   warnings: HarnessRunWarningApi[];
@@ -55875,6 +55875,15 @@ export interface HarnessRunPlanApi {
   /** The scenarios a split or ready-release run would run, in suite order. */
   scenario_keys?: string[];
   selection?: HarnessRunPlanSelectionApi;
+  /**
+   * Total conversations this run will execute (runnable scenarios multiplied by trials).
+   * @minimum 0
+   */
+  conversations?: number;
+  /** Per-check readiness lines sourced from the readiness catalogue, including cancel status. */
+  readiness_lines?: HarnessRunPlanReadinessLineApi[];
+  /** Actionable preflight blockers surfaced with optional inline field repair metadata. */
+  blockers?: HarnessRunPlanBlockerApi[];
   /** Trials per scenario, as asked. */
   trials: number;
   /** The calls the run would make: selected scenarios × trials. */
@@ -55882,15 +55891,6 @@ export interface HarnessRunPlanApi {
   /** The most calls one run may make; a larger run is refused. */
   max_executions: number;
   cost: HarnessRunCostEstimateApi;
-  /**
-   * Total conversations this run will execute (runnable scenarios multiplied by trials).
-   * @minimum 0
-   */
-  conversations?: number;
-  /** Actionable preflight blockers surfaced with optional inline field repair metadata. */
-  blockers?: HarnessRunPlanBlockerApi[];
-  /** Per-check readiness lines sourced from the readiness catalogue, including cancel status. */
-  readiness_lines?: HarnessRunPlanReadinessLineApi[];
 }
 
 /**
@@ -67546,6 +67546,7 @@ export interface RunCallApi {
   /** @minLength 1 */
   source_scenario_key: string;
   trial_index: number;
+  attempt_number?: number;
   outcome: RunCallApiOutcome;
   /** Names of the required evaluations this call failed; any one fails the call. */
   required_evals_failed: string[];
@@ -67584,7 +67585,6 @@ export interface RunCallApi {
   /** @minLength 1 */
   background_noise_label: string;
   background_noise_on: boolean;
-  attempt_number?: number;
 }
 
 /**
