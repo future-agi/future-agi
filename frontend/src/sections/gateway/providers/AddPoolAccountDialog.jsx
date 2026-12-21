@@ -1,4 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
@@ -30,12 +36,20 @@ import {
   extractPoolError,
   isBrowserOAuthCallbackSupported,
   normalizeOAuthProviderId,
+  parseOAuthCallbackInput,
   useCreatePoolAccount,
   useExchangePoolOAuth,
   useSaveOAuthClientConfig,
   useStartPoolOAuth,
 } from "./hooks/useAccountPools";
 import { GATEWAY_MONO } from "../utils/fonts";
+
+const BUILTIN_DEVICE_FLOW_PROVIDER_IDS = new Set([
+  "github",
+  "xai",
+  "kimi",
+  "qwen",
+]);
 
 const SCOPE_CARDS = [
   {
@@ -128,18 +142,50 @@ export default function AddPoolAccountDialog({
   const [oauthRefreshToken, setOauthRefreshToken] = useState("");
   const [customAuthUrl, setCustomAuthUrl] = useState("");
   const [customTokenUrl, setCustomTokenUrl] = useState("");
+  const [customBaseUrl, setCustomBaseUrl] = useState("");
   const [oauthClientId, setOauthClientId] = useState("");
   const [oauthClientSecret, setOauthClientSecret] = useState("");
   const [showCliConnect, setShowCliConnect] = useState(false);
   const [showClientConfig, setShowClientConfig] = useState(false);
   const [oauthSession, setOauthSession] = useState(null);
   const [callbackUrlInput, setCallbackUrlInput] = useState("");
+  const [devicePolling, setDevicePolling] = useState(false);
+  const [deviceChecking, setDeviceChecking] = useState(false);
+  const [deviceStatusMsg, setDeviceStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
 
   const createAccount = useCreatePoolAccount();
   const startOAuth = useStartPoolOAuth();
   const exchangeOAuth = useExchangePoolOAuth();
   const saveClientConfig = useSaveOAuthClientConfig();
+
+  const deviceTimerRef = useRef(null);
+  const deviceIntervalSecRef = useRef(5);
+  const devicePollTokenRef = useRef(0);
+  const deviceInFlightRef = useRef(false);
+  const deviceRetryCountRef = useRef(0);
+  const exchangeMutateRef = useRef(exchangeOAuth.mutateAsync);
+  const pollDeviceRef = useRef(null);
+  const onDeviceConnectedRef = useRef(null);
+
+  useEffect(() => {
+    exchangeMutateRef.current = exchangeOAuth.mutateAsync;
+  }, [exchangeOAuth.mutateAsync]);
+
+  const stopDevicePolling = useCallback(() => {
+    devicePollTokenRef.current += 1;
+    if (deviceTimerRef.current) {
+      clearTimeout(deviceTimerRef.current);
+      deviceTimerRef.current = null;
+    }
+    deviceInFlightRef.current = false;
+    deviceRetryCountRef.current = 0;
+    setDevicePolling(false);
+    setDeviceChecking(false);
+    setDeviceStatusMsg("");
+  }, []);
+
+  useEffect(() => () => stopDevicePolling(), [stopDevicePolling]);
 
   const selectedProviderMeta = useMemo(
     () => oauthProviderMetaFor(providerId) || OAUTH_SUBSCRIPTION_PROVIDERS[0],
@@ -159,7 +205,11 @@ export default function AddPoolAccountDialog({
   }, [oauthClientConfigs, selectedProviderMeta]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      stopDevicePolling();
+      return;
+    }
+    stopDevicePolling();
     const found =
       oauthProviderMetaFor(initialProvider) || OAUTH_SUBSCRIPTION_PROVIDERS[0];
     setProviderId(found.id);
@@ -172,9 +222,17 @@ export default function AddPoolAccountDialog({
     setOauthClientSecret("");
     setCustomAuthUrl("");
     setCustomTokenUrl("");
+    setCustomBaseUrl("");
     setShowCliConnect(false);
     setShowClientConfig(false);
-  }, [open, initialProvider, initialLabel, initialScope, canEdit]);
+  }, [
+    open,
+    initialProvider,
+    initialLabel,
+    initialScope,
+    canEdit,
+    stopDevicePolling,
+  ]);
 
   const prefilledClientKeyRef = useRef("");
   useEffect(() => {
@@ -197,7 +255,8 @@ export default function AddPoolAccountDialog({
   // subscription-token handoff (OME-1519).
   const cliCommand = selectedProviderMeta.cliCommand || null;
 
-  const resetAndClose = () => {
+  const resetAndClose = useCallback(() => {
+    stopDevicePolling();
     setErrorMsg("");
     setOauthSession(null);
     setCallbackUrlInput("");
@@ -208,12 +267,125 @@ export default function AddPoolAccountDialog({
     setOauthClientSecret("");
     setCustomAuthUrl("");
     setCustomTokenUrl("");
+    setCustomBaseUrl("");
     setShowCliConnect(false);
     setShowClientConfig(false);
     onClose();
+  }, [onClose, stopDevicePolling]);
+
+  useEffect(() => {
+    onDeviceConnectedRef.current = () => {
+      enqueueSnackbar(
+        `${selectedProviderMeta.shortName} subscription connected`,
+        { variant: "success" },
+      );
+      resetAndClose();
+    };
+  }, [resetAndClose, selectedProviderMeta.shortName]);
+
+  pollDeviceRef.current = async (state, expectedToken) => {
+    if (
+      !state ||
+      expectedToken !== devicePollTokenRef.current ||
+      deviceInFlightRef.current
+    ) {
+      return;
+    }
+    if (deviceTimerRef.current) {
+      clearTimeout(deviceTimerRef.current);
+      deviceTimerRef.current = null;
+    }
+    deviceInFlightRef.current = true;
+    setDeviceChecking(true);
+    try {
+      const res = await exchangeMutateRef.current({ state });
+      if (expectedToken !== devicePollTokenRef.current) return;
+      if (res?.pending) {
+        deviceRetryCountRef.current = 0;
+        const parsedInterval = Number(res.interval);
+        let nextInterval = deviceIntervalSecRef.current;
+        if (Number.isFinite(parsedInterval) && parsedInterval > 0) {
+          nextInterval = Math.max(2, parsedInterval);
+        } else if (res.status === "slow_down") {
+          nextInterval = deviceIntervalSecRef.current + 5;
+        }
+        deviceIntervalSecRef.current = nextInterval;
+        setDeviceStatusMsg(
+          res.status === "slow_down"
+            ? `Waiting for provider confirmation (checking every ${nextInterval}s)...`
+            : `Waiting for you to approve sign-in (checking every ${nextInterval}s)...`,
+        );
+        deviceInFlightRef.current = false;
+        setDeviceChecking(false);
+        deviceTimerRef.current = setTimeout(() => {
+          pollDeviceRef.current?.(state, expectedToken);
+        }, nextInterval * 1000);
+        return;
+      }
+      stopDevicePolling();
+      onDeviceConnectedRef.current?.();
+    } catch (err) {
+      if (expectedToken !== devicePollTokenRef.current) return;
+      const httpStatus = Number(
+        err?.response?.status ??
+          (typeof err?.status === "number" ? err.status : 0),
+      );
+      const errCode = String(
+        err?.response?.data?.error?.code || err?.error?.code || err?.code || "",
+      );
+      const hasBackendBody = Boolean(
+        err?.response?.data?.error || err?.response?.data?.message,
+      );
+      const isTransient =
+        httpStatus >= 500 ||
+        (!httpStatus &&
+          !hasBackendBody &&
+          (errCode === "ERR_NETWORK" ||
+            errCode === "ECONNABORTED" ||
+            err instanceof TypeError));
+      if (isTransient && deviceRetryCountRef.current < 3) {
+        deviceRetryCountRef.current += 1;
+        const retrySec = Math.max(5, deviceIntervalSecRef.current);
+        setDeviceStatusMsg(
+          `Temporary connection issue — retrying in ${retrySec}s (attempt ${deviceRetryCountRef.current}/3)...`,
+        );
+        deviceInFlightRef.current = false;
+        setDeviceChecking(false);
+        deviceTimerRef.current = setTimeout(() => {
+          pollDeviceRef.current?.(state, expectedToken);
+        }, retrySec * 1000);
+        return;
+      }
+      stopDevicePolling();
+      setErrorMsg(
+        extractPoolError(
+          err,
+          "Device sign-in could not be completed. Start sign-in again.",
+        ),
+      );
+    }
   };
 
+  const startDevicePolling = useCallback(
+    (state, initialIntervalSec) => {
+      stopDevicePolling();
+      if (!state) return;
+      const intervalSec = Math.max(2, Number(initialIntervalSec) || 5);
+      deviceIntervalSecRef.current = intervalSec;
+      const token = devicePollTokenRef.current;
+      setDevicePolling(true);
+      setDeviceStatusMsg(
+        `Waiting for you to approve sign-in (checking every ${intervalSec}s)...`,
+      );
+      deviceTimerRef.current = setTimeout(() => {
+        pollDeviceRef.current?.(state, token);
+      }, intervalSec * 1000);
+    },
+    [stopDevicePolling],
+  );
+
   const handleProviderChange = (nextId) => {
+    stopDevicePolling();
     setProviderId(nextId);
     setOauthSession(null);
     setCallbackUrlInput("");
@@ -221,25 +393,39 @@ export default function AddPoolAccountDialog({
     setOauthClientSecret("");
     setCustomAuthUrl("");
     setCustomTokenUrl("");
+    setCustomBaseUrl("");
     setErrorMsg("");
   };
 
   const isCodexProvider = selectedProviderMeta.id === "openai";
+  const isClaudeProvider = selectedProviderMeta.id === "anthropic";
+  const isDeviceFlowProvider = BUILTIN_DEVICE_FLOW_PROVIDER_IDS.has(
+    selectedProviderMeta.id,
+  );
+  const hasBuiltInNoRedirectClient =
+    isCodexProvider || isClaudeProvider || isDeviceFlowProvider;
+  const hasBuiltInManualClient = isCodexProvider || isClaudeProvider;
   const callbackSupported =
     typeof window === "undefined"
       ? true
       : isBrowserOAuthCallbackSupported(window.location.href) &&
         isBrowserOAuthCallbackSupported(callbackUri);
-  const httpBlocked = !callbackSupported && !isCodexProvider;
+  const httpBlocked = !callbackSupported && !hasBuiltInNoRedirectClient;
   const usesCustomClientId = Boolean(oauthClientId.trim());
+  const isDeviceCodeSession = oauthSession?.flow === "device_code";
   const isManualCallbackFlow = Boolean(
     oauthSession &&
+      !isDeviceCodeSession &&
       (oauthSession.needs_manual_callback ||
-        (isCodexProvider && !usesCustomClientId) ||
-        String(oauthSession.redirect_uri || "").includes("localhost:1455")),
+        (hasBuiltInManualClient && !usesCustomClientId) ||
+        String(oauthSession.redirect_uri || "").includes("localhost:1455") ||
+        String(oauthSession.redirect_uri || "").includes(
+          "console.anthropic.com/oauth/code/callback",
+        )),
   );
 
   const handleStartOAuth = async () => {
+    stopDevicePolling();
     setErrorMsg("");
     try {
       const resp = await startOAuth.mutateAsync({
@@ -248,7 +434,9 @@ export default function AddPoolAccountDialog({
         scope,
         client_id: oauthClientId.trim() || undefined,
         redirect_uri:
-          isCodexProvider && !usesCustomClientId ? undefined : callbackUri,
+          hasBuiltInNoRedirectClient && !usesCustomClientId
+            ? undefined
+            : callbackUri,
         auth_url:
           selectedProviderMeta.id === "custom"
             ? customAuthUrl.trim() || undefined
@@ -257,8 +445,24 @@ export default function AddPoolAccountDialog({
           selectedProviderMeta.id === "custom"
             ? customTokenUrl.trim() || undefined
             : undefined,
+        base_url:
+          selectedProviderMeta.id === "custom" ||
+          selectedProviderMeta.id === "azure"
+            ? customBaseUrl.trim() || undefined
+            : undefined,
         strategy: defaultStrategy,
       });
+      if (resp?.flow === "device_code") {
+        const intervalSec = Math.max(2, Number(resp.interval) || 5);
+        setOauthSession({ ...resp, flow: "device_code" });
+        setCallbackUrlInput("");
+        enqueueSnackbar(
+          "Device code ready — enter the code at the provider page to finish",
+          { variant: "success" },
+        );
+        startDevicePolling(resp.state, intervalSec);
+        return;
+      }
       const authUrl = resp?.authorization_url || "";
       let missingClientId = false;
       if (authUrl) {
@@ -274,6 +478,7 @@ export default function AddPoolAccountDialog({
       if (
         missingClientId &&
         !isCodexProvider &&
+        !isClaudeProvider &&
         selectedProviderMeta.id !== "openrouter"
       ) {
         setOauthSession(null);
@@ -285,19 +490,25 @@ export default function AddPoolAccountDialog({
       }
       setOauthSession(resp);
       setCallbackUrlInput("");
+      const opensManualSignIn =
+        !usesCustomClientId || Boolean(resp.needs_manual_callback);
       if (
         authUrl &&
         typeof window !== "undefined" &&
-        (isCodexProvider || resp.needs_manual_callback)
+        ((hasBuiltInManualClient && !usesCustomClientId) ||
+          resp.needs_manual_callback)
       ) {
         window.open(authUrl, "_blank", "noopener,noreferrer");
       }
-      enqueueSnackbar(
-        isCodexProvider
-          ? "OpenAI Codex sign-in opened — paste the redirect URL below to finish"
-          : "OAuth2 PKCE authorization ready",
-        { variant: "success" },
-      );
+      let readySnackbar = "OAuth2 PKCE authorization ready";
+      if (isCodexProvider && opensManualSignIn) {
+        readySnackbar =
+          "OpenAI Codex sign-in opened — paste the redirect URL below to finish";
+      } else if (isClaudeProvider && opensManualSignIn) {
+        readySnackbar =
+          "Claude sign-in opened — paste the authentication code below to finish";
+      }
+      enqueueSnackbar(readySnackbar, { variant: "success" });
     } catch (err) {
       const errCode =
         err?.response?.data?.error?.code || err?.error?.code || "";
@@ -315,20 +526,48 @@ export default function AddPoolAccountDialog({
     }
   };
 
-  const handleCompleteCodexExchange = async () => {
+  const handleCompleteManualExchange = async () => {
     setErrorMsg("");
     const pasted = callbackUrlInput.trim();
     if (!pasted) {
       setErrorMsg(
-        "Paste the full http://localhost:1455/auth/callback?code=... URL from your browser.",
+        isClaudeProvider
+          ? "Paste the authentication code (code#state) shown after signing into Claude."
+          : "Paste the full http://localhost:1455/auth/callback?code=... URL from your browser.",
       );
       return;
     }
-    try {
-      await exchangeOAuth.mutateAsync({
+    const sessionState = String(oauthSession?.state || "").trim();
+    let payload;
+    if (/^https?:\/\//i.test(pasted)) {
+      payload = {
         callback_url: pasted,
-        state: oauthSession?.state || undefined,
-      });
+        state: sessionState || undefined,
+      };
+    } else {
+      const parsed = parseOAuthCallbackInput(pasted, sessionState);
+      if (
+        pasted.includes("#") &&
+        sessionState &&
+        parsed.state &&
+        parsed.state !== sessionState
+      ) {
+        setErrorMsg(
+          "The pasted authentication state does not match this sign-in session. Start sign-in again.",
+        );
+        return;
+      }
+      if (!parsed.code) {
+        setErrorMsg("Paste a valid authentication code or callback URL.");
+        return;
+      }
+      payload = {
+        code: parsed.code,
+        state: parsed.state || sessionState || undefined,
+      };
+    }
+    try {
+      await exchangeOAuth.mutateAsync(payload);
       enqueueSnackbar(
         `${selectedProviderMeta.shortName} subscription connected`,
         { variant: "success" },
@@ -338,7 +577,9 @@ export default function AddPoolAccountDialog({
       setErrorMsg(
         extractPoolError(
           err,
-          "Could not complete Codex sign-in. Verify you pasted the full redirect URL and try again.",
+          isClaudeProvider
+            ? "Could not complete Claude sign-in. Verify you pasted the full authentication code and try again."
+            : "Could not complete Codex sign-in. Verify you pasted the full redirect URL and try again.",
         ),
       );
     }
@@ -405,7 +646,7 @@ export default function AddPoolAccountDialog({
   const busy =
     createAccount.isPending ||
     startOAuth.isPending ||
-    exchangeOAuth.isPending ||
+    (exchangeOAuth.isPending && !isDeviceCodeSession) ||
     saveClientConfig.isPending;
 
   const continueCtaLabel =
@@ -574,7 +815,8 @@ export default function AddPoolAccountDialog({
               <Alert severity="info" data-testid="oauth-http-warning">
                 Browser sign-in for this provider needs this app to be served
                 over HTTPS on a public hostname (or localhost). Open the
-                dashboard through its HTTPS URL, or use OpenAI Codex.
+                dashboard through its HTTPS URL, or use Claude, OpenAI Codex, or
+                a device-flow provider.
               </Alert>
             )}
 
@@ -589,6 +831,112 @@ export default function AddPoolAccountDialog({
               {startOAuth.isPending ? "Preparing Sign-In..." : continueCtaLabel}
             </Button>
 
+            {oauthSession && isDeviceCodeSession && (
+              <Stack
+                spacing={1.25}
+                data-testid="pool-device-flow-box"
+                sx={{
+                  p: 1.5,
+                  borderRadius: "8px",
+                  border: "1px solid",
+                  borderColor: "primary.main",
+                  bgcolor: alpha(theme.palette.primary.main, 0.04),
+                }}
+              >
+                <Typography variant="s3" color="text.secondary">
+                  Open {selectedProviderMeta.shortName}&apos;s verification page
+                  and enter this code to finish signing in.
+                </Typography>
+                {oauthSession.user_code && (
+                  <Stack
+                    direction="row"
+                    alignItems="center"
+                    justifyContent="space-between"
+                    spacing={1}
+                    sx={{
+                      px: 1.5,
+                      py: 1,
+                      borderRadius: "6px",
+                      border: "1px solid",
+                      borderColor: "divider",
+                      bgcolor: "background.paper",
+                    }}
+                  >
+                    <Typography
+                      variant="m1"
+                      fontWeight={600}
+                      data-testid="pool-device-user-code"
+                      sx={{
+                        fontFamily: GATEWAY_MONO,
+                        letterSpacing: 1.5,
+                      }}
+                    >
+                      {oauthSession.user_code}
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(oauthSession.user_code);
+                        enqueueSnackbar("Device code copied", {
+                          variant: "info",
+                        });
+                      }}
+                      data-testid="pool-device-copy-btn"
+                    >
+                      Copy Code
+                    </Button>
+                  </Stack>
+                )}
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  spacing={1}
+                  flexWrap="wrap"
+                  useFlexGap
+                >
+                  <Button
+                    size="small"
+                    variant="contained"
+                    color="primary"
+                    component="a"
+                    href={
+                      oauthSession.verification_uri_complete ||
+                      oauthSession.verification_uri ||
+                      oauthSession.authorization_url
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="pool-device-open-btn"
+                  >
+                    Open Verification Page ↗
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={busy || deviceChecking || !devicePolling}
+                    onClick={() => {
+                      if (oauthSession?.state) {
+                        pollDeviceRef.current?.(
+                          oauthSession.state,
+                          devicePollTokenRef.current,
+                        );
+                      }
+                    }}
+                    data-testid="pool-device-check-btn"
+                  >
+                    {deviceChecking ? "Checking..." : "Check Sign-In Status"}
+                  </Button>
+                </Stack>
+                {deviceStatusMsg && (
+                  <Typography variant="s3" color="text.secondary">
+                    {deviceStatusMsg}
+                  </Typography>
+                )}
+              </Stack>
+            )}
+
             {oauthSession && isManualCallbackFlow && (
               <Stack
                 spacing={1.25}
@@ -602,14 +950,22 @@ export default function AddPoolAccountDialog({
                 }}
               >
                 <Typography variant="s3" color="text.secondary">
-                  After signing into OpenAI, your browser will redirect to
-                  localhost:1455 — copy that full URL from the address bar and
-                  paste it here.
+                  {isClaudeProvider
+                    ? "After signing into Claude, copy the authentication code (code#state) shown on Anthropic's page and paste it below."
+                    : "After signing into OpenAI, your browser will redirect to localhost:1455 — copy that full URL from the address bar and paste it here."}
                 </Typography>
                 <TextField
                   size="small"
-                  label="Paste the redirect URL from your browser"
-                  placeholder="http://localhost:1455/auth/callback?code=...&state=..."
+                  label={
+                    isClaudeProvider
+                      ? "Paste the authentication code from Claude"
+                      : "Paste the redirect URL from your browser"
+                  }
+                  placeholder={
+                    isClaudeProvider
+                      ? "code#state"
+                      : "http://localhost:1455/auth/callback?code=...&state=..."
+                  }
                   value={callbackUrlInput}
                   onChange={(e) => setCallbackUrlInput(e.target.value)}
                   fullWidth
@@ -661,18 +1017,20 @@ export default function AddPoolAccountDialog({
                     variant="contained"
                     color="primary"
                     disabled={busy || !callbackUrlInput.trim()}
-                    onClick={handleCompleteCodexExchange}
+                    onClick={handleCompleteManualExchange}
                     data-testid="pool-complete-codex-signin-btn"
                   >
                     {exchangeOAuth.isPending
                       ? "Completing Sign-In..."
-                      : "Complete Codex Sign-In"}
+                      : isClaudeProvider
+                        ? "Complete Claude Sign-In"
+                        : "Complete Codex Sign-In"}
                   </Button>
                 </Stack>
               </Stack>
             )}
 
-            {oauthSession && !isManualCallbackFlow && (
+            {oauthSession && !isDeviceCodeSession && !isManualCallbackFlow && (
               <Alert
                 severity="success"
                 data-testid="pool-oauth-session-ready"
@@ -957,6 +1315,29 @@ export default function AddPoolAccountDialog({
                         fullWidth
                       />
                     </Stack>
+                  )}
+
+                  {(selectedProviderMeta.id === "custom" ||
+                    selectedProviderMeta.id === "azure") && (
+                    <TextField
+                      size="small"
+                      label={
+                        selectedProviderMeta.id === "azure"
+                          ? "Inference Base URL (required)"
+                          : "Inference Base URL (optional)"
+                      }
+                      placeholder={
+                        selectedProviderMeta.id === "azure"
+                          ? "https://my-resource.openai.azure.com"
+                          : "https://api.example.com/v1"
+                      }
+                      value={customBaseUrl}
+                      onChange={(e) => setCustomBaseUrl(e.target.value)}
+                      fullWidth
+                      inputProps={{
+                        "data-testid": "pool-custom-base-url-input",
+                      }}
+                    />
                   )}
 
                   <Stack

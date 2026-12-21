@@ -81,6 +81,20 @@ paths = [
     '''^frontend/src/sections/simulate/environments/workspace/runs/detail/live/stages/__tests__/CallPlayer\.test\.jsx$''',
 ]
 
+[[rules.allowlists]]
+description = "Public OAuth2 PKCE and RFC 8628 Device Flow client IDs (non-secret)"
+condition = "AND"
+paths = [
+    '''^agentcc-gateway/internal/accountpool/oauth\.go$''',
+]
+regexes = [
+    '''9d1c250a-e61b-44d9-88ed-5944d1962f5e''',
+    '''Iv1\.b507a08c87ecfe98''',
+    '''b1a00492-073a-47ea-816f-4c329264a828''',
+    '''17e5f671-d194-4dfb-9706-5516cb48c098''',
+    '''f0304373b74a44d2b584a3fb70ca9e56''',
+]
+
 # Secret-detection and redaction tests whose fixtures are key-shaped on purpose.
 [[rules]]
 id = "private-key"

@@ -580,9 +580,10 @@ class TestUsersExportStreaming:
         assert payload["total_count"] == 1
         assert payload["table"][0]["user_id"] == "u1"
         # With no optional projection only the conservative physical-span
-        # presence proof and exact base page run. Optional metric/attribute/eval
-        # reads are demand-driven. Targets must not become admission deadlines.
-        assert execute_mock.call_count == 2
+        # presence proof, the base page's survivor map and the exact base page
+        # run. Optional metric/attribute/eval reads are demand-driven. Targets
+        # must not become admission deadlines.
+        assert execute_mock.call_count == 3
         for call in execute_mock.call_args_list:
             assert call.kwargs["timeout_ms"] is None
             settings = application_read_settings(call.kwargs["settings"])

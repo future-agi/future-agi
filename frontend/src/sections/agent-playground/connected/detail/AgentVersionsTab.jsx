@@ -204,10 +204,17 @@ export default function AgentVersionsTab() {
     retry.mutate(
       { versionId: v.id },
       {
-        onSuccess: () =>
-          enqueueSnackbar(`${v.label} is being checked again`, {
-            variant: "info",
-          }),
+        onSuccess: (response) => {
+          const settled = response?.data?.message === "Connector settled";
+          enqueueSnackbar(
+            settled
+              ? `${v.label} connector updated`
+              : `${v.label} is being checked again`,
+            {
+              variant: settled ? "success" : "info",
+            },
+          );
+        },
         onError: (e) =>
           enqueueSnackbar(errorMessage(e), {
             variant: "error",

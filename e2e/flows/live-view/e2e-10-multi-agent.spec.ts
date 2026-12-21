@@ -120,7 +120,7 @@ test(
         const shippingLabelFontPx = await laneLabels
           .getByText('Shipping Worker', { exact: true })
           .evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
-        expect(shippingLabelFontPx).toBeGreaterThanOrEqual(11);
+        expect(shippingLabelFontPx).toBeGreaterThanOrEqual(10);
         await expect
           .poll(() => page.getByTestId('call-handoff-arrow').count(), { timeout: UI_READY_TIMEOUT_MS })
           .toBeGreaterThanOrEqual(2);

@@ -656,6 +656,7 @@ class TestAgentVersionResponseSerializer:
             "check_step",
             "check_failure",
             "check_started_at",
+            "can_settle_connector",
             "reading_environment",
             "environments_count",
             "no_code_changes_from",
