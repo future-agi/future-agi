@@ -24,11 +24,11 @@ const RECORDING_OBJECT_KEYS = new Set(["recording", "recordings"]);
 
 export function isAudioUrlString(val) {
   if (typeof val !== "string") return false;
-  const lower = val.toLowerCase();
-  if (lower.startsWith("data:audio")) return true;
+  const lower = val.trim().toLowerCase();
+  if (lower.startsWith("data:audio/")) return true;
   if (!/^https?:\/\//.test(lower) && !lower.startsWith("blob:")) return false;
-  // Strip query string before checking extension
-  const withoutQs = lower.split("?")[0];
+  // Strip query string and fragment before checking extension
+  const withoutQs = lower.split("?")[0].split("#")[0];
   return /\.(mp3|wav|ogg|m4a|aac|flac|webm)$/.test(withoutQs);
 }
 

@@ -1,27 +1,75 @@
-import { JsonViewer } from "@textea/json-viewer";
-import React from "react";
+import { JsonViewer, defineDataType } from "@textea/json-viewer";
+import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { useTheme } from "@mui/material";
-import { defineDataType } from "@textea/json-viewer";
+import { DialogContent, useTheme } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
+import { InlineAudio } from "src/components/inline-audio/inline-row-audio";
+import {
+  sanitizeSrc,
+  isImageValue,
+  isAudioValue,
+} from "src/components/custom-json-viewer/media-utils";
 
-const MiniImageRender = ({ value }) => (
-  <img
-    width={150}
-    src={value}
-    alt="Base64 Preview"
-    style={{ display: "inline-block" }}
-  />
-);
+const MiniImageRender = ({ value }) => {
+  const [open, setOpen] = useState(false);
+  const safeSrc = sanitizeSrc(value);
+
+  if (!safeSrc) return <span>{value}</span>;
+
+  return (
+    <>
+      <img
+        width={150}
+        src={safeSrc}
+        alt="Preview"
+        style={{ display: "inline-block", cursor: "pointer" }}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(true);
+        }}
+      />
+      <ClosableDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        maxWidth={false}
+        PaperProps={{ sx: { maxWidth: 960 } }}
+      >
+        <DialogContent
+          sx={{
+            bgcolor: "background.paper",
+          }}
+        >
+          <img src={safeSrc} alt="full" style={{ width: "100%" }} />
+        </DialogContent>
+      </ClosableDialog>
+    </>
+  );
+};
 
 MiniImageRender.propTypes = {
   value: PropTypes.string,
 };
 
+const MiniAudioRender = ({ value }) => {
+  const safeSrc = sanitizeSrc(value);
+
+  if (!safeSrc) return <span>{value}</span>;
+
+  return <InlineAudio src={safeSrc} />;
+};
+
+MiniAudioRender.propTypes = {
+  value: PropTypes.string,
+};
+
 const imageType = defineDataType({
-  is: (value) => {
-    return typeof value === "string" && value.startsWith("data:image");
-  },
+  is: (value) => isImageValue(value) && Boolean(sanitizeSrc(value)),
   Component: MiniImageRender,
+});
+
+const audioType = defineDataType({
+  is: (value) => isAudioValue(value) && Boolean(sanitizeSrc(value)),
+  Component: MiniAudioRender,
 });
 
 const CustomJsonViewer = ({ object, ...rest }) => {
@@ -70,7 +118,7 @@ const CustomJsonViewer = ({ object, ...rest }) => {
         groupArraysAfterLength={10}
         highlightUpdates={false}
         editable={false}
-        valueTypes={[imageType]}
+        valueTypes={[imageType, audioType]}
         // Disable copy functionality
         enableClipboard={false}
         quotesOnKeys={false}
