@@ -88,12 +88,15 @@ def validate_json(json_data, schema):
     except jsonschema.exceptions.ValidationError as err:
         return False, str(err)
     except Unresolvable as err:
-        ref = getattr(err, "ref", err)
+        wrapped = getattr(err, "_wrapped", err)
+        ref = getattr(err, "ref", getattr(wrapped, "ref", err))
         if (
-            isinstance(err, PointerToNowhere)
+            isinstance(wrapped, PointerToNowhere)
             and isinstance(ref, str)
             and not ref.startswith("#")
         ):
+            ref = f"#{ref}"
+        elif isinstance(ref, str) and ref.startswith("/"):
             ref = f"#{ref}"
         return False, f"Unresolvable schema reference: {ref}"
 
