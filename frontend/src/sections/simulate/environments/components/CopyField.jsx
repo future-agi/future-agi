@@ -64,7 +64,7 @@ export default function CopyField({ value, wrap = false }) {
         <IconButton aria-label={label} size="small" onClick={handleCopy} sx={{ p: 0.5 }}>
           <Iconify
             icon={copied ? "solar:check-read-linear" : "solar:copy-linear"}
-            width={15}
+            width={14}
             sx={{ color: copied ? "status.success.fg" : "text.subtitle" }}
           />
         </IconButton>

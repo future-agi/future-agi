@@ -377,7 +377,7 @@ export default function ScenarioEditor({
             onClick={onClose}
             sx={{ color: "text.tertiary" }}
           >
-            <Iconify icon="solar:close-circle-linear" width={20} />
+            <Iconify icon="solar:close-circle-linear" width={18} />
           </IconButton>
         </Stack>
 
@@ -507,7 +507,7 @@ export default function ScenarioEditor({
                 >
                   <Iconify
                     icon="solar:user-rounded-linear"
-                    width={14}
+                    width={13}
                     sx={{ color: "text.tertiary", flexShrink: 0 }}
                   />
                   <Typography sx={{ typography: "s1", color: "text.secondary" }}>
@@ -898,7 +898,7 @@ function SectionHeader({ title, hint, tag, tagHint, tagIcon }) {
                 flexShrink: 0,
               }}
             >
-              {tagIcon && <Iconify icon={tagIcon} width={12} />}
+              {tagIcon && <Iconify icon={tagIcon} width={11} />}
               {tag}
             </Box>
           </Tooltip>

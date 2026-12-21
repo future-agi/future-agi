@@ -570,7 +570,7 @@ const SummaryToolbar = ({
               <Chip
                 size="small"
                 variant="outlined"
-                icon={<Iconify icon="solar:flag-linear" width={16} />}
+                icon={<Iconify icon="solar:flag-linear" width={14} />}
                 label={`Compare with dataset baseline ${datasetBaseline.label}`}
                 clickable
                 onClick={() =>
@@ -651,7 +651,7 @@ const SummaryToolbar = ({
         {questions.map((q) => (
           <MenuItem key={q} onClick={() => ask(q)}>
             <ListItemIcon>
-              <Iconify icon="solar:question-circle-linear" width={18} />
+              <Iconify icon="solar:question-circle-linear" width={16} />
             </ListItemIcon>
             <ListItemText
               primary={q}
@@ -665,7 +665,7 @@ const SummaryToolbar = ({
         <Divider />
         <MenuItem onClick={() => ask("")}>
           <ListItemIcon>
-            <Iconify icon="solar:pen-linear" width={18} />
+            <Iconify icon="solar:pen-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Ask your own question

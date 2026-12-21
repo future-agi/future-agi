@@ -73,7 +73,7 @@ function GridCell({ cell, tone, unit }) {
     >
       {tone === "worse" && (
         <Box component="span" role="img" aria-label="Worse" sx={worseMark}>
-          <Iconify icon="solar:danger-triangle-linear" width={12} aria-hidden />
+          <Iconify icon="solar:danger-triangle-linear" width={11} aria-hidden />
         </Box>
       )}
       <Typography

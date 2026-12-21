@@ -79,8 +79,8 @@ export const EvaluationCellRender = (props) => {
           >
             <SvgColor
               sx={{
-                height: 18,
-                width: 18,
+                height: 16,
+                width: 16,
                 color: "text.disabled",
               }}
               src="/assets/icons/custom/eye.svg"

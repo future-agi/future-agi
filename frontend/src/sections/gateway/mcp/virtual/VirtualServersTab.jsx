@@ -41,7 +41,7 @@ const WRAP = {
   wrapText: true,
   autoHeight: true,
   cellStyle: {
-    lineHeight: "20px",
+    lineHeight: "18px",
     paddingTop: 10,
     paddingBottom: 10,
     overflowWrap: "anywhere",

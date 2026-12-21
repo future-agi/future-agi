@@ -8,6 +8,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import PropTypes from "prop-types";
+import { withClassicDensity } from "src/theme/classic-density";
 import { formatNumberWithCommas } from "../projects/UsersView/common";
 
 const SORT_FIELD_MAP = {
@@ -226,4 +227,5 @@ ExperimentListView.defaultProps = {
   searchQuery: "",
 };
 
-export default ExperimentListView;
+// The projects list keeps its pre-density look (8px spacing, original sizes).
+export default withClassicDensity(ExperimentListView);
