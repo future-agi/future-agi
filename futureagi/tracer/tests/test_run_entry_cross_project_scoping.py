@@ -1,4 +1,4 @@
-"""The eval target belongs to the task project, not the config author project."""
+"""Eval tasks run only their own project's configs and skip cross-project configs."""
 
 import uuid
 from datetime import timedelta
@@ -18,13 +18,16 @@ from tracer.models.observation_span import (
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
-from tracer.services.eval_tasks.run_entry import run_entry
+from tracer.services.eval_tasks.run_entry import (
+    CONFIG_PROJECT_MISMATCH_SKIP,
+    run_entry,
+)
 from tracer.tests._ch_seed import seed_ch_span, seed_ch_trace, seed_ch_trace_sessions
 
 
 @pytest.fixture
 def config_project(db, organization, workspace):
-    """A sibling project that owns the borrowed eval config, but no targets."""
+    """A sibling project that owns a cross-project eval config, but no targets."""
     return Project.objects.create(
         name="Config Author Project",
         organization=organization,
@@ -34,15 +37,19 @@ def config_project(db, organization, workspace):
     )
 
 
-def _borrowed_config(config_project, eval_template, mapping):
+def _config_for(project, eval_template, mapping, name="Project Eval"):
     return CustomEvalConfig.objects.create(
-        name="Borrowed Eval",
-        project=config_project,
+        name=name,
+        project=project,
         eval_template=eval_template,
         config={"threshold": 0.8},
         mapping=mapping,
         filters={},
     )
+
+
+def _borrowed_config(config_project, eval_template, mapping):
+    return _config_for(config_project, eval_template, mapping, name="Borrowed Eval")
 
 
 def _task_with(project, config):
@@ -91,10 +98,18 @@ def _assert_completed(status, entry):
     assert not entry.error
 
 
+def _assert_skipped_mismatch(status, entry):
+    entry.refresh_from_db()
+    assert status == EvalEntryStatus.SKIPPED, (status, entry.error_message)
+    assert entry.status == EvalEntryStatus.SKIPPED
+    assert not entry.error
+    assert entry.skipped_reason == CONFIG_PROJECT_MISMATCH_SKIP
+
+
 @pytest.mark.integration
 @pytest.mark.django_db
 class TestRunEntryCrossProjectScoping:
-    def test_span_target_uses_task_project(
+    def test_span_target_skips_cross_project_config(
         self, project, config_project, eval_template, stub_run_eval, stub_cost_log
     ):
         config = _borrowed_config(
@@ -110,9 +125,9 @@ class TestRunEntryCrossProjectScoping:
             custom_eval_config=config,
             eval_task_id=str(task.id),
         )
-        _assert_completed(run_entry(entry), entry)
+        _assert_skipped_mismatch(run_entry(entry), entry)
 
-    def test_trace_target_uses_task_project(
+    def test_trace_target_skips_cross_project_config(
         self, project, config_project, eval_template, stub_run_eval, stub_cost_log
     ):
         config = _borrowed_config(
@@ -135,10 +150,10 @@ class TestRunEntryCrossProjectScoping:
             custom_eval_config=config,
             eval_task_id=str(task.id),
         )
-        _assert_completed(run_entry(entry), entry)
+        _assert_skipped_mismatch(run_entry(entry), entry)
 
     def test_every_span_load_in_run_entry_is_scoped_by_the_task_project(
-        self, project, config_project, eval_template, stub_run_eval, stub_cost_log
+        self, project, eval_template, stub_run_eval, stub_cost_log
     ):
         """Every CH span point-read under run_entry must carry the task's
         project_id. An unscoped read (`WHERE id = ...` alone) gets zero
@@ -148,8 +163,8 @@ class TestRunEntryCrossProjectScoping:
         omitting project_id (CH code 241 masked as a missing span)."""
         from tracer.services.clickhouse.v2 import eval_loader
 
-        config = _borrowed_config(
-            config_project, eval_template, {"input": "input", "output": "output"}
+        config = _config_for(
+            project, eval_template, {"input": "input", "output": "output"}
         )
         task = _task_with(project, config)
         trace = Trace.objects.create(project=project, name="t")
@@ -180,7 +195,7 @@ class TestRunEntryCrossProjectScoping:
             f"unscoped span load(s) during run_entry: {seen_project_ids}"
         )
 
-    def test_session_target_uses_task_project(
+    def test_session_target_skips_cross_project_config(
         self,
         observe_project,
         config_project,
@@ -198,4 +213,54 @@ class TestRunEntryCrossProjectScoping:
             custom_eval_config=config,
             eval_task_id=str(task.id),
         )
-        _assert_completed(run_entry(entry), entry)
+        _assert_skipped_mismatch(run_entry(entry), entry)
+
+    def test_same_project_trace_and_session_targets_complete(
+        self,
+        project,
+        observe_project,
+        eval_template,
+        stub_run_eval,
+        stub_cost_log,
+    ):
+        trace_config = _config_for(
+            project,
+            eval_template,
+            {"input": "input", "output": "output"},
+            name="Same Project Trace Eval",
+        )
+        trace_task = _task_with(project, trace_config)
+        trace = Trace(
+            id=uuid.uuid4(),
+            project=project,
+            name="t",
+            input={"q": "hello"},
+            output={"a": "world"},
+        )
+        seed_ch_trace(trace)
+        root = _ch_only_span(project, trace)
+        trace_entry = _make_entry(
+            target_type=EvalTargetType.TRACE,
+            observation_span_id=root.id,
+            trace_id=str(trace.id),
+            custom_eval_config=trace_config,
+            eval_task_id=str(trace_task.id),
+        )
+        _assert_completed(run_entry(trace_entry), trace_entry)
+
+        session_config = _config_for(
+            observe_project,
+            eval_template,
+            {"input": "name"},
+            name="Same Project Session Eval",
+        )
+        session_task = _task_with(observe_project, session_config)
+        session = TraceSession.objects.create(project=observe_project, name="sess")
+        seed_ch_trace_sessions([session])
+        session_entry = _make_entry(
+            target_type=EvalTargetType.SESSION,
+            trace_session=session,
+            custom_eval_config=session_config,
+            eval_task_id=str(session_task.id),
+        )
+        _assert_completed(run_entry(session_entry), session_entry)
