@@ -29,6 +29,7 @@ import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2"
 import { statusColors } from "src/utils/runStatus";
 import { seriesColor } from "src/theme/data-colors";
 import { useErrorFeedOverview } from "src/api/errorFeed/error-feed";
+import { useVoiceCallDetail } from "src/sections/agents/helper";
 import { useIssueTraceDetail } from "../useIssueTraceDetail";
 import { useSharedIssue } from "../sharedIssueContext";
 import EvalIOPanel from "./EvalIOPanel";
@@ -1937,12 +1938,29 @@ ReelTabs.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
+const HOSTED_VOICE_GRAPH_HIDDEN_PROVIDERS = new Set(["retell", "vapi"]);
+
+export function isHostedVoiceProvider(voiceCallData, trace, currentError) {
+  const candidates = [
+    voiceCallData?.provider,
+    voiceCallData?.observation_span?.[0]?.provider,
+    trace?.provider,
+    currentError?.provider,
+    currentError?.voice_provider,
+  ];
+  return candidates.some((candidate) => {
+    if (typeof candidate !== "string") return false;
+    return HOSTED_VOICE_GRAPH_HIDDEN_PROVIDERS.has(candidate.trim().toLowerCase());
+  });
+}
+
 function TraceEvidence({
   evidence,
   trace,
   traceId,
   workingTraceId,
   projectId,
+  hideAgentGraph = false,
   onInspectSpan,
   onClaimClick,
 }) {
@@ -1950,11 +1968,20 @@ function TraceEvidence({
   const [activeReel, setActiveReel] = useState("fail");
   const [splitView, setSplitView] = useState(false);
 
+  useEffect(() => {
+    if (hideAgentGraph && viewMode !== "breadcrumb") {
+      setViewMode("breadcrumb");
+    }
+  }, [hideAgentGraph, viewMode]);
+
+  const effectiveViewMode = hideAgentGraph ? "breadcrumb" : viewMode;
   const supportsSplit =
-    viewMode === "breadcrumb" ||
-    viewMode === "agentgraph" ||
-    viewMode === "agentpath";
-  const isGraphMode = viewMode === "agentgraph" || viewMode === "agentpath";
+    effectiveViewMode === "breadcrumb" ||
+    effectiveViewMode === "agentgraph" ||
+    effectiveViewMode === "agentpath";
+  const isGraphMode =
+    !hideAgentGraph &&
+    (effectiveViewMode === "agentgraph" || effectiveViewMode === "agentpath");
 
   const failReel = evidence.fail_reel || [];
   const passReel = evidence.pass_reel || [];
@@ -1962,7 +1989,7 @@ function TraceEvidence({
 
   const steps = activeReel === "fail" ? failReel : passReel;
   const isFailActive = activeReel === "fail";
-  const isBreadcrumb = viewMode === "breadcrumb";
+  const isBreadcrumb = effectiveViewMode === "breadcrumb";
 
   const summary = trace?.summary ?? {};
   const deep = trace?.omega_deep ?? null;
@@ -2026,7 +2053,9 @@ function TraceEvidence({
           overflowX: "auto",
         }}
       >
-        <ViewModeToggle value={viewMode} onChange={setViewMode} />
+        {!hideAgentGraph && (
+          <ViewModeToggle value={effectiveViewMode} onChange={setViewMode} />
+        )}
 
         <Box sx={{ flex: 1, minWidth: 8 }} />
 
@@ -2166,13 +2195,13 @@ function TraceEvidence({
               <TraceGraphCompare
                 failingTraceId={traceId}
                 workingTraceId={workingTraceId}
-                mode={viewMode === "agentpath" ? "path" : "graph"}
+                mode={effectiveViewMode === "agentpath" ? "path" : "graph"}
                 projectId={projectId}
               />
             ) : (
               <TraceGraphView
                 traceId={traceId}
-                mode={viewMode === "agentpath" ? "path" : "graph"}
+                mode={effectiveViewMode === "agentpath" ? "path" : "graph"}
                 projectId={projectId}
               />
             )
@@ -2299,6 +2328,7 @@ TraceEvidence.propTypes = {
   traceId: PropTypes.string,
   workingTraceId: PropTypes.string,
   projectId: PropTypes.string,
+  hideAgentGraph: PropTypes.bool,
   onInspectSpan: PropTypes.func,
   onClaimClick: PropTypes.func,
 };
@@ -2815,6 +2845,16 @@ export default function OverviewTab({
     return idx >= 0 ? idx : 0;
   }, [traces, selectedTraceId]);
   const trace = traces[traceIndex];
+  const { data: voiceCallData } = useVoiceCallDetail(trace?.id, {
+    enabled:
+      isVoice &&
+      !shared &&
+      currentError?.source !== "eval" &&
+      Boolean(trace?.id),
+    projectId: currentError?.project_id,
+  });
+  const hideAgentGraph =
+    isVoice && isHostedVoiceProvider(voiceCallData, trace, currentError);
 
   // Seed store so sidebar reads the same trace the Overview shows at index 0.
   useEffect(() => {
@@ -3166,6 +3206,7 @@ export default function OverviewTab({
               traceId={trace.id}
               workingTraceId={currentError?.success_trace?.trace_id}
               projectId={currentError?.project_id}
+              hideAgentGraph={hideAgentGraph}
               onInspectSpan={openNativeTraceDrawer}
               onClaimClick={(anchorEl, phrase, prov) =>
                 setClaimPopover({ anchorEl, phrase, prov })
