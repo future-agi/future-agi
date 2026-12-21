@@ -19,7 +19,8 @@ def test_custom_prompt_evaluator_implements_base_evaluator_contract():
 def test_custom_prompt_evaluator_exposes_abstract_properties():
     with patch.object(LLM, "__init__", return_value=None):
         evaluator = CustomPromptEvaluator(
-            rule_prompt="Grade {{input}} against {{output}}."
+            rule_prompt="Grade {{input}} against {{output}}.",
+            model="gpt-4o-mini",
         )
 
     assert isinstance(evaluator, BaseEvaluator)
