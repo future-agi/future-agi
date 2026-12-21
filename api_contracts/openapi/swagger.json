@@ -212176,6 +212176,211 @@
                 }
             }
         },
+        "QueueExportReview": {
+            "required": [
+                "requires_review",
+                "status",
+                "notes",
+                "reviewed_at",
+                "reviewed_by_id",
+                "reviewed_by_name",
+                "reviewed_by_email"
+            ],
+            "type": "object",
+            "properties": {
+                "requires_review": {
+                    "title": "Requires review",
+                    "type": "boolean"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "notes": {
+                    "title": "Notes",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "reviewed_at": {
+                    "title": "Reviewed at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reviewed_by_id": {
+                    "title": "Reviewed by id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "reviewed_by_name": {
+                    "title": "Reviewed by name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "reviewed_by_email": {
+                    "title": "Reviewed by email",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "QueueExportAnnotation": {
+            "required": [
+                "label_id",
+                "label_name",
+                "value",
+                "notes",
+                "annotator_id",
+                "annotator_name",
+                "annotator_email",
+                "score_source",
+                "created_at",
+                "updated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "label_id": {
+                    "title": "Label id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "label_name": {
+                    "title": "Label name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                },
+                "notes": {
+                    "title": "Notes",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "annotator_id": {
+                    "title": "Annotator id",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "annotator_name": {
+                    "title": "Annotator name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "annotator_email": {
+                    "title": "Annotator email",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "score_source": {
+                    "title": "Score source",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "QueueExportRow": {
+            "required": [
+                "item_id",
+                "source_type",
+                "source_id",
+                "status",
+                "order",
+                "review",
+                "item_notes",
+                "annotations",
+                "annotation_metrics",
+                "evals",
+                "source"
+            ],
+            "type": "object",
+            "properties": {
+                "item_id": {
+                    "title": "Item id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_type": {
+                    "title": "Source type",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "order": {
+                    "title": "Order",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "review": {
+                    "$ref": "#/definitions/QueueExportReview"
+                },
+                "item_notes": {
+                    "title": "Item notes",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "annotations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueueExportAnnotation"
+                    }
+                },
+                "annotation_metrics": {
+                    "title": "Annotation metrics",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "evals": {
+                    "title": "Evals",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "object",
+                        "x-json-value": true,
+                        "description": "Any valid JSON value."
+                    }
+                },
+                "source": {
+                    "title": "Source",
+                    "type": "object",
+                    "x-nullable": true,
+                    "x-json-value": true,
+                    "description": "Any valid JSON value."
+                }
+            }
+        },
         "QueueExportAnnotationsResponse": {
             "required": [
                 "result"
@@ -212190,7 +212395,7 @@
                 "result": {
                     "type": "array",
                     "items": {
-                        "type": "object"
+                        "$ref": "#/definitions/QueueExportRow"
                     }
                 }
             }

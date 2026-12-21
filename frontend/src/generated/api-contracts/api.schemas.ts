@@ -13014,13 +13014,76 @@ export interface QueueExportToDatasetResponseApi {
   result: QueueExportToDatasetResultApi;
 }
 
-export type QueueExportAnnotationsResponseApiResultItem = {
-  [key: string]: unknown;
+export interface QueueExportReviewApi {
+  requires_review: boolean;
+  status: string;
+  notes: string;
+  /** @minLength 1 */
+  reviewed_at: string;
+  /** @minLength 1 */
+  reviewed_by_id: string;
+  reviewed_by_name: string;
+  reviewed_by_email: string;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type QueueExportAnnotationApiValue = { [key: string]: unknown };
+
+export interface QueueExportAnnotationApi {
+  /** @minLength 1 */
+  label_id: string;
+  /** @minLength 1 */
+  label_name: string;
+  /** Any valid JSON value. */
+  value: QueueExportAnnotationApiValue;
+  notes: string;
+  /** @minLength 1 */
+  annotator_id: string;
+  annotator_name: string;
+  annotator_email: string;
+  score_source: string;
+  /** @minLength 1 */
+  created_at: string;
+  /** @minLength 1 */
+  updated_at: string;
+}
+
+export type QueueExportRowApiAnnotationMetrics = {
+  [key: string]: { [key: string]: unknown };
 };
+
+export type QueueExportRowApiEvals = {
+  [key: string]: { [key: string]: unknown };
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type QueueExportRowApiSource = { [key: string]: unknown };
+
+export interface QueueExportRowApi {
+  /** @minLength 1 */
+  item_id: string;
+  /** @minLength 1 */
+  source_type: string;
+  source_id: string;
+  /** @minLength 1 */
+  status: string;
+  order: number;
+  review: QueueExportReviewApi;
+  item_notes: string;
+  annotations: QueueExportAnnotationApi[];
+  annotation_metrics: QueueExportRowApiAnnotationMetrics;
+  evals: QueueExportRowApiEvals;
+  /** Any valid JSON value. */
+  source: QueueExportRowApiSource;
+}
 
 export interface QueueExportAnnotationsResponseApi {
   status?: boolean;
-  result: QueueExportAnnotationsResponseApiResultItem[];
+  result: QueueExportRowApi[];
 }
 
 export interface QueueExportScheduledResponseApi {
