@@ -27,7 +27,7 @@ vi.mock("src/sections/develop-detail/Context/DevelopDetailContext", () => ({
   }),
 }));
 
-vi.mock("../Versions/PendingChangesGate", () => ({
+vi.mock("../../Versions/PendingChangesGate", () => ({
   usePendingChangesGate: () => vi.fn(),
 }));
 
