@@ -12,7 +12,7 @@ before cascade deletion.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from django.conf import settings
@@ -22,7 +22,8 @@ from django.dispatch import receiver
 from minio.deleteobjects import DeleteObject
 from minio.error import S3Error
 
-from tfc.utils.storage_client import get_storage_client
+from tfc.utils.private_storage import resolve_private_bucket
+from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +36,10 @@ HOSTED_RUNNER_JOB_ERASE_CHUNK_SIZE = 2000
 # ``harness-bundles/hosted-runner-jobs/<test_execution_id>/...``.
 HOSTED_RUNNER_JOBS_PREFIX = "harness-bundles/hosted-runner-jobs/"
 
-# Org-keyed object-key roots in UPLOAD_BUCKET_NAME where simulation environment
-# artifacts are stored under ``<prefix><organization_id>/...``.
+# Org-keyed object-key roots where simulation environment artifacts are stored
+# under ``<prefix><organization_id>/...``. Roots in ``PRIVATE_PREFIXES`` live in
+# the private bucket (older objects may still be in UPLOAD_BUCKET_NAME); the
+# rest live in UPLOAD_BUCKET_NAME.
 ENVIRONMENT_STORAGE_PREFIXES: tuple[str, ...] = (
     "harness-customizations/",
     "harness-environments/",
@@ -50,6 +53,7 @@ ENVIRONMENT_STORAGE_PREFIXES: tuple[str, ...] = (
     "harness-sources/",
     "harness-conversations/",
     "harness-diagnostics/",
+    "harness-build-checkpoints/",
     "harness-design-documents/",
     "harness-trial-media/",
     "alk-harness/",
@@ -98,6 +102,44 @@ def organization_environment_prefixes(
     return tuple(prefixes)
 
 
+def _erasure_targets(prefixes: tuple[str, ...]) -> list[tuple[str, str]]:
+    """``(bucket, prefix)`` pairs to purge, in order.
+
+    Private prefixes are purged from the private bucket and, when it is a
+    different bucket, from UPLOAD_BUCKET_NAME too: objects written before the
+    private bucket existed stay there until backfilled, whatever the read
+    fallback setting is, and erasure has to remove them as well.
+    """
+    upload_bucket = str(getattr(settings, "UPLOAD_BUCKET_NAME", "") or "").strip()
+    private_bucket = ""
+    if any(prefix.startswith(PRIVATE_PREFIXES) for prefix in prefixes):
+        private_bucket = resolve_private_bucket()
+    targets: list[tuple[str, str]] = []
+    for prefix in prefixes:
+        if prefix.startswith(PRIVATE_PREFIXES):
+            buckets = [private_bucket] if private_bucket else []
+            if upload_bucket and upload_bucket.lower() != private_bucket.lower():
+                buckets.append(upload_bucket)
+        else:
+            buckets = [upload_bucket] if upload_bucket else []
+        targets.extend((bucket, prefix) for bucket in buckets)
+    return targets
+
+
+def _listed_objects(client: Any, bucket: str, prefix: str) -> Iterator[Any]:
+    """Objects under ``prefix``; none when the bucket or prefix is missing.
+
+    The listing is lazy, so a missing bucket is reported while iterating: catch
+    it there, so a private bucket that does not exist yet does not stop the
+    purge before it reaches the upload bucket.
+    """
+    try:
+        yield from client.list_objects(bucket, prefix=prefix, recursive=True)
+    except S3Error as exc:
+        if exc.code not in _MISSING_OBJECT_CODES:
+            raise
+
+
 def _delete_batch(
     client: Any, bucket: str, keys: list[str], organization_id: object
 ) -> tuple[int, int]:
@@ -141,17 +183,9 @@ def purge_organization_environment_storage(
         all_prefixes.extend(organization_environment_prefixes(organization_id))
     all_prefixes.extend(hosted_runner_job_prefixes(test_execution_ids))
 
+    targets = _erasure_targets(tuple(all_prefixes))
     start_index = max(0, int(prefix_cursor))
-    if not all_prefixes or start_index >= len(all_prefixes):
-        return {
-            "removed": 0,
-            "errors": 0,
-            "has_more": False,
-            "next_prefix_cursor": None,
-        }
-
-    bucket = getattr(settings, "UPLOAD_BUCKET_NAME", None)
-    if not bucket:
+    if not targets or start_index >= len(targets):
         return {
             "removed": 0,
             "errors": 0,
@@ -169,22 +203,15 @@ def purge_organization_environment_storage(
     has_more = False
     next_prefix_cursor: int | None = None
 
-    for idx in range(start_index, len(all_prefixes)):
-        prefix = all_prefixes[idx]
+    for idx in range(start_index, len(targets)):
+        bucket, prefix = targets[idx]
         if batches_used >= effective_max_batches:
             has_more = True
             next_prefix_cursor = idx
             break
 
-        try:
-            objects = client.list_objects(bucket, prefix=prefix, recursive=True)
-        except S3Error as exc:
-            if exc.code in _MISSING_OBJECT_CODES:
-                continue
-            raise
-
         chunk: list[str] = []
-        for item in objects:
+        for item in _listed_objects(client, bucket, prefix):
             object_name = getattr(item, "object_name", None)
             if not isinstance(object_name, str) or not object_name.startswith(prefix):
                 continue
