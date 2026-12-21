@@ -635,6 +635,8 @@ class TestVerify:
         settings.HARNESS_MAX_EXECUTIONS_PER_RUN = 2
 
         first_run = _verify(environment, _second_agent(environment), trials=3)
+        first_run.state = HostedHarnessJob.State.COMPLETED
+        first_run.save(update_fields=["state"])
         second_run = _verify(environment, environment.agent_version, trials=3)
 
         first_meta = first_run.payload["metadata"]
