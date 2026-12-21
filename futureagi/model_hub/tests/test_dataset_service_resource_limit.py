@@ -53,7 +53,7 @@ def test_check_resource_limit_enforces_usage_entries_limit(monkeypatch):
 
 def test_check_resource_limit_marks_success_when_allowed(monkeypatch):
     call_log = MagicMock()
-    call_log.status = APICallStatusChoices.INITIATED.value
+    call_log.status = APICallStatusChoices.NOT_STARTED.value
     handler = MagicMock(return_value=call_log)
     _install_fake_usage_entries(monkeypatch, handler)
 

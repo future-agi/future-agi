@@ -35,9 +35,6 @@ def _check_resource_limit(organization, workspace, api_call_type, config=None):
                 log_and_deduct_cost_for_resource_request,
             )
         except ImportError:
-            log_and_deduct_cost_for_resource_request = None
-
-        if log_and_deduct_cost_for_resource_request is None:
             return True
 
         call_log = log_and_deduct_cost_for_resource_request(
