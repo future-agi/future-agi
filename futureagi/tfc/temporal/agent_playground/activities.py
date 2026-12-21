@@ -403,6 +403,28 @@ def _execute_node_sync(
             "node_id": node_id,
         }
 
+        # A node that has already finished is not run again.  Temporal runs this
+        # activity again after a worker crash or a timeout, and running the
+        # runner a second time repeats a paid model call or an HTTP request.
+        # Return what the first attempt recorded.
+        finished = NodeExecution.no_workspace_objects.filter(
+            graph_execution_id=UUID(graph_execution_id),
+            node_id=UUID(node_id),
+            status__in=[NodeExecutionStatus.SUCCESS, NodeExecutionStatus.FAILED],
+        ).first()
+        if finished is not None:
+            activity.logger.warning(
+                f"Node {node_id} is already {finished.status}; not running it again"
+            )
+            recorded = {
+                "node_id": node_id,
+                "status": finished.status.upper(),
+                "outputs": {},
+            }
+            if finished.status == NodeExecutionStatus.FAILED:
+                recorded["error"] = finished.error_message
+            return recorded
+
         # Get or create NodeExecution and mark as RUNNING
         node_execution, created = NodeExecution.no_workspace_objects.update_or_create(
             graph_execution_id=UUID(graph_execution_id),
@@ -511,6 +533,10 @@ def _execute_node_sync(
 
     except Exception as e:
         activity.logger.exception(f"Failed to execute node {node_id}: {e}")
+        # Leave the node FAILED, not PENDING.  Readiness reads the row, so a
+        # node with no failed row would read as ready again and the nodes after
+        # it would be skipped as a deadlock instead of for the failed upstream.
+        _record_node_failed_before_run(graph_execution_id, node_id, str(e))
         return {
             "node_id": node_id,
             "status": "FAILED",
@@ -519,6 +545,36 @@ def _execute_node_sync(
         }
     finally:
         close_old_connections()
+
+
+def _record_node_failed_before_run(
+    graph_execution_id: str, node_id: str, error: str
+) -> None:
+    """Best effort: mark a node FAILED when its activity failed before running it."""
+    try:
+        from agent_playground.models import NodeExecution
+        from agent_playground.models.choices import NodeExecutionStatus
+
+        settled = NodeExecution.no_workspace_objects.filter(
+            graph_execution_id=UUID(graph_execution_id),
+            node_id=UUID(node_id),
+            status__in=[NodeExecutionStatus.SUCCESS, NodeExecutionStatus.SKIPPED],
+        ).exists()
+        if settled:
+            return
+        NodeExecution.no_workspace_objects.update_or_create(
+            graph_execution_id=UUID(graph_execution_id),
+            node_id=UUID(node_id),
+            defaults={
+                "status": NodeExecutionStatus.FAILED,
+                "completed_at": timezone.now(),
+                "error_message": error,
+            },
+        )
+    except Exception:
+        activity.logger.exception(
+            f"Could not record node {node_id} as failed (graph_execution_id={graph_execution_id})"
+        )
 
 
 def _get_ready_nodes_sync(
