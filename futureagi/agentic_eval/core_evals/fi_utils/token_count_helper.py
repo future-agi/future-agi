@@ -284,6 +284,22 @@ def known_total_cost(cost: dict | None, **log_fields: Any) -> float:
     return total or 0
 
 
+def usage_cost(cost: dict | None, **log_fields: Any) -> tuple[float, dict[str, str]]:
+    """The dollars a usage event bills for ``cost``, and the event properties
+    that flag an unknown price.
+
+    A model with no known price reports ``total_cost: None`` and
+    ``pricing_source: "unknown"``. That bills 0 (and is logged by
+    ``known_total_cost``), like an eval run on such a model, and the event says
+    so instead of looking like a free call that was priced. Spread the second
+    value into the event's ``properties``.
+    """
+    return (
+        known_total_cost(cost, **log_fields),
+        {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
+    )
+
+
 def calculate_total_cost(
     model_name: str,
     token_usage: dict,
