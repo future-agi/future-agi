@@ -12,8 +12,8 @@ import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import Alert from "@mui/material/Alert";
-import Badge from "@mui/material/Badge";
 import Box from "@mui/material/Box";
+import Skeleton from "@mui/material/Skeleton";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import DialogActions from "@mui/material/DialogActions";
@@ -350,7 +350,7 @@ function hasFilters(filters) {
 const formatCount = (n) => Number(n).toLocaleString("en-US");
 
 function countSentence(count) {
-  if (count.state === "loading") return "Counting the matching requests...";
+  if (count.state === "loading") return null;
   if (count.state === "error") {
     return `The matching requests could not be counted (${count.message}). The download stops at ${formatCount(EXPORT_ROW_CAP)} rows.`;
   }
@@ -438,9 +438,13 @@ function ExportDialog({ format, filters, onClose }) {
               ? "The export holds the requests that match the table's filters and search, in the table's order."
               : `No filters are set: the export holds every request the table lists, ${order}.`}
           </Typography>
-          <Typography variant="body2" fontWeight={500}>
-            {countSentence(count)}
-          </Typography>
+          {count.state === "loading" ? (
+            <Box role="status" aria-label="Counting the matching requests">
+              <Skeleton width="60%" />
+            </Box>
+          ) : (
+            <Typography typography="s1">{countSentence(count)}</Typography>
+          )}
           <Typography variant="caption" color="text.secondary">
             Times in the file are in UTC.
           </Typography>
@@ -515,8 +519,7 @@ const RequestExplorerSection = () => {
   // Below 640 px the list is cards, which show no chosen columns.
   const cards = useCardLayout();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { filters, setFilter, setFilters, clearFilters, activeFilterCount } =
-    useFilters();
+  const { filters, setFilter, setFilters, clearFilters } = useFilters();
   const queryClient = useQueryClient();
 
   // The open request is in the URL, not a filter of the list.
@@ -774,7 +777,7 @@ const RequestExplorerSection = () => {
                 href={MCP_TOOL_CALLS_HREF}
                 underline="hover"
               >
-                MCP &gt; Tool calls
+                MCP tool calls
               </Link>
               .
             </>
@@ -864,16 +867,14 @@ const RequestExplorerSection = () => {
               query={searchParams.toString()}
               onApply={(query) => setSearchParams(new URLSearchParams(query))}
             />
-            <Badge badgeContent={activeFilterCount} color="primary">
-              <Button
-                variant="outlined"
-                startIcon={<GatewayIcon name="filter" size={16} />}
-                onClick={() => setFilterPanelOpen(true)}
-                sx={TOOLBAR_BUTTON_SX}
-              >
-                Filters
-              </Button>
-            </Badge>
+            <Button
+              variant="outlined"
+              startIcon={<GatewayIcon name="filter" size={16} />}
+              onClick={() => setFilterPanelOpen(true)}
+              sx={TOOLBAR_BUTTON_SX}
+            >
+              Filters
+            </Button>
             {!cards && (
               <Button
                 variant="outlined"

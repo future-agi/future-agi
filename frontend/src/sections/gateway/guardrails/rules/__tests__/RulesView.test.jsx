@@ -576,7 +576,7 @@ describe("Guardrails rules", () => {
     await row("pii-detection");
     const pipeline = screen.getByRole("region", { name: "Pipeline" });
     expect(
-      within(pipeline).getByText("Requests Before LLM checks read"),
+      within(pipeline).getByText("Requests before LLM checks read"),
     ).toBeInTheDocument();
     expect(
       within(pipeline).queryByText(/Embeddings, images, audio and speech/),
@@ -666,9 +666,7 @@ describe("Guardrails rules", () => {
     const drawer = await screen.findByRole("dialog", {
       name: "Hallucination detection",
     });
-    expect(
-      within(drawer).getByRole("radio", { name: /^Block/ }),
-    ).toBeChecked();
+    expect(within(drawer).getByRole("radio", { name: /^Block/ })).toBeChecked();
     await user.click(within(drawer).getByRole("button", { name: "Add check" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     const [, body] = post.mock.calls[0];

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import {
   Autocomplete,
   Box,
@@ -96,7 +97,9 @@ const effectiveKeyStatus = (key) => {
 const keyOptionLabel = (key) => {
   const status = effectiveKeyStatus(key);
   const created = key.createdAt || key.created_at;
-  const createdPart = created ? ` · created ${String(created).slice(0, 10)}` : "";
+  const createdPart = created
+    ? ` · created ${String(created).slice(0, 10)}`
+    : "";
   return `${key.name} (${keyPrefixLabel(key)}…) · ${status}${createdPart}`;
 };
 
@@ -290,9 +293,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
         >
           <Stack spacing={2}>
             {errors.form && (
-              <Typography variant="s1" color="error">
-                {errorText(errors.form)}
-              </Typography>
+              <Alert severity="error">{errorText(errors.form)}</Alert>
             )}
             <TextField
               label="Name"
@@ -318,7 +319,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 options={keys}
                 value={keys.filter((key) => appliedKeys.includes(key.id))}
                 getOptionLabel={keyOptionLabel}
-                getOptionDisabled={(key) => effectiveKeyStatus(key) !== "active"}
+                getOptionDisabled={(key) =>
+                  effectiveKeyStatus(key) !== "active"
+                }
                 isOptionEqualToValue={(a, b) => a.id === b.id}
                 onChange={(_, selected) =>
                   change(
@@ -342,7 +345,7 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 sx={{ display: "block", mt: 0.5 }}
               >
                 This policy applies only to the keys you choose. Org-wide checks
-                are set on the Overview and Rules tabs and apply to every key.
+                are set on the Rules tab and apply to every key.
               </Typography>
             </Box>
             <FormControl error={Boolean(errors.mode)}>
@@ -369,12 +372,9 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                 data-testid="policy-mode-speech-note"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                On speech-to-text and text-to-speech streams, Monitor policies
-                and Warn or Log checks don&apos;t run. Enforce Block checks run
-                only where there is text to read: text sent for speech, or
-                transcripts (not on Cartesia turn-based transcription). A check
-                that runs before the model is skipped on speech-to-text streams
-                instead of stopping them.
+                On speech streams, Monitor policies and Warn or Log checks
+                don&apos;t run, and checks before the model are skipped on
+                speech-to-text streams.
               </Typography>
               <Typography
                 variant="s3"
@@ -503,7 +503,8 @@ export default function PolicyDialog({ open, onClose, policy, gatewayId }) {
                           )}
                           {(item.fields ||
                             hasBuiltinConfigEditor(item.name)) && (
-                            <Button variant="outlined"
+                            <Button
+                              variant="outlined"
                               size="small"
                               aria-label={
                                 hasBuiltinConfigEditor(item.name)

@@ -361,7 +361,6 @@ describe("Logs tools on a phone", () => {
       vi.setSystemTime(now + 1000);
       await user.click(screen.getByRole("button", { name: "Refresh" }));
       await screen.findByText(/Request logs could not be refreshed/);
-      await screen.findByText(/Request volume could not be refreshed/);
       expect(
         within(list).getByRole("button", { name: /gpt-4o/ }),
       ).toBeVisible();

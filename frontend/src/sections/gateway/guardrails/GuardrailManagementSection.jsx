@@ -97,7 +97,7 @@ const GuardrailConfigurationTab = () => {
                 onClick={handleSave}
                 disabled={createOrgConfig.isPending}
               >
-                {createOrgConfig.isPending ? "Saving..." : "Save & Activate"}
+                {createOrgConfig.isPending ? "Saving…" : "Save and activate"}
               </Button>
             </Stack>
           }

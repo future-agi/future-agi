@@ -1,16 +1,16 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
-import Box from "@mui/material/Box";
+import Alert from "@mui/material/Alert";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
-import Paper from "@mui/material/Paper";
-import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
 import { paths } from "src/routes/paths";
+import Section from "src/components/section";
+import { ROW_HEIGHT } from "src/theme/sizes";
 
 import {
+  DetailRow,
   GatewayEmptyState,
   GatewayFilterBar,
   GatewayGrid,
@@ -24,10 +24,12 @@ import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isStoredChecksMap } from "../../hooks/useConfigPatch";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
 import { useOrgConfig } from "../../providers/hooks/useOrgConfig";
-import { catalogEntry, isShownCheck } from "../catalog";
+import { STAGE_LABELS, catalogEntry, isShownCheck } from "../catalog";
+import { actionName } from "../catalog/actions";
 import {
   normalizeGuardrails,
   readableRuleId,
+  ruleLabel,
   ruleRows,
 } from "../catalog/rule-model";
 import { useGuardrailKpis } from "../hooks/useGuardrailKpis";
@@ -51,6 +53,12 @@ import {
   NOT_ENFORCED_STATUS,
   guardrailsAreOff,
 } from "../../utils/guardrailPipeline";
+
+// The node pipeline names its stages pre and post.
+const OPERATOR_STAGE = {
+  pre: STAGE_LABELS.request,
+  post: STAGE_LABELS.response,
+};
 
 const STATUS_FILTERS = [
   { value: "all", label: "All rules" },
@@ -172,7 +180,14 @@ export default function RulesView({ gatewayId }) {
         )
         .filter((row) => isShownCheck(catalogEntry(row.id), row.check))
         .map((row) => ({ ...row, label: readableLabel(row) })),
-    [saved, asMap, ruleStats.data, feedback.data, ruleStatsState, feedbackState],
+    [
+      saved,
+      asMap,
+      ruleStats.data,
+      feedback.data,
+      ruleStatsState,
+      feedbackState,
+    ],
   );
 
   const shown = useMemo(() => {
@@ -221,7 +236,8 @@ export default function RulesView({ gatewayId }) {
   const readsAnswer = rows.some((row) => row.stage === "response");
 
   const operatorGuardrails = useMemo(() => {
-    const fromPipeline = gatewayConfig.data?.guardrail_pipeline?.operator_checks;
+    const fromPipeline =
+      gatewayConfig.data?.guardrail_pipeline?.operator_checks;
     const fromGateway = gatewayConfig.data?.gateway?.operator_guardrails;
     const list = Array.isArray(fromPipeline)
       ? fromPipeline
@@ -234,6 +250,7 @@ export default function RulesView({ gatewayId }) {
   if (orgConfig.isError) {
     return (
       <GatewayEmptyState
+        variant="error"
         icon="guardrails"
         title="Guardrails could not be loaded"
         description="The organization's gateway config did not load, so its rules are not shown. Nothing has changed."
@@ -348,6 +365,26 @@ export default function RulesView({ gatewayId }) {
               onChange={setStatus}
             />
           </GatewayFilterBar>
+          {(ruleStats.isError || feedback.isError) && (
+            <Alert
+              severity="error"
+              action={
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  size="small"
+                  onClick={() => {
+                    if (ruleStats.isError) ruleStats.refetch();
+                    if (feedback.isError) feedback.refetch();
+                  }}
+                >
+                  Try again
+                </Button>
+              }
+            >
+              Rule activity could not be loaded.
+            </Alert>
+          )}
           {stacked && orgConfig.isLoading ? (
             <StackedCardsSkeleton />
           ) : stacked && !orgConfig.isLoading && shown.length > 0 ? (
@@ -367,7 +404,7 @@ export default function RulesView({ gatewayId }) {
               getRowId={(params) => params.data.id}
               height="auto"
               domLayout="autoHeight"
-              rowHeight={52}
+              rowHeight={ROW_HEIGHT.twoLine}
               onRowClicked={(event) => {
                 if (event.event?.target?.closest?.(`[${ROW_ACTION}]`)) return;
                 openRow(event.data);
@@ -424,51 +461,25 @@ export default function RulesView({ gatewayId }) {
         onRemove={() => actions.removeRule(open.row)}
       />
       {operatorGuardrails.length > 0 && (
-        <Paper
-          variant="outlined"
-          sx={{ mt: 2, p: 2 }}
+        <Section
+          title="Set by the gateway operator"
+          description="Operator-managed at the gateway node. Read-only."
+          sx={{ mt: 2 }}
           data-testid="operator-guardrails-section"
         >
-          <Typography variant="subtitle2">
-            Set by the gateway operator
-          </Typography>
-          <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 1.5 }}>
-            Enforced at the gateway node level (read-only).
-          </Typography>
-          <Stack spacing={1}>
-            {operatorGuardrails.map((check) => (
-              <Box
-                key={`${check.name}-${check.stage || "pre"}`}
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: 1.5,
-                  py: 0.75,
-                  px: 1.25,
-                  borderRadius: 1,
-                  border: "1px solid",
-                  borderColor: "divider",
-                }}
-              >
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="body2" fontWeight={500} noWrap>
-                    {check.name}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    Stage: {check.stage || "pre"} · Action: {check.action || "block"}
-                  </Typography>
-                </Box>
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  color="info"
-                  label="Operator-managed"
-                />
-              </Box>
-            ))}
-          </Stack>
-        </Paper>
+          {operatorGuardrails.map((check) => (
+            <DetailRow
+              key={`${check.name}-${check.stage || "pre"}`}
+              label={ruleLabel(check.name)}
+            >
+              {OPERATOR_STAGE[check.stage || "pre"] ||
+                STAGE_LABELS[check.stage] ||
+                check.stage}
+              {" · "}
+              {actionName(check.action || "block")}
+            </DetailRow>
+          ))}
+        </Section>
       )}
 
       <RuleDrawer
@@ -478,7 +489,9 @@ export default function RulesView({ gatewayId }) {
         activity={openActivity}
         asMap={asMap}
         canEdit={canEdit}
-        canRemove={open?.row ? actions.canRemoveRow(open.row) : actions.canRemoveRule}
+        canRemove={
+          open?.row ? actions.canRemoveRow(open.row) : actions.canRemoveRule
+        }
         enforced={!off}
         onClose={() => setOpen(null)}
         allowTry={Boolean(gatewayId)}

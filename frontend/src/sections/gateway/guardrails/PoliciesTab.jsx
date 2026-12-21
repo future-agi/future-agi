@@ -109,14 +109,8 @@ export default function PoliciesTab({ gatewayId }) {
 
   return (
     <Box>
-      <Stack
-        direction="row"
-        justifyContent="space-between"
-        alignItems="center"
-        sx={{ mb: 2 }}
-      >
-        <Typography variant="m3">Policies</Typography>
-        {visible.length > 0 && (
+      {visible.length > 0 && (
+        <Stack direction="row" justifyContent="flex-end" sx={{ mb: 2 }}>
           <Button
             variant="contained"
             color="primary"
@@ -126,8 +120,8 @@ export default function PoliciesTab({ gatewayId }) {
           >
             New policy
           </Button>
-        )}
-      </Stack>
+        </Stack>
+      )}
       {isError ? (
         <ErrorState title="Could not load policies" onRetry={refetch} />
       ) : isLoading ? (
@@ -137,7 +131,7 @@ export default function PoliciesTab({ gatewayId }) {
           variant="first-run"
           icon="solar:shield-check-linear"
           title="No policies yet"
-          description="Create a policy to monitor or enforce guardrails for chosen API keys. Org-wide checks are set on the Overview and Rules tabs."
+          description="Create a policy to monitor or enforce guardrails for chosen API keys. Org-wide checks are set on the Rules tab."
           action={
             <Button
               variant="contained"
@@ -174,22 +168,11 @@ export default function PoliciesTab({ gatewayId }) {
                 </TableCell>
                 <TableCell>{policy.applied_keys?.length || 0}</TableCell>
                 <TableCell>
-                  <Stack direction="row" alignItems="center" spacing={1}>
-                    <StatusBadge
-                      status={policy.mode}
-                      label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
-                      role={policy.mode === "monitor" ? "info" : "warning"}
-                    />
-                    {policy.mode === "enforce" && (
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        data-testid={`guardrail-policy-route-scope-${policy.id}`}
-                      >
-                        Not enforceable on pass-through routes
-                      </Typography>
-                    )}
-                  </Stack>
+                  <StatusBadge
+                    status={policy.mode}
+                    label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
+                    role={policy.mode === "monitor" ? "info" : "warning"}
+                  />
                 </TableCell>
                 <TableCell>
                   <Stack direction="row" alignItems="center" spacing={1}>

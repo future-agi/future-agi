@@ -9,7 +9,6 @@ import Typography from "@mui/material/Typography";
 import { paths } from "src/routes/paths";
 import { RouterLink } from "src/routes/components";
 
-import { GatewayStatusChip } from "../../components/frame";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
 import { nodePipelineSentence } from "../../utils/guardrailPipeline";
 import RequestRoutesCard from "../RequestRoutesCard";
@@ -83,7 +82,9 @@ function NodePipelineRow({ node, stored }) {
         <Typography typography="s2" color="text.primary">
           Mode and fail open
         </Typography>
-        <GatewayStatusChip tone="neutral" label={storedChip(stored)} />
+        <Typography typography="s2" color="text.secondary">
+          {storedChip(stored)}
+        </Typography>
         <Link
           component={RouterLink}
           href={SETTINGS_HREF}
@@ -128,7 +129,7 @@ const SECTION_SX = {
 export function NodePipelineNote({ nodePipeline, guardrails }) {
   return (
     <Box component="section" aria-label="Pipeline" sx={SECTION_SX}>
-      <Typography typography="s1" fontWeight="fontWeightMedium">
+      <Typography component="h3" typography="m3">
         Pipeline
       </Typography>
       <NodePipelineRow
@@ -176,7 +177,7 @@ export default function PipelineSettings({
   return (
     <Box component="section" aria-label="Pipeline" sx={SECTION_SX}>
       <Box>
-        <Typography typography="s1" fontWeight="fontWeightMedium">
+        <Typography component="h3" typography="m3">
           Pipeline
         </Typography>
         <Typography typography="s2" color="text.secondary">
