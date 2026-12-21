@@ -79,3 +79,75 @@ def test_multi_choice_deduplicates_repeated_picks():
     )
     assert value["choices"] == ["Love", "Anger"]
     assert value["score"] == 0.5
+
+
+def test_duplicate_picks_score_matches_compute_choices_failure():
+    from agentic_eval.core.utils.llm_payloads import compute_choices_failure
+
+    picks = ["Love", "love", "Anger"]
+    threshold = 0.6
+    formatted = format_eval_value(
+        _result(picks),
+        _template(CHOICE_SCORES, multi_choice=True),
+    )
+    failure = compute_choices_failure(
+        picks,
+        list(CHOICE_SCORES.keys()),
+        CHOICE_SCORES,
+        threshold,
+        multi_choice=True,
+    )
+    assert formatted["score"] == 0.5
+    assert failure is (formatted["score"] < threshold)
+    assert failure is True
+
+
+def test_runner_forwards_binding_multi_choice_override_to_formatter():
+    from unittest.mock import MagicMock, patch
+
+    from evaluations.engine.runner import EvalRequest, run_eval
+
+    template = SimpleNamespace(
+        name="Single Choice Template",
+        config={"eval_type_id": "CustomPromptEvaluator", "output": "choices"},
+        choice_scores=CHOICE_SCORES,
+        choices=list(CHOICE_SCORES.keys()),
+        multi_choice=False,
+    )
+    inst = MagicMock(spec=["run", "cost", "token_usage", "_multi_choice"])
+    inst._multi_choice = True
+    inst.run.return_value = SimpleNamespace(
+        eval_results=[
+            {
+                "data": {"result": ["Anger", "Love", "Love"]},
+                "failure": False,
+                "reason": "ok",
+                "output": "choices",
+            }
+        ]
+    )
+    inst.cost = None
+    inst.token_usage = None
+
+    with (
+        patch("evaluations.engine.runner.get_eval_class", return_value=MagicMock()),
+        patch(
+            "evaluations.engine.runner.create_eval_instance",
+            return_value=(inst, None),
+        ),
+        patch("evaluations.engine.runner.prepare_run_params", return_value={}),
+        patch(
+            "evaluations.engine.preprocessing.preprocess_inputs",
+            side_effect=lambda _n, p: p,
+        ),
+    ):
+        result = run_eval(
+            EvalRequest(
+                eval_template=template,
+                inputs={},
+                runtime_config={"run_config": {"multi_choice": True}},
+                use_working_copy=True,
+            )
+        )
+
+    assert result.value == {"score": 0.5, "choices": ["Anger", "Love"]}

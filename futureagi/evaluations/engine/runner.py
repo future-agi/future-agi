@@ -176,6 +176,28 @@ def _protect_runtime_verdict(value, response, eval_template):
     return value
 
 
+def _resolve_effective_multi_choice(
+    eval_instance: Any,
+    eval_template: Any,
+    request: EvalRequest,
+) -> bool:
+    """Resolve effective multi_choice matching instance creation."""
+    for attr in ("_multi_choice", "multi_choice"):
+        val = getattr(eval_instance, attr, None)
+        if isinstance(val, bool):
+            return val
+    run_config = (request.runtime_config or {}).get("run_config")
+    if isinstance(run_config, dict) and isinstance(
+        run_config.get("multi_choice"), bool
+    ):
+        return run_config["multi_choice"]
+    if isinstance(request.config_overrides, dict) and isinstance(
+        request.config_overrides.get("multi_choice"), bool
+    ):
+        return request.config_overrides["multi_choice"]
+    return bool(getattr(eval_template, "multi_choice", False))
+
+
 def run_eval(request: EvalRequest) -> EvalResult:
     """
     Run a single evaluation.
@@ -339,10 +361,15 @@ def run_eval(request: EvalRequest) -> EvalResult:
     response["duration"] = end_time - start_time
 
     formatter = getattr(eval_instance, "format_result", None)
+    effective_multi_choice = _resolve_effective_multi_choice(
+        eval_instance, eval_template, request
+    )
     value = (
         formatter(response, eval_template)
         if callable(formatter)
-        else format_eval_value(response, eval_template)
+        else format_eval_value(
+            response, eval_template, multi_choice=effective_multi_choice
+        )
     )
     if request.protect_runtime:
         value = _protect_runtime_verdict(value, response, eval_template)
