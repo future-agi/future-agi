@@ -1,5 +1,5 @@
 import { getDateRangeDisplayEnd } from "src/components/custom-datepicker/dateRange";
-import EmptyState from "src/components/empty-state";
+import LandingPageCard from "src/components/LandingPageCard/LandingPageCard";
 import React, {
   forwardRef,
   useCallback,
@@ -1626,11 +1626,39 @@ export default function DashboardDetailView() {
         sx={{ px: 3, pt: 2, pb: 4, flex: 1, overflow: "visible" }}
       >
         {!hasWidgets ? (
-          <EmptyState
-            icon="solar:graph-up-linear"
-            title="No widgets yet"
-            description="Add a widget to start visualizing data."
-            action={
+          <Box
+            sx={{
+              textAlign: "center",
+              py: 6,
+              maxWidth: 680,
+              mx: "auto",
+            }}
+          >
+            <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
+              <Typography
+                variant="m1"
+                fontWeight="fontWeightSemiBold"
+                color="text.primary"
+              >
+                No widgets yet
+              </Typography>
+              <Typography
+                variant="s1"
+                fontWeight="fontWeightRegular"
+                color="text.secondary"
+                sx={{ mb: 3 }}
+              >
+                Choose how you want to start building this dashboard.
+              </Typography>
+            </Box>
+            <Box
+              sx={{
+                display: "flex",
+                justifyContent: "center",
+                gap: 2,
+                flexWrap: "wrap",
+              }}
+            >
               <CustomTooltip
                 show={isReadOnly}
                 type=""
@@ -1638,23 +1666,66 @@ export default function DashboardDetailView() {
                 size="small"
                 arrow
               >
-                <span>
-                  <Button
-                    variant="contained"
-                    color="primary"
-                    size="small"
+                <Box
+                  data-testid="empty-dashboard-custom-chart-card"
+                  role={isReadOnly ? undefined : "button"}
+                  aria-label={isReadOnly ? undefined : "Add widget"}
+                  tabIndex={isReadOnly ? undefined : 0}
+                  onKeyDown={
+                    isReadOnly
+                      ? undefined
+                      : (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            navigate(
+                              widgetEditorPath(dashboardId, "new", timeQuery),
+                            );
+                          }
+                        }
+                  }
+                  onClick={
+                    isReadOnly
+                      ? undefined
+                      : () =>
+                          navigate(
+                            widgetEditorPath(dashboardId, "new", timeQuery),
+                          )
+                  }
+                  sx={{
+                    flex: "1 1 250px",
+                    maxWidth: 320,
+                    cursor: isReadOnly ? "default" : "pointer",
+                  }}
+                >
+                  <LandingPageCard
+                    title="Add custom chart"
+                    description="Build a widget from scratch with your own metrics, filters, and chart type."
+                    image="/assets/prompt/write-prompt.svg"
+                    showAction
+                    availableFeature
                     disabled={isReadOnly}
-                    onClick={() =>
-                      navigate(widgetEditorPath(dashboardId, "new", timeQuery))
-                    }
-                  >
-                    Add widget
-                  </Button>
-                </span>
+                  />
+                </Box>
               </CustomTooltip>
-            }
-            sx={{ pt: 6, pb: 6 }}
-          />
+              <Box
+                data-testid="empty-dashboard-template-card"
+                sx={{
+                  flex: "1 1 250px",
+                  maxWidth: 320,
+                  cursor: "default",
+                }}
+              >
+                <LandingPageCard
+                  title="Use a template"
+                  description="Start from a pre-built dashboard layout tailored to common observability views."
+                  image="/assets/prompt/generate-prompt.svg"
+                  showAction
+                  availableFeature={false}
+                  disabled
+                />
+              </Box>
+            </Box>
+          </Box>
         ) : (
           <>
             <DndContext

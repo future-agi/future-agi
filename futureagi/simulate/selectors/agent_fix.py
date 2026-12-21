@@ -182,7 +182,13 @@ from simulate.temporal.constants import (
 )
 from simulate.types import is_worker_subject
 from simulate.utils.processing_outcomes import HARNESS_VERDICT_WITHHELD_KEY
-from simulate.utils.verdicts import is_pending_placeholder, is_sealed_verdict
+from simulate.utils.verdicts import (
+    eval_config_revision,
+    is_current_verdict,
+    is_pending_placeholder,
+    is_sealed_verdict,
+    stored_eval_revision,
+)
 from tracer.services.clickhouse.client import CHError
 
 if TYPE_CHECKING:
@@ -3186,22 +3192,23 @@ def base_check_runs(fix_run: AgentFixRun) -> list[HostedHarnessJob]:
 
 def _eval_trials(
     run_ids: Iterable[Any], evals: LiveEvals
-) -> dict[str, dict[str, list[int]]]:
-    """Each eval's trials on the given runs, by scenario: [passed, judged]. An eval that
-    errored says nothing about the agent, so it is not a trial."""
-    trials: dict[str, dict[str, list[int]]] = defaultdict(
-        lambda: defaultdict(lambda: [0, 0])
+) -> dict[str, dict[str | None, dict[str, list[int]]]]:
+    """Each eval's trials on the given runs, grouped by evaluator revision and scenario:
+    [passed, judged]. An eval that errored says nothing about the agent, so it is not a
+    trial. Grouping by revision keeps comparisons within a single evaluator revision."""
+    trials: dict[str, dict[str | None, dict[str, list[int]]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(lambda: [0, 0]))
     )
     for scenario_key, outputs in HostedHarnessExecution.no_workspace_objects.filter(
         job_id__in=run_ids
     ).values_list("source_scenario__scenario_key", "call_execution__eval_outputs"):
         for config_id, live in evals.items():
-            outcome = judge_stored_eval(
-                (outputs or {}).get(config_id), live.spec
-            ).outcome
+            row = (outputs or {}).get(config_id)
+            outcome = judge_stored_eval(row, live.spec).outcome
             if outcome in ("passed", "failed"):
-                trials[config_id][scenario_key][0] += outcome == "passed"
-                trials[config_id][scenario_key][1] += 1
+                rev = stored_eval_revision(row)
+                trials[config_id][rev][scenario_key][0] += outcome == "passed"
+                trials[config_id][rev][scenario_key][1] += 1
     return trials
 
 
@@ -3435,25 +3442,81 @@ def _graded_calls(runs: Iterable[HostedHarnessJob]) -> list[tuple[Any, dict[str,
 
 
 def _lacking(
-    calls: Iterable[tuple[Any, dict[str, Any]]], config_ids: Collection[str]
+    calls: Iterable[tuple[Any, dict[str, Any]]],
+    config_ids: Collection[str],
+    *,
+    revisions: Mapping[str, str] | None = None,
 ) -> set[Any]:
     return {
         job_id
         for job_id, outputs in calls
-        if not all(is_sealed_verdict(outputs.get(one)) for one in config_ids)
+        if not all(
+            is_current_verdict(
+                outputs.get(one),
+                revisions.get(one) if revisions is not None else None,
+            )
+            for one in config_ids
+        )
     }
 
 
 def runs_lacking_verdicts(
-    runs: Iterable[HostedHarnessJob], config_ids: Collection[str]
+    runs: Iterable[HostedHarnessJob],
+    config_ids: Collection[str],
+    *,
+    revisions: Mapping[str, str] | None = None,
 ) -> set[UUID]:
-    """The runs with a finished call that holds no sealed verdict of one of
+    """The runs with a finished call that holds no current sealed verdict of one of
     ``config_ids``: never graded, a grading that failed or was put back, one still
-    pending, or an eval added since. Derived, never stored; empty for no evals or no
-    finished call. A winner's grading tops these up, and their hold keeps their evals."""
+    pending, an eval added since, or a verdict from an earlier evaluator revision.
+    Derived, never stored; empty for no evals or no finished call. A winner's grading
+    tops these up, and their hold keeps their evals."""
     if not config_ids:
         return set()
-    return _lacking(_graded_calls(runs), config_ids)
+    return _lacking(_graded_calls(runs), config_ids, revisions=revisions)
+
+
+def _arms_match_revisions(
+    base_calls: Iterable[tuple[Any, dict[str, Any]]],
+    final_calls: Iterable[tuple[Any, dict[str, Any]]],
+    config_ids: Collection[str],
+) -> bool:
+    """True when every billed eval has a single matching revision across both arms.
+    Legacy rows without a recorded ``eval_revision`` (``None``) are treated as
+    unknown and compatible, matching ``is_current_verdict``."""
+    for config_id in config_ids:
+        base_revs = {
+            rev
+            for _, outputs in base_calls
+            if is_sealed_verdict(outputs.get(config_id))
+            and (rev := stored_eval_revision(outputs.get(config_id))) is not None
+        }
+        final_revs = {
+            rev
+            for _, outputs in final_calls
+            if is_sealed_verdict(outputs.get(config_id))
+            and (rev := stored_eval_revision(outputs.get(config_id))) is not None
+        }
+        if not base_revs or not final_revs:
+            continue
+        if len(base_revs) != 1 or base_revs != final_revs:
+            return False
+    return True
+
+
+def _pool_revision_trials(
+    by_rev: Mapping[str | None, Mapping[str, list[int]]],
+    chosen_rev: str | None,
+) -> dict[str, list[int]]:
+    """Combine trials recorded under ``chosen_rev`` with legacy unversioned (``None``) rows."""
+    combined: dict[str, list[int]] = {}
+    revs: tuple[str | None, ...] = (None,) if chosen_rev is None else (chosen_rev, None)
+    for rev in revs:
+        for scenario_key, (passed, judged) in by_rev.get(rev, {}).items():
+            bucket = combined.setdefault(scenario_key, [0, 0])
+            bucket[0] += passed
+            bucket[1] += judged
+    return combined
 
 
 def eval_review(fix_run: AgentFixRun) -> EvalReview:
@@ -3477,13 +3540,43 @@ def eval_review(fix_run: AgentFixRun) -> EvalReview:
     if scoring or any(is_pending_placeholder(row) for row in rows):
         return EvalReview(grading=EvalGrading.PENDING)
     evals = live_eval_specs(run_test_id)
+    revisions = {
+        config_id: eval_config_revision(live.config)
+        for config_id, live in evals.items()
+    }
     mine = _eval_trials([run.id for run in final], evals)
     theirs = _eval_trials([run.id for run in base], evals)
     warnings = []
     for config_id, live in evals.items():
-        shared = mine[config_id].keys() & theirs[config_id].keys()
-        passed, trials = _pooled(mine[config_id], shared)
-        base_passed, base_trials = _pooled(theirs[config_id], shared)
+        mine_by_rev = mine[config_id]
+        theirs_by_rev = theirs[config_id]
+        if not mine_by_rev or not theirs_by_rev:
+            continue
+        current_rev = revisions[config_id]
+        mine_real = {rev for rev in mine_by_rev if rev is not None}
+        theirs_real = {rev for rev in theirs_by_rev if rev is not None}
+        if mine_real and theirs_real:
+            matching_revs = mine_real & theirs_real
+            if not matching_revs:
+                continue
+            chosen_rev: str | None = (
+                current_rev
+                if current_rev in matching_revs
+                else sorted(matching_revs)[0]
+            )
+        else:
+            known_revs = mine_real | theirs_real
+            if not known_revs:
+                chosen_rev = None
+            else:
+                chosen_rev = (
+                    current_rev if current_rev in known_revs else sorted(known_revs)[0]
+                )
+        mine_trials = _pool_revision_trials(mine_by_rev, chosen_rev)
+        theirs_trials = _pool_revision_trials(theirs_by_rev, chosen_rev)
+        shared = mine_trials.keys() & theirs_trials.keys()
+        passed, trials = _pooled(mine_trials, shared)
+        base_passed, base_trials = _pooled(theirs_trials, shared)
         if verdict(passed, trials, base_passed, base_trials)[0] == REGRESSED:
             warnings.append(
                 EvalWarning(
@@ -3494,13 +3587,17 @@ def eval_review(fix_run: AgentFixRun) -> EvalReview:
                     base_trials=base_trials,
                 )
             )
-    # Grading with an arm that has no graded call compared nothing: it is not done.
-    compared_both = not billed or bool(base_calls and final_calls)
+    # Grading with an arm that has no graded call, or with arms graded on different
+    # evaluator revisions, compared nothing apples-to-apples: it is not done.
+    compared_both = not billed or (
+        bool(base_calls and final_calls)
+        and _arms_match_revisions(base_calls, final_calls, billed)
+    )
     # Done is what a winner's grading reads as nothing left to top up (runs_lacking_verdicts).
     return EvalReview(
         grading=(
             EvalGrading.DONE
-            if compared_both and not _lacking(calls, billed)
+            if compared_both and not _lacking(calls, billed, revisions=revisions)
             else EvalGrading.INCOMPLETE
         ),
         warnings=warnings,
