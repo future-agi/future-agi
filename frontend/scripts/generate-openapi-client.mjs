@@ -3303,11 +3303,11 @@ const jsonValueSchema: zod.ZodType<JsonValue> =
     // seed/fixture UUIDs whose version/variant nibbles are outside RFC 4122
     // v1-v8). Zod v4's `zod.guid()` preserves Zod v3's `zod.string().uuid()`
     // semantics while still rejecting malformed non-UUID strings.
-    zod = assertReplaceInNamedBlock(
+    zod = assertReplaceRegexInNamedBlock(
       zod,
       "export const SimulateApiAgentFixRunsSubmitAttemptBody =",
-      "tree: zod.instanceof(File),",
-      "tree: zod.instanceof(Blob),",
+      /("?tree"?:\s*zod\.instanceof\()File(\))/,
+      "$1Blob$2",
       "SimulateApiAgentFixRunsSubmitAttemptBody.tree accepts Blob",
     );
     zod = zod.replace(/\bzod\.uuid\(\)/g, "zod.guid()");
