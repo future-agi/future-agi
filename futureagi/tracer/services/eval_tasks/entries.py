@@ -334,7 +334,11 @@ def materialize_pending(
     arrival window so a slow pass can't leave rows above the next cursor.
     """
     tally = _materialize_tally.get()
-    evals = list(task.evals.all())
+    evals = [
+        cfg
+        for cfg in task.evals.all()
+        if getattr(cfg, "project_id", task.project_id) == task.project_id
+    ]
     if not evals:
         if tally is not None and resolved_row_ids is not None:
             tally.skipped += sum(1 for _ in resolved_row_ids)

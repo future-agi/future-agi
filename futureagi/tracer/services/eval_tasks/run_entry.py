@@ -42,6 +42,7 @@ RECLAIMED = "reclaimed"
 # Prefix of the skip reason recorded when billing refuses an entry's evaluator
 # call; billing's error code and its own message follow it.
 USAGE_LIMIT_SKIP = "usage_limit"
+CONFIG_PROJECT_MISMATCH_SKIP = "config_project_mismatch"
 
 
 def usage_limit_refusal_message(skipped_reason: str | None) -> str | None:
@@ -129,6 +130,17 @@ def run_entry(entry: EvalLogger, *, feedback_id: str | None = None) -> str:
         EvalTask.objects.select_related("project").get(id=fresh.eval_task_id).project
     )
     config_hash = resolved_config_hash(config)
+
+    if getattr(config, "project_id", task_project.id) != task_project.id:
+        landed = mark_terminal(
+            fresh,
+            EvalEntryStatus.SKIPPED,
+            config_hash=config_hash,
+            error=False,
+            skipped_reason=CONFIG_PROJECT_MISMATCH_SKIP,
+            epoch=run_epoch,
+        )
+        return EvalEntryStatus.SKIPPED if landed else RECLAIMED
 
     # Billing's pre-check, before anything is billed. It reads Redis and the
     # database, so like the reads above a billing outage propagates to the
