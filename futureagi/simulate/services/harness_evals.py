@@ -774,6 +774,20 @@ def require_recording_if_mapped(
 
 # Agent templates name no model and the default cannot read audio. Overridable per deployment.
 FALLBACK_EVAL_MODEL = "turing_large"
+_AUDIO_UNSUPPORTED_TURING_MODELS = frozenset({"turing_flash", "turing_small"})
+
+
+def resolve_simulation_eval_model(
+    model: str | None, mapping: Any
+) -> str | None:
+    """Promote audio-unsupported Turing models to ``turing_large`` when an eval reads audio."""
+    if (
+        isinstance(model, str)
+        and model.strip().lower() in _AUDIO_UNSUPPORTED_TURING_MODELS
+        and reads_recording(mapping)
+    ):
+        return FALLBACK_EVAL_MODEL
+    return model
 
 
 def _with_call_context(

@@ -1557,10 +1557,15 @@ def _run_single_evaluation(
             is_harness_call,
         )
 
+        from simulate.services.harness_evals import resolve_simulation_eval_model
+
+        effective_model = resolve_simulation_eval_model(
+            eval_config.model, eval_config.mapping
+        )
         if is_harness_call(call_execution):
             _call_context = (
                 call_context_for(
-                    call_execution, config, eval_template, eval_config.model
+                    call_execution, config, eval_template, effective_model
                 )
                 or _call_context
             )
@@ -1590,7 +1595,7 @@ def _run_single_evaluation(
                 mappings=updated_mapping,
                 template=eval_template,
                 org=organization,
-                model=eval_config.model,
+                model=effective_model,
                 kb_id=resolve_eval_config_kb_id(eval_config),
                 error_localizer=eval_config.error_localizer and not check_run,
                 workspace=call_execution.test_execution.run_test.workspace,
