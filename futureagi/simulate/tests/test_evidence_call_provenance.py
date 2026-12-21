@@ -27,7 +27,22 @@ def _make_call_evidence(source_id: str, provider_call_id: str) -> SourceEvidence
         trace_ids=(source_id,),
         started_at=now,
         ended_at=now,
-        turns=(Turn(role="user", text="hello"), Turn(role="assistant", text="hi")),
+        turns=(
+            Turn(
+                role="user",
+                text="hello",
+                truncated=False,
+                trace_id=source_id,
+                at=now,
+            ),
+            Turn(
+                role="assistant",
+                text="hi",
+                truncated=False,
+                trace_id=source_id,
+                at=now,
+            ),
+        ),
         turns_truncated=False,
         turns_omitted=0,
         transcript_unreadable=False,
