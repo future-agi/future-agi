@@ -840,7 +840,8 @@ class HostedHarnessBuilderTurnUsage(BaseModel):
 
     Such a turn runs in a chat sandbox of its own, outside any attempt, so no attempt's
     ledger covers it. One row per command: a replayed ending finds the row and bills nothing
-    new. ``report`` is frozen once written, and None when the turn could not be priced.
+    new. ``report`` is frozen once written, and None when the turn could not be priced or
+    the gateway meters it under the lease's scoped authoring key.
     """
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)

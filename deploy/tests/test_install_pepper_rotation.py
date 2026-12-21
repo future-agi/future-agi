@@ -31,6 +31,7 @@ CH_PASSWORD=synthetic-clickhouse-password
 INTEGRATION_ENCRYPTION_KEY=synthetic-existing-encryption-key
 AGENTCC_WEBHOOK_SECRET=synthetic-webhook-secret
 CODE_EXECUTOR_API_TOKEN=synthetic-executor-token
+AGENTCC_MCP_STATE_KEYS=synthetic-configured-mcp-state-key
 FI_COLLECTOR_ADMIN_TOKEN=synthetic-collector-token
 REDIS_PASSWORD=synthetic-redis-password
 SQL_WORKBENCH_CH_USER=futureagi_sql_service

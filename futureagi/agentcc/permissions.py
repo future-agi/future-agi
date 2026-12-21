@@ -85,6 +85,16 @@ def _organization_level(request):
     return user.get_membership_level(organization)
 
 
+class IsOrganizationViewerOrAbove(BasePermission):
+    """The user is an active member of the request's organization, Viewer and up."""
+
+    message = "Organization membership is required."
+
+    def has_permission(self, request, view):
+        level = _organization_level(request)
+        return level is not None and level >= Level.VIEWER
+
+
 class IsOrganizationMemberOrAbove(BasePermission):
     """The user is a Member, Admin or Owner of the request's organization."""
 

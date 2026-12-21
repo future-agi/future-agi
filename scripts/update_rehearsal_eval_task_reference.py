@@ -35,7 +35,7 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-SHAPE_CHECK, check_shapes, common_fields = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes'], _INVENTORY['common_fields']
+shape_check, check_shapes, common_fields = _INVENTORY['shape_check'], _INVENTORY['check_shapes'], _INVENTORY['common_fields']
 
 
 EVAL_TASK_REFERENCE_MODELS = {('tracer', 'EvalTask'): 'tracer_eval_task'}
@@ -108,6 +108,35 @@ EVAL_TASK_REFERENCE_INVENTORY = _checked({
             'spans_limit': ('IntegerField', True, None, None),
             'run_type': ('CharField', True, 255, None),
             'status': ('CharField', True, 255, None),
+            'start_time': ('DateTimeField', True, None, None),
+            'end_time': ('DateTimeField', True, None, None),
+            'continuous_cursor': ('DateTimeField', True, None, None),
+            'reclassified_evals_revision': ('CharField', True, 64, None),
+            'evals_details': ('JSONField', True, None, None),
+            'failed_spans': ('JSONField', True, None, None),
+            'row_type': ('CharField', False, 32, None),
+        },
+        # Adds failure_reason (nullable, never written by the seed); unreleased.
+        'dev': {
+            'created_at': ('DateTimeField', False, None, None),
+            'updated_at': ('DateTimeField', False, None, None),
+            'deleted': ('BooleanField', False, None, None),
+            'deleted_at': ('DateTimeField', True, None, None),
+            'id': ('UUIDField', False, 32, None),
+            'project': ('ForeignKey', False, None, 'tracer.Project'),
+            'name': ('CharField', True, 255, None),
+            'filters': ('JSONField', True, None, None),
+            'sampling_rate': ('FloatField', True, None, None),
+            'sampling_policy': ('JSONField', True, None, None),
+            'run_condition': ('JSONField', True, None, None),
+            'weekly_spend_limit_usd': ('DecimalField', True, None, None),
+            'webhook_url': ('CharField', False, 2048, None),
+            'webhook_condition': ('JSONField', True, None, None),
+            'last_run': ('DateTimeField', True, None, None),
+            'spans_limit': ('IntegerField', True, None, None),
+            'run_type': ('CharField', True, 255, None),
+            'status': ('CharField', True, 255, None),
+            'failure_reason': ('CharField', True, 32, None),
             'start_time': ('DateTimeField', True, None, None),
             'end_time': ('DateTimeField', True, None, None),
             'continuous_cursor': ('DateTimeField', True, None, None),
@@ -379,7 +408,7 @@ def observation():
 # Reviewed nullable relations that are not CASCADE: unwritten by the seed.
 SET_NULL_RELATIONS = (('CustomEvalConfig', 'pinned_version'),)
 
-SCHEMA_CHECK = SHAPE_CHECK + '\nSET_NULL_RELATIONS = ' + repr(SET_NULL_RELATIONS) + '\n' + """
+SCHEMA_CHECK = shape_check('eval_task') + '\nSET_NULL_RELATIONS = ' + repr(SET_NULL_RELATIONS) + '\n' + """
 assert connection.vendor=='postgresql', 'eval_task_reference: PostgreSQL required'
 expected_tables={Project:'tracer_project',Template:'model_hub_evaltemplate',
     Config:'tracer_custom_eval_config',Task:'tracer_eval_task',Membership:'tracer_eval_task_evals'}
@@ -389,7 +418,7 @@ unique={Project:[models.UniqueConstraint(fields=['name','trace_type','organizati
 for model in (Project,Template,Config,Task,Membership):
     name=model._meta.object_name
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'eval_task_reference: table/managed drift'
-    label=inventory_shape(model,{key:tuple(shape) for key,shape in INVENTORY[name].items()},'eval_task')
+    label=inventory_shape(model,{key:tuple(shape) for key,shape in INVENTORY[name].items()})
     specs=INVENTORY[name][label]
     for field in model._meta.concrete_fields:
         # Common fields the seed leaves to the model too: nullable, defaulted or sequence-assigned.

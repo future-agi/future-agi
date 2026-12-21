@@ -442,6 +442,7 @@ class TestIntegrationsReencryptLifecycle:
         from agentcc.models.api_key import AgentccAPIKey
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+        from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
         from agentcc.models.mcp_credential import AgentccMCPCredential
         from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
         from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
@@ -458,6 +459,7 @@ class TestIntegrationsReencryptLifecycle:
         from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
         from model_hub.models.version_evaluations import VersionEvaluation
         from simulate.models.agent_definition import ProviderCredentials
+        from simulate.models.harness_authoring_meter import HarnessAuthoringKey
         from simulate.models.harness_environment_credentials import (
             HarnessCredentialFile,
             HarnessEnvironmentCredentials,
@@ -479,6 +481,7 @@ class TestIntegrationsReencryptLifecycle:
             (AgentccAccountPoolRecord, ("encrypted_credentials",)),
             (AgentccSIEMDestination, ("encrypted_secret",)),
             (AgentccWebhook, ("encrypted_headers", "encrypted_secret")),
+            (AgentccManagedUpstreamKey, ("encrypted_key",)),
             (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
             (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
             (AgentccMCPConnectState, ("encrypted_verifier",)),
@@ -494,6 +497,7 @@ class TestIntegrationsReencryptLifecycle:
             (HostedHarnessSecret, ("encrypted_value",)),
             (HarnessAgentVersionRuntime, ("credential_blob",)),
             (RlSession, ("sandbox_token",)),
+            (HarnessAuthoringKey, ("encrypted_key",)),
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
             (ProjectOtlpForwarding, ("headers_encrypted",)),
@@ -1579,3 +1583,96 @@ def test_real_db_reencrypt_rotates_agent_definition_api_key(settings):
     assert encrypted.api_key == "vapi-secret-key-1"
     again = reencrypt.run(dry_run=True)
     assert again["remaining_by_column"][col_key] == 0
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_managed_upstream_key(settings):
+    """End-to-end PG rotation for AgentccManagedUpstreamKey.encrypted_key (enc::) across statuses."""
+    from accounts.models.organization import Organization
+    from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
+    from agentcc.services import managed_upstream_keys
+    from agentcc.services.credential_manager import decrypt_token, encrypt_token
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+
+    org = Organization.objects.create(
+        name=f"ReencryptManagedKey-{uuid.uuid4().hex[:8]}"
+    )
+
+    active_secret = "sk-or-managed-active-secret-1"
+    disabled_secret = "sk-or-managed-disabled-secret-2"
+
+    active_row = AgentccManagedUpstreamKey.objects.create(
+        organization=org,
+        provider_id="openrouter",
+        encrypted_key=encrypt_token(active_secret),
+        key_hash=f"kh-active-{uuid.uuid4().hex[:8]}",
+        label="active-managed-key",
+        status=AgentccManagedUpstreamKey.Status.ACTIVE,
+    )
+    disabled_row = AgentccManagedUpstreamKey.objects.create(
+        organization=org,
+        provider_id="openrouter",
+        encrypted_key=encrypt_token(disabled_secret),
+        key_hash=f"kh-disabled-{uuid.uuid4().hex[:8]}",
+        label="disabled-managed-key",
+        status=AgentccManagedUpstreamKey.Status.DISABLED,
+    )
+
+    stored_active_a = active_row.encrypted_key
+    stored_disabled_a = disabled_row.encrypted_key
+    assert stored_active_a.startswith(reencrypt.ENC_PREFIX)
+    assert stored_disabled_a.startswith(reencrypt.ENC_PREFIX)
+    with pytest.raises(InvalidToken):
+        Fernet(key_b.encode()).decrypt(
+            stored_active_a[len(reencrypt.ENC_PREFIX) :].encode("utf-8")
+        )
+
+    col_key = f"{AgentccManagedUpstreamKey._meta.db_table}.encrypted_key"
+
+    # Rotate to [key_b, key_a]: dry-run detects both rows without modifying them.
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"][col_key] == 2
+    assert dry["undecryptable_by_column"][col_key] == 0
+    active_row.refresh_from_db()
+    disabled_row.refresh_from_db()
+    assert active_row.encrypted_key == stored_active_a
+    assert disabled_row.encrypted_key == stored_disabled_a
+
+    # Real run via management command re-encrypts both rows without leaking secrets.
+    buf = StringIO()
+    call_command("integrations_reencrypt", "--chunk", "2", stdout=buf)
+    output = buf.getvalue()
+    assert "remaining 0; undecryptable 0" in output
+    for secret in (key_a, key_b, active_secret, disabled_secret):
+        assert secret not in output
+
+    # Retire key_a completely: both rows decrypt under key_b alone, pass model
+    # validation, and assemble cleanly for gateway push.
+    _configure_keys(settings, "keys_list", key_b)
+    active_row.refresh_from_db()
+    disabled_row.refresh_from_db()
+
+    for row, old_cipher, expected_secret in (
+        (active_row, stored_active_a, active_secret),
+        (disabled_row, stored_disabled_a, disabled_secret),
+    ):
+        assert row.encrypted_key.startswith(reencrypt.ENC_PREFIX)
+        assert row.encrypted_key != old_cipher
+        raw_token = row.encrypted_key[len(reencrypt.ENC_PREFIX) :].encode("utf-8")
+        assert CredentialManager.on_newest_key(raw_token) is True
+        with pytest.raises(InvalidToken):
+            Fernet(key_a.encode()).decrypt(raw_token)
+        assert decrypt_token(row.encrypted_key) == expected_secret
+        row.full_clean()
+
+    assembled = managed_upstream_keys.assemble_for_push(org.pk)
+    assert assembled["openrouter"]["api_key"] == active_secret
+
+    again = reencrypt.run(dry_run=True)
+    assert again["remaining_by_column"][col_key] == 0
+    assert again["undecryptable_by_column"][col_key] == 0
