@@ -1317,6 +1317,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     "tracer.services.clickhouse.cluster_rca_spans": {
         "_RCA_DEV_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
         "_RCA_LOGICAL_SEARCH_SCOPE": _ROOT_CAUSE_AGENT_READ,
+        "_latest_spans": _ROOT_CAUSE_AGENT_READ,
         "aggregate_span_field": _ROOT_CAUSE_AGENT_READ,
         "aggregate_trace_field": _ROOT_CAUSE_AGENT_READ,
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,
@@ -3796,6 +3797,10 @@ BY_ID_WITHOUT_AN_ID = {
     ),
     "tracer.services.clickhouse.v2.span_reader:_export_select_sql": (
         "reads only the span ids that export_fields_by_ids names in the where clause"
+    ),
+    "tracer.services.clickhouse.cluster_rca_spans:_latest_spans": (
+        "wraps the root-cause agent's reads, which name the trace ids or the "
+        "session they were given in the where clause the caller passes"
     ),
     "ee.agenthub.insights.evidence:EvidenceQueryBuilder.content_query": (
         "reads the physical span identities (trace, span and version) that "
