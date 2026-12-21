@@ -93,7 +93,7 @@ const inviteFormSchema = (pendingInviteEmails, existingOrgMemberEmails) =>
               };
             },
           ),
-        orgLevel: z.number().optional().nullable(),
+        orgLevel: z.union([z.number(), z.literal("")]).optional().nullable(),
         wsLevel: z.number().optional().nullable(),
         workspaceIds: z.array(z.string()).optional(),
       })
@@ -123,7 +123,10 @@ const inviteFormSchema = (pendingInviteEmails, existingOrgMemberEmails) =>
             return Boolean(data.workspaceIds && data.workspaceIds.length > 0);
           }
           // Admin/Owner auto-access all workspaces, no selection needed
-          if (data.orgLevel != null && data.orgLevel >= LEVELS.ADMIN) {
+          if (
+            typeof data.orgLevel === "number" &&
+            data.orgLevel >= LEVELS.ADMIN
+          ) {
             return true;
           }
           // Member/Viewer must have at least one workspace
@@ -663,7 +666,9 @@ const AllActionForm = ({
       );
     const orgLevel = allExisting
       ? LEVELS.VIEWER
-      : (formData.orgLevel ?? LEVELS.VIEWER);
+      : typeof formData.orgLevel === "number"
+        ? formData.orgLevel
+        : LEVELS.VIEWER;
     const defaultWsLevel = defaultWorkspaceLevel(orgLevel);
     const wsLevel = formData.wsLevel ?? defaultWsLevel;
     const workspaceIds = formData.workspaceIds || [];
@@ -832,7 +837,7 @@ const AllActionForm = ({
     watchedInviteEmails.length > 0 &&
     matchedExistingMembers.length === watchedInviteEmails.length;
   const isOrgAdminOrAbove =
-    watchedOrgLevel != null && watchedOrgLevel >= LEVELS.ADMIN;
+    typeof watchedOrgLevel === "number" && watchedOrgLevel >= LEVELS.ADMIN;
   const showInviteWorkspaceFields =
     allSelectedAreExistingOrgMembers || !isOrgAdminOrAbove;
   const effectiveInviteLevel = isOrgAdminOrAbove
@@ -1069,7 +1074,7 @@ const AllActionForm = ({
               )}
               {!allSelectedAreExistingOrgMembers &&
                 !isOrgAdminOrAbove &&
-                watchedOrgLevel != null && (
+                typeof watchedOrgLevel === "number" && (
                 <Box
                   data-testid="invite-effective-access-preview"
                   sx={{

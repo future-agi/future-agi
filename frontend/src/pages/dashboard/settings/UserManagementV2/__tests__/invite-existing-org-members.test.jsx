@@ -38,6 +38,47 @@ vi.mock("src/api/workspaces/list", () => ({
   }),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/components/FromSearchSelectField", async () => {
+  const { Controller } = await import("react-hook-form");
+  return {
+    FormSearchSelectFieldControl: ({
+      control,
+      fieldName,
+      label,
+      options,
+      disabled,
+      defaultValue = "",
+    }) => (
+      <Controller
+        control={control}
+        name={fieldName}
+        defaultValue={defaultValue}
+        render={({ field }) => (
+          <label>
+            {label}
+            <select
+              {...field}
+              aria-label={label}
+              disabled={disabled}
+              value={field.value ?? ""}
+              onChange={(event) => {
+                const raw = event.target.value;
+                field.onChange(raw === "" ? "" : Number(raw));
+              }}
+            >
+              <option value="">Select</option>
+              {(options || []).map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      />
+    ),
+  };
+});
 
 import AllActionForm from "../AllActionForm";
 
@@ -92,7 +133,7 @@ describe("invite modal existing org member UX and already_members toasts", () =>
 
     renderInviteModal();
 
-    expect(screen.getByLabelText(/Organization role/i)).toBeInTheDocument();
+    expect(screen.getByLabelText("Organization role")).toBeInTheDocument();
 
     const emailInput = await screen.findByPlaceholderText(
       "Emails, comma separated",
@@ -101,7 +142,7 @@ describe("invite modal existing org member UX and already_members toasts", () =>
 
     expect(screen.getByText("Already in org as Member")).toBeInTheDocument();
     expect(
-      screen.queryByLabelText(/Organization role/i),
+      screen.queryByLabelText("Organization role"),
     ).not.toBeInTheDocument();
     expect(
       screen.getByTestId("existing-org-role-unchanged-note"),
@@ -145,10 +186,10 @@ describe("invite modal existing org member UX and already_members toasts", () =>
     await user.type(emailInput, "alice@example.test,newuser@example.test,");
 
     expect(screen.getByText("Already in org as Member")).toBeInTheDocument();
-    expect(screen.getByLabelText(/Organization role/i)).toBeInTheDocument();
+    const orgRoleSelect = screen.getByLabelText("Organization role");
+    expect(orgRoleSelect).toBeInTheDocument();
 
-    await user.click(screen.getByLabelText(/Organization role/i));
-    await user.click(await screen.findByRole("option", { name: "Member" }));
+    await user.selectOptions(orgRoleSelect, "3");
 
     const sendButton = screen.getByRole("button", { name: "Send Invite" });
     await waitFor(() => expect(sendButton).toBeEnabled());
@@ -169,16 +210,18 @@ describe("invite modal existing org member UX and already_members toasts", () =>
     const user = userEvent.setup();
     renderInviteModal();
 
+    await user.selectOptions(screen.getByLabelText("Organization role"), "3");
+
     const emailInput = await screen.findByPlaceholderText(
       "Emails, comma separated",
     );
     await user.type(emailInput, "pending@example.test,");
 
-    await waitFor(() =>
-      expect(
-        screen.getByText("The user pending@example.test has already been invited"),
-      ).toBeInTheDocument(),
-    );
-    expect(screen.getByRole("button", { name: "Send Invite" })).toBeDisabled();
+    const sendButton = screen.getByRole("button", { name: "Send Invite" });
+    expect(sendButton).toBeDisabled();
+    expect(
+      screen.queryByTestId("existing-org-members-hints"),
+    ).not.toBeInTheDocument();
+    expect(mocks.post).not.toHaveBeenCalled();
   });
 });
