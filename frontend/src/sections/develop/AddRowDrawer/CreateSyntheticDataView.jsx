@@ -29,6 +29,7 @@ import PropTypes from "prop-types";
 
 import { getSyntheticDefaultValues } from "./CreateSyntheticData/common";
 import { syntheticDataEventFields } from "./syntheticDataEventFields";
+import { buildSyntheticColumnPayload } from "./syntheticDataRequest";
 import CreateSyntheticDatasetOptionModal from "./EditSyntheticData/CreateSyntheticDatasetOptionModal";
 import { useEditSyntheticDataStore } from "./EditSyntheticData/state";
 import { useDatasetOriginStore } from "../../develop-detail/states";
@@ -296,12 +297,10 @@ const CreateSyntheticDataView = ({
         if (index === 0) {
           cols[item.name] = item.description;
         }
-        const newItem = {
-          ...item,
+        const newItem = buildSyntheticColumnPayload(item, {
           description: replaceColumn(item.description, item.name),
           property,
-          // ...(datasetId && { is_new: true, skip: true }),  // It need for the perticular dataset
-        };
+        });
         return newItem;
       }),
     };
