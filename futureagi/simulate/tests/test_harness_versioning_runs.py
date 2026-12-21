@@ -562,9 +562,9 @@ class TestManifest:
             job=environment, scenario_key=dropped
         )
         assert row.scenario_id is not None
-        assert [
-            entry["scenario_id"] for entry in execution_manifest_for_job(run)
-        ] == [str(row.scenario_id)]
+        assert [entry["scenario_id"] for entry in execution_manifest_for_job(run)] == [
+            str(row.scenario_id)
+        ]
         unrelated.refresh_from_db()
         assert unrelated.scenario_id is None
 
