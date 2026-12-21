@@ -25,6 +25,7 @@ def test_run_test_executions_search_matches_agent_version_status_and_call_scenar
     )
     agent = AgentDefinition.no_workspace_objects.create(
         agent_name="Billing Support Bot",
+        inbound=False,
         organization=org,
         workspace=ws,
     )
@@ -42,6 +43,7 @@ def test_run_test_executions_search_matches_agent_version_status_and_call_scenar
     )
     scenario = Scenarios.no_workspace_objects.create(
         name="Refund Escalation Flow",
+        source="manual",
         organization=org,
         workspace=ws,
     )
