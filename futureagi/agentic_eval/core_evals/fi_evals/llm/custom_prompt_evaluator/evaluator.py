@@ -129,7 +129,7 @@ def judge_model_params(raw) -> dict:
     return params
 
 
-class CustomPromptEvaluator(BaseEvaluator, LLM):
+class CustomPromptEvaluator(BaseEvaluator, LLM):  # type: ignore[misc]
     """
     This evaluator can be configured with custom examples and instructions.
     """
