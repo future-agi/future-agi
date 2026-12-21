@@ -326,8 +326,8 @@ export async function runCatalogResultTypes(
       // 002_spans_v2.sql: the collector stores these OTLP string inputs in attrs_string.
       await Promise.all(seeds.map(async (seed, i) => {
         const sources = await probe.ch<{ id: string; project_id: string; trace_id: string; attributes: string }>(
-          'SELECT id, project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE trace_id={id:String} ORDER BY id',
-          { id: seed.traceId });
+          'SELECT id, project_id, trace_id, toJSONString(attrs_string) AS attributes FROM spans FINAL WHERE project_id={p:UUID} AND trace_id={id:String} ORDER BY id',
+          { p: projectId, id: seed.traceId });
         expect(sources.map(r => r.id).sort()).toEqual([...seed.spanIds].sort());
         for (const row of sources) expect(row).toMatchObject({ project_id: projectId, trace_id: seed.traceId });
         const attrs = JSON.parse(sources.find(r => r.id === seed.spanIds[1])!.attributes);
@@ -983,8 +983,8 @@ export async function runCatalogResultTypes(
       const semanticRun = async () => {
         const invalidBindings = idBindings(invalidSeeds.map(s => s.traceId), 'String');
         await expect.poll(async () => (await probe.ch<{ id: string }>(
-          `SELECT id FROM spans FINAL WHERE trace_id IN (${invalidBindings.sql}) ORDER BY id`,
-          invalidBindings.params)).map(r => r.id), SEED_VISIBLE)
+          `SELECT id FROM spans FINAL WHERE project_id={p:UUID} AND trace_id IN (${invalidBindings.sql}) ORDER BY id`,
+          { ...invalidBindings.params, p: projectId })).map(r => r.id), SEED_VISIBLE)
           .toEqual(invalidSeeds.flatMap(s => s.spanIds).sort());
         await Promise.all([0, 1].map(async i => {
           const source = await probe.ch<{ project_id: string; trace_id: string; attributes: string }>(
