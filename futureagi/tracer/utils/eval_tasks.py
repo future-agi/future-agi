@@ -152,7 +152,10 @@ def annotation_source_q_for_row_type(row_type: RowType | str) -> Q:
 
 
 def parsing_evaltask_filters(
-    filters: dict, *, row_type: RowType | str
+    filters: dict,
+    *,
+    row_type: RowType | str,
+    time_field: str = "created_at",
 ) -> tuple[Q, dict]:
     """Combine eval-task filter JSON into ``(Q, annotation_kwargs)``.
 
@@ -162,6 +165,12 @@ def parsing_evaltask_filters(
 
     ANNOTATION predicates are scoped per ``row_type`` (see
     ``annotation_source_q_for_row_type``); everything else stays span-outer.
+
+    ``time_field`` controls which column ``date_range`` / ``created_at`` keys
+    bind to. Defaults to ``created_at`` (matches historical spans/traces/
+    sessions and monitor callers); the voice-call dispatcher passes
+    ``start_time`` so the window matches ``list_voice_calls`` (call timing,
+    not ingest time).
 
     Callers must apply ``.annotate(**extra_annotations).filter(combined_q)``.
     Per-label ANNOTATION filters (e.g. ``columnId == "<label_uuid>"``)
@@ -248,9 +257,9 @@ def parsing_evaltask_filters(
         elif key == "date_range":
             if isinstance(value, list) and len(value) == 2:
                 start_date, end_date = value
-                combined_q &= Q(created_at__range=[start_date, end_date])
+                combined_q &= Q(**{f"{time_field}__range": [start_date, end_date]})
         elif key == "created_at":
-            combined_q &= Q(created_at__gte=value)
+            combined_q &= Q(**{f"{time_field}__gte": value})
         elif key == "project_id":
             combined_q &= Q(project_id=value)
 
@@ -436,9 +445,16 @@ def process_eval_task(eval_task_id: str):
 
         filters = Q()
         extra_anns: dict = {}
+        time_field = (
+            "start_time"
+            if eval_task.row_type == RowType.VOICE_CALLS
+            else "created_at"
+        )
         if eval_task.filters is not None:
             filters, extra_anns = parsing_evaltask_filters(
-                eval_task.filters, row_type=eval_task.row_type
+                eval_task.filters,
+                row_type=eval_task.row_type,
+                time_field=time_field,
             )
 
         # Pre-annotate the ``annotation_<label_id>`` columns that per-label
@@ -492,11 +508,19 @@ def process_eval_task(eval_task_id: str):
             session_candidate_ids = _derive_session_candidate_ids(eval_task)
             entity_qs = None
             dispatch = evaluate_trace_session_observe
-        elif eval_task.row_type in (RowType.SPANS, RowType.VOICE_CALLS):
-            # Voice calls share the spans dispatch — the picker layer
-            # already aliases voiceCalls→spans (observation_span.py:2890),
-            # and any conversation-type narrowing the user wants comes
-            # through ``filters`` like every other span query.
+        elif eval_task.row_type == RowType.VOICE_CALLS:
+            # A voice call is the root conversation span of a trace.
+            # Mirrors list_voice_calls (CH ``VoiceCallListQueryBuilder``):
+            #   * ``parent_span_id IS NULL`` + ``observation_type='conversation'``
+            #   * ``date_range`` binds to ``start_time`` (call timing), not
+            #     ``created_at`` (ingest time)
+            entity_qs = span_qs.filter(
+                parent_span_id__isnull=True,
+                observation_type="conversation",
+            )
+            dispatch = evaluate_observation_span_observe
+        elif eval_task.row_type == RowType.SPANS:
+            # Every span matching ``filters`` — no observation_type narrowing.
             entity_qs = span_qs
             dispatch = evaluate_observation_span_observe
         else:
