@@ -9,10 +9,10 @@ import pytest
 from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator import evaluator
 from agentic_eval.core_evals.fi_utils.json import validate_json
 from simulate.temporal.retry_policies import (
-    CALL_RETRY_POLICY,
-    DEFAULT_RETRY_POLICY,
-    EVALUATION_RETRY_POLICY,
-    LLM_RETRY_POLICY,
+    DB_RETRY_POLICY,
+    EVAL_RETRY_POLICY,
+    FINALIZE_DB_RETRY_POLICY,
+    PROVIDER_RETRY_POLICY,
 )
 from tfc.temporal.agent_playground import workflows as agent_playground_workflows
 from tfc.temporal.experiments import workflows as experiments_workflows
@@ -22,10 +22,10 @@ from tfc.temporal.simulate import workflows as simulate_workflows
 @pytest.mark.unit
 def test_temporal_eval_retry_policies_list_judge_template_render_error():
     policies = [
-        DEFAULT_RETRY_POLICY,
-        LLM_RETRY_POLICY,
-        CALL_RETRY_POLICY,
-        EVALUATION_RETRY_POLICY,
+        DB_RETRY_POLICY,
+        FINALIZE_DB_RETRY_POLICY,
+        PROVIDER_RETRY_POLICY,
+        EVAL_RETRY_POLICY,
         simulate_workflows.LLM_RETRY_POLICY,
         agent_playground_workflows.NODE_EXECUTION_RETRY_POLICY,
         experiments_workflows.ROW_PROCESSING_RETRY_POLICY,
