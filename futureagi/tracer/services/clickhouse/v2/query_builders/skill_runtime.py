@@ -14,6 +14,8 @@ from operator import itemgetter
 from typing import Any
 from uuid import UUID
 
+import structlog
+
 from model_hub.services.skills_hub.errors import SkillsHubError
 from tracer.services.clickhouse.eval_logger_table import eval_logger_source
 from tracer.services.clickhouse.query_builders.filters import (
@@ -27,6 +29,8 @@ from tracer.services.clickhouse.read_budget import (
     ReadDeadline,
     ReadDeadlineExceeded,
     WallCappedAnalytics,
+    is_clickhouse_api_read_unavailable_error,
+    is_read_budget_error,
 )
 from tracer.services.clickhouse.skill_replay_errors import is_skill_replay_overflow
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
@@ -34,6 +38,8 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
     _append_v2_settings,
 )
+
+logger = structlog.get_logger(__name__)
 
 # A runtime fact statement returns this extra row solely to signal overflow.
 _FACT_SENTINEL = 20_001
@@ -46,19 +52,43 @@ _MEMBER_LOAD_SENTINEL = MEMBER_LOAD_LIMIT + 1
 # callers must check first so one odd id cannot fail a whole comparison.
 MEMBER_TRACE_ID_MAX_LENGTH = 256
 # The native driver renders %(...)s before sending the SQL, even for an array.
-# At most two arrays per replay, leaving 64 KiB of the 256 KiB query budget
-# for the fixed statement, settings, and up to 50 authorized project IDs.
+# _array_batches splits each *key or member* array to this escaped-byte bound
+# (at most two such arrays per statement). A verified-identity catalogue
+# (pickers, file picker, library loaded) is NOT split: it is bound whole next
+# to one key array. At the 1000-version catalogue limit it renders to roughly
+# 160 KB (an estimate, not a measurement), so those statements rely on the
+# headroom left under the 256 KiB query limit. The skill.context_id picker's
+# paged nomination statement also binds its context shortlist whole (up to
+# 1000 ids, roughly 40 KB, also an estimate) next to that catalogue. The
+# 1000-identity cases in test_skill_runtime_paging.py check these statements
+# against the limit on real ClickHouse.
 _ARRAY_SQL_BYTES = 96 * 1024
 
 
 class _FactPages(dict):
     """Ordinary statement binds, plus disjoint pages for RuntimeReadSession."""
 
-    def __init__(self, values, statements, *, sentinel=_FACT_SENTINEL, order_key=None):
+    def __init__(
+        self,
+        values,
+        statements,
+        *,
+        sentinel=_FACT_SENTINEL,
+        order_key=None,
+        merge=None,
+        unpaged_first=False,
+    ):
         super().__init__(values)
         self.statements = statements
         self.sentinel = sentinel
         self.order_key = order_key
+        # merge(rows, page) -> rows. Distinct-value reads set this: two key
+        # pages can return the same value, and concatenating them would
+        # duplicate it or spend the sentinel on repeats.
+        self.merge = merge
+        # Send the one-batch SQL first and page only if its replay overflows.
+        # That SQL is exact when it answers, and a quiet project keeps one read.
+        self.unpaged_first = unpaged_first
 
     @classmethod
     def for_arrays(cls, params, *names):
@@ -221,12 +251,17 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             params[identity_param] = list(params["verified_identities"])
         # The raw attribute can nominate a key, but never restrict its replay:
         # a newer revision can change that attribute or delete the span.
-        window = self.skill_window
+        window = page_window = self.skill_window
         candidate, scope = [], []
+        # The paged reads below use their own candidate and scope.
+        page_candidate, page_scope = [], []
+        shortlist = None
         context_cte = ""
         if failed and skill_name is not None:
             candidate.append("attrs_string['fi.skill.name'] = %(skill_name)s")
             scope.append("skill_name = %(skill_name)s")
+            page_candidate.append(candidate[-1])
+            page_scope.append(scope[-1])
         if field == "skill.context_id":
             # Bind even an empty shortlist once (no IN (), no duplicate array
             # on the wire alongside a potentially full identity catalogue).
@@ -235,8 +270,20 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             in_contexts = " IN (SELECT context_key FROM picker_contexts)"
             candidate.append("attrs_string['fi.context.id']" + in_contexts)
             scope.append("context_id" + in_contexts)
+            # A paged nomination statement starts its own WITH and cannot see
+            # picker_contexts, so it inlines the one context array. Its replay
+            # statements already carry the catalogue and the keys; a third
+            # array may not fit, so merge() applies the shortlist instead.
+            page_candidate.append(
+                "attrs_string['fi.context.id'] IN (SELECT arrayJoin("
+                "CAST(%(picker_context_ids)s AS Array(String))))"
+            )
+            shortlist = frozenset(map(str, params["picker_context_ids"]))
         if candidate:
             window = replace(window, bounds=" AND ".join([window.bounds, *candidate]))
+            page_window = replace(
+                page_window, bounds=" AND ".join([page_window.bounds, *page_candidate])
+            )
         source = self._live_source(
             failed=failed, skill_window=window, verified_identities_param=identity_param
         )
@@ -244,29 +291,139 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
         # including blank agent names, are bound; no SQL is accepted from HTTP.
         expression = columns[field]
         cursor = " AND value > %(after)s" if after is not None else ""
-        return (
-            f"""
+        unpaged = f"""
             {context_cte}
             SELECT DISTINCT {expression} AS value
             FROM ({source})
             WHERE {" AND ".join(scope) or "1 = 1"} AND positionCaseInsensitiveUTF8(value, %(search)s) > 0 {cursor}
             ORDER BY value LIMIT %(page_limit)s
-        """,
-            params,
+        """
+        # The SQL above embeds the one-batch replay (1024 keys, then 503).
+        # RuntimeReadSession sends it first and, only when that replay
+        # overflows, reads the paged replay below, so a busy project can still
+        # open its pickers.
+        # skill.name and skill.version_id values are catalogue identity fields.
+        identity_field = (
+            {"skill.name": 0, "skill.version_id": 1}.get(field) if not failed else None
+        )
+        kept: list[str] = []
+        found: set[str] = set()
+
+        def narrowed():
+            if identity_param is None:
+                return {}
+            catalogue = params[identity_param]
+            if identity_field is not None:
+                # A value already found, at or before the cursor, or after a
+                # full page cannot change the result. Stop nominating its loads
+                # so a busy skill does not spend the key budget.
+                full = len(kept) > limit
+                catalogue = [
+                    identity
+                    for identity in catalogue
+                    if identity[identity_field] not in found
+                    and (after is None or identity[identity_field] > after)
+                    and (not full or identity[identity_field] < kept[-1])
+                ]
+            return {identity_param: catalogue}
+
+        def page_values(replay):
+            # No LIMIT: one replay holds at most one key batch, so it returns
+            # at most SKILL_REPLAY_BATCH_SIZE values. merge() keeps the page.
+            return (
+                f"SELECT DISTINCT {expression} AS value FROM ({replay}) "  # noqa: S608
+                f"WHERE {' AND '.join(page_scope) or '1 = 1'} "
+                f"AND positionCaseInsensitiveUTF8(value, %(search)s) > 0{cursor}"
+            )
+
+        def statements(_sql, read_keys):
+            # Each execution starts fresh; a statement can be read again.
+            kept.clear()
+            found.clear()
+            if shortlist is not None and not shortlist:
+                return
+            if identity_param is not None and not narrowed()[identity_param]:
+                return
+
+            def nominate(sql, binds):
+                catalogue = narrowed()
+                if identity_param is not None and not catalogue[identity_param]:
+                    return []  # Every identity is decided; skip the key page.
+                return read_keys(sql, {**binds, **catalogue})
+
+            # Exhaust every key page: a later page can hold a smaller value.
+            for replay, binds in iter_runtime_load_replays(
+                self.compiler,
+                nominate,
+                skill_window=page_window,
+                failed=failed,
+                params=params,
+                verified_identities_param=identity_param,
+            ):
+                catalogue = narrowed()
+                if identity_param is not None and not catalogue[identity_param]:
+                    return  # Every identity is decided; read no more pages.
+                yield _append_v2_settings(page_values(replay)), {**binds, **catalogue}
+
+        def merge(rows, page):
+            values = {str(row["value"]) for row in page}
+            if shortlist is not None:
+                values &= shortlist
+            if identity_field is not None:
+                found.update(values)
+            # Python str order is code point order, the same as ClickHouse's
+            # byte order on UTF-8, so the cursor and this cut agree.
+            kept[:] = sorted(values.union(row["value"] for row in rows))[: limit + 1]
+            return [{"value": value} for value in kept]
+
+        return unpaged, _FactPages(
+            params, statements, merge=merge, unpaged_first=True
         )
 
     def build_observed_files(self, *, verified_identities, limit):
+        """Distinct observed (version, ordinal) pairs; limit + 1 rows mean excess.
+
+        The SQL embeds the one-batch replay (1024 keys, then 503).
+        RuntimeReadSession sends it first and pages only when it overflows.
+        """
         source = self._live_source(
             verified_identities_param="verified_identities", files_read=True
         )
-        return (
-            "SELECT DISTINCT skill_version_id AS value, arrayJoin(files_read_ordinals) AS ordinal "
-            f"FROM ({source}) WHERE {SKILL_VALID_BATCH_SQL} LIMIT %(pair_limit)s",
-            {
-                **self.params,
-                "verified_identities": list(verified_identities),
-                "pair_limit": limit + 1,
-            },
+        params = {
+            **self.params,
+            "verified_identities": list(verified_identities),
+            "pair_limit": limit + 1,
+        }
+
+        def pairs(replay):
+            return (
+                "SELECT DISTINCT skill_version_id AS value, arrayJoin(files_read_ordinals) AS ordinal "
+                f"FROM ({replay}) WHERE {SKILL_VALID_BATCH_SQL} LIMIT %(pair_limit)s"
+            )
+
+        def statements(_sql, read_keys):
+            if not params["verified_identities"]:
+                return
+            for replay, binds in iter_runtime_load_replays(
+                self.compiler,
+                read_keys,
+                skill_window=self.skill_window,
+                params=params,
+                verified_identities_param="verified_identities",
+                files_read=True,
+            ):
+                yield _append_v2_settings(pairs(replay)), binds
+
+        def merge(rows, page):
+            # Key pages often repeat a pair; only distinct pairs reach the
+            # limit + 1 sentinel, which stops further reads.
+            merged = {(str(row["value"]), row["ordinal"]): row for row in rows}
+            for row in page:
+                merged.setdefault((str(row["value"]), row["ordinal"]), row)
+            return list(merged.values())
+
+        return pairs(source), _FactPages(
+            params, statements, sentinel=limit + 1, merge=merge, unpaged_first=True
         )
 
     def build_usage_loads(
@@ -897,7 +1054,40 @@ class RuntimeReadSession:
     def _execute(self, sql, params):
         if not isinstance(params, _FactPages):
             return self._read(sql, params)
+        if not params.unpaged_first:
+            return self._read_pages(sql, params)
+        try:
+            return self._read(sql, dict(params))
+        except Exception as exc:
+            # Only the capped replay's own refusal falls through to paging.
+            if not is_skill_replay_overflow(exc):
+                raise
+            overflow = exc
+        # Known limit: this costs one extra statement (expected to fail) out
+        # of the same request wall before paging. On a busy project the paged
+        # read can therefore run out of the wall and answer the typed 503
+        # runtime_read_budget_exceeded instead of runtime_read_too_large. Not
+        # measured at 20M spans yet.
+        try:
+            return self._read_pages(sql, params)
+        except Exception as exc:
+            if (
+                is_skill_replay_overflow(exc)
+                or is_read_budget_error(exc)
+                or is_clickhouse_api_read_unavailable_error(exc)
+            ):
+                raise  # already a typed 503 at the API boundary
+            # The paged fallback only runs where the one-batch read already
+            # refused. Any other failure there (for example a statement over
+            # max_query_size) must not turn that typed 503 into a 500: answer
+            # the original refusal, keeping the cause chained. Log with the
+            # traceback so a defect in the paged path stays visible.
+            logger.exception(
+                "skill_runtime_paged_fallback_failed", error_type=type(exc).__name__
+            )
+            raise overflow from exc
 
+    def _read_pages(self, sql, params):
         # Use byte-bounded client-side binds on both profiles. The pinned native
         # driver cannot encode nested quoted strings in server-side array binds.
         def read_keys(query, binds):
@@ -907,7 +1097,10 @@ class RuntimeReadSession:
         started_ms = self.deadline.elapsed_ms()
         for page_sql, page_binds in params.statements(sql, read_keys):
             page = self._read(page_sql, page_binds)
-            rows.extend(page.data[: params.sentinel - len(rows)])
+            if params.merge is None:
+                rows.extend(page.data[: params.sentinel - len(rows)])
+            else:
+                rows = list(params.merge(rows, page.data))[: params.sentinel]
             if len(rows) == params.sentinel:
                 # The consumer rejects the sentinel; do not start another read.
                 break
