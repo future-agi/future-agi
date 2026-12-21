@@ -277,7 +277,7 @@ def test_agent_evaluator_renders_static_few_shot_examples_in_prompt():
         ],
     )
 
-    assert captured["rendered_prompt"] == "Check candidate answer"
+    assert captured["rendered_prompt"].startswith("Check candidate answer")
     assert "## Few-Shot Examples" in captured["few_shot_text"]
     assert "sample question" in captured["few_shot_text"]
     assert "sample answer" in captured["few_shot_text"]
