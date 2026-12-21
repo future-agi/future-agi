@@ -6431,6 +6431,92 @@ class TestBuildVoiceRunnerJob:
         assert t["sip_trunk_id"] == "ST_trunk"
         assert t["sip_number"] == "+15550009999"
         assert t["sip_call_to"] == "+15551230000"
+        # Unset TELEPHONY_PROVIDER keeps the default carrier.
+        assert job["metadata"]["telephony_provider"] == "twilio"
+
+    def test_sip_outbound_telnyx_uses_only_carrier_scoped_settings(
+        self, organization, workspace, simulator_agent
+    ):
+        from django.test import override_settings
+
+        agent = self._voice_agent(
+            organization,
+            workspace,
+            provider="livekit",
+            phone="+15551230000",
+            inbound=True,
+        )
+        with override_settings(
+            TELEPHONY_PROVIDER=" Telnyx ",
+            LIVEKIT_OUTBOUND_TRUNK_ID="ST_twilio",
+            PSTN_CALLER_NUMBER="+15550009999",
+            LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX="ST_telnyx",
+            PSTN_CALLER_NUMBER_TELNYX="+15550008888",
+        ):
+            job, mode = self._build(organization, workspace, simulator_agent, agent)
+        assert mode == "voice_sip"
+        t = job["voice"]["agent_definition"]["transport"]
+        assert t["sip_trunk_id"] == "ST_telnyx"
+        assert t["sip_number"] == "+15550008888"
+        assert job["metadata"]["telephony_provider"] == "telnyx"
+
+    def test_sip_outbound_telnyx_never_falls_back_to_default_carrier(
+        self, organization, workspace, simulator_agent
+    ):
+        from django.test import override_settings
+
+        from simulate.services.hosted_runner import HostedRunnerBuildError
+
+        agent = self._voice_agent(
+            organization,
+            workspace,
+            provider="livekit",
+            phone="+15551230000",
+            inbound=True,
+        )
+        with (
+            override_settings(
+                TELEPHONY_PROVIDER="telnyx",
+                LIVEKIT_OUTBOUND_TRUNK_ID="ST_twilio",
+                PSTN_CALLER_NUMBER="+15550009999",
+                LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX="",
+                PSTN_CALLER_NUMBER_TELNYX="",
+            ),
+            pytest.raises(
+                HostedRunnerBuildError, match="LIVEKIT_OUTBOUND_TRUNK_ID_TELNYX"
+            ),
+        ):
+            self._build(organization, workspace, simulator_agent, agent)
+
+    def test_unknown_telephony_provider_fails_phone_builds_only(
+        self, organization, workspace, simulator_agent
+    ):
+        from django.test import override_settings
+
+        from simulate.services.hosted_runner import HostedRunnerBuildError
+
+        phone_agent = self._voice_agent(
+            organization,
+            workspace,
+            provider="livekit",
+            phone="+15551230000",
+            inbound=True,
+        )
+        web_agent = self._voice_agent(
+            organization, workspace, provider="vapi", phone="", assistant_id="asst_123"
+        )
+        with override_settings(
+            TELEPHONY_PROVIDER="bogus",
+            LIVEKIT_OUTBOUND_TRUNK_ID="ST_trunk",
+            PSTN_CALLER_NUMBER="+15550009999",
+        ):
+            with pytest.raises(
+                HostedRunnerBuildError, match="unsupported telephony provider"
+            ):
+                self._build(organization, workspace, simulator_agent, phone_agent)
+            job, mode = self._build(organization, workspace, simulator_agent, web_agent)
+        assert mode == "voice_webrtc"
+        assert "telephony_provider" not in job["metadata"]
 
     @pytest.mark.parametrize(
         "bad_phone",
@@ -7508,6 +7594,74 @@ class TestHostedRunnerActivityHelpers:
         assert _resolve_agent_inbound(None, SimpleNamespace()) is True
 
     """The DID pool is touched only for sip_inbound (mirrors _needs_phone)."""
+
+    def test_inject_did_slot_pins_pool_trunk_only_for_non_default_carrier(self):
+        from simulate.temporal.activities.hosted_runner import _inject_did_slot
+
+        def _job():
+            return {
+                "voice": {
+                    "agent_definition": {"transport": {"kind": "sip_inbound"}},
+                    "params": {},
+                },
+                "metadata": {},
+            }
+
+        slot = {
+            "did": "+15557654321",
+            "dispatch_rule_name": "rule-1",
+            "slot_id": "s1",
+            "pool_trunk_id": " ST_pool ",
+        }
+        telnyx = _job()
+        _inject_did_slot(telnyx, {**slot, "provider": "telnyx"})
+        t = telnyx["voice"]["agent_definition"]["transport"]
+        assert t["sip_inbound_trunk_id"] == "ST_pool"
+        assert t["dispatch_rule_name"] == "rule-1"
+        # The DID still goes to metadata only, never voice.params.
+        assert telnyx["metadata"]["leased_did"] == "+15557654321"
+        assert "inbound_did" not in telnyx["voice"]["params"]
+
+        # The default carrier's lease also reports its pool trunk; its job
+        # stays exactly as before.
+        default = _job()
+        _inject_did_slot(default, slot)
+        assert (
+            "sip_inbound_trunk_id"
+            not in default["voice"]["agent_definition"]["transport"]
+        )
+
+        # sip_outbound never takes a leased trunk.
+        outbound = {
+            "voice": {"agent_definition": {"transport": {"kind": "sip_outbound"}}},
+            "metadata": {},
+        }
+        _inject_did_slot(outbound, {**slot, "provider": "telnyx"})
+        assert (
+            "sip_inbound_trunk_id"
+            not in outbound["voice"]["agent_definition"]["transport"]
+        )
+
+    def test_job_telephony_provider_defaults_and_refuses_unknown(self):
+        from temporalio.exceptions import ApplicationError
+
+        from simulate.temporal.activities.hosted_runner import (
+            _job_telephony_provider,
+        )
+
+        assert _job_telephony_provider({}) == "twilio"
+        assert _job_telephony_provider({"metadata": None}) == "twilio"
+        assert _job_telephony_provider({"metadata": {"telephony_provider": ""}}) == (
+            "twilio"
+        )
+        assert (
+            _job_telephony_provider({"metadata": {"telephony_provider": " TELNYX "}})
+            == "telnyx"
+        )
+        with pytest.raises(ApplicationError) as excinfo:
+            _job_telephony_provider({"metadata": {"telephony_provider": "--store"}})
+        assert excinfo.value.type == "unsupported_telephony_provider"
+        assert excinfo.value.non_retryable is True
 
     def test_inject_did_slot_only_for_sip_inbound(self):
         from simulate.temporal.activities.hosted_runner import (
@@ -8683,6 +8837,7 @@ class TestHostedRunnerActivityHelpers:
         # the two agree.
         helper_names = {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
         helper_names.add("SIM_SLOT_LEASE_STORE")
+        helper_names.add("SIM_SLOT_LEASE_STORE_TELNYX")
         extra = {
             name
             for name in hr._DID_LEASE_ENV_ALLOW_EXACT
@@ -8735,6 +8890,117 @@ class TestHostedRunnerActivityHelpers:
                 "07",
             )
         ]
+
+    def test_lease_argv_adds_carrier_only_for_non_default_provider(self, monkeypatch):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner as hr
+        from simulate.temporal.constants import HOSTED_RUNNER_PARENT_SLACK_SECONDS
+
+        calls = []
+
+        class LeaseProc:
+            returncode = 0
+
+            async def communicate(self):
+                return b'{\n  "slot": "01",\n  "phone_number": "+15550001111"\n}\n', b""
+
+        async def fake_exec(*args, **kwargs):
+            calls.append(args)
+            return LeaseProc()
+
+        monkeypatch.setenv("ALK_SIM_SLOT_LEASE_SCRIPT", "/infra/lease_sim_slot.py")
+        monkeypatch.setenv("ALK_RUNNER_PYTHON", "/venv/bin/python")
+        monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", fake_exec)
+        ttl = str(60 + HOSTED_RUNNER_PARENT_SLACK_SECONDS)
+
+        default_slot = asyncio.run(hr._acquire_did_slot("job-1", 60))
+        telnyx_slot = asyncio.run(hr._acquire_did_slot("job-2", 60, provider="telnyx"))
+
+        # Default carrier: the same argv as before carriers existed.
+        assert calls[0] == (
+            "/venv/bin/python",
+            "/infra/lease_sim_slot.py",
+            "acquire",
+            "--run-id",
+            "job-1",
+            "--ttl",
+            ttl,
+        )
+        assert "provider" not in default_slot
+        # Telnyx: --provider goes before the subcommand.
+        assert calls[1] == (
+            "/venv/bin/python",
+            "/infra/lease_sim_slot.py",
+            "--provider",
+            "telnyx",
+            "acquire",
+            "--run-id",
+            "job-2",
+            "--ttl",
+            ttl,
+        )
+        assert telnyx_slot["provider"] == "telnyx"
+
+        calls.clear()
+        asyncio.run(hr._release_did_slot(telnyx_slot))
+        asyncio.run(hr._release_did_slot(default_slot))
+        assert calls == [
+            (
+                "/venv/bin/python",
+                "/infra/lease_sim_slot.py",
+                "--provider",
+                "telnyx",
+                "release",
+                "--slot",
+                "01",
+                "--run-id",
+                "job-2",
+            ),
+            (
+                "/venv/bin/python",
+                "/infra/lease_sim_slot.py",
+                "release",
+                "--slot",
+                "01",
+                "--run-id",
+                "job-1",
+            ),
+        ]
+
+    def test_lease_helper_gets_telnyx_store_but_no_carrier_keys(self, monkeypatch):
+        import asyncio
+
+        from simulate.temporal.activities import hosted_runner as hr
+
+        envs = []
+
+        class LeaseProc:
+            returncode = 0
+
+            async def communicate(self):
+                return b'{\n  "slot": "01"\n}\n', b""
+
+        async def fake_exec(*args, **kwargs):
+            envs.append(kwargs.get("env"))
+            return LeaseProc()
+
+        monkeypatch.setenv("ALK_SIM_SLOT_LEASE_SCRIPT", "/infra/lease_sim_slot.py")
+        monkeypatch.setenv("SIM_SLOT_LEASE_STORE_TELNYX", "/infra/leases-telnyx")
+        monkeypatch.setenv("TELNYX_API_KEY", "carrier-key")
+        monkeypatch.setenv("TELNYX_SIP_PASSWORD", "carrier-password")
+        monkeypatch.setenv("TWILIO_AUTH_TOKEN", "carrier-token")
+        monkeypatch.setattr(hr.asyncio, "create_subprocess_exec", fake_exec)
+
+        slot = asyncio.run(hr._acquire_did_slot("job-1", 60, provider="telnyx"))
+        asyncio.run(hr._release_did_slot(slot))
+
+        assert len(envs) == 2
+        for env in envs:
+            assert env["SIM_SLOT_LEASE_STORE_TELNYX"] == "/infra/leases-telnyx"
+            assert "TELNYX_API_KEY" not in env
+            assert "TELNYX_SIP_PASSWORD" not in env
+            assert "TWILIO_AUTH_TOKEN" not in env
 
     def test_release_did_slot_logs_warning_on_non_owner_error(self, monkeypatch):
         import asyncio
@@ -9207,6 +9473,133 @@ class TestRunHostedSdkJob:
         assert out.phase == "completed"
         # The leased slot was released in finally.
         assert released_slots == ["s9"]
+
+    @staticmethod
+    def _carrier_sip_job(provider, kind="sip_inbound"):
+        metadata = {"run_id": "run-x", "secret_env": []}
+        if provider is not None:
+            metadata["telephony_provider"] = provider
+        return {
+            "mode": "voice_sip",
+            "voice": {
+                "agent_definition": {"transport": {"kind": kind}},
+                "params": {},
+            },
+            "sink": {"api_url": "http://localhost:8000"},
+            "metadata": metadata,
+        }
+
+    def test_voice_sip_threads_carrier_to_lease_and_release(self, monkeypatch):
+        leased = []
+        released = []
+
+        async def _acquire(job_id, run_seconds, *, provider="twilio"):
+            leased.append(provider)
+            return {
+                "did": "+15557654321",
+                "dispatch_rule_name": "rule-9",
+                "room_name": "sim-slot-01",
+                "slot_id": "s9",
+                "pool_trunk_id": "ST_pool",
+                "provider": provider,
+            }
+
+        async def _release(slot):
+            released.append((slot["slot_id"], slot.get("provider")))
+
+        lines = [
+            '{"phase": "completed", "job_id": "job-x", "submission_status": "submitted"}'
+        ]
+        out = self._run(
+            monkeypatch,
+            mode="voice_sip",
+            job=self._carrier_sip_job("telnyx"),
+            status_lines=lines,
+            acquire=_acquire,
+            released=_release,
+        )
+        assert out.phase == "completed"
+        assert leased == ["telnyx"]
+        assert released == [("s9", "telnyx")]
+
+    def test_voice_sip_non_default_carrier_fails_closed_without_lease(
+        self, monkeypatch
+    ):
+        from temporalio.exceptions import ApplicationError
+
+        async def _acquire(job_id, run_seconds, *, provider="twilio"):
+            return None
+
+        with pytest.raises(ApplicationError) as excinfo:
+            self._run(
+                monkeypatch,
+                mode="voice_sip",
+                job=self._carrier_sip_job("telnyx"),
+                status_lines=[],
+                acquire=_acquire,
+            )
+        assert excinfo.value.type == "did_lease_required"
+        assert excinfo.value.non_retryable is True
+
+    def test_voice_sip_non_default_carrier_outbound_runs_without_lease(
+        self, monkeypatch
+    ):
+        # sip_outbound dials over the carrier's own outbound trunk and never
+        # consumes a leased number, so a missing lease is not an error.
+        async def _acquire(job_id, run_seconds, *, provider="twilio"):
+            return None
+
+        lines = [
+            '{"phase": "completed", "job_id": "job-x", "submission_status": "submitted"}'
+        ]
+        out = self._run(
+            monkeypatch,
+            mode="voice_sip",
+            job=self._carrier_sip_job("telnyx", kind="sip_outbound"),
+            status_lines=lines,
+            acquire=_acquire,
+        )
+        assert out.phase == "completed"
+
+    @pytest.mark.parametrize("provider", [None, "twilio"])
+    def test_voice_sip_default_carrier_without_lease_still_runs(
+        self, monkeypatch, provider
+    ):
+        calls = []
+
+        async def _acquire(job_id, run_seconds):
+            calls.append((job_id, run_seconds))
+            return None
+
+        lines = [
+            '{"phase": "completed", "job_id": "job-x", "submission_status": "submitted"}'
+        ]
+        out = self._run(
+            monkeypatch,
+            mode="voice_sip",
+            job=self._carrier_sip_job(provider),
+            status_lines=lines,
+            acquire=_acquire,
+        )
+        assert out.phase == "completed"
+        # The default carrier calls the lease exactly as before (no kwarg).
+        assert calls == [("job-x", 900)]
+
+    def test_voice_sip_unknown_carrier_is_refused_before_lease(self, monkeypatch):
+        from temporalio.exceptions import ApplicationError
+
+        async def _acquire(*args, **kwargs):  # pragma: no cover - must not run
+            raise AssertionError("an unknown carrier must not lease")
+
+        with pytest.raises(ApplicationError) as excinfo:
+            self._run(
+                monkeypatch,
+                mode="voice_sip",
+                job=self._carrier_sip_job("bogus"),
+                status_lines=[],
+                acquire=_acquire,
+            )
+        assert excinfo.value.type == "unsupported_telephony_provider"
 
     def test_web_voice_never_leases(self, monkeypatch):
         async def _acquire(  # pragma: no cover - must not be called
@@ -10468,7 +10861,9 @@ def _build_http_target(monkeypatch, creds):
     """Build the chat target as if a chat-endpoint source returned ``creds``."""
     from simulate.services import hosted_runner
 
-    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    monkeypatch.setattr(
+        hosted_runner, "_chat_target_credentials", lambda _a, **_kw: creds
+    )
     return hosted_runner._build_target(SimpleNamespace())
 
 
@@ -13369,13 +13764,16 @@ class TestSilentAgentSkipsTheErrorLocalizer:
 @pytest.mark.api
 @pytest.mark.django_db
 class TestSilentTextRerunAndErroredAlkIngestion:
-    @pytest.mark.parametrize("rerun_mode", ["single", "bulk"])
+    @pytest.mark.parametrize("rerun_mode", ["single", "batched", "bulk"])
     def test_silent_text_rerun_clears_old_chat_messages_and_withholds_pass(
         self, auth_client, api_client, text_run_test, rerun_mode
     ):
         from simulate.models.chat_message import ChatMessageModel
         from simulate.models.test_execution import CallExecutionSnapshot
-        from simulate.services.call_rerun import clear_call_for_rerun
+        from simulate.services.call_rerun import (
+            clear_call_for_rerun,
+            clear_calls_for_rerun,
+        )
         from simulate.services.run_results_v3 import call_outcome
         from simulate.utils.processing_outcomes import (
             HARNESS_VERDICT_WITHHELD_KEY,
@@ -13394,6 +13792,9 @@ class TestSilentTextRerunAndErroredAlkIngestion:
 
         if rerun_mode == "single":
             clear_call_for_rerun(call, clear_metadata=False)
+        elif rerun_mode == "batched":
+            # The hosted rerun and resume paths reset their calls together.
+            clear_calls_for_rerun([call], clear_metadata=False)
         else:
             view = TestExecutionRerunView()
             ok, failed = view._prepare_call_executions_for_rerun_bulk(
@@ -13417,7 +13818,7 @@ class TestSilentTextRerunAndErroredAlkIngestion:
                 "harness_evaluations": [{"name": "ride_booked", "passed": True}],
             },
         }
-        if rerun_mode == "single":
+        if rerun_mode in ("single", "batched"):
             resp = auth_client.patch(
                 f"{ALK_BASE}/call-executions/{call.id}/result/",
                 retry_payload,

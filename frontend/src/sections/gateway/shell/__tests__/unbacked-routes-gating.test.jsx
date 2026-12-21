@@ -93,11 +93,10 @@ describe("unbacked Gateway UI route gating", () => {
 
     expect(Object.keys(HIDDEN_GATEWAY_CONTROLS).sort()).toEqual([
       "connectorConnection",
-      "mcpServedTools",
       "requestLogVolume",
     ]);
     expect(isGatewayControlHidden("connectorConnection")).toBe(true);
-    expect(isGatewayControlHidden("mcpServedTools")).toBe(true);
+    expect(isGatewayControlHidden("mcpServedTools")).toBe(false);
     expect(isGatewayControlHidden("requestLogVolume")).toBe(true);
     expect(isGatewayControlHidden("managedCredits")).toBe(false);
   });
@@ -118,18 +117,41 @@ describe("unbacked Gateway UI route gating", () => {
     expect(patchMock).not.toHaveBeenCalled();
   });
 
-  it("does not request mcp-served-tools and renders honest unavailable state in ServedToolsPanel", () => {
+  it("requests the served mcp-served-tools route and returns its rows", async () => {
+    const tool = {
+      name: "github_create_issue",
+      server_id: "github",
+      upstream_name: "create_issue",
+      quarantined: false,
+      identity: { platform: "other", toolkit_slug: "", toolkit_name: "" },
+    };
+    getMock.mockResolvedValue({ data: { status: true, result: [tool] } });
     const wrapper = makeWrapper();
-    const { result } = renderHook(() => useMCPServedTools("gw-1"), { wrapper });
-    expect(result.current.fetchStatus).toBe("idle");
-
-    render(<ServedToolsPanel gatewayId="gw-1" serverId="srv-1" />, { wrapper });
-    expect(screen.getByText("Live served tools unavailable")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    expect(getMock).not.toHaveBeenCalledWith(
-      "/agentcc/gateways/gw-1/mcp-served-tools/",
-      expect.anything(),
+    const { result } = renderHook(
+      () => useMCPServedTools("gw-1", "", "", "github"),
+      { wrapper },
     );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual([tool]);
+    expect(getMock).toHaveBeenCalledWith(
+      "/agentcc/gateways/gw-1/mcp-served-tools/",
+      expect.objectContaining({
+        params: { vs: "", key_id: "", server_id: "github" },
+      }),
+    );
+  });
+
+  it("renders the honest unavailable state in ServedToolsPanel when the route answers 404", async () => {
+    getMock.mockImplementation((url) =>
+      url.endsWith("/mcp-served-tools/")
+        ? Promise.reject({ statusCode: 404 })
+        : Promise.resolve({ data: { status: true, result: [] } }),
+    );
+    const wrapper = makeWrapper();
+    render(<ServedToolsPanel gatewayId="gw-1" serverId="srv-1" />, { wrapper });
+    expect(
+      await screen.findByText("Live served tools unavailable"),
+    ).toBeInTheDocument();
   });
 
   it("does not request request-logs/volume in RequestVolumeStrip when hidden, while preserving direct hook tz forwarding", async () => {

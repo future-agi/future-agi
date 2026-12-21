@@ -263,6 +263,23 @@ def calculate_alk_voice_csat_score(call_execution_id: str) -> None:
         update_fields.append("overall_score")
     call.save(update_fields=update_fields)
     _set_csat_state(call, "completed")
+    try:
+        from simulate.utils.websocket_notifications import (
+            EnvironmentUpdateResource,
+            schedule_environment_update,
+        )
+
+        schedule_environment_update(
+            organization_id=call.test_execution.run_test.organization_id,
+            workspace_id=call.test_execution.run_test.workspace_id,
+            resource=EnvironmentUpdateResource.SIMULATION_RUN,
+            run_test_id=call.test_execution.run_test_id,
+            test_execution_id=call.test_execution_id,
+            call_execution_id=call.id,
+            state=str(call.status),
+        )
+    except Exception:  # noqa: BLE001 - notification failures must not block settlement
+        logger.exception("alk_csat_notify_failed", call_execution_id=str(call.id))
     settle_run(call.test_execution_id)
     logger.info(
         "alk_csat_scored",

@@ -32,7 +32,7 @@ from pathlib import Path
 # By path, not as scripts.update_rehearsal_inventory: Backend CI runs this file
 # with runpy from futureagi/, where `scripts` is futureagi/scripts.
 _INVENTORY = runpy.run_path(str(Path(__file__).resolve().with_name('update_rehearsal_inventory.py')))
-SHAPE_CHECK, check_shapes = _INVENTORY['SHAPE_CHECK'], _INVENTORY['check_shapes']
+shape_check, check_shapes = _INVENTORY['shape_check'], _INVENTORY['check_shapes']
 
 
 TRACE_REFERENCE_MODELS = {
@@ -192,7 +192,7 @@ def check_context(context):
     matching(Project,expected_objects(Project,project_payloads(context)))
 """
 
-SCHEMA_CHECK = SHAPE_CHECK + '\nINVENTORY = ' + repr(TRACE_REFERENCE_INVENTORY) + '\n' + """
+SCHEMA_CHECK = shape_check('trace') + '\nINVENTORY = ' + repr(TRACE_REFERENCE_INVENTORY) + '\n' + """
 # Each model must equal one reviewed shape exactly (TRACE_REFERENCE_INVENTORY).
 # Do not silently drop unknown required fields, accept missing tables, or weaken FKs.
 assert connection.vendor=='postgresql', 'trace_reference: PostgreSQL required'
@@ -201,7 +201,7 @@ project_unique=models.UniqueConstraint(fields=['name','trace_type','organization
     condition=Q(deleted=False),name='unique_project_per_org_type')
 for model in (Project,Session,Trace,Span):
     assert model._meta.managed and model._meta.db_table==expected_tables[model], 'trace_reference: table/managed drift'
-    inventory_shape(model,INVENTORY[model.__name__],'trace')
+    inventory_shape(model,INVENTORY[model.__name__])
     assert model._meta.pk.get_internal_type()==('CharField' if model==Span else 'UUIDField'), 'trace_reference: pk type drift'
     if model==Span: assert model._meta.pk.max_length==255, 'trace_reference: span id drift'
     assert not model._meta.unique_together, 'trace_reference: uniqueness drift'

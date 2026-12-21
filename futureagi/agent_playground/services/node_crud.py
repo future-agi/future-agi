@@ -389,6 +389,14 @@ def create_node(
         return node, nc
 
 
+def _is_http_request_node(node: Node) -> bool:
+    return (
+        node.type == NodeType.ATOMIC
+        and node.node_template is not None
+        and node.node_template.name == "http_request"
+    )
+
+
 @transaction.atomic
 @primary_required
 def update_node(
@@ -401,7 +409,8 @@ def update_node(
     require_draft_version: bool = False,
 ) -> Node:
     """
-    Partially update a node (name, position, prompt_template).
+    Partially update a node (name, position, prompt_template, and config
+    for http_request nodes).
 
     While the node links to a graph its graph may not use, its link may not
     be changed or removed: its ports carry that graph's names, and they
@@ -485,6 +494,19 @@ def update_node(
                     node.position = data["position"]
                     update_fields.append("position")
 
+                # Config is stored only for http_request nodes; other node
+                # types keep their config elsewhere and ignore this field.
+                http_config = None
+                if "config" in data and _is_http_request_node(node):
+                    from agent_playground.services.http_request_config import (
+                        validate_http_request_config,
+                    )
+
+                    http_config = data["config"] or {}
+                    validate_http_request_config(http_config, complete=False)
+                    node.config = http_config
+                    update_fields.append("config")
+
                 # Handle ref_graph_version_id update (subgraph nodes)
                 if changing_ref:
                     if requested_ref_gv_id:
@@ -507,6 +529,14 @@ def update_node(
                 # Handle input_mappings update (subgraph nodes only)
                 if "input_mappings" in data and node.type == NodeType.SUBGRAPH:
                     _update_subgraph_input_mappings(node, data["input_mappings"])
+
+                # Match http_request input ports to the new config's variables
+                if http_config is not None:
+                    from agent_playground.services.handlers.http_request import (
+                        reconcile_http_input_ports,
+                    )
+
+                    reconcile_http_input_ports(node, http_config)
 
                 # Handle ports update (output ports only)
                 if "ports" in data:

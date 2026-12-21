@@ -8,6 +8,7 @@ import tarfile
 from contextlib import nullcontext
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -74,6 +75,7 @@ def _runtime(
     source_entry: str | None = None,
     source_kind: str = HarnessAgentVersionRuntime.SourceKind.GITHUB,
 ) -> Any:
+    definition_id = uuid4()
     version_id = uuid4()
     source: dict[str, Any] = {
         "kind": str(source_kind),
@@ -92,6 +94,7 @@ def _runtime(
         id=uuid4(),
         organization_id=uuid4(),
         workspace_id=uuid4(),
+        agent_definition_id=definition_id,
         agent_version_id=version_id,
         preflight_status=Status.PENDING,
         preflight_report={"step": "reading"},
@@ -101,7 +104,7 @@ def _runtime(
         credential_names=[],
         credential_fingerprints={},
         agent_definition=SimpleNamespace(
-            id=uuid4(),
+            id=definition_id,
             agent_name="demo-agent",
             agent_type=AgentDefinition.AgentTypeChoices.TEXT,
         ),
@@ -565,12 +568,17 @@ def test_write_preflight_pass_preserves_reading_prebuild_gate(monkeypatch):
     manager = _FakeRuntimeManager(runtime)
     monkeypatch.setattr(HarnessAgentVersionRuntime, "no_workspace_objects", manager)
 
-    updated = harness_agent_versions._write_preflight_pass(
-        runtime,
-        report=harness_agent_versions._report([], [], [], None),
-        only_if_pending=True,
-    )
+    with patch(
+        "simulate.utils.websocket_notifications.schedule_environment_update"
+    ) as send:
+        updated = harness_agent_versions._write_preflight_pass(
+            runtime,
+            report=harness_agent_versions._report([], [], [], None),
+            only_if_pending=True,
+        )
 
+    send.assert_called_once()
+    assert send.call_args.kwargs["agent_definition_id"] == runtime.agent_definition.id
     assert updated is True
     assert manager.updates
     stored = runtime.preflight_report
