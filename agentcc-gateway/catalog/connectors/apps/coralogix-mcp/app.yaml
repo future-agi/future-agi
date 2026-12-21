@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "coralogix-mcp"
+version: "1.0.0"
+name: "Coralogix Observability MCP"
+description: "Remote MCP server for Coralogix DataPrime log analytics, alert rules, and archive queries."
+vendor:
+  name: "Coralogix"
+  domains:
+    - "coralogix.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "log-management"
+  - "apm"
+  - "mcp"
+tags:
+  - "coralogix"
+  - "dataprime"
+  - "alerts"
+  - "mcp"
+docsUrl: "https://coralogix.com/docs/developer-portal/apis/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://coralogix.com/docs/developer-portal/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,213 @@
+import React from "react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { paths } from "src/routes/paths";
+import TopicWhyButton, { topicWhyBody } from "../TopicWhyButton";
+import TopicEvidence from "../TopicEvidence";
+import { topicEvidenceCsv } from "../topicEvidenceCsv";
+import { caseIds } from "../../explore/topic/TopicFixPlan";
+
+const h = vi.hoisted(() => ({ start: vi.fn(), canRun: true, on: true }));
+vi.mock("../whyList", () => ({
+  startExplanation: h.start,
+  useWhyInTopics: () => ({ on: h.on }),
+  whyListKeys: { list: (id) => ["why", id] },
+}));
+vi.mock("src/sections/projects/runPermission", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useCanStartRuns: () => h.canRun,
+}));
+const range = { start: "2026-01-01T00:00:00Z", end: "2026-01-15T00:00:00Z" };
+const props = {
+  projectId: "p1",
+  topicId: "refund",
+  lens: "want",
+  measure: "resolution_rate",
+  ...range,
+  name: "Refunds",
+};
+const theme = createTheme({ palette: palette("light") });
+function Location() {
+  return <output data-testid="location">{useLocation().pathname}</output>;
+}
+function mount(element) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <ThemeProvider theme={theme}>
+        <MemoryRouter
+          initialEntries={[
+            `${paths.dashboard.insightsHub.topic("p1", "want", "refund")}?action=why`,
+          ]}
+        >
+          {element}
+          <Location />
+        </MemoryRouter>
+      </ThemeProvider>
+    </QueryClientProvider>,
+  );
+}
+beforeEach(() => {
+  h.canRun = true;
+  h.on = true;
+  h.start.mockReset();
+});
+describe("Topic diagnosis", () => {
+  it("does not start an analysis from a URL alone", async () => {
+    h.start.mockResolvedValue({ id: "saved" });
+    mount(<TopicWhyButton {...props} runId="r1" />);
+    expect(screen.getByRole("dialog")).toHaveTextContent("Saved report sample");
+    expect(h.start).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Start analysis" }));
+    expect(h.start).toHaveBeenCalledWith(
+      expect.objectContaining({
+        project_id: "p1",
+        bucket: "day",
+        metric: {
+          type: "topic_measure",
+          id: "resolution_rate",
+          topic_id: "refund",
+          lens: "want",
+          run_id: "r1",
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent(
+        paths.dashboard.insightsHub.why("p1", "saved"),
+      ),
+    );
+  });
+  it("holds the scoped URL for viewers", () => {
+    h.canRun = false;
+    mount(<TopicWhyButton {...props} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(h.start).not.toHaveBeenCalled();
+  });
+  it("does not use project measurements when scope is invalid", () => {
+    expect(topicWhyBody({ ...props, start: "junk" })).toBeNull();
+    expect(topicWhyBody({ ...props, start: range.end })).toBeNull();
+    expect(topicWhyBody({ ...props, end: "2026-08-20T00:00:00Z" })).toBeNull();
+    expect(
+      topicWhyBody({ ...props, end: "2026-01-02T00:00:00Z" }),
+    ).toMatchObject({ bucket: "hour", metric: { topic_id: "refund" } });
+  });
+  it("links evidence back to the saved run, not a later sample", () => {
+    mount(
+      <TopicEvidence
+        explanation={{
+          project_id: "p1",
+          request: {
+            metric: {
+              type: "topic_measure",
+              id: "resolution_rate",
+              topic_id: "refund",
+              run_id: "r1",
+              lens: "want",
+            },
+            window: range,
+          },
+          result: {
+            series: { unit: "%" },
+            topic_evidence: [
+              {
+                key: "prompt_version",
+                groups: [{ label: "v2", value: 32, n: 120 }],
+              },
+            ],
+          },
+        }}
+      />,
+    );
+    expect(
+      screen.getByRole("region", { name: "Topic evidence" }),
+    ).toHaveTextContent("Prompt version");
+    // Its title matches the page's other section titles (13px, 600).
+    expect(
+      screen.getByRole("heading", { name: "Inside this topic" }),
+    ).toHaveStyle({ fontSize: "13px", fontWeight: "600" });
+    expect(screen.getByRole("link", { name: "Fix plan" })).toHaveAttribute(
+      "href",
+      "/dashboard/insights/p1/topics/want/refund?run=r1&action=fix",
+    );
+  });
+  it("exports only this topic's failing units and caps the cohort", () => {
+    const unit = (id, outcome = "unresolved", category_id = "refund") => ({
+      unit_id: `a0000000-0000-4000-8000-${String(id).padStart(12, "0")}`,
+      category_id,
+      facets: { outcome },
+    });
+    const picked = caseIds(
+      [
+        unit(0, "resolved"),
+        unit(1, "escalated", "orders"),
+        unit(2),
+        unit(2),
+        ...Array.from({ length: 1000 }, (_, i) => unit(i + 3)),
+      ],
+      "refund",
+      false,
+    );
+    expect(picked).toHaveLength(50);
+    expect(picked[0]).toBe(unit(2).unit_id);
+    expect(picked[49]).toBe(unit(51).unit_id);
+    expect(
+      caseIds([{ unit_id: "bad id", outcome: "escalated" }], "refund", true),
+    ).toEqual([]);
+  });
+});
+
+it("exports only the scoped numbers and quotes formula-like labels", () => {
+  const data = topicEvidenceCsv({
+    request: {
+      metric: { id: "resolution_rate", name: "=label", run_id: "r1" },
+      window: { ...range, bucket: "day" },
+    },
+    result: {
+      series: { unit: "%", points: [{ t: range.start, value: 65, n: 40 }] },
+      topic_evidence: [
+        { key: "model", groups: [{ label: "v2", value: 62, n: 28 }] },
+      ],
+      behaviour: { summary: { transcript: "sensitive session content" } },
+    },
+  });
+  expect(data).toContain("'=label");
+  expect(data).toContain('"day","2026-01-01T00:00:00Z",40,65');
+  expect(data).toContain('"model","v2",28,62');
+  expect(data).not.toContain("sensitive session content");
+});
+
+it("preserves the topic, metric and time window in the simulation handoff", () => {
+  const explanation = {
+    project_id: "p1",
+    request: {
+      metric: {
+        type: "topic_measure",
+        id: "error_share",
+        lens: "want",
+        topic_id: "incident",
+      },
+      window: range,
+    },
+    result: {},
+  };
+  mount(<TopicEvidence explanation={explanation} />);
+  const href = screen
+    .getByRole("link", { name: "Test in Simulate" })
+    .getAttribute("href");
+  const target = new URL(href, "https://example.invalid");
+  expect(target.pathname).toBe("/dashboard/insights/p1/topics/want/incident");
+  expect(Object.fromEntries(target.searchParams)).toEqual({
+    source: "live",
+    measure: "error_share",
+    action: "simulate",
+    ...range,
+  });
+});

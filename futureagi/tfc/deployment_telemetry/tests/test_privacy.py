@@ -14,6 +14,7 @@ from tfc.deployment_telemetry.schema import (
     HEARTBEAT_FIELDS,
     REGISTRATION_FIELDS,
 )
+from tfc.logging.middleware import CallbackRequestMiddleware
 from tfc.logging.sentry import _is_telemetry_url, _scrub_event
 from tfc.telemetry.middleware import (
     OTelContextMiddleware,
@@ -102,6 +103,40 @@ def _captured(path, *, status=None):
         answer.status_code = status
         middleware._capture_response(span, request, answer, 1.0)
     return [call.args[0] for call in span.set_attribute.call_args_list]
+
+
+# The bare route at the root mount is the one whose recorded path equals
+# request.path, so only the request log's own early return keeps its query out.
+@pytest.mark.parametrize("path", ["/tracer/why/compare/", "/tracer/why/compare.json"])
+@pytest.mark.parametrize("script_name", ["", "/api"])
+@pytest.mark.parametrize("status", [200, 400])
+def test_comparison_capture_at_each_mount(
+    settings, monkeypatch, path, script_name, status
+):
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY = True
+    request = RequestFactory(SCRIPT_NAME=script_name).post(
+        path + "?model=sample", data=RAW_TRANSCRIPT, content_type="application/json"
+    )
+    assert request.path == script_name + path
+    span = MagicMock()
+    span.is_recording.return_value = True
+    monkeypatch.setattr("opentelemetry.trace.get_current_span", lambda: span)
+    bound = {}
+    monkeypatch.setattr("structlog.contextvars.bind_contextvars", bound.update)
+    response = JsonResponse({"model": "sample"}, status=status)
+    OTelContextMiddleware(lambda req: response)(request)
+    captured = dict(call.args for call in span.set_attribute.call_args_list)
+    route = "/tracer/why/compare/"
+    assert captured["http.route"] == route
+    assert captured["http.url"] == request.build_absolute_uri(route)
+    assert captured["http.status_code"] == status
+    assert "http.request.body" not in captured
+    assert "http.response.body" not in captured
+    assert "http.query_params" not in captured
+    assert not hasattr(request, "_body")
+    assert bound["http_path"] == route
+    assert CallbackRequestMiddleware.format_request(request) == f"POST {route}"
 
 
 def test_otel_never_records_a_transcript_import_or_its_refusal():
@@ -197,6 +232,8 @@ def test_sentry_scrubs_a_transcript_import_request_and_frame_variables():
         "harness/conversations/{id}/session-store/append/",
         "agent-fix-engine/{id}/v1/chat/completions",
         "agent-fix-engine/{id}/check-runs/",
+        "agent-reading-model/v1/messages",
+        "agent-reading-model/v1/chat/completions",
     ],
 )
 def test_guest_and_fix_engine_bodies_stay_off_spans_and_sentry(suffix):
@@ -424,9 +461,7 @@ def test_heartbeat_payload_shape_matches_contract(counts):
     assert not extras, f"heartbeat payload added off-contract fields: {extras}"
 
 
-def test_opt_out_disclosure_names_every_field_the_minimal_ping_sends(monkeypatch):
-    """The log line an operator reads after opting out must not understate
-    what still leaves the install."""
+def test_opt_out_disclosure_says_nothing_is_sent(monkeypatch):
     from structlog.testing import capture_logs
 
     from tfc.deployment_telemetry import sender
@@ -437,7 +472,5 @@ def test_opt_out_disclosure_names_every_field_the_minimal_ping_sends(monkeypatch
         sender._log_disclosure()
 
     (record,) = [r for r in records if r["event"] == "deployment_telemetry_disclosure"]
-    sent = set(build_minimal_registration_payload(uuid4()))
-    # schema_version and telemetry_disabled describe the ping, not the install.
-    for field in sent - {"schema_version", "telemetry_disabled"}:
-        assert field.replace("_", " ") in record["sends"], field
+    assert record["mode"] == "opt_out"
+    assert record["sends"] == "nothing"

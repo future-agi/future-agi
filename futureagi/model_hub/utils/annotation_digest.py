@@ -1,7 +1,7 @@
 """Annotation queue digest emails — two cadences:
 
 - **Realtime (every 15min cron, throttled to max 1/hour/user/track):**
-  fires when new items have been assigned (annotator) or completed-pending-
+  fires when new items have been assigned (annotator) or submitted for
   review (reviewer/manager) since the user's ``last_realtime_digest_at``.
 
 - **Daily (hourly cron, fires per user-local 9am):** current-state snapshot
@@ -23,16 +23,21 @@ from django.contrib.auth import get_user_model
 from django.db.models import Count, Exists, Min, OuterRef, Q
 from django.utils import timezone
 
+from accounts.models.organization_membership import OrganizationMembership
 from model_hub.models.annotation_queues import (
     AnnotationNotificationState,
+    AnnotationQueue,
     AnnotationQueueAnnotator,
     QueueItem,
     annotation_queue_role_q,
+    annotation_queues_in_user_scope_q,
+    user_has_annotation_queue_admin_access,
 )
 from model_hub.models.choices import (
     AnnotatorRole,
     QueueItemStatus,
 )
+from tfc.routers import primary_required
 from tfc.utils.email import email_helper
 from tfc.utils.email_unsubscribe import ANNOTATION_DIGEST
 
@@ -55,6 +60,7 @@ DAILY_MIN_GAP = timedelta(hours=12)
 # ---------------------------------------------------------------------------
 
 
+@primary_required
 def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str, dict]:
     """Return ``{queue_id: {queue, count, oldest}}`` for items assigned to ``user``.
 
@@ -63,10 +69,16 @@ def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str
     realtime delta track). When ``since`` is None we return the current
     state (used for daily digest).
     """
-    qs = QueueItem.objects.filter(
-        deleted=False,
-        queue__deleted=False,
-    ).exclude(status=QueueItemStatus.COMPLETED.value)
+    # Only queues the user is still an active member of: someone removed from
+    # the organization or workspace keeps old assignments but gets no digest.
+    qs = (
+        QueueItem.objects.filter(
+            deleted=False,
+            queue__deleted=False,
+        )
+        .filter(annotation_queues_in_user_scope_q(user, "queue"))
+        .exclude(status=QueueItemStatus.COMPLETED.value)
+    )
 
     # Match either single-assignee FK or multi-assignee M2M.
     qs = qs.filter(Q(assigned_to=user) | Q(assigned_users=user)).distinct()
@@ -79,11 +91,12 @@ def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str
         # delta may include slightly older rows on first run.
         qs = qs.filter(created_at__gt=since)
 
-    aggregated = (
+    aggregated = list(
         qs.values("queue_id", "queue__name")
         .annotate(count=Count("id"), oldest=Min("created_at"))
         .order_by("-count")
     )
+    workable = _queues_user_can_annotate(user, {row["queue_id"] for row in aggregated})
     return {
         str(row["queue_id"]): {
             "queue_id": str(row["queue_id"]),
@@ -92,14 +105,54 @@ def _annotator_pending_by_queue(user, since: datetime | None = None) -> dict[str
             "oldest_at": row["oldest"],
         }
         for row in aggregated
+        if row["queue_id"] in workable
     }
+
+
+def _queues_user_can_annotate(user, queue_ids) -> set:
+    """The ``queue_ids`` where ``user`` may still submit work: an annotator or
+    manager row on the queue, or org/workspace admin access to it.
+
+    Removing someone from a queue keeps their item assignments, so the
+    assignment alone does not make the work theirs.
+    """
+    if not queue_ids:
+        return set()
+    workable = set(
+        AnnotationQueueAnnotator.objects.filter(
+            annotation_queue_role_q(
+                AnnotatorRole.ANNOTATOR.value,
+                AnnotatorRole.MANAGER.value,
+            ),
+            user=user,
+            queue_id__in=queue_ids,
+            deleted=False,
+        ).values_list("queue_id", flat=True)
+    )
+    others = set(queue_ids) - workable
+    if others:
+        queues = AnnotationQueue.no_workspace_objects.select_related(
+            "organization", "workspace"
+        )
+        for queue in queues.filter(pk__in=others):
+            if user_has_annotation_queue_admin_access(queue, user):
+                workable.add(queue.pk)
+    return workable
 
 
 def _reviewer_pending_by_queue(user, since: datetime | None = None) -> dict[str, dict]:
     """Return ``{queue_id: {queue, count, oldest}}`` for review work."""
-    # Queues where the user can review: explicit reviewers and managers.
+    # Queues where the user can review: explicit reviewers and managers who
+    # are still active members of the queue's organization and workspace,
+    # scoped to queues that actually require review.
     review_queue_ids = list(
-        AnnotationQueueAnnotator.objects.filter(user=user, deleted=False)
+        AnnotationQueueAnnotator.objects.filter(
+            user=user,
+            deleted=False,
+            queue__deleted=False,
+            queue__requires_review=True,
+        )
+        .filter(annotation_queues_in_user_scope_q(user, "queue"))
         .filter(
             annotation_queue_role_q(
                 AnnotatorRole.REVIEWER.value,
@@ -112,19 +165,27 @@ def _reviewer_pending_by_queue(user, since: datetime | None = None) -> dict[str,
     if not review_queue_ids:
         return {}
 
-    # "Pending review" = items completed but not yet reviewed.
+    # "Pending review" = items awaiting review in requires_review queues.
+    # Completing an item in a Requires Review queue sets status=IN_PROGRESS
+    # and review_status="pending_review" (and preserves reviewed_at from any
+    # prior rejection on rework re-submissions).
     qs = QueueItem.objects.filter(
         deleted=False,
         queue__deleted=False,
+        queue__requires_review=True,
         queue_id__in=review_queue_ids,
-        status=QueueItemStatus.COMPLETED.value,
-        reviewed_at__isnull=True,
+        review_status="pending_review",
+    ).exclude(
+        status__in=[
+            QueueItemStatus.COMPLETED.value,
+            QueueItemStatus.SKIPPED.value,
+        ]
     )
 
     if since is not None:
-        # Use updated_at as a proxy for "moved into completed state" — when
-        # an annotator finishes an item the row updates. Slightly imprecise
-        # but avoids a join to the activity log.
+        # Use updated_at as a proxy for when the item entered pending_review —
+        # completing an item saves status, review_status and updated_at
+        # together.
         qs = qs.filter(updated_at__gt=since)
 
     aggregated = (
@@ -220,13 +281,24 @@ def _backend_url() -> str:
 
 def _digest_candidates():
     """Active users on any live queue, as annotator or manager, or with an
-    item assigned on one. PostgreSQL finds them, one row per user, instead of
-    loading every membership and queue item into Python."""
+    item assigned on one, who still hold an active membership of that queue's
+    organization. PostgreSQL finds them, one row per user, instead of loading
+    every membership and queue item into Python. The per-user bucket queries
+    apply the full workspace rule."""
+    active_org_ids = OrganizationMembership.no_workspace_objects.filter(
+        user=OuterRef(OuterRef("pk")), is_active=True
+    ).values("organization_id")
     on_a_queue = AnnotationQueueAnnotator.objects.filter(
-        user=OuterRef("pk"), deleted=False, queue__deleted=False
+        user=OuterRef("pk"),
+        deleted=False,
+        queue__deleted=False,
+        queue__organization__in=active_org_ids,
     )
     assigned = QueueItem.objects.filter(
-        assigned_to=OuterRef("pk"), deleted=False, queue__deleted=False
+        assigned_to=OuterRef("pk"),
+        deleted=False,
+        queue__deleted=False,
+        queue__organization__in=active_org_ids,
     )
     return User.objects.filter(is_active=True).filter(
         Exists(on_a_queue) | Exists(assigned)

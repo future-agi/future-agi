@@ -61,7 +61,9 @@ def load_auth_definitions():
         "_is_annotation_queue_role_scoped_write_path",
         "_is_workspace_write",
         "workspace_write_denied",
-        "_viewer_denied_action",
+        "_has_nul",
+        "_write_handler",
+        "_handler_text",
         "ViewerReadOnly",
         "_AccessTokenCache",
         "_cache_transport_category",
@@ -88,6 +90,7 @@ def load_auth_definitions():
     assert {node.targets[0].id for node in assignments} == constants
     namespace = {
         "BaseAuthentication": object,
+        "primary_required": lambda method: method,
         "PermissionDenied": PermissionDenied,
         "AuthenticationFailed": AuthenticationFailed,
         "DatabaseError": DatabaseError,
@@ -107,6 +110,7 @@ def load_auth_definitions():
         "timedelta": timedelta,
         "AuthTokenType": SimpleNamespace(ACCESS=SimpleNamespace(value="access")),
         "AuthTokenOrigin": SimpleNamespace(SAML="saml"),
+        "PASSWORD_RESET_ORIGIN": "password_reset",
         "validate_saml_credential": MagicMock(
             side_effect=AssertionError("unexpected SAML validation")
         ),
@@ -196,9 +200,10 @@ class WorkspaceDefaultPreferencesTests(unittest.TestCase):
             organization=self.org, organization_id=self.org.id
         )
         self.org_memberships.filter.return_value.exists.return_value = True
-        self.keys = MagicMock()
         self.tokens = MagicMock()
-        self.tokens.filter.return_value.exclude.return_value.update.return_value = 1
+        token_rows = self.tokens.filter.return_value
+        token_rows.exclude.return_value = token_rows
+        token_rows.update.return_value = 1
         self.cache = MagicMock()
         self.cache_entry = {
             "user": self.user,
@@ -213,7 +218,6 @@ class WorkspaceDefaultPreferencesTests(unittest.TestCase):
             ),
             WorkspaceMembership=SimpleNamespace(no_workspace_objects=self.memberships),
             Organization=SimpleNamespace(objects=self.orgs, DoesNotExist=DoesNotExist),
-            OrgApiKey=SimpleNamespace(objects=self.keys, DoesNotExist=DoesNotExist),
             AuthToken=SimpleNamespace(objects=self.tokens),
             cache=self.cache,
             decrypt_message=MagicMock(
@@ -358,39 +362,6 @@ class WorkspaceDefaultPreferencesTests(unittest.TestCase):
         )
         self.users.filter.assert_not_called()
 
-    def test_api_key_binding_precedes_headers_query_and_preference(self):
-        self.persisted_config = {"currentWorkspaceId": "a1"}
-        key = SimpleNamespace(
-            organization=self.org,
-            organization_id=self.org.id,
-            workspace=self.a2,
-            enabled=True,
-            is_expired=False,
-            type="user",
-            user=self.user,
-        )
-        self.keys.select_related.return_value.get.return_value = key
-        request = self.request(workspace="b1", query={"workspace_id": "a1"})
-        request.META = {}
-        request.headers.update(
-            {
-                "X-Organization-Id": "org-b",
-                "X-Api-Key": "synthetic-key",
-                "X-Secret-Key": "synthetic-secret",
-            }
-        )
-        self.assertEqual(self.auth.authenticate(request), (self.user, None))
-        self.assertIs(request.organization, self.org)
-        self.assertIs(request.workspace, self.a2)
-        self.users.filter.assert_not_called()
-        self.orgs.get.assert_not_called()
-        self.cache.get.assert_not_called()
-        self.keys.select_related.return_value.get.assert_called_once_with(
-            api_key="synthetic-key",
-            secret_key="synthetic-secret",
-            deleted=False,
-        )
-
     def test_unusable_persisted_preferences_use_only_active_own_membership(self):
         for preference in ("b1", "inactive", "denied", "missing", "malformed"):
             with self.subTest(preference=preference):
@@ -445,7 +416,7 @@ class WorkspaceDefaultPreferencesTests(unittest.TestCase):
             self.auth.authenticate(request)
         self.assertEqual(str(raised.exception), "synthetic viewer refusal")
         self.assertEqual(raised.exception.code, "viewer_read_only")
-        self.ns["viewer_denied_message"].assert_called_once_with(None)
+        self.ns["viewer_denied_message"].assert_called_once_with(None, None)
         self.context.assert_not_called()
 
     def test_viewer_read_allowed_without_write_access(self):

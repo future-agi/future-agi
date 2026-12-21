@@ -1,5 +1,6 @@
 eval_id: 152
 name: readability_score
+display_name: "Readability Score"
 description: Computes Flesch-Kincaid readability metrics. Returns a normalized score (0-1) based on Flesch Reading Ease. Higher
   scores indicate more readable text. Also reports grade level.
 criteria: Measures text readability using syllable, word, and sentence counts via the Flesch-Kincaid formula.

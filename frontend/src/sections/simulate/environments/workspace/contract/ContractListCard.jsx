@@ -62,7 +62,7 @@ function RowActions({ label, blockedReason, onEdit, onRemove }) {
             disabled={blocked}
             onClick={onClick}
           >
-            <Iconify icon={icon} width={16} />
+            <Iconify icon={icon} width={14} />
           </IconButton>
         </span>
       </Tooltip>
@@ -123,7 +123,7 @@ export default function ContractListCard({
               size="small"
               disabled={blocked}
               onClick={onAdd}
-              startIcon={<Iconify icon="solar:add-circle-linear" width={16} />}
+              startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
               sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
             >
               {list.add}

@@ -2,27 +2,17 @@ import {
   BINDING_MODE_LABELS,
   displayText,
   readable,
-  shortDigest,
 } from "src/pages/dashboard/harness/harnessShared";
 
 export const bindingModeLabel = (mode) =>
   BINDING_MODE_LABELS[mode] || readable(displayText(mode));
 
-// One line for the workspace header: what the next run is pinned to.
+// One line for the workspace header: the agent the next run tests. The suite and binding
+// digests are in the composition panel.
 export const compositionSummary = (composition) => {
-  if (!composition) return "";
-  const agent = composition.agent || {};
-  const suite = composition.suite || {};
-  const binding = composition.binding || {};
-  return [
-    [agent.name, agent.version_name].filter(Boolean).join(" "),
-    `suite ${suite.name || ""} ${shortDigest(suite.digest)}`
-      .replace(/\s+/g, " ")
-      .trim(),
-    `${bindingModeLabel(binding.mode)} binding ${shortDigest(binding.digest)}`.trim(),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const agent = composition?.agent || {};
+  const name = [agent.name, agent.version_name].filter(Boolean).join(" ");
+  return name ? `Tests ${name}` : "";
 };
 
 // One row per agent tool the clone exposes: its admission and where the binding sends it.

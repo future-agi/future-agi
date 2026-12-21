@@ -94,6 +94,7 @@ def tenancy(ch_tables):
         stored_message=None,
         session_id=None,
         start=START,
+        version=1,
     ):
         row = {
             "project_id": uuid.UUID(project_id),
@@ -108,7 +109,7 @@ def tenancy(ch_tables):
             "input": preview,
             "output": "ok",
             "is_deleted": 0,
-            "_version": 1,
+            "_version": version,
         }
         if session_id is not None:
             row["trace_session_id"] = uuid.UUID(session_id)
@@ -417,3 +418,92 @@ def test_batched_session_reads_return_only_the_requested_project(tenancy):
         shared_trace: naive(later),
         foreign_trace: None,
     }
+
+
+def test_a_span_that_left_the_session_is_not_brought_back_by_another_project(tenancy):
+    """The membership read's outer FINAL predicate is pinned to the project.
+
+    The project's own span of a shared trace id first belonged to the session,
+    then a newer version moved it out. Another organization's span of the same
+    trace id still carries the session. The candidate subquery reads without
+    FINAL, so it still finds the trace through the old version; only the outer
+    read's project pin keeps the other project's span from answering for it."""
+    reader, insert_span = tenancy
+    scratch = reader._client
+
+    class _AliasedScratch:
+        """The membership read qualifies columns with ``spans.``; keep that
+        name on the scratch copy."""
+
+        def query(self, sql, parameters=None, settings=None):
+            sql = sql.replace(
+                "FROM spans FINAL", f"FROM {scratch._spans} AS spans FINAL"
+            )
+            return scratch.query(sql, parameters=parameters, settings=settings)
+
+        def close(self):
+            return None
+
+    reader._client = _AliasedScratch()
+    own = str(uuid.uuid4())
+    session, elsewhere, trace = (str(uuid.uuid4()) for _ in range(3))
+
+    insert_span(
+        own,
+        OWN_ORG,
+        trace_id=trace,
+        span_id="own-moved",
+        preview="own",
+        session_id=session,
+        version=1,
+    )
+    insert_span(
+        own,
+        OWN_ORG,
+        trace_id=trace,
+        span_id="own-moved",
+        preview="own",
+        session_id=elsewhere,
+        version=2,
+    )
+    insert_span(
+        FOREIGN,
+        FOREIGN_ORG,
+        trace_id=trace,
+        span_id="foreign-kept",
+        preview="foreign",
+        session_id=session,
+    )
+
+    assert reader.session_trace_ids_map(own, [session]) == {session: []}
+    assert reader.session_trace_ids_map(own, [elsewhere]) == {elsewhere: [trace]}
+    assert reader.session_trace_ids_map(FOREIGN, [session]) == {session: [trace]}
+
+
+# Text-level on purpose: while the outer pin holds, no query result can show the subquery pin.
+def test_both_membership_reads_carry_the_project_pin():
+    """The candidate subquery's own project predicate cannot change the answer:
+    every span the outer read accepts has a raw session id in the alias set, so
+    the outer pin already decides membership. It bounds what the subquery reads.
+    Assert the statement keeps both pins, on every batch."""
+    from types import SimpleNamespace
+
+    project = str(uuid.uuid4())
+    sessions = [str(uuid.uuid4()) for _ in range(3)]
+    seen = []
+
+    class Client:
+        def query(self, sql, parameters=None, settings=None):
+            seen.append((sql, parameters))
+            return SimpleNamespace(result_rows=[])
+
+    reader = CHSpanReader.__new__(CHSpanReader)
+    reader._client = Client()
+    reader.session_trace_ids_map(project, sessions)
+
+    membership = [(sql, p) for sql, p in seen if "FROM spans FINAL" in sql]
+    assert membership, "no membership statement was sent"
+    for sql, params in membership:
+        assert "WHERE spans.project_id = %(p)s" in sql
+        assert "WHERE project_id = %(p)s AND trace_session_id IN %(aliases)s" in sql
+        assert params["p"] == project

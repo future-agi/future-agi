@@ -55,6 +55,7 @@ class Seeded:
     registered: list[str] = field(default_factory=list)
     present: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)
+    locked: list[str] = field(default_factory=list)
 
 
 def pinned(path: Path = PINNED) -> dict[str, Any]:
@@ -91,6 +92,7 @@ def pinned(path: Path = PINNED) -> dict[str, Any]:
             and _DIGEST.fullmatch(entry["environment"])
             and isinstance(entry.get("suite"), str)
             and _DIGEST.fullmatch(entry["suite"])
+            and entry.get("split_schema") in (None, "futureagi.ready-splits.v1")
         ):
             raise ReadyEnvironmentError(f"{path.name} has an invalid entry: {entry!r}")
         if entry["name"] in names:
@@ -183,6 +185,7 @@ def seed(
     path: Path = PINNED,
     *,
     fetch: Callable[..., bytes] | None = None,
+    lock_releases: bool = False,
 ) -> Seeded:
     """Register every pinned ready environment not registered yet. One that fails is reported
     and the rest still register, except that once the download host cannot be reached the
@@ -195,6 +198,8 @@ def seed(
         name = entry["name"]
         if registered(entry):
             seeded.present.append(name)
+            if lock_releases:
+                _lock_registered(entry, seeded)
             continue
         if unreachable is not None:
             seeded.failed[name] = f"not tried: {unreachable}"
@@ -219,4 +224,26 @@ def seed(
             seeded.failed[name] = reason
             continue
         seeded.registered.append(name)
+        if lock_releases:
+            _lock_registered(entry, seeded)
     return seeded
+
+
+def _lock_registered(entry: dict[str, Any], seeded: Seeded) -> None:
+    """Explicit publication/backfill: reverify stored archives, never fabricate proof."""
+    from simulate.services.harness_release_locks import lock_release
+
+    try:
+        suite = HarnessSuiteRelease._base_manager.select_related("environment").get(
+            organization=None,
+            digest=entry["suite"],
+            environment__digest=entry["environment"],
+        )
+        lock_release(suite, require_declared=entry.get("split_schema") is not None)
+        seeded.locked.append(entry["name"])
+    except Exception as exc:  # noqa: BLE001 - report each publication failure
+        seeded.failed[entry["name"]] = (
+            f"{exc.code}: {exc.message}"
+            if isinstance(exc, HostedHarnessError)
+            else str(exc)
+        )

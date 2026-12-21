@@ -22,7 +22,7 @@ from tracer.models.trace import Trace
 from tracer.utils.otel import bulk_convert_otel_spans_to_observation_spans
 from tracer.utils.trace_ingestion import (
     _bulk_insert_observation_spans,
-    _bulk_update_traces,
+    _bulk_update_traces_for_parsed_spans,
     _fetch_or_create_traces,
     _fetch_prompt_versions,
     _parse_otel_request,
@@ -197,7 +197,9 @@ def ingest_payload_sync(payload, organization_id, user_id, workspace_id=None):
         organization_id,
     )
     _bulk_insert_observation_spans(observation_spans)
-    _bulk_update_traces(traces_to_update, all_traces)
+    _bulk_update_traces_for_parsed_spans(
+        parsed_data_list, traces_to_update, all_traces, all_sessions
+    )
 
     return parsed_data_list
 

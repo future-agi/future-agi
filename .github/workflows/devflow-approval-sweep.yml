@@ -9,7 +9,9 @@ name: Devflow approval sweep
 # APPROVAL_MODE devflow or observe. See .github/scripts/devflow_approval.py.
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # Every ten minutes from :09: off :00/:30, the reviewer sweep's :x4 and
+    # the fixed daily and weekly slots.
+    - cron: "9-59/10 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -61,4 +63,5 @@ jobs:
           APPROVAL_MODE: ${{ vars.APPROVAL_MODE }}
           APPROVAL_MODE_TIGHT: ${{ vars.APPROVAL_MODE_TIGHT }}
           DEVFLOW_APPROVER_BOT: ${{ vars.DEVFLOW_APPROVER_BOT }}
+          AUTO_APPROVE_LOGINS: ${{ vars.AUTO_APPROVE_LOGINS }}
         run: python3 -I .github/scripts/devflow_approval.py --repo "$REPO" --sweep --mode "$APPROVAL_MODE"

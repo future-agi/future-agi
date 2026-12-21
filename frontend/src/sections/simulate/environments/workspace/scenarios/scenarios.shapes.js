@@ -35,6 +35,7 @@ export const SCENARIO_SHAPE = PropTypes.shape({
   turns: PropTypes.number,
   critical: PropTypes.bool,
   persona: PERSONA_SHAPE,
+  surfaceTask: PropTypes.object,
   subTasks: PropTypes.arrayOf(SUB_TASK_SHAPE),
   callActors: PropTypes.arrayOf(
     PropTypes.shape({
@@ -103,6 +104,7 @@ export const ENV_SHAPE = PropTypes.shape({
     PropTypes.shape({ name: PropTypes.string, desc: PropTypes.string }),
   ),
   rules: PropTypes.arrayOf(PropTypes.string),
+  worldSurface: PropTypes.object,
 });
 
 // Only the slice this tab reads. The full workspace env-state shape lands with

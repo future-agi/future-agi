@@ -148,6 +148,12 @@ def normalize_function_params(
     return normalized
 
 
+def valid_binding_config_shape(config) -> bool:
+    return config is None or (
+        isinstance(config, dict) and isinstance(config.get("run_config", {}), dict)
+    )
+
+
 def normalize_eval_runtime_config(
     template_config: dict | None, runtime_config: dict | None
 ):
@@ -168,6 +174,16 @@ def normalize_eval_runtime_config(
     return normalized_config
 
 
+def _unwrap_schema_scalar(value):
+    if (
+        isinstance(value, dict)
+        and "default" in value
+        and ("type" in value or len(value) <= 3)
+    ):
+        return value.get("default")
+    return value
+
+
 def merge_code_eval_kwargs(
     mapped_kwargs: dict,
     eval_template,
@@ -175,9 +191,34 @@ def merge_code_eval_kwargs(
 ) -> dict:
     if getattr(eval_template, "eval_type", "") != "code":
         return mapped_kwargs
+
+    template_config = getattr(eval_template, "config", None) or {}
+    template_inner = (
+        template_config.get("config") if isinstance(template_config, dict) else None
+    ) or {}
+    binding_inner = (
+        (binding_config or {}).get("config")
+        if isinstance(binding_config, dict)
+        else None
+    ) or {}
+
+    if isinstance(template_inner, dict):
+        for key, spec in template_inner.items():
+            if key in mapped_kwargs or not isinstance(spec, dict):
+                continue
+            if isinstance(binding_inner, dict) and key in binding_inner:
+                val = _unwrap_schema_scalar(binding_inner[key])
+            else:
+                val = spec.get("default")
+            if val is not None:
+                mapped_kwargs[key] = val
+
     params = (binding_config or {}).get("params") or {}
     if isinstance(params, dict) and params:
-        mapped_kwargs.update(params)
+        for key, val in params.items():
+            unwrapped = _unwrap_schema_scalar(val)
+            if unwrapped is not None:
+                mapped_kwargs[key] = unwrapped
     return mapped_kwargs
 
 

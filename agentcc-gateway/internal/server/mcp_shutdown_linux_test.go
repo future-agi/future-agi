@@ -22,6 +22,8 @@ func serverWithStdioFixture(t *testing.T, cfg *config.Config) (*Server, int) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "fixture.pid")
 	cfg.MCP.Enabled = true
+	cfg.MCP.Stdio.Enabled = true
+	cfg.MCP.Stdio.Grace = 200 * time.Millisecond
 	cfg.MCP.Servers = map[string]config.MCPServerConfig{"fixture": {
 		Transport: "stdio", Command: os.Args[0], Args: []string{"-test.run=^TestShutdownStdioFixture$", "--", pidFile},
 	}}

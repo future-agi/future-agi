@@ -62,7 +62,7 @@ export default function ErrorSeverityBadge({
         />
         <Typography
           sx={{
-            fontSize: "12px",
+            fontSize: "11px",
             fontWeight: 500,
             color: cfg.text,
             lineHeight: 1,

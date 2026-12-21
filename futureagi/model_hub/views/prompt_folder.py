@@ -13,8 +13,9 @@ from model_hub.serializers.prompt_folder import (
     PromptFolderListResponseSerializer,
     PromptFolderSerializer,
 )
+from model_hub.services.prompt_actor import acting_as, request_actor
+from model_hub.services.prompt_label import release_prompts
 from model_hub.utils.workspace_scope import (
-    request_organization,
     request_workspace_filter,
 )
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema
@@ -38,7 +39,9 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         )
 
     def get_queryset(self):
-        organization = request_organization(self.request)
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return PromptFolder.no_workspace_objects.none()
         custom_scope = models.Q(organization=organization) & request_workspace_filter(
             self.request
         )
@@ -178,13 +181,17 @@ class PromptFolderViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         prompt_template_ids = list(prompt_templates.values_list("id", flat=True))
 
         if prompt_template_ids:
-            PromptVersion.objects.filter(
-                original_template_id__in=prompt_template_ids
-            ).update(
-                deleted=True,
-                deleted_at=now,
-            )
-            prompt_templates.update(deleted=True, deleted_at=now)
+            with transaction.atomic(), acting_as(request_actor(self.request)):
+                # The one writer locks the prompts and their versions, then releases each prompt's labels (one
+                # version_deleted webhook event per label), before the rows are soft-deleted in bulk.
+                release_prompts(prompt_template_ids)
+                PromptVersion.objects.filter(
+                    original_template_id__in=prompt_template_ids
+                ).update(
+                    deleted=True,
+                    deleted_at=now,
+                )
+                prompt_templates.update(deleted=True, deleted_at=now)
 
         instance.deleted = True
         instance.deleted_at = now

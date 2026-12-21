@@ -295,10 +295,10 @@ export const computeSankeyLayout = (graphData) => {
     }
   });
 
-  // Agent Path is a path-style Sankey presentation. Prefer a producer-recorded
-  // execution projection when one exists; current telemetry publishes exact
-  // parent-child topology only, so retain the feature by rendering that exact
-  // hierarchy without inventing sibling order or chronological transitions.
+  // Agent Path is a path-style Sankey presentation. Prefer the producer's
+  // `path_edges` (adjacent siblings in observed start order) when non-empty;
+  // otherwise render the exact parent-child hierarchy rather than inventing an
+  // order in the browser.
 
   const nodeMap = new Map();
   graphData.nodes.forEach((n) => {

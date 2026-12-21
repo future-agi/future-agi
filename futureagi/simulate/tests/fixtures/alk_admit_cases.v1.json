@@ -1,0 +1,852 @@
+{
+  "schema_version": 1,
+  "native_pythons": [
+    "3.11",
+    "3.12",
+    "3.13",
+    "3.14"
+  ],
+  "node_lockfile_options": [
+    "use_committed",
+    "ignore_and_resolve"
+  ],
+  "max_python_extras": 8,
+  "max_python_extra_chars": 40,
+  "max_entrypoint_options": 8,
+  "entrypoint_extensions": [
+    ".py",
+    ".js",
+    ".mjs",
+    ".ts"
+  ],
+  "callback_entrypoint_regex": "^[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*:[A-Za-z_][A-Za-z0-9_]*$",
+  "cases": [
+    {
+      "id": "env_secret_with_verified_evidence",
+      "expect_admit": true,
+      "files": {
+        "trip_planner/tools.py": "import os\n\ndef fetch():\n    return os.environ['AMAP_API_KEY']\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "AMAP_API_KEY"
+        ],
+        "evidence": [
+          {
+            "path": "trip_planner/tools.py",
+            "line": 4
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "AMAP_API_KEY",
+        "secret": true,
+        "options": [],
+        "evidence": [
+          {
+            "path": "trip_planner/tools.py",
+            "line": 4
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_non_secret_with_verified_evidence",
+      "expect_admit": true,
+      "files": {
+        "app/config.py": "import os\nREGION = os.getenv('APP_REGION')\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 2
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 2
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_missing_empty_evidence",
+      "expect_admit": false,
+      "files": {
+        "app/config.py": "import os\nREGION = os.getenv('APP_REGION')\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_evidence_file_missing_in_source",
+      "expect_admit": false,
+      "files": {
+        "app/config.py": "import os\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "app/missing.py",
+            "line": 1
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "app/missing.py",
+            "line": 1
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_evidence_line_without_read",
+      "expect_admit": false,
+      "files": {
+        "app/config.py": "x = 1\ny = 2\nz = 3\nw = 4\nimport os\nREGION = os.getenv('APP_REGION')\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 1
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 1
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_denylisted_name",
+      "expect_admit": false,
+      "files": {
+        "app/config.py": "import os\nVAL = os.environ['PATH']\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "PATH"
+        ],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 2
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "PATH",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 2
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "entrypoint_python_files",
+      "expect_admit": true,
+      "files": {
+        "main_server.py": "print('server')\n",
+        "main_cli.py": "print('cli')\n"
+      },
+      "reason": {
+        "code": "generated_runtime_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "main_server.py",
+          "main_cli.py"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "main_cli.py",
+          "main_server.py"
+        ],
+        "evidence": [],
+        "reason_code": "generated_runtime_entrypoint_ambiguous"
+      }
+    },
+    {
+      "id": "entrypoint_pyproject_scripts",
+      "expect_admit": true,
+      "files": {
+        "pyproject.toml": "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n[project.scripts]\nserver = \"demo:server\"\ncli = \"demo:cli\"\n"
+      },
+      "reason": {
+        "code": "generated_runtime_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "server",
+          "cli"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "cli",
+          "server"
+        ],
+        "evidence": [],
+        "reason_code": "generated_runtime_entrypoint_ambiguous"
+      }
+    },
+    {
+      "id": "entrypoint_callback_module_fn",
+      "expect_admit": true,
+      "files": {
+        "app_a.py": "def agent_callback(msg):\n    return msg\n",
+        "pkg/app_b.py": "async def agent_callback(msg):\n    return msg\n"
+      },
+      "reason": {
+        "code": "callback_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "pkg.app_b:agent_callback",
+          "app_a:agent_callback"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "app_a:agent_callback",
+          "pkg.app_b:agent_callback"
+        ],
+        "evidence": [],
+        "reason_code": "callback_entrypoint_ambiguous"
+      }
+    },
+    {
+      "id": "entrypoint_callback_missing_file",
+      "expect_admit": false,
+      "files": {
+        "app_a.py": "def agent_callback(msg):\n    return msg\n"
+      },
+      "reason": {
+        "code": "callback_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "app_a:agent_callback",
+          "ghost_mod:agent_callback"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "app_a:agent_callback",
+          "ghost_mod:agent_callback"
+        ],
+        "evidence": [],
+        "reason_code": "callback_entrypoint_ambiguous"
+      }
+    },
+    {
+      "id": "entrypoint_callback_missing_fn",
+      "expect_admit": false,
+      "files": {
+        "app_a.py": "def agent_callback(msg):\n    return msg\n",
+        "app_b.py": "def other_helper(msg):\n    return msg\n"
+      },
+      "reason": {
+        "code": "callback_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "app_a:agent_callback",
+          "app_b:agent_callback"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "app_a:agent_callback",
+          "app_b:agent_callback"
+        ],
+        "evidence": [],
+        "reason_code": "callback_entrypoint_ambiguous"
+      }
+    },
+    {
+      "id": "entrypoint_single_option_rejected",
+      "expect_admit": false,
+      "files": {
+        "main_cli.py": "print('cli')\n"
+      },
+      "reason": {
+        "code": "generated_runtime_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "main_cli.py"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "main_cli.py"
+        ],
+        "evidence": [],
+        "reason_code": "generated_runtime_entrypoint_ambiguous"
+      }
+    },
+    {
+      "id": "override_node_lockfile",
+      "expect_admit": true,
+      "files": {
+        "package.json": "{\"name\":\"demo\"}\n"
+      },
+      "reason": {
+        "code": "npm_lockfile_out_of_sync",
+        "owner": "source",
+        "candidates": [],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_build_override",
+        "subject": "node_lockfile",
+        "secret": false,
+        "options": [
+          "use_committed",
+          "ignore_and_resolve"
+        ],
+        "evidence": [],
+        "reason_code": "npm_lockfile_out_of_sync"
+      }
+    },
+    {
+      "id": "override_python_version",
+      "expect_admit": true,
+      "files": {
+        "pyproject.toml": "[project]\nname = \"demo\"\nrequires-python = \"==3.8.*\"\n"
+      },
+      "reason": {
+        "code": "python_version_unsupported",
+        "owner": "source",
+        "candidates": [],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_build_override",
+        "subject": "python_version",
+        "secret": false,
+        "options": [
+          "3.11",
+          "3.12",
+          "3.13",
+          "3.14"
+        ],
+        "evidence": [],
+        "reason_code": "python_version_unsupported"
+      }
+    },
+    {
+      "id": "override_python_extras",
+      "expect_admit": true,
+      "files": {
+        "pyproject.toml": "[project]\nname = \"demo\"\n[project.optional-dependencies]\nvoice = [\"httpx\"]\nmcp = [\"anyio\"]\n"
+      },
+      "reason": {
+        "code": "generated_runtime_extra_omitted",
+        "owner": "source",
+        "candidates": [
+          "voice"
+        ],
+        "evidence": [
+          {
+            "path": "pyproject.toml",
+            "line": 4
+          }
+        ]
+      },
+      "request": {
+        "type": "choose_build_override",
+        "subject": "python_extras",
+        "secret": false,
+        "options": [
+          "mcp",
+          "voice"
+        ],
+        "evidence": [
+          {
+            "path": "pyproject.toml",
+            "line": 4
+          }
+        ],
+        "reason_code": "generated_runtime_extra_omitted"
+      }
+    },
+    {
+      "id": "override_python_extras_caps_at_8",
+      "expect_admit": true,
+      "files": {
+        "pyproject.toml": "[project]\nname = \"demo\"\n[project.optional-dependencies]\ne01 = [\"httpx\"]\ne02 = [\"httpx\"]\ne03 = [\"httpx\"]\ne04 = [\"httpx\"]\ne05 = [\"httpx\"]\ne06 = [\"httpx\"]\ne07 = [\"httpx\"]\ne08 = [\"httpx\"]\ne09 = [\"httpx\"]\ne10 = [\"httpx\"]\n"
+      },
+      "reason": {
+        "code": "generated_runtime_extra_omitted",
+        "owner": "source",
+        "candidates": [
+          "e01"
+        ],
+        "evidence": [
+          {
+            "path": "pyproject.toml",
+            "line": 4
+          }
+        ]
+      },
+      "request": {
+        "type": "choose_build_override",
+        "subject": "python_extras",
+        "secret": false,
+        "options": [
+          "e01",
+          "e02",
+          "e03",
+          "e04",
+          "e05",
+          "e06",
+          "e07",
+          "e08"
+        ],
+        "evidence": [
+          {
+            "path": "pyproject.toml",
+            "line": 4
+          }
+        ],
+        "reason_code": "generated_runtime_extra_omitted"
+      }
+    },
+    {
+      "id": "override_python_extras_none_declared",
+      "expect_admit": false,
+      "files": {
+        "pyproject.toml": "[project]\nname = \"demo\"\n"
+      },
+      "reason": {
+        "code": "generated_runtime_extra_omitted",
+        "owner": "source",
+        "candidates": [
+          "voice"
+        ],
+        "evidence": [
+          {
+            "path": "pyproject.toml",
+            "line": 1
+          }
+        ]
+      },
+      "request": {
+        "type": "choose_build_override",
+        "subject": "python_extras",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "pyproject.toml",
+            "line": 1
+          }
+        ],
+        "reason_code": "generated_runtime_extra_omitted"
+      }
+    },
+    {
+      "id": "env_read_in_docstring_rejected",
+      "expect_admit": false,
+      "files": {
+        "app/config.py": "\"\"\"Example: os.environ['APP_REGION']\"\"\"\nX = 1\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 1
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 1
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_read_in_tight_python_comment_rejected",
+      "expect_admit": false,
+      "files": {
+        "app/config.py": "x = 1#os.environ['APP_REGION']\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 1
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "app/config.py",
+            "line": 1
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_read_in_tight_js_comment_rejected",
+      "expect_admit": false,
+      "files": {
+        "app/index.js": "go();//process.env.APP_REGION\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "app/index.js",
+            "line": 1
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "app/index.js",
+            "line": 1
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_read_js_space_before_bracket_rejected",
+      "expect_admit": false,
+      "files": {
+        "app/index.js": "const r = process.env ['APP_REGION'];\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "app/index.js",
+            "line": 1
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "app/index.js",
+            "line": 1
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_read_in_node_modules_rejected",
+      "expect_admit": false,
+      "files": {
+        "node_modules/pkg/index.js": "const r = process.env.APP_REGION;\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "node_modules/pkg/index.js",
+            "line": 1
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "node_modules/pkg/index.js",
+            "line": 1
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_evidence_dot_slash_path_rejected",
+      "expect_admit": false,
+      "files": {
+        "app/config.py": "import os\nREGION = os.getenv('APP_REGION')\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "./app/config.py",
+            "line": 2
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "./app/config.py",
+            "line": 2
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "env_evidence_work_prefix_rejected",
+      "expect_admit": false,
+      "files": {
+        "work/config.py": "import os\nREGION = os.getenv('APP_REGION')\n"
+      },
+      "reason": {
+        "code": "runtime_env_var_missing",
+        "owner": "source",
+        "candidates": [
+          "APP_REGION"
+        ],
+        "evidence": [
+          {
+            "path": "work/config.py",
+            "line": 2
+          }
+        ]
+      },
+      "request": {
+        "type": "supply_missing_env_var",
+        "subject": "APP_REGION",
+        "secret": false,
+        "options": [],
+        "evidence": [
+          {
+            "path": "work/config.py",
+            "line": 2
+          }
+        ],
+        "reason_code": "runtime_env_var_missing"
+      }
+    },
+    {
+      "id": "entrypoint_in_venv_rejected",
+      "expect_admit": false,
+      "files": {
+        "main_cli.py": "print('cli')\n",
+        "venv/main_server.py": "print('server')\n"
+      },
+      "reason": {
+        "code": "generated_runtime_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "main_cli.py",
+          "venv/main_server.py"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "main_cli.py",
+          "venv/main_server.py"
+        ],
+        "evidence": [],
+        "reason_code": "generated_runtime_entrypoint_ambiguous"
+      }
+    },
+    {
+      "id": "entrypoint_callback_docstring_def_rejected",
+      "expect_admit": false,
+      "files": {
+        "app_a.py": "def agent_callback(msg):\n    return msg\n",
+        "app_b.py": "\"\"\"\ndef agent_callback(msg):\n    return msg\n\"\"\"\n"
+      },
+      "reason": {
+        "code": "callback_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "app_a:agent_callback",
+          "app_b:agent_callback"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "app_a:agent_callback",
+          "app_b:agent_callback"
+        ],
+        "evidence": [],
+        "reason_code": "callback_entrypoint_ambiguous"
+      }
+    },
+    {
+      "id": "entrypoint_callback_class_method_rejected",
+      "expect_admit": false,
+      "files": {
+        "app_a.py": "def agent_callback(msg):\n    return msg\n",
+        "app_b.py": "class Bot:\n    def agent_callback(self, msg):\n        return msg\n"
+      },
+      "reason": {
+        "code": "callback_entrypoint_ambiguous",
+        "owner": "source",
+        "candidates": [
+          "app_a:agent_callback",
+          "app_b:agent_callback"
+        ],
+        "evidence": []
+      },
+      "request": {
+        "type": "choose_entrypoint",
+        "subject": "entrypoint",
+        "secret": false,
+        "options": [
+          "app_a:agent_callback",
+          "app_b:agent_callback"
+        ],
+        "evidence": [],
+        "reason_code": "callback_entrypoint_ambiguous"
+      }
+    }
+  ]
+}

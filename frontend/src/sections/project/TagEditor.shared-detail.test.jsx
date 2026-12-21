@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { apiPath } from "src/api/contracts/api-surface";
+import { enqueueSnackbar } from "notistack";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import TagEditor from "./TagEditor";
 
@@ -179,37 +180,36 @@ describe("TagEditor shares the project detail request", () => {
     expect(detailGets()).toHaveLength(2);
   });
 
-  it("keeps the page's first project detail read when tags change before it lands", async () => {
+  it("keeps the page's first project detail read and blocks edits until it lands", async () => {
     const pending = deferred();
     detailAnswers.push(() => pending.promise);
-    axiosMock.patch.mockImplementation(() => deferred().promise);
     const { container } = renderHeader();
     await waitFor(() => expect(detailGets()).toHaveLength(1));
 
-    // The editor's clickable area is its first Box; the probe is a plain div.
-    fireEvent.click(container.querySelector(".MuiBox-root"));
-    const input = await screen.findByPlaceholderText(
-      "Type new tag and press Enter",
-    );
-    fireEvent.change(input, { target: { value: "beta" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    await waitFor(() => expect(axiosMock.patch).toHaveBeenCalledTimes(1));
+    // Until the read lands the editor has no tags to build on, so a save
+    // would replace the project's tags with only the new one: it is disabled.
+    const editArea = container.querySelector('[aria-label="Edit tags"]');
+    expect(editArea).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(editArea);
+    expect(
+      screen.queryByPlaceholderText("Type new tag and press Enter"),
+    ).toBeNull();
+    expect(axiosMock.patch).not.toHaveBeenCalled();
 
-    // The save is still in flight; the first read must not be cancelled.
     pending.resolve(detailResponse(["prod"]));
     await waitFor(() =>
       expect(screen.getByTestId("probe")).toHaveTextContent(
         "Checkout agent|observe|prod",
       ),
     );
+    expect(editArea).toHaveAttribute("aria-disabled", "false");
     expect(detailGets()).toHaveLength(1);
   });
 
   it("restores the project detail when saving tags fails", async () => {
-    detailAnswers.push(
-      async () => detailResponse(["prod"]),
-      async () => detailResponse(["prod"]),
-    );
+    detailAnswers.push(async () => detailResponse(["prod"]));
+    const refetch = deferred();
+    detailAnswers.push(() => refetch.promise);
     axiosMock.patch.mockRejectedValue(new Error("save failed"));
     renderHeader();
     await waitFor(() =>
@@ -227,14 +227,25 @@ describe("TagEditor shares the project detail request", () => {
     fireEvent.keyDown(input, { key: "Enter" });
 
     await waitFor(() => expect(axiosMock.patch).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(queryClient.isFetching({ queryKey: ["project-detail"] })).toBe(0),
-    );
-    expect(screen.getByTestId("probe")).toHaveTextContent(
+    // The follow-up read is still pending, so only onError's restore can
+    // have put the pre-save detail back.
+    await waitFor(() => expect(detailGets()).toHaveLength(2));
+    expect(screen.getByTestId("probe").textContent).toBe(
       "Checkout agent|observe|prod",
     );
     expect(
       queryClient.getQueryData(["project-detail", PROJECT_ID]).data,
     ).toEqual(before.data);
+    expect(enqueueSnackbar).toHaveBeenCalledWith("Failed to update tags", {
+      variant: "error",
+    });
+
+    refetch.resolve(detailResponse(["prod"]));
+    await waitFor(() =>
+      expect(queryClient.isFetching({ queryKey: ["project-detail"] })).toBe(0),
+    );
+    expect(screen.getByTestId("probe").textContent).toBe(
+      "Checkout agent|observe|prod",
+    );
   });
 });

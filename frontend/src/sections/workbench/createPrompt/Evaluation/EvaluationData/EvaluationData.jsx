@@ -1,5 +1,5 @@
 import { Box, useTheme } from "@mui/material";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import React, {
   useMemo,
@@ -16,12 +16,16 @@ import {
   getColumnConfig,
   calculateRowHeight,
   CELL_STATE,
+  isEvalStatusInProgress,
   isUnsavedRow,
+  markEvaluationCellRunning,
   mergeUnsavedRows,
+  normalizeEvaluationEntries,
+  restoreEvaluationCell,
 } from "../common";
 import { OriginTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import axios, { endpoints } from "src/utils/axios";
-import { isAuthFailCloseCode } from "../../common";
+import { authFailMessage, isAuthFailCloseCode } from "../../common";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router";
 import "src/components/VariableDrawer/grid.css";
@@ -53,10 +57,11 @@ const EvaluationData = () => {
   const [rows, setRows] = useState([]);
   const addRowTimeoutRef = useRef(null);
   const rowFocusTimeoutRef = useRef(null);
-  const promptStreamUrl = usePromptStreamUrl();
+  const getPromptStreamUrl = usePromptStreamUrl();
   const activeSocketsRef = useRef({});
+  const optimisticEvalCellsRef = useRef(new Map());
 
-  const { data: evaluationData } = useQuery({
+  const { data: evaluationData, dataUpdatedAt } = useQuery({
     queryKey: [
       "evaluations-workbench",
       showPrompts,
@@ -98,9 +103,7 @@ const EvaluationData = () => {
             .filter(Boolean),
         ];
         // check if anything is NotStarted or Running
-        isEvalIncomplete = mergedStatuses.some((status) =>
-          ["Running", "NotStarted", "Not Started"].includes(status),
-        );
+        isEvalIncomplete = mergedStatuses.some(isEvalStatusInProgress);
       }
 
       return isEvalIncomplete ? 5000 : false;
@@ -108,9 +111,12 @@ const EvaluationData = () => {
     refetchOnMount: "always",
     select: (data) => {
       const result = data?.data?.result;
+      if (!result) return result;
+      const normalizedResult = { ...result };
       for (let i = 0; i < versions.length; i++) {
         const element = versions[i];
-        const evalData = result[element] || {};
+        const evalData = result[element];
+        if (!evalData) continue;
         const {
           eval_output: evalOutput,
           eval_status: evalStatus,
@@ -119,59 +125,24 @@ const EvaluationData = () => {
 
         // Get the length of output array to determine how many dummy entries to create
         const outputLength = output?.length || 1;
-
-        // Iterate through each evaluation ID in evalOutput
-        Object.keys(evalOutput).forEach((evalId) => {
-          const outputArray = evalOutput[evalId];
-
-          // Check if the output array is empty or all entries are blank
-          if (!outputArray || outputArray.length === 0) {
-            // Get the status from evalStatus
-            const status = evalStatus[evalId];
-
-            if (status) {
-              // Add dummy status entries based on output length
-              evalOutput[evalId] = Array.from({ length: outputLength }, () => ({
-                status: status,
-                value: null,
-                output: null,
-                meta: {
-                  reason: `Status: ${status}`,
-                  failure: false,
-                },
-              }));
-            }
-          } else {
-            // Check if any entry in the array has blank/null values
-            outputArray.forEach((entry, index) => {
-              if (!entry.status && evalStatus[evalId]) {
-                outputArray[index] = {
-                  ...entry,
-                  status: evalStatus[evalId],
-                };
-              }
-            });
-          }
-        });
+        normalizedResult[element] = {
+          ...evalData,
+          eval_output: normalizeEvaluationEntries(
+            evalOutput,
+            evalStatus,
+            outputLength,
+          ),
+        };
       }
-      return result;
+      return normalizedResult;
     },
-    enabled: true,
+    // A new prompt (/create/new) has no backend template to evaluate yet.
+    enabled: Boolean(id) && id !== "new",
   });
 
-  const { mutate: runEval } = useRunEvalMutation(
+  const { mutateAsync: runEvalAsync } = useRunEvalMutation(
     id,
-    () => {
-      queryClient.invalidateQueries({
-        queryKey: [
-          "evaluations-workbench",
-          showPrompts,
-          showVariables,
-          id,
-          versions,
-        ],
-      });
-    },
+    undefined,
     "workbench",
   );
 
@@ -181,38 +152,68 @@ const EvaluationData = () => {
      * @param {Object} payload
      * @returns
      */
-    mutationFn: (payload) => {
+    mutationFn: async (payload) => {
       const { _runRowId, ...wirePayload } = payload;
-      return new Promise((resolve, reject) => {
-        if (!promptStreamUrl) {
-          reject(new Error("Stream URL not ready. Please try again."));
-          return;
+      // Compared versions are independent output cells, even on the same row.
+      const cellKey = JSON.stringify([_runRowId, wirePayload.version]);
+      const connection = new AbortController();
+      let socket;
+      let rejectRun;
+      const attempt = {
+        rowId: _runRowId,
+        close: () => {
+          connection.abort();
+          release();
+          rejectRun?.(new DOMException("Prompt run cancelled", "AbortError"));
+          socket?.close();
+        },
+      };
+      const isCurrent = () => activeSocketsRef.current[cellKey] === attempt;
+      const release = () => {
+        if (isCurrent()) delete activeSocketsRef.current[cellKey];
+      };
+      activeSocketsRef.current[cellKey]?.close();
+      activeSocketsRef.current[cellKey] = attempt;
+      try {
+        // Each cell attempt mints once; pending and live runs share an identity.
+        const promptStreamUrl = await getPromptStreamUrl(connection.signal);
+        if (connection.signal.aborted || !isCurrent()) {
+          throw new DOMException("Prompt run cancelled", "AbortError");
         }
-        // @ts-ignore
-        const socket = runPromptOverSocket({
-          url: promptStreamUrl,
-          payload: wirePayload,
-          onMessage: (data) => {
-            setWsData(data);
-            if (data?.streaming_status === "all_completed") {
-              resolve(data);
-            }
-          },
-          onError: (err) => {
-            activeSocketsRef.current[_runRowId]?.close();
-            delete activeSocketsRef.current[_runRowId];
-            reject(err);
-          },
-          onClose: (event) => {
-            if (isAuthFailCloseCode(event)) {
-              reject(new Error(event?.reason || "Permission denied"));
-            } else {
-              reject(new Error("Stream connection closed unexpectedly"));
-            }
-          },
+        return await new Promise((resolve, reject) => {
+          rejectRun = reject;
+          // @ts-ignore
+          socket = runPromptOverSocket({
+            url: promptStreamUrl,
+            payload: wirePayload,
+            onMessage: (data) => {
+              if (!isCurrent() || connection.signal.aborted) return;
+              setWsData(data);
+              if (data?.streaming_status === "all_completed") {
+                release();
+                resolve(data);
+                socket?.close();
+              }
+            },
+            onError: (err) => {
+              release();
+              reject(err);
+              socket?.close();
+            },
+            onClose: (event) => {
+              release();
+              if (isAuthFailCloseCode(event)) {
+                reject(new Error(authFailMessage(event)));
+              } else {
+                reject(new Error("Stream connection closed unexpectedly"));
+              }
+            },
+          });
         });
-        if (_runRowId != null) activeSocketsRef.current[_runRowId] = socket;
-      });
+      } finally {
+        // A retired connection must never remove a newer run of the same cell.
+        release();
+      }
     },
   });
 
@@ -235,14 +236,9 @@ const EvaluationData = () => {
         }
         case "completed":
           break;
-        case "all_completed": {
-          const rowId = rowNode?.data?.id;
-          if (rowId != null && rowId in activeSocketsRef.current) {
-            activeSocketsRef.current[rowId]?.close();
-            delete activeSocketsRef.current[rowId];
-          }
+        // Connection completion is handled by its own attempt, not row lookup.
+        case "all_completed":
           break;
-        }
         default:
           break;
       }
@@ -309,7 +305,7 @@ const EvaluationData = () => {
         run_index: index,
         is_run: "prompt",
         template_id: id,
-        // FE-only: stable row id to key the active socket (stripped before send).
+        // FE-only: with version, identifies the output cell (stripped before send).
         _runRowId: api?.getDisplayedRowAtIndex(index)?.data?.id,
       };
       let emptyField = false;
@@ -356,13 +352,58 @@ const EvaluationData = () => {
       // }
 
       switch (originType) {
-        case OriginTypes.EVALUATION:
-          runEval({
+        case OriginTypes.EVALUATION: {
+          const cellField = `${evalTemplateId}-${version}`;
+          const cellKey = `${index}:${cellField}`;
+          // The grid has no sorting or filtering, so displayed row index matches rows[index].
+          const previousCellValue =
+            api?.getDisplayedRowAtIndex?.(index)?.data?.[cellField];
+          const optimisticEntry = {
+            rowIndex: index,
+            field: cellField,
+            settled: false,
+          };
+          optimisticEvalCellsRef.current.set(cellKey, optimisticEntry);
+          setRows((prev) =>
+            markEvaluationCellRunning(prev, index, evalTemplateId, version),
+          );
+          // Use mutateAsync so every overlapping cell rerun settles independently;
+          // React Query v5 mutate() per-call callbacks only fire for the latest call.
+          runEvalAsync({
             version_to_run: [version],
             run_index: index,
             prompt_eval_config_ids: [evalTemplateId],
-          });
+          })
+            .then(() => {
+              optimisticEntry.settled = true;
+              queryClient.invalidateQueries({
+                queryKey: [
+                  "evaluations-workbench",
+                  showPrompts,
+                  showVariables,
+                  id,
+                  versions,
+                ],
+              });
+            })
+            .catch(() => {
+              if (
+                optimisticEvalCellsRef.current.get(cellKey) === optimisticEntry
+              ) {
+                optimisticEvalCellsRef.current.delete(cellKey);
+              }
+              setRows((prev) =>
+                restoreEvaluationCell(
+                  prev,
+                  index,
+                  evalTemplateId,
+                  version,
+                  previousCellValue,
+                ),
+              );
+            });
           break;
+        }
         default:
           if (!emptyField) {
             // saveOrRunPromptTemplate(runPromptPayload);
@@ -376,7 +417,16 @@ const EvaluationData = () => {
           break;
       }
     },
-    [evaluationData, id, runEval, runPromptTemplate, showVariables],
+    [
+      evaluationData,
+      id,
+      queryClient,
+      runEvalAsync,
+      runPromptTemplate,
+      showPrompts,
+      showVariables,
+      versions,
+    ],
   );
 
   // Memoize the data processing functions
@@ -539,9 +589,10 @@ const EvaluationData = () => {
   }, []);
 
   const handleDeleteRow = useCallback((rowId) => {
-    // Close any in-flight run for this row so it can't stream onto a stale row.
-    activeSocketsRef.current[rowId]?.close();
-    delete activeSocketsRef.current[rowId];
+    // Cancel every version, whether it is still minting or already streaming.
+    Object.values(activeSocketsRef.current).forEach((attempt) => {
+      if (attempt.rowId === rowId) attempt.close();
+    });
     setRows((prev) =>
       prev.length > 1 ? prev.filter((row) => row.id !== rowId) : prev,
     );
@@ -589,6 +640,46 @@ const EvaluationData = () => {
       }
     };
   }, [evaluationData, processRowData]);
+
+  useEffect(() => {
+    // After a rerun POST settles, a deep-equal refetch advances dataUpdatedAt
+    // without changing evaluationData's reference. Patch only the settled
+    // optimistic cells so unrelated in-grid edits, streamed outputs, and
+    // still-in-flight optimistic Running cells are left untouched.
+    if (!evaluationData || optimisticEvalCellsRef.current.size === 0) {
+      return;
+    }
+    const settledEntries = [];
+    optimisticEvalCellsRef.current.forEach((entry, key) => {
+      if (entry.settled) {
+        settledEntries.push([key, entry]);
+      }
+    });
+    if (settledEntries.length === 0) {
+      return;
+    }
+    const next = processRowData(evaluationData);
+    settledEntries.forEach(([key]) => {
+      optimisticEvalCellsRef.current.delete(key);
+    });
+    setRows((prev) => {
+      if (!Array.isArray(prev) || prev.length === 0) return prev;
+      let changed = false;
+      const updated = prev.map((row, idx) => {
+        let nextRow = row;
+        for (const [, entry] of settledEntries) {
+          if (entry.rowIndex !== idx) continue;
+          const serverCell = next?.[idx]?.[entry.field];
+          if (nextRow?.[entry.field] !== serverCell) {
+            nextRow = { ...nextRow, [entry.field]: serverCell };
+            changed = true;
+          }
+        }
+        return nextRow;
+      });
+      return changed ? updated : prev;
+    });
+  }, [dataUpdatedAt, evaluationData, processRowData]);
 
   useEffect(() => {
     return () => {

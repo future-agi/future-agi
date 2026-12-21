@@ -35,9 +35,9 @@ const MetricChip = ({ label, value }) => (
       borderColor: "divider",
       borderRadius: "4px",
       minWidth: 64,
-      fontSize: 12,
+      fontSize: 11,
       color: "text.primary",
-      lineHeight: "16px",
+      lineHeight: "14px",
       whiteSpace: "nowrap",
     }}
   >
@@ -110,7 +110,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
     >
       <Iconify
         icon="solar:tag-linear"
-        width={14}
+        width={13}
         sx={{ color: "text.disabled" }}
       />
       {normalized.map((tag, idx) => (
@@ -155,7 +155,7 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
           size="small"
           color="inherit"
           onClick={() => setIsAdding(true)}
-          startIcon={<Iconify icon="solar:add-linear" width={12} />}
+          startIcon={<Iconify icon="solar:add-linear" width={11} />}
           sx={{ color: "text.secondary" }}
         >
           tag
@@ -168,6 +168,45 @@ const InlineTagsRow = ({ tags = [], traceId }) => {
 InlineTagsRow.propTypes = {
   tags: PropTypes.array,
   traceId: PropTypes.string,
+};
+
+const PROVIDER_LABELS = {
+  others: "Phone",
+  phone: "Phone",
+  vapi: "Vapi",
+  retell: "Retell AI",
+  retell_chat: "Retell AI (Chat)",
+  livekit: "LiveKit",
+  livekit_bridge: "LiveKit",
+  bland: "Bland.ai",
+  elevenlabs: "ElevenLabs",
+};
+
+const formatProviderLabel = (provider) => {
+  const raw = String(provider || "").trim();
+  if (!raw) return "";
+  return PROVIDER_LABELS[raw.toLowerCase()] || raw;
+};
+
+const formatEndedReason = (reason) => {
+  const raw = String(reason || "").trim();
+  if (!raw) return "";
+  if (/^provider[-_]media[-_]lost$/i.test(raw)) {
+    return "Media link lost";
+  }
+  if (
+    /failed to create the livekit room/i.test(raw) ||
+    /room_end:ServerError|room_delete:ServerError/i.test(raw)
+  ) {
+    return "Voice call could not start (platform voice bridge error).";
+  }
+  if (/background_audio_close:TimeoutError/i.test(raw)) {
+    return "Voice call ended unexpectedly during audio teardown.";
+  }
+  if (/livekit test case failed; call teardown failed/i.test(raw)) {
+    return "Voice call failed before connecting to the agent.";
+  }
+  return raw;
 };
 
 const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
@@ -197,7 +236,8 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
     }
 
     const provider = data?.provider || data?.call_metadata?.provider;
-    if (provider) out.push({ label: "Provider", value: String(provider) });
+    if (provider)
+      out.push({ label: "Provider", value: formatProviderLabel(provider) });
 
     const cost = formatCost(data?.cost ?? data?.total_cost);
     if (cost) out.push({ label: "Cost", value: cost });
@@ -208,11 +248,18 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
     if (data?.ended_reason) {
       out.push({
         label: "Ended",
-        value: data.ended_reason,
+        value: formatEndedReason(data.ended_reason),
       });
     }
     return out;
   }, [data]);
+
+  const providerEndReason = useMemo(() => {
+    const raw =
+      data?.provider_end_reason ?? data?.call_metadata?.provider_end_reason;
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    return trimmed || null;
+  }, [data?.provider_end_reason, data?.call_metadata?.provider_end_reason]);
 
   // Tags persist on the trace record, so we need the canonical trace_id
   // (not the call_execution_id that `data.id` carries in simulate mode).
@@ -242,7 +289,13 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
     return availableActions.filter((a) => !hiddenIds.has(a.id));
   }, [data?.trace_id, hiddenActionIds]);
 
-  if (chips.length === 0 && tags.length === 0 && !onAction && !traceId)
+  if (
+    chips.length === 0 &&
+    !providerEndReason &&
+    tags.length === 0 &&
+    !onAction &&
+    !traceId
+  )
     return null;
 
   return (
@@ -279,6 +332,20 @@ const CallDetailsBar = ({ data, onAction, hiddenActionIds = [] }) => {
             <MetricChip key={c.label} label={c.label} value={c.value} />
           ))}
         </Stack>
+      )}
+
+      {/* Provider-reported end reason (e.g. Retell disconnection_reason or Vapi endedReason) */}
+      {providerEndReason && (
+        <Box
+          sx={{
+            mt: 0.5,
+            fontSize: 11,
+            color: "text.secondary",
+            lineHeight: "14px",
+          }}
+        >
+          {`${formatProviderLabel(data?.provider || data?.call_metadata?.provider) || "Provider"}: ${providerEndReason}`}
+        </Box>
       )}
 
       {/* Inline tags row with "+ tag" — only when we have a traceId to

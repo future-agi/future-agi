@@ -1,0 +1,650 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://app.sensortower.com/api/docs",
+    "sha256": "827ee7bcee316485ecf770e8b59387e8ec105f1cd22cff7780120274b44c7998"
+  },
+  "tools": [
+    {
+      "name": "list_store_apps",
+      "title": "List Sensor Tower store apps",
+      "description": "Retrieve a paginated list of store apps from Sensor Tower.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum store apps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_store_app",
+      "title": "Get Sensor Tower store app",
+      "description": "Fetch full details for one Sensor Tower store app by store_app_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/{store_app_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "store_app_id": {
+            "type": "string",
+            "description": "Sensor Tower store app identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "store_app_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_store_apps",
+      "title": "Search Sensor Tower store apps",
+      "description": "Search and filter Sensor Tower store apps by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/apps/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for store apps"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_category_rankings",
+      "title": "List Sensor Tower category rankings",
+      "description": "Retrieve a paginated list of category rankings from Sensor Tower.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/category_ranking_history"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum category rankings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_category_ranking",
+      "title": "Get Sensor Tower category ranking",
+      "description": "Fetch full details for one Sensor Tower category ranking by category_ranking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/category_ranking_history/{category_ranking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "category_ranking_id": {
+            "type": "string",
+            "description": "Sensor Tower category ranking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "country",
+          "category_ranking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_category_rankings",
+      "title": "Search Sensor Tower category rankings",
+      "description": "Search and filter Sensor Tower category rankings by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/category_ranking_history/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "country": {
+            "type": "string",
+            "description": "ISO country code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for category rankings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "country",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_app_groups",
+      "title": "List Sensor Tower custom app groups",
+      "description": "Retrieve a paginated list of custom app groups from Sensor Tower.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom_fields_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom app groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_app_group",
+      "title": "Get Sensor Tower custom app group",
+      "description": "Fetch full details for one Sensor Tower custom app group by custom_app_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/custom_fields_groups/{custom_app_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_app_group_id": {
+            "type": "string",
+            "description": "Sensor Tower custom app group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "custom_app_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_app_group",
+      "title": "Create Sensor Tower custom app group",
+      "description": "Create a new custom app group record in Sensor Tower.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/custom_fields_groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Portfolio group name"
+          },
+          "app_ids": {
+            "type": "array",
+            "description": "Tracked app IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "name",
+          "app_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_custom_app_group",
+      "title": "Update Sensor Tower custom app group",
+      "description": "Update fields on an existing Sensor Tower custom app group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/custom_fields_groups/{custom_app_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_app_group_id": {
+            "type": "string",
+            "description": "Sensor Tower custom app group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Portfolio group name"
+          },
+          "app_ids": {
+            "type": "array",
+            "description": "Tracked app IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "custom_app_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_app_group",
+      "title": "Delete Sensor Tower custom app group",
+      "description": "Permanently delete a custom app group from Sensor Tower.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/custom_fields_groups/{custom_app_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_app_group_id": {
+            "type": "string",
+            "description": "Sensor Tower custom app group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "custom_app_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ad_creatives",
+      "title": "List Sensor Tower ad creatives",
+      "description": "Retrieve a paginated list of ad creatives from Sensor Tower.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ad_intel/creatives"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "network": {
+            "type": "string",
+            "description": "Ad network name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ad creatives per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ad_creative",
+      "title": "Get Sensor Tower ad creative",
+      "description": "Fetch full details for one Sensor Tower ad creative by ad_creative_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ad_intel/creatives/{ad_creative_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "network": {
+            "type": "string",
+            "description": "Ad network name"
+          },
+          "ad_creative_id": {
+            "type": "string",
+            "description": "Sensor Tower ad creative identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "ad_creative_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ad_creatives",
+      "title": "Search Sensor Tower ad creatives",
+      "description": "Search and filter Sensor Tower ad creatives by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/ad_intel/creatives/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "network": {
+            "type": "string",
+            "description": "Ad network name"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ad creatives"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_sales_estimates",
+      "title": "Fetch Sensor Tower revenue estimates",
+      "description": "Retrieve estimated downloads and net revenue for mobile apps.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{os}/sales_report_estimates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "app_ids": {
+            "type": "string",
+            "description": "Comma-separated app IDs"
+          },
+          "start_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "app_ids",
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_retention_benchmarks",
+      "title": "Fetch Sensor Tower retention",
+      "description": "Retrieve Day-1, Day-7, and Day-30 user retention benchmarks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/{os}/usage/retention"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "os": {
+            "type": "string",
+            "description": "ios or android"
+          },
+          "app_ids": {
+            "type": "string",
+            "description": "App IDs"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sensortower.com",
+        "required": [
+          "os",
+          "app_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

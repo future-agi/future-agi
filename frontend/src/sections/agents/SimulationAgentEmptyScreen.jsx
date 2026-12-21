@@ -1,3 +1,5 @@
+import ExternalContentFrame from "src/components/external-content/ExternalContentFrame";
+import { LIST_EMPTY_PT } from "src/sections/common/ux/listPageLayout";
 import { Box, Button, Grid, Skeleton, Typography } from "@mui/material";
 import React, { useState } from "react";
 import SvgColor from "src/components/svg-color";
@@ -13,7 +15,7 @@ import {
 import { useNavigate } from "react-router";
 
 const SimulationAgentEmptyScreen = () => {
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
   const { role } = useAuthContext();
   const navigate = useNavigate();
   const handleAddAgent = () => {
@@ -23,7 +25,7 @@ const SimulationAgentEmptyScreen = () => {
   return (
     <Box
       sx={{
-        pt: "40px",
+        pt: LIST_EMPTY_PT,
       }}
     >
       {/* Header Section */}
@@ -75,7 +77,7 @@ const SimulationAgentEmptyScreen = () => {
           >
             <SvgColor
               src="/assets/icons/agent/docs.svg"
-              sx={{ height: 20, width: 20, mr: 1 }}
+              sx={{ height: 18, width: 18, mr: 1 }}
             />
             <Typography typography="s1" fontWeight="fontWeightMedium">
               View Docs
@@ -124,9 +126,10 @@ const SimulationAgentEmptyScreen = () => {
                   }}
                 />
               )}
-              <iframe
+              <ExternalContentFrame
+                onRequestLoad={() => setIsLoading(true)}
                 src="https://www.loom.com/embed/f13e7911fb5c4ec583c72dc20acbc83a"
-                title="Knowledge Base"
+                title="How to create agent definition"
                 frameBorder="0"
                 loading="lazy"
                 allow="clipboard-write"
@@ -170,7 +173,7 @@ const SimulationAgentEmptyScreen = () => {
                 p={2}
               >
                 {/* Icon column */}
-                <SvgColor src={step.icon} sx={{ width: 28, height: 28 }} />
+                <SvgColor src={step.icon} sx={{ width: 25, height: 25 }} />
                 {/* Text column */}
                 <Box display="flex" flexDirection="column">
                   <Typography
@@ -198,7 +201,7 @@ const SimulationAgentEmptyScreen = () => {
                 <SvgColor
                   src="/assets/icons/ic_add.svg"
                   bgcolor="background.paper"
-                  width="20px"
+                  width="18px"
                 />
               }
               disabled={

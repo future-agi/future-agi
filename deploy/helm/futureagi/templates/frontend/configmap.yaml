@@ -12,9 +12,10 @@ data:
   # by the image's entrypoint on every start) served from /tmp.
   nginx.conf: |
     worker_processes 1;
+    worker_rlimit_nofile 32768;
     pid /tmp/nginx.pid;
     error_log /dev/stderr warn;
-    events { worker_connections 1024; }
+    events { worker_connections 16384; }
 
     http {
         include /etc/nginx/mime.types;

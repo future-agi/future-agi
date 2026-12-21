@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -102,8 +102,6 @@ const credentialStatus = (credential, now = Date.now()) => {
   return "active";
 };
 
-const newKey = () => crypto.randomUUID();
-
 function CredentialActions({ credential, status, onRevoke }) {
   const [anchor, setAnchor] = useState(null);
   return (
@@ -113,7 +111,7 @@ function CredentialActions({ credential, status, onRevoke }) {
         aria-label={`Actions for credential ${credential.id.slice(0, 8)}`}
         onClick={(event) => setAnchor(event.currentTarget)}
       >
-        <Iconify icon="solar:menu-dots-bold" width={16} />
+        <Iconify icon="solar:menu-dots-bold" width={14} />
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -127,7 +125,7 @@ function CredentialActions({ credential, status, onRevoke }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:copy-linear" width={16} />
+            <Iconify icon="solar:copy-linear" width={14} />
           </ListItemIcon>
           Copy key ID
         </MenuItem>
@@ -139,7 +137,7 @@ function CredentialActions({ credential, status, onRevoke }) {
           }}
         >
           <ListItemIcon>
-            <Iconify icon="solar:forbidden-circle-linear" width={16} />
+            <Iconify icon="solar:forbidden-circle-linear" width={14} />
           </ListItemIcon>
           Revoke
         </MenuItem>
@@ -226,7 +224,7 @@ CredentialStackRow.propTypes = CredentialRow.propTypes;
 
 // Intent: an admin issues and later revokes the isolated credential a pilot
 // install uses, next to the exact version it is bound to.
-export default function ContextPilotCredentials({
+function CredentialPanel({
   contextId,
   resourceId = contextId,
   kind = "agent_context",
@@ -239,7 +237,7 @@ export default function ContextPilotCredentials({
   const theme = useTheme();
   const phone = useMediaQuery(theme.breakpoints.down("sm"));
   const [days, setDays] = useState(7);
-  const [issueKey, setIssueKey] = useState(newKey);
+  const pendingIssue = useRef(null);
   const [copyState, setCopyState] = useState("");
   const [revoking, setRevoking] = useState(null);
   // Revoked keys stay out of the way (they are history). One you revoke here stays listed for this visit, so the
@@ -287,6 +285,7 @@ export default function ContextPilotCredentials({
             select
             size="small"
             label="Expires after"
+            disabled={issue.isPending || issue.isError}
             value={days}
             onChange={(event) => setDays(Number(event.target.value))}
             sx={{ minWidth: 160 }}
@@ -303,15 +302,18 @@ export default function ContextPilotCredentials({
             disabled={issue.isPending}
             onClick={() => {
               setCopyState("");
-              issue.mutate(
-                {
-                  ...(label
-                    ? consumeCredentialInput({ kind, resourceId, labels: [label], days })
-                    : consumeCredentialInput({ kind, resourceId, versionIds: [snapshot.versionId], days })),
-                  idempotencyKey: issueKey,
-                },
-                { onSuccess: () => setIssueKey(newKey()) },
-              );
+              // Until the server confirms, a retry resends this exact request (same key, same expiry), so an
+              // already-issued key is replayed instead of a second one being created.
+              pendingIssue.current ??= {
+                ...consumeCredentialInput({
+                  kind, resourceId, days,
+                  ...(label ? { labels: [label] } : { versionIds: [snapshot.versionId] }),
+                }),
+                idempotencyKey: crypto.randomUUID(),
+              };
+              issue.mutate(pendingIssue.current, {
+                onSuccess: () => { pendingIssue.current = null; },
+              });
             }}
           >
             Create key
@@ -319,7 +321,14 @@ export default function ContextPilotCredentials({
         </Stack>
         {issue.isError && (
           <Alert severity="error">
-            Could not create the key. Retrying reuses the same request.
+            Creation was not confirmed. Retrying reuses the same request.
+            Starting a new request may create a second key.{" "}
+            <Button size="small" onClick={() => {
+              pendingIssue.current = null;
+              issue.reset();
+            }}>
+              Start a new request
+            </Button>
           </Alert>
         )}
         {issued && (
@@ -456,7 +465,16 @@ export default function ContextPilotCredentials({
     </>
   );
 }
-ContextPilotCredentials.propTypes = {
+
+// A pending request belongs to one key target. Another version, label or resource starts from a clean panel, so
+// it can never resend a request made for a different target.
+export default function ContextPilotCredentials(props) {
+  const { kind = "agent_context", resourceId = props.contextId, label, snapshot } = props;
+  const target = JSON.stringify([kind, resourceId, label, label ? null : snapshot.versionId]);
+  return <CredentialPanel key={target} {...props} />;
+}
+
+CredentialPanel.propTypes = {
   contextId: PropTypes.string,
   resourceId: PropTypes.string,
   kind: PropTypes.oneOf(["agent_context", "skill"]),
@@ -466,3 +484,4 @@ ContextPilotCredentials.propTypes = {
   onAvailabilityChange: PropTypes.func,
   showHeading: PropTypes.bool,
 };
+ContextPilotCredentials.propTypes = CredentialPanel.propTypes;

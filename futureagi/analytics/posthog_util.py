@@ -8,6 +8,28 @@ logger = structlog.get_logger(__name__)
 _token_warning_logged = False
 
 
+def _log_upload_failure(error, batch=None):
+    """``on_error`` callback for the PostHog client.
+
+    The SDK calls it on its consumer thread for a batch it has dropped after
+    its own retries. Log only counts and the error class: the batch holds event
+    and person properties (including email), and the error text can repeat
+    request details. Never raises, so it cannot disturb the consumer thread.
+    """
+    try:
+        try:
+            batch_size = len(batch) if batch is not None else 0
+        except TypeError:
+            batch_size = None
+        logger.warning(
+            "posthog_upload_failed",
+            error_class=type(error).__name__,
+            batch_size=batch_size,
+        )
+    except Exception:  # noqa: BLE001, S110 - consumer-thread callback; must never raise
+        pass
+
+
 class PostHogTracker:
     """Server-side PostHog events. Off, with no network call, unless
     POSTHOG_API_KEY is set — self-hosted installs leave it empty."""
@@ -26,11 +48,21 @@ class PostHogTracker:
                 logger.debug("posthog_disabled", reason="POSTHOG_API_KEY not set")
                 _token_warning_logged = True
             return
-        self.client = Posthog(self.api_key, host=self.host)
+        self.client = Posthog(
+            self.api_key, host=self.host, on_error=_log_upload_failure
+        )
 
     @property
     def is_enabled(self) -> bool:
-        return self.client is not None
+        if self.client is None:
+            return False
+        from tfc.deployment_telemetry.config import (
+            is_self_hosted_deployment,
+            telemetry_is_disabled,
+        )
+
+        # A self-hosted install's analytics off switch covers this tracker too.
+        return not (telemetry_is_disabled() and is_self_hosted_deployment())
 
     # ---- User Identification (v7: use set/set_once instead of identify) ----
 

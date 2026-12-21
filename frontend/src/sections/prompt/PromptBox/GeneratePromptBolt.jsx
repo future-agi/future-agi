@@ -44,7 +44,7 @@ const GeneratePrompt = ({ onGenerate }) => {
       <Typography
         color="text.secondary"
         fontFamily="IBM Plex Sans, sans-serif"
-        fontSize="12px"
+        fontSize="11px"
       >
         or enter instructions or prompt..
       </Typography>

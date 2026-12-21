@@ -109,7 +109,7 @@ const PlaceholdersList = ({ onValidationChange }) => {
                 message: "Invalid JSON format",
               });
             } else if (error instanceof z.ZodError) {
-              const firstError = error.errors[0];
+              const firstError = error.issues[0];
               const messageIndex = firstError.path[0];
               const errorMessage =
                 typeof messageIndex === "number"

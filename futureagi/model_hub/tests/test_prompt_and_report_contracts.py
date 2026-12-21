@@ -192,6 +192,44 @@ def test_prompt_metrics_empty_screen_returns_placeholder_snippets(auth_client):
 
 
 @pytest.mark.django_db
+def test_self_hosted_prompt_metrics_empty_screen_points_both_sdks_at_the_install(
+    auth_client, settings
+):
+    """Both SDKs default to Future AGI Cloud: off it, each snippet sets this
+    install's API and collector before register() reads them."""
+    settings.CLOUD_DEPLOYMENT = ""
+    settings.FI_API_PUBLIC_URL = "https://fi.acme.test"
+    settings.FI_COLLECTOR_PUBLIC_URL = "https://otlp.acme.test/"
+
+    response = auth_client.get("/model-hub/prompt/metrics/empty-screen")
+
+    assert response.status_code == status.HTTP_200_OK
+    result = response.json()["result"]
+    python = result["python"]
+    assert 'os.environ["FI_BASE_URL"] = "https://fi.acme.test"' in python
+    assert 'os.environ["FI_TRACES_URL"] = "https://otlp.acme.test"' in python
+    typescript = result["typescript"]
+    traces_url = 'process.env.FI_TRACES_URL = "https://otlp.acme.test";'
+    assert 'process.env.FI_BASE_URL = "https://fi.acme.test";' in typescript
+    assert traces_url in typescript
+    assert typescript.index(traces_url) < typescript.index("register(")
+
+
+@pytest.mark.django_db
+def test_cloud_prompt_metrics_empty_screen_leaves_the_sdk_defaults(
+    auth_client, settings
+):
+    settings.CLOUD_DEPLOYMENT = "US"
+
+    response = auth_client.get("/model-hub/prompt/metrics/empty-screen")
+
+    assert response.status_code == status.HTTP_200_OK
+    for snippet in response.json()["result"].values():
+        assert "FI_BASE_URL" not in snippet
+        assert "FI_TRACES_URL" not in snippet
+
+
+@pytest.mark.django_db
 def test_column_values_rejects_unknown_request_fields(auth_client):
     response = auth_client.post(
         "/model-hub/get-column-values/",

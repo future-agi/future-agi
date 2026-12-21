@@ -103,7 +103,8 @@ def test_speaker_roles_detect_and_map_retell():
 # ---------------------------------------------------------------------------
 # Simulator-only blueprint methods must fail closed and loud for a customer
 # engine — Retell never runs the simulator or the client-matching enrichment.
-# Note this list has seven entries, not Bland's eight: end_call IS supported.
+# Note this list has six entries, not Bland's eight: end_call IS supported and
+# iter_call_logs reads Retell's public call log.
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "call_method",
@@ -114,7 +115,6 @@ def test_speaker_roles_detect_and_map_retell():
         lambda s: s.persist_audio_to_s3(MagicMock()),
         lambda s: s.find_client_call(MagicMock()),
         lambda s: s.get_customer_metrics(MagicMock()),
-        lambda s: s.iter_call_logs("http://x", True),
     ],
 )
 def test_simulator_only_methods_raise_not_implemented(call_method):

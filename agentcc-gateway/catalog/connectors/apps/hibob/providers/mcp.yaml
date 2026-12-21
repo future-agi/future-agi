@@ -1,0 +1,56 @@
+# HiBob's hosted MCP server with OAuth from its own authorization server, which
+# registers clients dynamically. A connection acts as the Bob user who signs in. A Bob admin must enable Bob MCP, and the user needs a permission group that includes it; an admin allowlist of MCP clients may apply. EE reads a pre-registered client
+# from its environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: hibob
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.hibob.com/mcp/public
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://mcp.hibob.com/oauth/authorize
+    tokenUrl: https://mcp.hibob.com/oauth/token
+    scopes: [mcp:tools:read, mcp:tools:execute]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+    clientGroup: hibob-mcp
+  help: "A Bob admin must enable Bob MCP and allow this client first."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://apidocs.hibob.com/docs/hibob-mcp-connector
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://apidocs.hibob.com/docs/hibob-mcp-connector
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://mcp.hibob.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://mcp.hibob.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://mcp.hibob.com/.well-known/oauth-protected-resource/mcp/public
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://mcp.hibob.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://mcp.hibob.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude }

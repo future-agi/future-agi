@@ -33,6 +33,7 @@ describe("request log filter adapter", () => {
       "cost",
       "user_id",
       "session_id",
+      "metadata_error",
       "is_error",
       "cache_hit",
       "guardrail_triggered",
@@ -50,6 +51,20 @@ describe("request log filter adapter", () => {
     expect(options("application")).toEqual(["checkout"]);
     expect(options("service")).toEqual(["api"]);
     expect(options("tags")).toEqual(["team:search"]);
+  });
+
+  it("still takes typed values where the options are only suggestions", () => {
+    const fields = requestFilterFields(["gpt-4o"], {
+      application: ["checkout"],
+      service: ["api"],
+      tags: ["team:search"],
+    });
+    const field = (id) => fields.find((f) => f.id === id);
+    ["model", "application", "service", "tags"].forEach((id) =>
+      expect(field(id).allowCustomValue).toBe(true),
+    );
+    // The flags are a fixed "Yes" choice.
+    expect(field("is_error").allowCustomValue).toBeUndefined();
   });
 
   it("round-trips application, service and tag filters", () => {
@@ -104,4 +119,14 @@ describe("request log filter adapter", () => {
       },
     ]);
   });
+});
+
+describe("metadata error filters", () => {
+  it.each(["true", "false"])(
+    "round trips %s without losing no-error selection",
+    (value) => {
+      const panel = toPanelValue({ metadataError: value });
+      expect(fromPanelValue(panel)).toEqual({ metadataError: value });
+    },
+  );
 });

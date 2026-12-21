@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -7,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SourcesSection from "../SourcesSection";
 import WorkspaceDraftBar from "../../drafts/WorkspaceDraftBar";
 import { validateContractedResponse } from "src/api/contracts/openapi-contract";
@@ -41,7 +42,12 @@ vi.mock("../KnowledgeBasePicker", () => ({
   ),
 }));
 
-function mount(state, withDraft = false, inline = false) {
+function mount(
+  state,
+  withDraft = false,
+  inline = false,
+  env = { id: "env-1" },
+) {
   return render(
     <MemoryRouter
       initialEntries={[{ pathname: "/env", search: "?tab=world", state }]}
@@ -60,7 +66,7 @@ function mount(state, withDraft = false, inline = false) {
             env={{ id: "env-1", versioning: { enabled: true } }}
           />
         )}
-        <SourcesSection env={{ id: "env-1" }} />
+        <SourcesSection env={env} />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -147,6 +153,8 @@ let serverReview;
 let currentBasis;
 let sources;
 
+afterEach(() => vi.useRealTimers());
+
 beforeEach(() => {
   sessionStorage.clear();
   serverReview = null;
@@ -217,6 +225,14 @@ describe("SourcesSection", () => {
       state: "queued",
       generated_scenarios: [],
       suite_draft: null,
+    });
+    expectValid({
+      ...generation,
+      state: "failed",
+      error: "source_generation_unsealed",
+      generated_scenarios: [],
+      suite_draft: null,
+      failed_before_generation: true,
     });
     expectValid({
       ...generation,
@@ -360,6 +376,7 @@ describe("SourcesSection", () => {
   });
 
   it("polls a reading review after reload and cancels with the server revision", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     sessionStorage.setItem(storageKey, reading.id);
     serverReview = reading;
     api.post.mockImplementation(async () => {
@@ -369,6 +386,9 @@ describe("SourcesSection", () => {
     mount();
     expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
     serverReview = needsTable;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
     expect(
       await screen.findByRole(
         "combobox",
@@ -447,6 +467,15 @@ describe("SourcesSection", () => {
     mount();
     expect(await screen.findByText("R")).toBeVisible();
     expect(screen.getByRole("button", { name: "Add source" })).toBeDisabled();
+  });
+
+  it("upload off after a failed build: says the build didn't finish, not the backend reason", async () => {
+    currentBasis = { ...basis, upload: { enabled: false, reason: "R" } };
+    mount(undefined, false, false, { id: "env-1", buildStatus: "failed" });
+    expect(
+      await screen.findByText(/The build didn't finish/),
+    ).toBeVisible();
+    expect(screen.queryByText("R")).toBeNull();
   });
 
   it("upload off: a Knowledge base selection from the KB page sends no review", async () => {
@@ -663,6 +692,7 @@ describe("SourcesSection", () => {
   });
 
   it("shows accepted sources immediately and surfaces generation failure while the drawer is closed", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     sessionStorage.setItem(storageKey, ready.id);
     let generation = { id: "gen", state: "queued" };
     serverReview = {
@@ -693,6 +723,9 @@ describe("SourcesSection", () => {
       state: "failed",
       error: "source_writer_failed",
     };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
     expect(
       await screen.findByText(
         "Scenario generation failed. Open the source review to retry.",
@@ -847,6 +880,75 @@ describe("SourcesSection", () => {
     );
   });
 
+  // Only a generation refused before any paid call leaves the scenario edits savable.
+  it.each([
+    ["source_generation_unsealed", true, false],
+    ["source_generation_unsealed", false, true],
+    ["source_writer_failed", false, true],
+  ])(
+    "a failed generation (%s, failed before generation: %s) holds Save: %s",
+    async (error, before, held) => {
+      const failure = { error, failed_before_generation: before };
+      sources = [
+        {
+          source_id: "policy",
+          filename: "policy.pdf",
+          purpose: "policy",
+          review_id: "review-1",
+          unsaved: true,
+        },
+      ];
+      const generation = { id: "generation-1", state: "failed", ...failure };
+      serverReview = {
+        ...ready,
+        state: "accepted",
+        receipt: { draft: { id: "draft-1", revision: 1 } },
+        scenario_generation: generation,
+      };
+      const fallback = api.get.getMockImplementation();
+      api.get.mockImplementation(async (path) => {
+        if (path.endsWith("/scenario-generation/")) return { data: generation };
+        if (path.endsWith("/drafts/"))
+          return {
+            data: {
+              environment: { id: "draft-1", parent_id: "env-v1", revision: 1 },
+              suite: { id: "suite-1", parent_id: "suite-v1", revision: 1 },
+            },
+          };
+        if (path.endsWith("/sources/"))
+          return {
+            data: {
+              sources,
+              draft: true,
+              scenario_generation: generation,
+              generation_review_id: "review-1",
+            },
+          };
+        return fallback(path);
+      });
+      mount(undefined, false, true);
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Review and save" }),
+      );
+      const notReady =
+        "Prepare the sources again or discard the draft before saving.";
+      if (held) {
+        expect(
+          await screen.findByRole("button", { name: /^Save version\./ }),
+        ).toHaveAttribute("aria-disabled", "true");
+        expect(screen.getAllByText(notReady).length).toBeGreaterThan(0);
+      } else {
+        await waitFor(() =>
+          expect(
+            screen.getByRole("button", { name: "Save version", exact: true }),
+          ).not.toHaveAttribute("aria-disabled"),
+        );
+        expect(screen.queryByText(notReady)).toBeNull();
+      }
+      expect(api.post).not.toHaveBeenCalled();
+    },
+  );
+
   it("explains why records without a matching field cannot be added", async () => {
     sessionStorage.setItem(storageKey, ready.id);
     serverReview = {
@@ -882,6 +984,7 @@ describe("SourcesSection", () => {
   });
 
   it("holds Save through generation and shows grounded scenarios with source citations", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     sessionStorage.setItem(storageKey, ready.id);
     let generation = { id: "generation-1", state: "queued" };
     serverReview = {
@@ -931,6 +1034,9 @@ describe("SourcesSection", () => {
         },
       ],
     };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
     expect(
       await within(
         screen.getByRole("dialog", { name: /review changes/i }),

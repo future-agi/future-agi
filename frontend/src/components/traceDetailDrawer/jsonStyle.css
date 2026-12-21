@@ -37,7 +37,7 @@
   content: "...";
   color: var(--syntax-key);
   font-style: italic;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 /* Dark mode - apply filter to make SVG icons visible */

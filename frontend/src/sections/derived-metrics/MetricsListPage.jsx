@@ -144,7 +144,7 @@ function WorkspaceMetricsList({ scope, canCreate }) {
           color="inherit"
           size="small"
           disabled={!canCreate}
-          startIcon={<Iconify icon="solar:add-linear" width={16} />}
+          startIcon={<Iconify icon="solar:add-linear" width={14} />}
           onClick={() => router.push(paths.dashboard.metrics.new)}
         >
           Create metric
@@ -245,7 +245,7 @@ function WorkspaceMetricsList({ scope, canCreate }) {
                 size="small"
                 aria-label="Refresh values"
                 disabled={definitions.readState === "loading"}
-                startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                 onClick={() => {
                   setWindow(metricWindow(days));
                   void definitions.refetch();

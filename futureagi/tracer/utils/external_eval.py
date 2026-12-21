@@ -4,15 +4,25 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
-from sdk.utils.helpers import _emit_jev_usage, _get_api_call_type, _is_jev_evaluator
+from sdk.utils.helpers import (
+    _emit_jev_usage,
+    _get_api_call_type,
+    _is_jev_evaluator,
+    _reconcile_turing_api_call_type,
+    _template_required_keys,
+    _without_unconfigured_jev_label,
+)
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.temporal import temporal_activity
+from tfc.utils.ssrf_httpx import pinned_client
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
     StatusChoices,
 )
+from tracer.utils.external_eval_destination import validate_langfuse_host
 
 logger = structlog.get_logger(__name__)
 
@@ -43,20 +53,51 @@ def _run_external_platform_evaluation(
         "output": output_type,
     }
 
-    value = runner.format_output(result_data=response, eval_template=eval_model)
+    from evaluations.engine.runner import _resolve_effective_multi_choice
+
+    effective_multi_choice = _resolve_effective_multi_choice(
+        eval_instance,
+        eval_model,
+        runtime_config=getattr(external_eval_config, "config", None),
+    )
+    value = runner.format_output(
+        result_data=response,
+        eval_template=eval_model,
+        multi_choice=effective_multi_choice,
+    )
     response["value"] = value
 
     return response
 
 
 def _log_and_deduct_cost_for_external_eval(
-    config: ExternalEvalConfig, is_futureagi_eval: bool, emit_usage: bool = True
+    config: ExternalEvalConfig,
+    is_futureagi_eval: bool,
+    emit_usage: bool = True,
+    eval_template=None,
 ):
-    log_config = dict(config.config or {})
-    log_config["is_futureagi_eval"] = is_futureagi_eval
+    # The row's settings come from the SDK caller. They are copied without the
+    # run location keys (trace_id, project_id), which are written by the
+    # server; the keys built here are written over them, so a setting with the
+    # same name does not replace the value built here. Settings named like
+    # keys the usage log reads (dataset_id for the eval dataset column,
+    # reference_id for the row's reference, input_tokens for its token count
+    # and cost, mappings for its audio check) are not recorded: this run
+    # builds none of them. Every other setting is kept.
+    log_config = merge_under_server_fields(
+        {"is_futureagi_eval": is_futureagi_eval, "source": "tracer"},
+        config.config,
+        server_only_keys=("dataset_id", "reference_id", "input_tokens", "mappings"),
+    )
 
+    template_for_billing = (
+        eval_template if eval_template is not None else config.eval_template
+    )
     api_call_type = _get_api_call_type(
-        config.model, template=config.eval_template, runtime_config=config.config
+        config.model,
+        template=template_for_billing,
+        runtime_config=config.config,
+        mappings=config.mapping,
     )
 
     # Pre-check: enforce free tier limits
@@ -88,15 +129,50 @@ def _log_and_deduct_cost_for_external_eval(
 
     # A Jev run is billed only after it succeeds, at the flat Jev fee.
     if emit_usage:
-        _emit_external_eval_usage(config)
+        _emit_external_eval_usage(config, eval_template=template_for_billing)
 
     return api_call_log_row
 
 
-def _emit_external_eval_usage(config: ExternalEvalConfig):
-    """The up-front usage event for a non-Jev external eval run."""
+def _mark_refused(api_call_log_row, reason):
+    """The row of a run the engine refused to build, marked as an error with
+    the reason, as the other evaluation paths mark theirs."""
+    if api_call_log_row is None:
+        return
+    import json
+
+    try:
+        log_config = json.loads(api_call_log_row.config or "{}")
+    except (TypeError, ValueError):
+        log_config = {}
+    log_config["output"] = {"output": None, "reason": reason}
+    api_call_log_row.config = json.dumps(log_config, default=str)
+    api_call_log_row.status = APICallStatusChoices.ERROR.value
+    api_call_log_row.save(update_fields=["config", "status"])
+
+
+def _emit_external_eval_usage(
+    config: ExternalEvalConfig,
+    *,
+    eval_template=None,
+    api_call_type: str | None = None,
+):
+    """Emit the usage event for a non-Jev external eval run."""
     log_config = config.config if config.config else {}
-    api_call_type = _get_api_call_type(config.model)
+    template_for_keys = (
+        eval_template if eval_template is not None else config.eval_template
+    )
+    resolved_api_call_type = api_call_type or _without_unconfigured_jev_label(
+        _get_api_call_type(
+            config.model,
+            runtime_config=config.config,
+            mappings=config.mapping,
+            required_keys=_template_required_keys(template_for_keys, config.config),
+        ),
+        config.model,
+        config.eval_template,
+        config.config,
+    )
 
     # Dual-write: emit usage event for new billing system
     try:
@@ -119,7 +195,7 @@ def _emit_external_eval_usage(config: ExternalEvalConfig):
             emit(
                 UsageEvent(
                     org_id=str(config.organization.id),
-                    event_type=api_call_type,
+                    event_type=resolved_api_call_type,
                     properties={
                         "source": "tracer",
                         "source_id": str(config.id),
@@ -131,6 +207,16 @@ def _emit_external_eval_usage(config: ExternalEvalConfig):
         pass  # Metering failure must not break the action
 
 
+def _validate_external_platform_destination(config: ExternalEvalConfig) -> None:
+    """Validate outbound destination host before any billing or evaluation work."""
+    if config.platform == PlatformChoices.LANGFUSE:
+        raw_creds = config.credentials if isinstance(config.credentials, dict) else {}
+        validate_langfuse_host(
+            raw_creds.get("langfuse_host"),
+            allow_unresolvable=True,
+        )
+
+
 def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     """Run a composite eval against an external platform config.
 
@@ -139,6 +225,8 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
     per child. Persists the aggregate + per-child result on the config
     and emits the same downstream notification.
     """
+    _validate_external_platform_destination(config)
+
     from model_hub.models.evals_metric import CompositeEvalChild
     from model_hub.utils.composite_execution import execute_composite_children_sync
 
@@ -154,17 +242,29 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         )
 
     from evaluations.engine.instance import reject_unknown_jev_model
-    from model_hub.utils.composite_execution import resolve_child_binding
+    from model_hub.utils.composite_execution import (
+        prepare_composite_child,
+        resolve_child_binding,
+    )
     from model_hub.utils.jev_templates import binding_model
 
     # An unknown Jev model on any child fails before anything is logged,
-    # billed or run.
+    # billed or run. Carry the prepared copies into execution so each child
+    # resolves its version at most once per composite run.
+    prepared_children = {}
     for link in child_links:
+        effective_child, resolved_version = prepare_composite_child(
+            link, org=config.organization
+        )
+        prepared_children[str(link.child_id)] = (effective_child, resolved_version)
         runtime_config, model = resolve_child_binding(
-            link, config.config or {}, config.model
+            link,
+            config.config or {},
+            config.model,
+            child_template=effective_child,
         )
         reject_unknown_jev_model(
-            binding_model(link.child, model=model, runtime_config=runtime_config)
+            binding_model(effective_child, model=model, runtime_config=runtime_config)
         )
     # Each child bills itself through run_eval_func (a Jev child at the flat Jev
     # fee once it succeeds), so the composite adds no event of its own, as on
@@ -182,6 +282,7 @@ def _execute_composite_on_external_platform(config: ExternalEvalConfig):
         workspace=config.workspace,
         model=config.model,
         source="external_composite",
+        prepared_children=prepared_children,
     )
 
     value = (
@@ -208,6 +309,8 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         f"Executing evaluation for config: {config.id} on platform {config.platform}"
     )
 
+    _validate_external_platform_destination(config)
+
     eval_template = config.eval_template
 
     # Composite templates don't have an eval_type_id — fan them out via
@@ -216,7 +319,18 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         _execute_composite_on_external_platform(config)
         return
 
-    eval_type_id = eval_template.config.get("eval_type_id")
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import build_from_version_enabled
+    from model_hub.services.eval_template_as_of import template_as_of_version
+
+    resolved_version = None
+    if build_from_version_enabled():
+        resolved_version = eval_instance_module.resolve_version(
+            eval_template, organization=config.organization
+        )
+        eval_template = template_as_of_version(eval_template, resolved_version)
+
+    eval_type_id = (eval_template.config or {}).get("eval_type_id")
 
     if not eval_type_id:
         raise ValueError(
@@ -234,7 +348,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
     # An unknown Jev model fails before anything is logged, billed or run.
     reject_unknown_jev_model(model)
     api_call_log_row = _log_and_deduct_cost_for_external_eval(
-        config, futureagi_eval, emit_usage=False
+        config, futureagi_eval, emit_usage=False, eval_template=eval_template
     )
 
     runner = EvaluationRunner(
@@ -246,6 +360,7 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         organization_id=config.organization.id,
         workspace_id=config.workspace.id if config.workspace else None,
     )
+    runner._resolved_version = resolved_version
     runner.eval_template = eval_template
     from evaluations.engine.registry import get_eval_class
 
@@ -267,31 +382,76 @@ def _execute_evaluation_on_external_platform(config: ExternalEvalConfig):
         # nothing; otherwise a binding that names no Jev model is billed up
         # front, as it always was.
         if not is_jev_model(model) and jev_error_message(exc) is None:
-            _emit_external_eval_usage(config)
+            _emit_external_eval_usage(config, eval_template=eval_template)
+        if getattr(exc, "code", None) == "DECISION_MODEL_CONFLICT":
+            _mark_refused(api_call_log_row, jev_error_message(exc) or str(exc))
         raise
     # Billed by the evaluator that runs, not by a second copy of the engine's
-    # model rule: a Jev run emits nothing until it succeeds, and any other run
-    # keeps its up-front event.
+    # model rule: a Jev run emits nothing until it succeeds, and a non-Jev run
+    # reconciles APICallLog and UsageEvent to the evaluator's actual model once
+    # execution finishes (falling back to the pre-run type if execution raises).
     jev = _is_jev_evaluator(eval_instance)
-    if not jev:
-        _emit_external_eval_usage(config)
 
-    param_keys = []
-    param_values = []
+    run_model_used: str | None = None
+    try:
+        param_keys = []
+        param_values = []
 
-    if config.mapping is not None:
-        for key, value in config.mapping.items():
-            param_keys.append(key)
-            param_values.append(value)
+        if config.mapping is not None:
+            for key, value in config.mapping.items():
+                param_keys.append(key)
+                param_values.append(value)
 
-    run_params = runner.map_fields(required_field=param_keys, mapping=param_values)
-    eval_result = _run_external_platform_evaluation(
-        run_params=run_params,
-        eval_model=eval_template,
-        eval_instance=eval_instance,
-        external_eval_config=config,
-        runner=runner,
-    )
+        run_params = runner.map_fields(required_field=param_keys, mapping=param_values)
+        eval_result = _run_external_platform_evaluation(
+            run_params=run_params,
+            eval_model=eval_template,
+            eval_instance=eval_instance,
+            external_eval_config=config,
+            runner=runner,
+        )
+        raw_model = eval_result.get("model")
+        if isinstance(raw_model, str):
+            run_model_used = raw_model
+    finally:
+        if not jev:
+            logged_type = getattr(
+                getattr(api_call_log_row, "api_call_type", None), "name", None
+            )
+            base_type = (
+                _without_unconfigured_jev_label(
+                    logged_type,
+                    config.model,
+                    config.eval_template,
+                    config.config,
+                )
+                if isinstance(logged_type, str) and logged_type
+                else _without_unconfigured_jev_label(
+                    _get_api_call_type(
+                        config.model or "",
+                        runtime_config=config.config,
+                        mappings=config.mapping,
+                        required_keys=_template_required_keys(
+                            eval_template, config.config
+                        ),
+                    ),
+                    config.model,
+                    config.eval_template,
+                    config.config,
+                )
+            )
+            reconciled_type = _reconcile_turing_api_call_type(
+                base_type,
+                model or config.model,
+                evaluator=eval_instance,
+                model_used=run_model_used,
+                api_call_log_row=api_call_log_row,
+            )
+            _emit_external_eval_usage(
+                config,
+                eval_template=eval_template,
+                api_call_type=reconciled_type,
+            )
     if jev:
         try:
             _emit_jev_usage(
@@ -338,7 +498,8 @@ def run_external_eval_config(config_id):
         _execute_evaluation_on_external_platform(config)
 
         config.status = StatusChoices.COMPLETED
-        config.save(update_fields=["status", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(update_fields=["status", "credentials", "updated_at"])
         logger.info(f"Successfully processed external eval config: {config.id}")
 
     except Exception as e:
@@ -347,7 +508,10 @@ def run_external_eval_config(config_id):
         logger.exception(f"Failed to process external eval config {config.id}: {e}")
         config.status = StatusChoices.FAILED
         config.error_message = jev_error_message(e) or str(e)
-        config.save(update_fields=["status", "error_message", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(
+            update_fields=["status", "error_message", "credentials", "updated_at"]
+        )
 
 
 def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
@@ -362,15 +526,27 @@ def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
 def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
-    langfuse = Langfuse(
-        secret_key=config.credentials.get("langfuse_secret_key"),
-        public_key=config.credentials.get("langfuse_public_key"),
-        host=config.credentials.get("langfuse_host"),
+    creds = config.get_decrypted_credentials() or {}
+    host = creds.get("langfuse_host")
+    allow_private = validate_langfuse_host(host, allow_unresolvable=True)
+    http_client = pinned_client(
+        allow_private=allow_private,
+        follow_redirects=False,
     )
+    try:
+        langfuse = Langfuse(
+            secret_key=creds.get("langfuse_secret_key"),
+            public_key=creds.get("langfuse_public_key"),
+            host=host,
+            httpx_client=http_client,
+        )
+    except BaseException:
+        http_client.close()
+        raise
 
     langfuse.create_score(
-        trace_id=str(config.credentials.get("trace_id")),
-        observation_id=str(config.credentials.get("span_id")),
+        trace_id=str(creds.get("trace_id")),
+        observation_id=str(creds.get("span_id")),
         name=config.name,
         value=_process_results_langfuse(value),
         comment=reason,

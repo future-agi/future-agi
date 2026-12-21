@@ -109,7 +109,11 @@ export const datePresetOf = (dateOption) =>
       ? CUSTOM
       : undefined;
 
-/** A scope with its window in ISO and its label to match. */
+/**
+ * A scope with its window in ISO and its label to match.
+ * @param {{ unit: string, filters?: any[], dateOption?: string,
+ *   window?: any[] | null, search?: string, ids?: string[] }} scope
+ */
 export function makeScope({
   unit,
   filters = [],

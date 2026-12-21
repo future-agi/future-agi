@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.luzmo.com",
+    "sha256": "cac5e039a820f0ece99974f860d5035452d569c4ae7dcc6a355d5abfcce9b43f"
+  },
+  "tools": [
+    {
+      "name": "list_luzmo_dashboards",
+      "title": "List Luzmo luzmo dashboards",
+      "description": "Retrieve a paginated list of luzmo dashboards from Luzmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0.1.0/securable/dashboard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum luzmo dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_luzmo_dashboard",
+      "title": "Get Luzmo luzmo dashboard",
+      "description": "Fetch full details for one Luzmo luzmo dashboard by luzmo_dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0.1.0/securable/dashboard/{luzmo_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "luzmo_dashboard_id": {
+            "type": "string",
+            "description": "Luzmo luzmo dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "luzmo_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_luzmo_dashboard",
+      "title": "Create Luzmo luzmo dashboard",
+      "description": "Create a new luzmo dashboard record in Luzmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0.1.0/securable/dashboard"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "object",
+            "description": "Localized dashboard name map"
+          },
+          "description": {
+            "type": "object",
+            "description": "Localized description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_luzmo_dashboard",
+      "title": "Update Luzmo luzmo dashboard",
+      "description": "Update fields on an existing Luzmo luzmo dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/0.1.0/securable/dashboard/{luzmo_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "luzmo_dashboard_id": {
+            "type": "string",
+            "description": "Luzmo luzmo dashboard identifier"
+          },
+          "name": {
+            "type": "object",
+            "description": "Localized dashboard name map"
+          },
+          "description": {
+            "type": "object",
+            "description": "Localized description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "luzmo_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_luzmo_dashboard",
+      "title": "Delete Luzmo luzmo dashboard",
+      "description": "Permanently delete a luzmo dashboard from Luzmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/0.1.0/securable/dashboard/{luzmo_dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "luzmo_dashboard_id": {
+            "type": "string",
+            "description": "Luzmo luzmo dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "luzmo_dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_luzmo_datasets",
+      "title": "List Luzmo luzmo datasets",
+      "description": "Retrieve a paginated list of luzmo datasets from Luzmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0.1.0/securable/dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum luzmo datasets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_luzmo_dataset",
+      "title": "Get Luzmo luzmo dataset",
+      "description": "Fetch full details for one Luzmo luzmo dataset by luzmo_dataset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0.1.0/securable/dataset/{luzmo_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "luzmo_dataset_id": {
+            "type": "string",
+            "description": "Luzmo luzmo dataset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "luzmo_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_luzmo_dataset",
+      "title": "Create Luzmo luzmo dataset",
+      "description": "Create a new luzmo dataset record in Luzmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0.1.0/securable/dataset"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "object",
+            "description": "Localized dataset name"
+          },
+          "source_sheet": {
+            "type": "string",
+            "description": "Source warehouse table"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "name",
+          "source_sheet"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_luzmo_dataset",
+      "title": "Update Luzmo luzmo dataset",
+      "description": "Update fields on an existing Luzmo luzmo dataset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/0.1.0/securable/dataset/{luzmo_dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "luzmo_dataset_id": {
+            "type": "string",
+            "description": "Luzmo luzmo dataset identifier"
+          },
+          "name": {
+            "type": "object",
+            "description": "Localized dataset name"
+          },
+          "source_sheet": {
+            "type": "string",
+            "description": "Source warehouse table"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "luzmo_dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_luzmo_collections",
+      "title": "List Luzmo luzmo collections",
+      "description": "Retrieve a paginated list of luzmo collections from Luzmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0.1.0/collection"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum luzmo collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_luzmo_collection",
+      "title": "Get Luzmo luzmo collection",
+      "description": "Fetch full details for one Luzmo luzmo collection by luzmo_collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0.1.0/collection/{luzmo_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "luzmo_collection_id": {
+            "type": "string",
+            "description": "Luzmo luzmo collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "luzmo_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_luzmo_collection",
+      "title": "Create Luzmo luzmo collection",
+      "description": "Create a new luzmo collection record in Luzmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0.1.0/collection"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "object",
+            "description": "Collection display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_luzmo_collection",
+      "title": "Update Luzmo luzmo collection",
+      "description": "Update fields on an existing Luzmo luzmo collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/0.1.0/collection/{luzmo_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "luzmo_collection_id": {
+            "type": "string",
+            "description": "Luzmo luzmo collection identifier"
+          },
+          "name": {
+            "type": "object",
+            "description": "Collection display name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "luzmo_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_embed_authorizations",
+      "title": "List Luzmo embed authorizations",
+      "description": "Retrieve a paginated list of embed authorizations from Luzmo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0.1.0/authorization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum embed authorizations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_embed_authorization",
+      "title": "Get Luzmo embed authorization",
+      "description": "Fetch full details for one Luzmo embed authorization by embed_authorization_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/0.1.0/authorization/{embed_authorization_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "embed_authorization_id": {
+            "type": "string",
+            "description": "Luzmo embed authorization identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "embed_authorization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_embed_authorization",
+      "title": "Create Luzmo embed authorization",
+      "description": "Create a new embed authorization record in Luzmo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0.1.0/authorization"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "embed or sso"
+          },
+          "username": {
+            "type": "string",
+            "description": "End-user username"
+          },
+          "access": {
+            "type": "object",
+            "description": "Scoped dashboard permissions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "type",
+          "username",
+          "access"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_luzmo_dataset",
+      "title": "Query Luzmo dataset",
+      "description": "Run a structured aggregation query against a Luzmo dataset.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/0.1.0/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dimensions": {
+            "type": "array",
+            "description": "Grouping dimensions",
+            "items": {
+              "type": "string"
+            }
+          },
+          "measures": {
+            "type": "array",
+            "description": "Aggregated measures",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "dimensions",
+          "measures"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "clone_luzmo_dashboard",
+      "title": "Clone Luzmo dashboard",
+      "description": "Duplicate a template dashboard for a new SaaS customer tenant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/0.1.0/securable/{dashboard_id}/clone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "Dashboard UUID"
+          },
+          "new_name": {
+            "type": "string",
+            "description": "Cloned dashboard name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.luzmo.com",
+        "required": [
+          "dashboard_id",
+          "new_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,8 +1,10 @@
 """Private local mail sink: normal Django MIME messages, no outbound delivery."""
 
+import datetime
 import os
 import re
 import sys
+import uuid
 from email import policy
 from email.parser import BytesParser
 from email.utils import getaddresses
@@ -22,6 +24,19 @@ class EmailBackend(FileEmailBackend):
             )
         kwargs["file_path"] = "/tmp/th8613-mail"
         super().__init__(*args, **kwargs)
+
+    def _get_filename(self):
+        """Return a process- and instance-unique file name.
+
+        Django's FileEmailBackend keys filenames on second-resolution time and
+        abs(id(self)), which collides when concurrent or back-to-back invites
+        land within one second and CPython reuses an object address.
+        """
+        if self._fname is None:
+            timestamp = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d-%H%M%S")
+            fname = f"{timestamp}-{os.getpid()}-{uuid.uuid4().hex}.log"
+            self._fname = os.path.join(self.file_path, fname)
+        return self._fname
 
 
 def invitation(email):

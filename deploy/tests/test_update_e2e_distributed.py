@@ -55,10 +55,15 @@ STRAY_BLOCKS = (r"service worker-simulation-runner has containers on Future AGI 
 # Where a production install's initialization jobs are named (plan.jobs_text): `docker compose` (or the
 # standalone binary) with exactly this install's env file and compose files, then the rule about shell exports
 # (plan.shell_rule).
-JOBS = (r"`((?:docker compose|\S*docker-compose) --env-file {env} -f docker-compose\.distributed\.yml "
-        r"-f deploy/docker-compose\.production\.yml) run --rm \.\.\.` \(deploy/README\.md › Upgrading a production "
-        r"install\. Run it from a shell that does not export any key of {name} "
-        r"\(Compose prefers your shell over the env file\)\.\)")
+JOBS = (
+    r"`(python3 -I deploy/update/production_compose\.py "
+    r"(?:docker compose|\S*docker-compose) "
+    r"--env-file {env} -f docker-compose\.distributed\.yml "
+    r"-f deploy/docker-compose\.production\.yml) run --rm \.\.\.` "
+    r"\(deploy/README\.md › Upgrading a production install\. "
+    r"Run it from a shell that does not export any key of {name} "
+    r"\(Compose prefers your shell over the env file\)\.\)"
+)
 
 H: Optional[dist.DistributedHarness] = None
 
@@ -872,11 +877,14 @@ class DistributedUpdateE2E(unittest.TestCase):
         result = co.bin_update("--production", "check", *manifest(V53))
         self.assertExit(result, 3, stream="stdout")
         # Finishing it takes v1.52.0's deployment files back (git checkout), its initialization jobs, then its apply.
-        self.assertRegex(result.stdout, re.escape(
-            f"  ✗ the update to {V52} is staged (its images are pulled and verified, {dist.PRODUCTION_ENV} selects "
-            f"them, and nothing was restarted). Finish it first (check out {V52} with `git checkout {V52}`, or at "
-            "least its deployment files (your env file stays as it is), run its initialization jobs with ")
-            + jobs_pattern() + re.escape(" if they have not run yet, then ./bin/update --production apply --manifest "))
+        self.assertIn(
+            f"Finish it first (check out {V52} with `git checkout {V52}` "
+            "(your env file stays as it is), run `./bin/update --production check "
+            f"{release_options(V52)}` and follow that release's initialization "
+            "instructions if the jobs have not run yet, then ./bin/update "
+            "--production apply --manifest ",
+            result.stdout,
+        )
         finish = re.search(r"then (\./bin/update --production apply --manifest \S+)\) or undo it", result.stdout)
         undo = re.search(r" or undo it \((\./bin/update --production rollback --receipt \S+ --yes)\), then check "
                          r"again\n", result.stdout)

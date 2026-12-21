@@ -62,9 +62,17 @@ class _FakeReaderCM:
         self._sink["project_id"] = project_id
         return []
 
-    def list_by_trace_ids(self, trace_ids, *, project_id=None, include_heavy=True):
+    def list_by_trace_ids(
+        self,
+        trace_ids,
+        *,
+        project_id=None,
+        include_heavy=True,
+        include_simulation_mark=False,
+    ):
         assert self._method == "list_by_trace_ids"
         self._sink["include_heavy"] = include_heavy
+        self._sink["include_simulation_mark"] = include_simulation_mark
         return self._record(trace_ids, project_id)
 
     def roots_by_trace_ids(self, trace_ids, *, project_id=None, **_):
@@ -160,6 +168,7 @@ def test_fetch_trace_data_scopes_read_to_project():
         result = fetch_trace_data(["t1", "t2"], "proj-42")
     assert sink["project_id"] == "proj-42"  # FAILS if fetch drops the scope
     assert sink["include_heavy"] is False  # scanner reads lean (fat cols stubbed)
+    assert sink["include_simulation_mark"] is True
     assert result == []
 
 

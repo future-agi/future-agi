@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "lambdatest-mcp"
+version: "1.0.0"
+name: "LambdaTest KaneAI MCP"
+description: "Remote MCP server for LambdaTest cross-browser runs, HyperExecute diagnostics, and session logs."
+vendor:
+  name: "LambdaTest"
+  domains:
+    - "lambdatest.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "qa-testing"
+  - "browser-testing"
+  - "mcp"
+tags:
+  - "lambdatest"
+  - "hyperexecute"
+  - "selenium"
+  - "mcp"
+docsUrl: "https://www.lambdatest.com/support/docs/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.lambdatest.com/support/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

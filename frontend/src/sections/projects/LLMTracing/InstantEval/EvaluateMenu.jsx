@@ -31,6 +31,7 @@ export default function EvaluateMenu({
   onAsk,
   onFindPatterns,
   onAddEvaluators,
+  onScoreAnalytics,
 }) {
   const [anchor, setAnchor] = useState(null);
   const menuId = useId();
@@ -59,6 +60,13 @@ export default function EvaluateMenu({
       detail: "Run saved evaluators on this view, once or continuously.",
       onClick: onAddEvaluators,
     },
+    onScoreAnalytics && {
+      key: "score-analytics",
+      icon: "solar:chart-2-linear",
+      title: "Score analytics",
+      detail: "Inspect score distributions, trends, and annotator agreement.",
+      onClick: onScoreAnalytics,
+    },
   ].filter(Boolean);
   if (!actions.length) return null;
   const open = Boolean(anchor);
@@ -72,8 +80,8 @@ export default function EvaluateMenu({
         aria-haspopup="menu"
         aria-expanded={open ? "true" : undefined}
         aria-controls={open ? menuId : undefined}
-        startIcon={<Iconify icon="solar:magic-stick-3-linear" width={16} />}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
+        startIcon={<Iconify icon="solar:magic-stick-3-linear" width={14} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
         onClick={(event) => setAnchor(event.currentTarget)}
         sx={{
           ...pillSx,
@@ -128,7 +136,7 @@ export default function EvaluateMenu({
                 bgcolor: "action.hover",
               }}
             >
-              <Iconify icon={action.icon} width={16} />
+              <Iconify icon={action.icon} width={14} />
             </Box>
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="body2" fontWeight={600}>
@@ -158,4 +166,5 @@ EvaluateMenu.propTypes = {
   onAsk: PropTypes.func,
   onFindPatterns: PropTypes.func,
   onAddEvaluators: PropTypes.func,
+  onScoreAnalytics: PropTypes.func,
 };

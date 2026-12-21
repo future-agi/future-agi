@@ -1,11 +1,39 @@
 export const OBSERVE_FILTER_SOURCES = ["traces", "sessions", "users"];
 
+// Sources accepted by DashboardFilterValuesQuerySerializer (plus "dataset",
+// which TraceFilterPanel maps to "dataset_column" before calling the API).
+export const REMOTE_FILTER_VALUE_SOURCES = new Set([
+  "traces",
+  "spans",
+  "sessions",
+  "users",
+  "voice_calls",
+  "prompts",
+  "datasets",
+  "dataset",
+  "dataset_column",
+  "simulation",
+  "both",
+  "all",
+]);
+
+// Schema-driven panels (components/filter, Observe project list) carry their
+// own options; the dashboard filter_values API only accepts the sources above
+// and defaults an omitted source to "traces".
+export function readsRemoteFilterValues(source) {
+  if (source === undefined) return true;
+  return REMOTE_FILTER_VALUE_SOURCES.has(source);
+}
+
 export function usesFreeTextValue(fieldType, source) {
   if (fieldType === "text") return true;
   return fieldType === "string" && !OBSERVE_FILTER_SOURCES.includes(source);
 }
 
-export function getPickerOptionValue(option) {
+export function getPickerOptionValue(
+  option,
+  { preserveWhitespace = false } = {},
+) {
   let value;
   if (
     typeof option === "string" ||
@@ -16,10 +44,11 @@ export function getPickerOptionValue(option) {
   } else {
     value = option?.value ?? option?.label ?? "";
   }
-  // Applied picker values are normalized by `normalizePickerValues`. Do the
-  // same at the option boundary so retained/catalog values such as `"True "`
-  // compare equal to the applied `"True"` value and render as selected.
-  return typeof value === "string" ? value.trim() : value;
+  // Stored categorical choices use exact membership; their display labels
+  // may omit whitespace that must remain in the selected value.
+  return typeof value === "string" && !preserveWhitespace
+    ? value.trim()
+    : value;
 }
 
 export function getPickerOptionType(option) {
@@ -46,7 +75,10 @@ export function getPickerOptionLabel(option) {
   return option?.label ?? option?.value ?? "";
 }
 
-export function getPickerOptionSecondaryLabel(option, { showType = false } = {}) {
+export function getPickerOptionSecondaryLabel(
+  option,
+  { showType = false } = {},
+) {
   if (typeof option === "string") return "";
   const label = getPickerOptionLabel(option);
   const email = option?.email || option?.description || "";
@@ -100,15 +132,17 @@ export function getPickerOptionExactMatches(option) {
     .map(String);
 }
 
-export function normalizePickerValues(values) {
+export function normalizePickerValues(
+  values,
+  { preserveWhitespace = false } = {},
+) {
   const rawValues = Array.isArray(values)
     ? values
     : values !== undefined && values !== null && values !== ""
       ? [values]
       : [];
   const cleanValues = rawValues
-    .map((item) => getPickerOptionValue(item))
-    .map((item) => (typeof item === "string" ? item.trim() : item))
+    .map((item) => getPickerOptionValue(item, { preserveWhitespace }))
     .filter(
       (item) =>
         (typeof item === "string" && item.length > 0) ||

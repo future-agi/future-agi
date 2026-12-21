@@ -13,8 +13,14 @@ import {
 } from "@mui/material";
 import { enqueueSnackbar } from "notistack";
 import { useUpdateGuardrail } from "../providers/hooks/useGatewayConfig";
+import {
+  MASK_ACTION_WARNING,
+  PII_REMEDIATION_HELPER,
+  PII_REMEDIATION_OPTIONS,
+  canonicalCheckName,
+  checkActionsFor,
+} from "../settings/guardrailChecks";
 
-const ACTIONS = ["block", "warn", "log"];
 const STAGES = ["pre", "post", "both"];
 
 const storedThreshold = (guardrail) =>
@@ -30,6 +36,8 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
   const [action, setAction] = useState("block");
   const [stage, setStage] = useState("pre");
   const [threshold, setThreshold] = useState("");
+  const [remediation, setRemediation] = useState("none");
+  const isPiiCheck = canonicalCheckName(guardrail?.name) === "pii-detection";
 
   const updateGuardrail = useUpdateGuardrail();
 
@@ -40,6 +48,7 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
       // Checks saved from the Rules tab or the API keep the threshold as
       // confidence_threshold.
       setThreshold(storedThreshold(guardrail) ?? "");
+      setRemediation(guardrail.config?.remediation || "none");
     }
   }, [guardrail, open]);
 
@@ -64,6 +73,29 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
       config.threshold = Number(threshold);
     } else if (isThreshold(storedThreshold(guardrail))) {
       config.threshold = storedThreshold(guardrail);
+    }
+    if (isPiiCheck) {
+      const nextCheckConfig = {
+        ...(guardrail?.config && typeof guardrail.config === "object"
+          ? guardrail.config
+          : {}),
+      };
+      if (remediation && remediation !== "none") {
+        nextCheckConfig.remediation = remediation;
+      } else {
+        delete nextCheckConfig.remediation;
+      }
+      // An emptied config is sent as {}: the update merges fields, so leaving
+      // it out would keep a stored remediation the user set back to None.
+      const hadCheckConfig =
+        guardrail?.config &&
+        typeof guardrail.config === "object" &&
+        Object.keys(guardrail.config).length > 0;
+      if (Object.keys(nextCheckConfig).length > 0 || hadCheckConfig) {
+        config.config = nextCheckConfig;
+      } else {
+        delete config.config;
+      }
     }
 
     updateGuardrail.mutate(
@@ -99,9 +131,14 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
             fullWidth
             value={action}
             onChange={(e) => setAction(e.target.value)}
+            helperText={action === "mask" ? MASK_ACTION_WARNING : undefined}
           >
-            {ACTIONS.map((item) => (
-              <MenuItem key={item} value={item}>
+            {/* A saved Mask is shown and kept, never offered. */}
+            {(action === "mask"
+              ? [...checkActionsFor(guardrail?.name), "mask"]
+              : checkActionsFor(guardrail?.name)
+            ).map((item) => (
+              <MenuItem key={item} value={item} disabled={item === "mask"}>
                 {item}
               </MenuItem>
             ))}
@@ -133,6 +170,22 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
                 : "Confidence threshold from 0 to 1 (optional)"
             }
           />
+          {isPiiCheck && (
+            <TextField
+              label="PII Remediation"
+              select
+              fullWidth
+              value={remediation}
+              onChange={(e) => setRemediation(e.target.value)}
+              helperText={PII_REMEDIATION_HELPER}
+            >
+              {PII_REMEDIATION_OPTIONS.map((opt) => (
+                <MenuItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
           {updateGuardrail.isError && (
             <Alert severity="error">
               {updateGuardrail.error?.message || "Failed to update guardrail"}
@@ -144,6 +197,7 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
         <Button onClick={onClose}>Cancel</Button>
         <Button
           variant="contained"
+          color="primary"
           onClick={handleSave}
           disabled={updateGuardrail.isPending || thresholdInvalid}
         >

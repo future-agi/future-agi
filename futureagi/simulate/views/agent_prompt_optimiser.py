@@ -1,18 +1,19 @@
 import structlog
 from django.db import transaction
-from django.db.models import Avg, Count
+from django.db.models import Avg, Count, Q
 from django.http import Http404
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from model_hub.utils.dataset_optimization import calculate_percentage_point_change
 from model_hub.utils.llm_providers import get_provider_logo_url
+from model_hub.utils.not_measured import not_measured_listing
 from model_hub.utils.workspace_scope import (
-    request_organization,
     request_workspace_filter,
 )
 from simulate.constants.agent_prompt_optimiser import (
@@ -155,16 +156,17 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentPromptOptimiserRunSerializer
+    # A run's organization is its test execution's run test's.
+    organization_lookup = "test_execution__run_test__organization"
 
     def get_queryset(self):
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return AgentPromptOptimiserRun.no_workspace_objects.none()
         queryset = (
             super()
             .get_queryset()
-            .filter(
-                test_execution__run_test__organization=request_organization(
-                    self.request
-                )
-            )
+            .filter(test_execution__run_test__organization=organization)
             .filter(
                 request_workspace_filter(
                     self.request,
@@ -180,7 +182,11 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
             queryset = queryset.filter(test_execution_id=test_execution_id)
 
         if self.action == "list":
-            queryset = queryset.annotate(trial_count=Count("trials"))
+            # Count live trials only, matching the soft-delete filter on
+            # obj.trials; the list serializer reads this instead of querying.
+            queryset = queryset.annotate(
+                trial_count=Count("trials", filter=Q(trials__deleted=False))
+            )
 
         return queryset
 
@@ -219,6 +225,8 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
                     "column_config": AGENT_PROMPT_OPTIMISER_RUN_TABLE_CONFIG,
                 }
             )
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error listing AgentPromptOptimiserRuns: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
@@ -575,6 +583,7 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
             eval_configs = {}
             table_data = []
 
+            listed = []
             for item in trial_items:
                 row = {
                     "id": str(item.id),
@@ -591,6 +600,13 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
                         else None
                     )
 
+                listed.append(
+                    {
+                        "id": str(item.id),
+                        "row_id": str(item.call_execution_id),
+                        "metadata": item.metadata,
+                    }
+                )
                 table_data.append(row)
 
             eval_columns = [
@@ -605,6 +621,9 @@ class AgentPromptOptimiserRunViewSet(BaseModelViewSetMixin, ModelViewSet):
                     **header,
                     "table": table_data,
                     "column_config": column_config,
+                    # What was run but not graded: calls with every eval
+                    # refused unsent (not in the table) and refused evals.
+                    "not_measured": not_measured_listing(trial.metadata, listed),
                 }
             )
         except Http404:

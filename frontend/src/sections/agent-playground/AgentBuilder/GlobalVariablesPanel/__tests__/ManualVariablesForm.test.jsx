@@ -21,9 +21,13 @@ vi.mock("../../../hooks/useWorkflowExecution", () => ({
   default: () => ({ runWorkflow: mockRunWorkflow }),
 }));
 
-vi.mock("notistack", () => ({
-  enqueueSnackbar: vi.fn(),
-}));
+vi.mock("notistack", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    enqueueSnackbar: vi.fn(),
+  };
+});
 
 vi.mock("src/components/VariableDrawer/EmptyVariable", () => ({
   default: () => <div data-testid="empty-variable" />,
@@ -198,6 +202,38 @@ describe("ManualVariablesForm", () => {
           { variant: "error" },
         );
       });
+    });
+  });
+
+  describe("image variable rendering", () => {
+    it("renders a text field for plain text variables", () => {
+      renderForm({
+        variables: { city: "Tokyo" },
+        formValues: { city: "Tokyo" },
+        cellMap: { city: { id: "cell-1", columnId: "col-1", value: "Tokyo" } },
+      });
+      const inputs = screen.getAllByRole("textbox");
+      expect(inputs.length).toBeGreaterThan(0);
+    });
+
+    it("renders an image picker for image URL variables", () => {
+      renderForm({
+        variables: { avatar: "https://example.com/photo.png" },
+        formValues: { avatar: "https://example.com/photo.png" },
+        cellMap: {
+          avatar: {
+            id: "cell-3",
+            columnId: "col-3",
+            value: "https://example.com/photo.png",
+          },
+        },
+      });
+      expect(screen.getByText("{{avatar}}")).toBeInTheDocument();
+      const textboxes = screen.queryAllByRole("textbox");
+      const hasUrlAsTextboxValue = textboxes.some(
+        (tb) => tb.value === "https://example.com/photo.png",
+      );
+      expect(hasUrlAsTextboxValue).toBe(false);
     });
   });
 });

@@ -5,7 +5,6 @@ import { useFieldArray } from "react-hook-form";
 import { getRandomId } from "src/utils/utils";
 import Iconify from "src/components/iconify";
 import { trackEvent, Events } from "src/utils/Mixpanel";
-import "react-quill/dist/quill.snow.css"; // import styles
 import PropTypes from "prop-types";
 
 import InputPromptBoxV3 from "../../PromptBox/InputPromptBoxV3";
@@ -72,7 +71,7 @@ const Workbench = ({
           mb: 3,
         }}
       >
-        <Typography fontSize="12px" color="text.secondary">
+        <Typography fontSize="11px" color="text.secondary">
           Test, Evaluate, and refine your prompts before running them on the
           full dataset, ensuring optimal results
         </Typography>

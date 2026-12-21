@@ -47,7 +47,7 @@ describe.each(["light", "dark"])("saved selection in %s", (mode) => {
     expect(summary).not.toHaveTextContent("100 conversations");
     expect(summary).not.toHaveTextContent("0 evaluations");
   });
-  it("keeps the exact UTC window available with local dates and no timestamp truncation", async () => {
+  it("keeps the exact UTC window available as dates, without truncating or raw ISO text", async () => {
     const window = {
       start: "2026-10-01T12:34:56.123456Z",
       end: "2026-10-02T12:34:56.654321Z",
@@ -56,10 +56,11 @@ describe.each(["light", "dark"])("saved selection in %s", (mode) => {
       { ...defaultSamplingPolicy(), window, default: { target_n: 2 } },
       mode,
     );
-    expect(summary).toHaveTextContent("local time");
+    expect(summary).toHaveTextContent("(UTC)");
     await userEvent.click(screen.getByText("Exact UTC window"));
-    expect(summary).toHaveTextContent(window.start);
-    expect(summary).toHaveTextContent(window.end);
+    expect(summary).toHaveTextContent(/Oct 1, 2026.*12:34:56\.123456 UTC/);
+    expect(summary).toHaveTextContent(/Oct 2, 2026.*12:34:56\.654321 UTC/);
+    expect(summary).not.toHaveTextContent(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/);
   });
   it("distinguishes historical row processing limits from selected evaluation counts", () => {
     const summary = show(null, mode);

@@ -13,12 +13,12 @@ is incompatible with xdist's parallel process model.
 
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
 import pytest_asyncio
-from django.db import close_old_connections, connection, transaction
+from django.db import close_old_connections, transaction
 from temporalio.testing import WorkflowEnvironment
 
 from accounts.models.organization import Organization
@@ -28,14 +28,12 @@ from accounts.models.workspace import Workspace
 from agent_playground.models import (
     Edge,
     Graph,
-    GraphExecution,
     GraphVersion,
     Node,
     NodeTemplate,
     Port,
 )
 from agent_playground.models.choices import (
-    GraphExecutionStatus,
     GraphVersionStatus,
     NodeType,
     PortDirection,
@@ -53,6 +51,7 @@ from agent_playground.services.engine.output_sink import (
     clear_sinks,
     register_sink,
 )
+from tfc.temporal.testing import temporal_test_server_options  # noqa: F401
 
 # =============================================================================
 # Mock Node Runners
@@ -140,53 +139,6 @@ class FailingSink(BaseOutputSink):
 
     def store(self, context: OutputSinkContext) -> None:
         raise RuntimeError("Intentional sink failure")
-
-
-# =============================================================================
-# TransactionTestCase CASCADE fix
-# =============================================================================
-
-
-@pytest.fixture(autouse=True, scope="session")
-def _patch_flush_to_cascade():
-    """Patch TransactionTestCase to use TRUNCATE ... CASCADE.
-
-    Django's TransactionTestCase flushes the DB after each test, but only uses
-    CASCADE when ``available_apps`` is set. Without CASCADE, the flush fails on
-    FK constraints between apps (e.g. tracer → model_hub). This patches
-    ``_fixture_teardown`` to always pass ``allow_cascade=True``.
-    """
-    from django.core.management import call_command
-    from django.db import connections
-    from django.test.testcases import TransactionTestCase
-
-    original = TransactionTestCase._fixture_teardown
-
-    def _fixture_teardown_with_cascade(self):
-        for db_name in self._databases_names(include_mirrors=False):
-            inhibit_post_migrate = self.available_apps is not None or (
-                self.serialized_rollback
-                and hasattr(connections[db_name], "_test_serialized_contents")
-            )
-            call_command(
-                "flush",
-                verbosity=0,
-                interactive=False,
-                database=db_name,
-                reset_sequences=False,
-                allow_cascade=True,
-                inhibit_post_migrate=inhibit_post_migrate,
-            )
-            if self.serialized_rollback and hasattr(
-                connections[db_name], "_test_serialized_contents"
-            ):
-                connections[db_name].creation.deserialize_db_from_string(
-                    connections[db_name]._test_serialized_contents
-                )
-
-    TransactionTestCase._fixture_teardown = _fixture_teardown_with_cascade
-    yield
-    TransactionTestCase._fixture_teardown = original
 
 
 # =============================================================================
@@ -486,6 +438,7 @@ class GraphBuilder:
         port_map: dict[tuple[int, str], Port] = {}
 
         for idx, node_spec in enumerate(self._nodes):
+            template = None
             if node_spec.node_type == NodeType.SUBGRAPH:
                 node = Node.no_workspace_objects.create(
                     graph_version=version,
@@ -552,11 +505,17 @@ class GraphBuilder:
                 port_map[(idx, key)] = port
 
             # Create output ports
+            # A STRICT-mode output (the seeded llm_prompt template has one,
+            # "response") only allows the keys its template defines, so the
+            # port key is the logical name there; DYNAMIC outputs use "custom".
+            strict_outputs = (
+                template is not None and template.output_mode == PortMode.STRICT
+            )
             for key in node_spec.output_keys:
                 ref_port = child_boundary_ports.get((key, "output"))
                 port = Port(
                     node=node,
-                    key="custom",
+                    key=key if strict_outputs else "custom",
                     display_name=key,
                     direction=PortDirection.OUTPUT,
                     data_schema={},

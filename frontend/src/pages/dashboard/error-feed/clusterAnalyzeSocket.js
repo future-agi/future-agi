@@ -14,7 +14,7 @@
 // the client. A page reload starts fresh (the synthesis is cached server-side on
 // the cluster, so the headline still shows the last result).
 
-import { openAuthenticatedSocket } from "src/components/websocket/open-authenticated-socket";
+import { requestWebSocketUrl } from "src/components/websocket/use-socket";
 import { createConversation } from "src/sections/falcon-ai/hooks/useFalconAPI";
 import { useErrorFeedStore } from "./store";
 import {
@@ -93,54 +93,63 @@ function ensureSocket(token, workspaceId) {
   }
 
   socketReady = new Promise((resolve, reject) => {
-    const ws = openAuthenticatedSocket("/ws/falcon-ai/", token, workspaceId);
-    socket = ws;
+    const query = workspaceId ? { workspace_id: workspaceId } : {};
+    requestWebSocketUrl(token, "/ws/falcon-ai/", query)
+      .then((url) => {
+        const ws = new WebSocket(url);
+        socket = ws;
 
-    ws.onopen = () => {
-      // Keep connection alive — proxies/granian drop idle WebSockets after
-      // ~100s, leaving the FE with a half-open socket whose send() succeeds
-      // silently into the void (run hangs forever in "streaming"). Mirrors
-      // the heartbeat in useFalconSocket.js.
-      clearInterval(pingTimer);
-      pingTimer = setInterval(() => {
-        if (ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: "ping" }));
-        }
-      }, 30000);
-      resolve(ws);
-    };
-    ws.onerror = () => reject(new Error("Connection error"));
-    ws.onclose = () => {
-      clearInterval(pingTimer);
-      if (socket === ws) {
+        ws.onopen = () => {
+          // Keep connection alive — proxies/granian drop idle WebSockets after
+          // ~100s, leaving the FE with a half-open socket whose send() succeeds
+          // silently into the void (run hangs forever in "streaming"). Mirrors
+          // the heartbeat in useFalconSocket.js.
+          clearInterval(pingTimer);
+          pingTimer = setInterval(() => {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "ping" }));
+            }
+          }, 30000);
+          resolve(ws);
+        };
+        ws.onerror = () => reject(new Error("Connection error"));
+        ws.onclose = () => {
+          clearInterval(pingTimer);
+          if (socket === ws) {
+            socket = null;
+            socketReady = null;
+          }
+          // Nothing else links socket death to in-flight runs, and the delivery
+          // watchdog retires once the first frame has arrived — so a socket that
+          // dies mid-run left the thread STREAMING forever with Re-run disabled,
+          // the only escape being a reload. The backend survives the disconnect
+          // and finishes the run, but its frames go to a closed connection.
+          if (!ws._deliberateClose) failAllRuns();
+        };
+        ws.onmessage = (event) => {
+          let parsed;
+          try {
+            parsed = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          const convId = parsed?.data?.conversation_id;
+          if (convId && handlers.has(convId)) {
+            handlers.get(convId).handle(parsed);
+            return;
+          }
+          // An error we cannot route is exactly the one we must not drop: the
+          // server sends some terminal errors (usage limit, conversation missing)
+          // without a conversation_id, and silently discarding them leaves the run
+          // spinning forever with no explanation. Fail the runs instead.
+          if (!convId && parsed?.type === "error") failAllRuns();
+        };
+      })
+      .catch((err) => {
         socket = null;
         socketReady = null;
-      }
-      // Nothing else links socket death to in-flight runs, and the delivery
-      // watchdog retires once the first frame has arrived — so a socket that
-      // dies mid-run left the thread STREAMING forever with Re-run disabled,
-      // the only escape being a reload. The backend survives the disconnect
-      // and finishes the run, but its frames go to a closed connection.
-      if (!ws._deliberateClose) failAllRuns();
-    };
-    ws.onmessage = (event) => {
-      let parsed;
-      try {
-        parsed = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      const convId = parsed?.data?.conversation_id;
-      if (convId && handlers.has(convId)) {
-        handlers.get(convId).handle(parsed);
-        return;
-      }
-      // An error we cannot route is exactly the one we must not drop: the
-      // server sends some terminal errors (usage limit, conversation missing)
-      // without a conversation_id, and silently discarding them leaves the run
-      // spinning forever with no explanation. Fail the runs instead.
-      if (!convId && parsed?.type === "error") failAllRuns();
-    };
+        reject(err);
+      });
   });
   return socketReady;
 }
@@ -364,7 +373,39 @@ export function hydrateFromCache({ clusterId, rca }) {
     conversationId: null,
     runState: RUN_STATE.DONE,
     cachedOnly: true,
+    trailHydrated: trail.length > 0,
     startedAt: analyzedAtIso ? new Date(analyzedAtIso).getTime() : null,
+    messages,
+  });
+}
+
+// Upgrade a cached synthesis-only thread once the lazy rca-trace endpoint
+// returns the persisted investigation trail. Never overwrites a live/running
+// thread, a follow-up conversation, or a thread whose trail is already loaded.
+export function hydrateTrailFromCache({ clusterId, rca, trace }) {
+  if (!clusterId || !Array.isArray(trace) || trace.length === 0) return;
+  const store = useErrorFeedStore.getState();
+  const existing = store.analyzeThreadsByCluster[clusterId];
+  if (!existing) {
+    if (!rca?.synthesis) return;
+    hydrateFromCache({ clusterId, rca: { ...rca, trace } });
+    return;
+  }
+  if (
+    !existing.cachedOnly ||
+    existing.runState !== RUN_STATE.DONE ||
+    existing.conversationId ||
+    existing.trailHydrated ||
+    existing.followUpRunState === RUN_STATE.STREAMING ||
+    existing.messages?.some((m) => m.type === MESSAGE_TYPE.USER_QUESTION)
+  ) {
+    return;
+  }
+  const messages = buildMessagesFromFrames(trace, clusterId);
+  if (messages.length === 0) return;
+  store.setAnalyzeThread(clusterId, {
+    ...existing,
+    trailHydrated: true,
     messages,
   });
 }
@@ -620,6 +661,30 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
       return;
     }
 
+    if (type === RCA_FRAME.CANCELLED) {
+      // The server ended the run before it finished and sends nothing more.
+      // Close the thread out so Re-run is available again.
+      patchThread(clusterId, (t) => ({
+        ...t,
+        runState: RUN_STATE.DONE,
+        status: null,
+        messages: [
+          ...t.messages,
+          {
+            id: `cancelled-${Date.now()}`,
+            type: MESSAGE_TYPE.SYNTHESIS,
+            headline:
+              "The analysis was cancelled before it finished. Hit Re-run to try again.",
+            fix: "",
+            confidence: CONFIDENCE.LOW,
+            category: "error",
+          },
+        ],
+      }));
+      handlers.delete(conversationId);
+      return;
+    }
+
     if (type === RCA_FRAME.ERROR) {
       patchThread(clusterId, (t) => ({
         ...t,
@@ -740,6 +805,27 @@ export async function startRun({ clusterId, projectId, token, workspaceId }) {
 
 // ── Follow-up (Falcon takes over — plain chat, no skill) ─────────────────────
 
+function buildCachedFollowUpMessage(thread, question) {
+  const synth = [...(thread?.messages ?? [])]
+    .reverse()
+    .find(
+      (m) =>
+        m.type === MESSAGE_TYPE.SYNTHESIS &&
+        m.category !== "error" &&
+        Boolean(m.headline),
+    );
+  if (!synth) return question;
+  const parts = [
+    "Context from the previous root-cause analysis for this error cluster:",
+    `Root cause: ${synth.headline}`,
+  ];
+  if (synth.fix) {
+    parts.push(`Suggested fix: ${synth.fix}`);
+  }
+  parts.push("", `Follow-up question: ${question}`);
+  return parts.join("\n");
+}
+
 export async function runFollowUp({
   clusterId,
   question,
@@ -752,11 +838,16 @@ export async function runFollowUp({
 
   const thread =
     useErrorFeedStore.getState().analyzeThreadsByCluster[clusterId];
-  const conversationId = thread?.conversationId;
-  if (!conversationId) return; // no run yet — nothing to follow up on
+  if (!thread || thread.followUpRunState === RUN_STATE.STREAMING) return;
+  let conversationId = thread.conversationId;
+  const needsConversation = !conversationId;
+  if (needsConversation && !thread.cachedOnly) return; // no run yet — nothing to follow up on
 
   const baseId = `fu-${Date.now()}`;
   const subagentMsgId = `${baseId}-sa`;
+  const outboundMessage = needsConversation
+    ? buildCachedFollowUpMessage(thread, text)
+    : text;
 
   patchThread(clusterId, (t) => ({
     ...t,
@@ -779,6 +870,55 @@ export async function runFollowUp({
       },
     ],
   }));
+
+  if (needsConversation) {
+    let conversation;
+    try {
+      conversation = await createConversation(
+        `Cluster ${clusterId} analysis`,
+        "error-feed",
+        { hidden: true },
+      );
+    } catch {
+      patchThread(clusterId, (t) => ({
+        ...t,
+        followUpRunState: RUN_STATE.DONE,
+        messages: t.messages.map((m) =>
+          m.id === subagentMsgId
+            ? {
+                ...m,
+                status: STREAM_STATUS.DONE,
+                answer:
+                  "Couldn't start a follow-up conversation. Please ask again.",
+              }
+            : m,
+        ),
+      }));
+      return;
+    }
+    conversationId = conversation?.result?.id ?? conversation?.id;
+    if (!conversationId) {
+      patchThread(clusterId, (t) => ({
+        ...t,
+        followUpRunState: RUN_STATE.DONE,
+        messages: t.messages.map((m) =>
+          m.id === subagentMsgId
+            ? {
+                ...m,
+                status: STREAM_STATUS.DONE,
+                answer: "Couldn't connect to the server. Please ask again.",
+              }
+            : m,
+        ),
+      }));
+      return;
+    }
+    patchThread(clusterId, (t) => ({
+      ...t,
+      conversationId,
+      cachedOnly: false,
+    }));
+  }
 
   let answer = "";
   const openCalls = new Map(); // call_id → step id
@@ -860,6 +1000,27 @@ export async function runFollowUp({
       return;
     }
 
+    if (type === CHAT_FRAME.CANCELLED) {
+      // The server ended the answer before it finished; keep what arrived.
+      patchThread(clusterId, (t) => ({
+        ...t,
+        followUpRunState: RUN_STATE.DONE,
+        messages: t.messages.map((m) =>
+          m.id === subagentMsgId
+            ? {
+                ...m,
+                status: STREAM_STATUS.DONE,
+                answer:
+                  answer ||
+                  "The answer was cancelled before it finished. Ask again.",
+              }
+            : m,
+        ),
+      }));
+      handlers.delete(conversationId);
+      return;
+    }
+
     if (type === CHAT_FRAME.ERROR) {
       patchThread(clusterId, (t) => ({
         ...t,
@@ -905,7 +1066,7 @@ export async function runFollowUp({
     await send(
       {
         type: "chat",
-        message: text,
+        message: outboundMessage,
         conversation_id: conversationId,
         context: {
           page: "error-feed",

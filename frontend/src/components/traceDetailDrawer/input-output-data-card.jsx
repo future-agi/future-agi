@@ -8,7 +8,7 @@ import {
 } from "src/sections/develop-detail/AccordianElements";
 import { Box, Tab, Typography, IconButton } from "@mui/material";
 import { ShowComponent } from "src/components/show";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import { JsonView, allExpanded, defaultStyles } from "react-json-view-lite";
 import "react-json-view-lite/dist/index.css";
 import { getScorePercentage } from "src/utils/utils";
@@ -86,7 +86,7 @@ const InputOutputDataCard = ({ value, column }) => {
               }}
               size="small"
             >
-              <Iconify icon="solar:copy-linear" color="grey" width={20} />
+              <Iconify icon="solar:copy-linear" color="grey" width={18} />
             </IconButton>
             <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
               <SegmentedTabs value={tabValue} onChange={handleTabChange}>

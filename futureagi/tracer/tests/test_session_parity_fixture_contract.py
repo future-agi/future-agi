@@ -22,6 +22,7 @@ from tracer.services.clickhouse.v2.query_builders.session_list import (
 from tracer.tests._base_list_parity import (
     _load_frozen_session_builder,
     assert_sql_and_parameters_equal,
+    assert_sql_equal_without_session_resource_mark,
     baseline_fixture,
     baseline_statements,
     filters,
@@ -162,7 +163,14 @@ def test_native_dev_parity_is_not_one_self_snapshot(project, page_size, offset):
         ),
         ("build_page_hydration_query", ([str(UUID(int=101)), str(UUID(int=202))],), {}),
     ):
-        assert_sql_and_parameters_equal(
+        # Only the page hydration carries the session resource-mark flag; the
+        # candidate statements stay exactly equal to the pinned native dev.
+        compare = (
+            assert_sql_equal_without_session_resource_mark
+            if method == "build_page_hydration_query"
+            else assert_sql_and_parameters_equal
+        )
+        compare(
             getattr(current, method)(*args, **options),
             getattr(native, method)(*args, **options),
         )

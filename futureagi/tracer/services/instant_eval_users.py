@@ -70,6 +70,19 @@ CANDIDATE_PAGE = 5000
 COUNT_CACHE_TTL = 600
 # Statements read off the request, for the next estimate.
 _LATER = ThreadPoolExecutor(max_workers=2, thread_name_prefix="instant-eval-users")
+# Sent with every statement ``_read`` sends. The Users list's candidate page
+# filters ``end_user_id_remap FINAL`` on the non-key ``new_id``, which is exact
+# only after the FINAL merge. That statement states the pin in its
+# own SETTINGS clause, but a run reads it wrapped in ``FROM (...)`` (hash-order
+# pages, the count, the pick), so the pin is also sent as this read's settings.
+# On a server profile locked at ``readonly=1`` the client sends no query
+# settings, so this copy of the pin does not reach the server there.
+_READ_SETTINGS = {
+    "optimize_move_to_prewhere_if_final": 0,
+    # The candidate page inlines the project-id tuple several times (see
+    # users_list_manager._USER_LIST_READ_SETTINGS); keep the same headroom.
+    "max_query_size": 4 * 1024 * 1024,
+}
 
 
 def estimate_budget_s() -> float:
@@ -159,7 +172,11 @@ def _read(sql: str, params: dict, deadline: ReadDeadline | None = None) -> list[
     return (
         V2AnalyticsQueryService()
         .execute_ch_query(
-            sql, params, timeout_ms=cap, settings={}, server_execution_cap_ms=cap
+            sql,
+            params,
+            timeout_ms=cap,
+            settings=dict(_READ_SETTINGS),
+            server_execution_cap_ms=cap,
         )
         .data
     )
@@ -255,8 +272,32 @@ class _UsersView:
 
     def statement(self) -> tuple[str, dict]:
         """Every candidate user of the view, as the Users list reads them."""
+        self._bind_seeded_remap()
         sql, params = self.candidates.build_candidate_page_query()
         return sql, dict(params)
+
+    def _bind_seeded_remap(self) -> None:
+        """Resolve the candidate statement's survivor map once per view.
+
+        Bound, the statement carries the map's pairs instead of a seed that
+        ClickHouse would scan at every reference. A read that runs out of time
+        or memory binds nothing: the statement keeps its seeded map, as exact,
+        and the reads that wrap it handle its budget as before.
+        """
+        if getattr(self, "_seeded_remap_resolved", False):
+            return
+        self._seeded_remap_resolved = True
+        sql, params = self.candidates.build_seeded_remap_pairs_query()
+        if not sql:
+            return
+        try:
+            rows = _read(sql, params, _deadline(estimate_budget_s()))
+        except Exception as exc:
+            if not is_read_budget_error(exc):
+                raise
+            logger.warning("instant_eval_users_seeded_remap_budget", exc_info=True)
+            return
+        self.candidates.bind_seeded_remap_pairs(rows)
 
     def page_statement(self, after: int | None) -> tuple[str, dict]:
         """The next candidate users after ``after``, in hash order."""

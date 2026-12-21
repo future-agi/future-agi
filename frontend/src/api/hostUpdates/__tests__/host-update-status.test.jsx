@@ -1,6 +1,14 @@
 import PropTypes from "prop-types";
 import { ApiHostUpdateStatusListResponse } from "src/generated/api-contracts/api.zod";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import {
   focusManager,
@@ -26,6 +34,11 @@ import {
   restoreResponse,
   statusFixture,
 } from "./fixtures";
+import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
+
+// normalizeHostUpdateStatus() reads the contract synchronously; in the app,
+// fetchHostUpdateStatus() loads it first.
+beforeAll(() => loadOpenApiContract());
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),

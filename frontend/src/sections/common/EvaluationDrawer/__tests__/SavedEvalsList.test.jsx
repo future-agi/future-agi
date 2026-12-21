@@ -230,4 +230,15 @@ describe("SavedEvalsList — run drawer options", () => {
     expect(screen.getByText("Details")).toBeInTheDocument();
     expect(screen.queryByText("Owner")).toBeNull();
   });
+
+
+  it("shows Failed and Partially completed badges instead of Completed when rows error", () => {
+    const failed = { ...A, id: "e-fail", status: "Failed" };
+    const partial = { ...B, id: "e-part", status: "PartialCompleted" };
+    render(<SavedEvalsList evals={[failed, partial]} allColumns={[]} />);
+    expect(screen.getByLabelText("Failed")).toBeInTheDocument();
+    expect(screen.getByLabelText("Partially completed")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Completed")).toBeNull();
+    expect(screen.getAllByLabelText("Re-run")).toHaveLength(2);
+  });
 });

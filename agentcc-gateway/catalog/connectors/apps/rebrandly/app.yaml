@@ -1,0 +1,33 @@
+# Vendor evidence, fetched 2026-11-16: https://developers.rebrandly.com/docs/mcp-server.md
+# "Use natural language to create links, get analytics, and manage workspaces without leaving your AI conversation."
+# Endpoint and vendor-domain evidence: https://developers.rebrandly.com/docs/mcp-installation.md
+# "The server URL is the same one used below (`https://mcp.rebrandly.com/v1/mcp`)"
+# IDs, taxonomy, version, default provider, and lifecycle are catalog metadata.
+schema: "connector-manifest/v1#app"
+id: rebrandly
+version: 1.0.0
+name: Rebrandly
+description: "Create and manage branded short links, workspaces, and link analytics."
+vendor:
+  name: Rebrandly
+  domains: [rebrandly.com]
+eeCategory: productivity
+group: other
+categories: [marketing, analytics]
+tags: [links, analytics]
+docsUrl: https://developers.rebrandly.com/docs/mcp-installation.md
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: name
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: description
+    url: https://developers.rebrandly.com/docs/mcp-server.md
+    fetchedAt: 2026-11-16
+  - fact: vendor.name
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: vendor.domains
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16

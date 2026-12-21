@@ -47,7 +47,12 @@ func TestEstablishedStreamKeepsBuffered429AtDeadline(t *testing.T) {
 				rc.Request.Stream, rc.IsStream = true, true
 				chunks := make(chan models.StreamChunk, 1)
 				errs := make(chan error, 1)
-				chunks <- models.StreamChunk{ID: "first-chunk", Model: "m"}
+				firstContent := "hi"
+				chunks <- models.StreamChunk{
+					ID:      "first-chunk",
+					Model:   "m",
+					Choices: []models.StreamChoice{{Delta: models.Delta{Content: &firstContent}}},
+				}
 				p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) { return chunks, errs }
 				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 				defer cancel()
@@ -73,6 +78,34 @@ func TestEstablishedStreamKeepsBuffered429AtDeadline(t *testing.T) {
 	}
 }
 
+func TestChatAccountsUsageQueuedBeforeTerminalError(t *testing.T) {
+	h, p := reconciliationHandler(t)
+	rc := reconciliationRC(t)
+	rc.Request.Stream, rc.IsStream = true, true
+	chunks := make(chan models.StreamChunk, 64)
+	errs := make(chan error, 1)
+	startContent := "hi"
+	chunks <- models.StreamChunk{
+		ID:               "start",
+		Choices:          []models.StreamChoice{{Delta: models.Delta{Content: &startContent}}},
+		ProvisionalUsage: &models.Usage{PromptTokens: 10},
+	}
+	p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) { return chunks, errs }
+	w := &reconciliationWriter{ResponseRecorder: httptest.NewRecorder(), first: func() {
+		// Queue revisions and then the terminal error while the first write holds the handler.
+		for n := 1; n <= cap(chunks); n++ {
+			chunks <- models.StreamChunk{ProvisionalUsage: &models.Usage{PromptTokens: 10 + n, PromptTokensDetails: models.CachedTokensDetails(n)}}
+		}
+		errs <- models.ErrTooManyRequests("stream rate limit")
+		close(errs)
+		close(chunks)
+	}}
+	h.handleStream(t.Context(), w, rc, p, nil)
+	if len(rc.Errors) != 1 || rc.Response == nil || rc.Response.Usage == nil || rc.Response.Usage.PromptTokens != 74 || rc.Response.Usage.CachedTokens() != 64 {
+		t.Fatalf("terminal accounting = %+v, errors=%d", rc.Response, len(rc.Errors))
+	}
+}
+
 func TestStreamStartupBuffered429DispatchesBackupAfterAttemptDeadline(t *testing.T) {
 	h, _ := newStreamingFailoverHandler(t, "https://first.invalid", "https://second.invalid")
 	h.failover.Store(routing.NewFailover(config.FailoverConfig{
@@ -89,7 +122,12 @@ func TestStreamStartupBuffered429DispatchesBackupAfterAttemptDeadline(t *testing
 	}}
 	second := &reconciliationProvider{id: "second", stream: func(context.Context) (<-chan models.StreamChunk, <-chan error) {
 		chunks := make(chan models.StreamChunk, 1)
-		chunks <- models.StreamChunk{ID: "backup-chunk", Model: "gpt-4o"}
+		backupContent := "backup"
+		chunks <- models.StreamChunk{
+			ID:      "backup-chunk",
+			Model:   "gpt-4o",
+			Choices: []models.StreamChoice{{Delta: models.Delta{Content: &backupContent}}},
+		}
 		close(chunks)
 		return chunks, nil
 	}}

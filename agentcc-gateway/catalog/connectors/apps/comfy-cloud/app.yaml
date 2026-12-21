@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: comfy-cloud
+version: 1.0.0
+name: Comfy Cloud
+description: "Generate images, video, audio and 3D, and run ComfyUI workflows on Comfy Cloud."
+vendor:
+  name: Comfy
+  domains: [comfy.org]
+eeCategory: productivity
+group: other
+categories: [productivity, design]
+tags: [image-generation, video, workflows]
+docsUrl: https://docs.comfy.org/agent-tools/cloud
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.comfy.org/agent-tools/cloud
+    fetchedAt: 2026-11-21

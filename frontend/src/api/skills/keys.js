@@ -4,6 +4,7 @@ export const skillsKeys = {
   list: (params = {}) => ['skills', 'list', params],
   detail: (id) => ['skills', id, 'detail'],
   templates: () => ['skills', 'templates'],
+  limits: () => ['skills', 'limits'],
   versions: (id, params = {}) => ['skills', id, 'versions', params],
   version: (id, number) => ['skills', id, 'version', number],
   file: (id, number, path) => ['skills', id, 'file', number, path],

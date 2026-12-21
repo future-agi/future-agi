@@ -175,7 +175,7 @@ export default function CompareCard({
               href={githubUrl}
               target="_blank"
               rel="noopener noreferrer"
-              startIcon={<Iconify icon="simple-icons:github" width={14} />}
+              startIcon={<Iconify icon="simple-icons:github" width={13} />}
               data-testid="compare-on-github"
             >
               Open in GitHub
@@ -236,7 +236,7 @@ export default function CompareCard({
           {!same && compare.isLoading && <LineSkeleton width={180} />}
           {!same &&
             compare.isError &&
-            (errorMessage(compare.error) || "Couldn't compare these versions.")}
+            errorMessage(compare.error, "Couldn't compare these versions.")}
           {!same && compare.data && (
             <Summary
               data={compare.data}
@@ -251,7 +251,7 @@ export default function CompareCard({
         <Typography
           sx={{ px: 1.5, py: 1, typography: "s2", color: "status.danger.fg" }}
         >
-          {errorMessage(failed.error) || "Some diffs couldn't be loaded."}
+          {errorMessage(failed.error, "Some diffs couldn't be loaded.")}
         </Typography>
       )}
       {!same && files.length > 0 && (

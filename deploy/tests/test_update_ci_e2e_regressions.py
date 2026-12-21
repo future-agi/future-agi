@@ -328,6 +328,48 @@ class FaultFixtureTests(unittest.TestCase):
             self.assertIs(actual.exception, failure)
             report.assert_called_once()
 
+    def test_private_registries_keep_one_run_tag_on_their_shared_images(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        prefix = 'fagi-upd-e2e-unit-'
+        harness = e2e.Harness(base=Path(temporary.name), prefix=prefix)
+        calls = []
+
+        def docker(args, **kwargs):
+            calls.append(list(args))
+            return e2e.Result(list(args), 0, '', '')
+
+        registry = e2e.PrivateRegistry
+        for patch in (mock.patch.object(e2e, 'run', side_effect=docker),
+                      mock.patch.object(e2e, 'free_port', side_effect=[1, 2]),
+                      mock.patch.object(registry, '_wait'),
+                      mock.patch.object(registry, '_copy', return_value='sha256:0'),
+                      mock.patch.object(e2e, 'log')):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        def images():
+            return [c for c in calls if c[1] in ('pull', 'tag', 'rmi')]
+
+        harness.private_registry('one', ['v1.51.0', 'v1.52.0'])
+        first = images()
+        harness.private_registry('two', ['v1.51.0'])
+        expected, held = [], []
+        for tag in ('v1.51.0', 'v1.52.0'):
+            source = f'localhost:1/{e2e.REPOSITORY}:{tag}'
+            name = e2e.REPOSITORY.replace('/', '-')
+            target = f'{prefix}fakeapp:held-{name}-{tag}'
+            # Tagged before the registry's own tag goes: the image keeps a tag.
+            expected += [['docker', 'pull', '-q', source],
+                         ['docker', 'tag', source, target],
+                         ['docker', 'rmi', source]]
+            held.append(target)
+        self.assertEqual(first, expected)
+        # Another registry of the same image reuses the tag already held.
+        self.assertEqual(images(), expected)
+        # cleanup_leftovers() removes them at the end of the run.
+        self.assertTrue(set(held) <= harness.local_tags)
+
     def test_production_matrices_do_not_share_removable_image_tags(self):
         from deploy.tests import test_update_e2e_faults as matrix
         self.assertNotEqual(matrix.PROD_STAGE, matrix.PROD_FINISH)
@@ -419,6 +461,37 @@ class StageBindingTests(unittest.TestCase):
                 self.save(saved)
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(GuardRefused, 'immutable_release_changed'):
                     self.updater._check_stage_binding(self.staged, self.binding, True)
+
+    def test_configuration_change_names_rollback_and_reupgrade_recovery(self):
+        from deploy.update.orchestrator import StageConfigurationChanged
+        for key in ('installation_fingerprint', 'config_fingerprint', 'profile_fingerprint', 'trust_fingerprint'):
+            self.save(dict(self.binding, **{key: 'c' * 64}))
+            with self.subTest(key=key), self.assertRaisesRegex(StageConfigurationChanged, '^immutable_release_changed$'):
+                self.updater._check_stage_binding(self.staged, self.binding, True)
+        # Only the manual CLI renders host-specific commands.
+        hint = installs.cli._stage_configuration_hint(installs.FakeInstallation(self.root), [])
+        self.assertIn('configuration changed since this update was staged', hint)
+        self.assertIn('`./bin/update rollback --yes`', hint)
+        self.assertIn('`./bin/install --no-up -y`', hint)
+        self.assertIn('`./bin/update apply`', hint)
+
+    def test_recovery_commands_preserve_caller_cwd_custom_env_and_release_options(self):
+        root = self.root / 'project dir'
+        install = installs.FakeInstallation(root, production=True, env_file=root / 'env files/prod',
+                                            caller_cwd=self.root)
+        hint = installs.cli._stage_configuration_hint(install, ['--manifest', 'local manifest.json'])
+        prefix = f"cd '{root}' && ./bin/update --production --env-file 'env files/prod'"
+        self.assertIn(f'`{prefix} rollback --yes`', hint)
+        self.assertIn(f"`{prefix} apply --stage --manifest 'local manifest.json'`", hint)
+        self.assertNotIn('bin/install', hint)
+
+    def test_untrusted_release_bytes_keep_immutable_wording(self):
+        for key in ('manifest_hash', 'manifest_sha256', 'bundle_sha256'):
+            self.save(dict(self.binding, **{key: 'c' * 64}, config_fingerprint='d' * 64))
+            for ack in (False, True):
+                with self.subTest(key=key, ack=ack), self.assertRaisesRegex(GuardRefused, '^immutable_release_changed$') as caught:
+                    self.updater._check_stage_binding(self.staged, self.binding, ack)
+                self.assertIs(type(caught.exception), GuardRefused)  # CLI must not print the config-only hint.
 
     def test_corrupt_private_stage_cannot_be_acknowledged(self):
         self.save(self.binding)

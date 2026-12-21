@@ -273,7 +273,7 @@ const RunOptimizationForm = ({
                     );
                   }}
                   startIcon={
-                    <SvgColor width={16} src="/assets/icons/ic_paper.svg" />
+                    <SvgColor width={14} src="/assets/icons/ic_paper.svg" />
                   }
                 >
                   View Docs
@@ -514,10 +514,10 @@ const RunOptimization = () => {
         module="run-optimization"
         id={datasetId}
         open={open}
-        onClose={() => {}}
+        onClose={onCloseClick}
         allColumns={allColumns}
         refreshGrid={refreshGrid}
-        type="persistent"
+        type="temporary"
         listComponent={
           open ? (
             <RunOptimizationForm

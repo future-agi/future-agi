@@ -1,0 +1,708 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://youdontneedacrm.com/api",
+    "sha256": "dfda6174b263c60ef62b7dfefaeebeef0c2aaeae62123bb98c6ce55de0b742c9"
+  },
+  "tools": [
+    {
+      "name": "list_prospecting_sheets",
+      "title": "List noCRM.io prospecting sheets",
+      "description": "Retrieve a paginated list of prospecting sheets from noCRM.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/spreadsheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prospecting sheets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prospecting_sheet",
+      "title": "Get noCRM.io prospecting sheet",
+      "description": "Fetch full details for one noCRM.io prospecting sheet by sheet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/spreadsheets/{sheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sheet_id": {
+            "type": "string",
+            "description": "noCRM.io prospecting sheet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "sheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prospecting_sheet",
+      "title": "Create noCRM.io prospecting sheet",
+      "description": "Create a new prospecting sheet record in noCRM.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/spreadsheets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Prospecting list title"
+          },
+          "description": {
+            "type": "string",
+            "description": "List description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prospecting_sheet",
+      "title": "Update noCRM.io prospecting sheet",
+      "description": "Update fields on an existing noCRM.io prospecting sheet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/spreadsheets/{sheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sheet_id": {
+            "type": "string",
+            "description": "noCRM.io prospecting sheet identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Prospecting list title"
+          },
+          "description": {
+            "type": "string",
+            "description": "List description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "sheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prospecting_sheet",
+      "title": "Delete noCRM.io prospecting sheet",
+      "description": "Permanently delete a prospecting sheet from noCRM.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/spreadsheets/{sheet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sheet_id": {
+            "type": "string",
+            "description": "noCRM.io prospecting sheet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "sheet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nocrm_leads",
+      "title": "List noCRM.io nocrm leads",
+      "description": "Retrieve a paginated list of nocrm leads from noCRM.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nocrm leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nocrm_lead",
+      "title": "Get noCRM.io nocrm lead",
+      "description": "Fetch full details for one noCRM.io nocrm lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "noCRM.io nocrm lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nocrm_lead",
+      "title": "Create noCRM.io nocrm lead",
+      "description": "Create a new nocrm lead record in noCRM.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Lead title"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal value"
+          },
+          "step": {
+            "type": "string",
+            "description": "Sales step name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_nocrm_lead",
+      "title": "Update noCRM.io nocrm lead",
+      "description": "Update fields on an existing noCRM.io nocrm lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "noCRM.io nocrm lead identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Lead title"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Deal value"
+          },
+          "step": {
+            "type": "string",
+            "description": "Sales step name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_closing_steps",
+      "title": "List noCRM.io closing steps",
+      "description": "Retrieve a paginated list of closing steps from noCRM.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/steps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum closing steps per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_closing_step",
+      "title": "Get noCRM.io closing step",
+      "description": "Fetch full details for one noCRM.io closing step by step_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/steps/{step_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "step_id": {
+            "type": "string",
+            "description": "noCRM.io closing step identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "step_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_closing_step",
+      "title": "Create noCRM.io closing step",
+      "description": "Create a new closing step record in noCRM.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/steps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Pipeline step name"
+          },
+          "position": {
+            "type": "integer",
+            "description": "Step order"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_closing_step",
+      "title": "Update noCRM.io closing step",
+      "description": "Update fields on an existing noCRM.io closing step.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/steps/{step_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "step_id": {
+            "type": "string",
+            "description": "noCRM.io closing step identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline step name"
+          },
+          "position": {
+            "type": "integer",
+            "description": "Step order"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "step_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sales_script_notes",
+      "title": "List noCRM.io sales script notes",
+      "description": "Retrieve a paginated list of sales script notes from noCRM.io.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/leads/{lead_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "noCRM.io lead id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sales script notes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sales_script_note",
+      "title": "Get noCRM.io sales script note",
+      "description": "Fetch full details for one noCRM.io sales script note by comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/leads/{lead_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "noCRM.io lead id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "noCRM.io sales script note identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "lead_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_sales_script_note",
+      "title": "Create noCRM.io sales script note",
+      "description": "Create a new sales script note record in noCRM.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/leads/{lead_id}/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "noCRM.io lead id parameter"
+          },
+          "content": {
+            "type": "string",
+            "description": "Call or qualification comment"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "lead_id",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_sales_script_note",
+      "title": "Delete noCRM.io sales script note",
+      "description": "Permanently delete a sales script note from noCRM.io.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/leads/{lead_id}/comments/{comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "noCRM.io lead id parameter"
+          },
+          "comment_id": {
+            "type": "string",
+            "description": "noCRM.io sales script note identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "lead_id",
+          "comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "convert_prospect_row",
+      "title": "Convert prospecting sheet row",
+      "description": "Promote a qualified row from a noCRM.io prospecting sheet into an active lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/spreadsheets/{sheet_id}/rows/{row_id}/create_lead"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sheet_id": {
+            "type": "integer",
+            "description": "Sheet ID"
+          },
+          "row_id": {
+            "type": "integer",
+            "description": "Row ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "sheet_id",
+          "row_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_nocrm_lead_won",
+      "title": "Mark noCRM lead won",
+      "description": "Update a noCRM.io lead status to won with final closing amount.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/leads/{lead_id}/status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "integer",
+            "description": "Lead ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "won or lost or cancelled"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.nocrm.io",
+        "required": [
+          "lead_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

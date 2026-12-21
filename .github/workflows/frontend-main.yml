@@ -8,10 +8,16 @@ on:
       - '.github/workflows/frontend-main.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   # Comprehensive testing for main branch
   comprehensive-tests:
     runs-on: ubuntu-latest
+    # Measured on 25 successful runs to 4 Dec: median 16.8, max 51.9 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 105
     defaults:
       run:
         working-directory: frontend
@@ -38,7 +44,7 @@ jobs:
       - name: Run full test suite with coverage
         run: yarn test:ci
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Upload coverage reports
         uses: codecov/codecov-action@v3
@@ -51,6 +57,8 @@ jobs:
   # Build and security for production
   build-and-security:
     runs-on: ubuntu-latest
+    # Same install and build as build-check in frontend-develop.yml: same cap.
+    timeout-minutes: 30
     needs: comprehensive-tests
     defaults:
       run:
@@ -73,7 +81,20 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=8192
 
-      - name: Security audit
+      - name: Audit runtime dependencies (no high/critical)
+        shell: bash
+        run: |
+          set +e
+          yarn audit --groups dependencies --level high
+          rc=$?
+          set -e
+          # Yarn v1 audit exit code bitmask: 1=info, 2=low, 4=moderate, 8=high, 16=critical.
+          if (( (rc & 24) != 0 )); then
+            echo "::error::High or critical runtime dependency vulnerability found (yarn audit exit $rc)"
+            exit 1
+          fi
+
+      - name: Security audit (advisory moderate)
         run: yarn audit --level moderate
         continue-on-error: true
 
@@ -87,6 +108,7 @@ jobs:
   # Production readiness check
   production-ready:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     needs: [comprehensive-tests, build-and-security]
     steps:
       - name: Production Deployment Ready

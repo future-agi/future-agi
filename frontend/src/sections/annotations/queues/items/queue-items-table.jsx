@@ -27,7 +27,7 @@ import {
   Typography,
 } from "@mui/material";
 import { alpha } from "@mui/material/styles";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import Iconify from "src/components/iconify";
 import { getInitials } from "../annotation-queue-table";
@@ -37,6 +37,8 @@ import ItemStatusBadge from "./item-status-badge";
 import { fToNow } from "src/utils/format-time";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
+import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
+import { isSideUnavailable } from "src/components/traceDetailDrawer/contentUnavailable";
 import "src/styles/clean-data-table.css";
 
 const CHIP_ROLE = {
@@ -88,6 +90,21 @@ function getPreviewText(preview) {
   }
 }
 
+// A trace's input_preview is the preview text only when the trace has no
+// name. When the live preview marks that input unavailable, the text is a
+// shortened preview of content that could not be read, so it needs a marker.
+function shownPreviewIsUnavailable(preview) {
+  return Boolean(
+    preview &&
+      preview.type === "trace" &&
+      !preview.deleted &&
+      !preview.error &&
+      !preview.name &&
+      preview.input_preview &&
+      isSideUnavailable(preview, "input"),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Cell renderers
 // ---------------------------------------------------------------------------
@@ -108,10 +125,15 @@ function PreviewCellRenderer({ data }) {
   if (!data) return null;
   const preview = data.source_preview;
   return (
-    <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
+    <Box
+      sx={{ display: "flex", alignItems: "center", gap: 0.5, height: "100%" }}
+    >
       <Typography variant="body2" noWrap sx={{ maxWidth: 400 }}>
         {getPreviewText(preview)}
       </Typography>
+      {shownPreviewIsUnavailable(preview) && (
+        <ContentUnavailableChip sides={["input"]} subject="trace" compact />
+      )}
     </Box>
   );
 }
@@ -136,7 +158,7 @@ function StatusCellRenderer({ data }) {
           <Tooltip title={`Reserved by ${data.reserved_by_name || "someone"}`}>
             <Iconify
               icon="solar:lock-linear"
-              width={16}
+              width={14}
               sx={{ color: "warning.main" }}
             />
           </Tooltip>
@@ -269,7 +291,7 @@ function AssignedCellRenderer({ data, context }) {
               "& .MuiAvatar-root": {
                 width: 28,
                 height: 28,
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: 600,
               },
             }}
@@ -446,7 +468,7 @@ function CommentsCellRenderer({ data }) {
           <Chip
             size="small"
             variant="outlined"
-            icon={<Iconify icon="solar:chat-round-dots-bold" width={14} />}
+            icon={<Iconify icon="solar:chat-round-dots-bold" width={13} />}
             label={comments}
           />
         )}
@@ -455,7 +477,7 @@ function CommentsCellRenderer({ data }) {
             size="small"
             color="warning"
             variant="outlined"
-            icon={<Iconify icon="solar:flag-bold" width={14} />}
+            icon={<Iconify icon="solar:flag-bold" width={13} />}
             label={openFeedback}
           />
         )}
@@ -507,7 +529,7 @@ function ActionsCellRenderer({ data, context }) {
             "&:hover": { color: "error.main" },
           }}
         >
-          <Iconify icon="solar:close-linear" width={16} />
+          <Iconify icon="solar:close-linear" width={14} />
         </IconButton>
       </Tooltip>
     </Box>
@@ -782,7 +804,7 @@ export default function QueueItemsTable({
             onBodyScroll={(e) => {
               if (!hasNextPage || isFetchingNextPage) return;
               const { bottom } = e.api.getVerticalPixelRange();
-              const totalHeight = e.api.getDisplayedRowCount() * 52;
+              const totalHeight = e.api.getDisplayedRowCount() * ROW_HEIGHT.default;
               if (bottom >= totalHeight - 200) {
                 onLoadMore?.();
               }
@@ -798,7 +820,7 @@ export default function QueueItemsTable({
             alignItems: "center",
             py: 1.5,
             px: 2,
-            fontSize: 12,
+            fontSize: 11,
             color: "text.secondary",
             flexShrink: 0,
           }}

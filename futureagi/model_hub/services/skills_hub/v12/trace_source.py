@@ -24,6 +24,16 @@ from tracer.services.analysis_retention import (
 )
 from tracer.services.clickhouse.application_read_policy import application_read_settings
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
+from tracer.services.clickhouse.v2.trajectory_hydration import (
+    CONTENT_STATE_KEY,
+    ENCODING_ITEMS_V1,
+    TRAJECTORY_HYDRATION_COLUMNS,
+    TrajectoryHydrationUnavailable,
+    content_unavailable_sides,
+    hydrate_span_dicts,
+    items_query_settings,
+    trajectory_read_state,
+)
 
 
 def normalize_trace_ref(trace_ref: dict) -> dict:
@@ -165,6 +175,70 @@ def extract_segments(row: dict) -> list[dict]:
     ]
 
 
+def _content_unavailable(detail: dict) -> SkillsHubError:
+    return SkillsHubError(
+        "capture_unavailable",
+        "The source span's full content cannot be read, so it cannot be captured.",
+        status=503,
+        detail=detail,
+    )
+
+
+def _read_state(analytics):
+    try:
+        return trajectory_read_state(analytics)
+    except TrajectoryHydrationUnavailable as exc:
+        raise _content_unavailable(
+            {"reason": exc.code, "retry_after_s": exc.retry_after_s}
+        ) from exc
+
+
+def _pointer_columns_sql(state) -> str:
+    """The trajectory pointer columns, named only once 040 is readable, so a
+    NOT_READY read is exactly the statement it was before the store existed."""
+    if not state.projects_pointers:
+        return ""
+    return ",\n            " + ", ".join(TRAJECTORY_HYDRATION_COLUMNS)
+
+
+def _full_content_row(row: dict, analytics, state) -> dict:
+    """The row with its full input, output and restored attributes.
+
+    An inline row is returned exactly as read. An items_v1 row is rebuilt from
+    ``trajectory_items``; when a side cannot be rebuilt (an item is gone, the
+    kill switch is on, the items are not yet visible) the capture is refused
+    with a 503. A preview is never extracted into a skill test case.
+    """
+    if state.projects_pointers and row.get("payload_encoding") == ENCODING_ITEMS_V1:
+        try:
+            hydrate_span_dicts(
+                [row],
+                lambda sql, params: list(
+                    analytics.execute_ch_query(
+                        sql, params, settings=items_query_settings(params)
+                    ).data
+                    or []
+                ),
+                project_id_fallback=str(row.get("project_id") or ""),
+                attr_key="span_attributes",
+                state=state,
+                surface="skills_capture",
+            )
+        except TrajectoryHydrationUnavailable as exc:
+            raise _content_unavailable(
+                {"reason": exc.code, "retry_after_s": exc.retry_after_s}
+            ) from exc
+        sides = content_unavailable_sides(row)
+        if sides:
+            raise _content_unavailable(
+                {"reason": "content_unavailable", "content_unavailable": sides}
+            )
+    for column in TRAJECTORY_HYDRATION_COLUMNS:
+        row.pop(column, None)
+    row.pop(CONTENT_STATE_KEY, None)
+    return row
+
+
 def read_trace_source(*, principal: SkillPrincipal, trace_ref: dict) -> dict:
     """Read FINAL winners before matching mutable start_time; ambiguity fails closed.
 
@@ -175,13 +249,17 @@ def read_trace_source(*, principal: SkillPrincipal, trace_ref: dict) -> dict:
     ref = normalize_trace_ref(trace_ref)
     project = authorize_trace_source(principal=principal, trace_ref=ref)
     stamp = datetime.fromisoformat(ref["start_time"])
-    result = V2AnalyticsQueryService().execute_ch_query(
-        """SELECT toString(project_id) AS project_id, trace_id, id,
+    analytics = V2AnalyticsQueryService()
+    # One read-state snapshot, taken after authorization: the projection and
+    # the hydration agree. A probe failure is a 503, never a preview.
+    state = _read_state(analytics)
+    result = analytics.execute_ch_query(
+        f"""SELECT toString(project_id) AS project_id, trace_id, id,
             observation_type, service_name, start_time, toString(_version) AS _version,
             is_deleted, input, output, attributes_extra AS span_attributes,
             mapFilter((k, v) -> k IN ('fi.context.id', 'fi.context.version_id',
                 'fi.context.digest', 'gen_ai.trace.source'), attrs_string) AS scalar_attributes,
-            toJSONString(metadata) AS metadata_json
+            toJSONString(metadata) AS metadata_json{_pointer_columns_sql(state)}
         FROM spans FINAL
         PREWHERE project_id = %(project_id)s AND trace_id = %(trace_id)s
             AND id = %(span_id)s AND toStartOfHour(start_time) = %(start_hour)s
@@ -211,7 +289,7 @@ def read_trace_source(*, principal: SkillPrincipal, trace_ref: dict) -> dict:
             "The source span is unavailable or physically ambiguous.",
             status=422,
         )
-    row = result.data[0]
+    row = dict(result.data[0])
     actual_time = row.get("start_time")
     if isinstance(actual_time, datetime) and timezone.is_naive(actual_time):
         actual_time = actual_time.replace(tzinfo=UTC)
@@ -230,6 +308,7 @@ def read_trace_source(*, principal: SkillPrincipal, trace_ref: dict) -> dict:
         raise SkillsHubError(
             "resource_not_found", "The source span changed or was removed.", status=404
         )
+    row = _full_content_row(row, analytics, state)
     physical = {
         **ref,
         "service_name": row["service_name"],

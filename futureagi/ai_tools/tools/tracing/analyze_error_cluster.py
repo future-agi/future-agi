@@ -79,8 +79,16 @@ class AnalyzeErrorClusterTool(BaseTool):
         db = TraceErrorAnalysisDB()
 
         # ── Cluster lookup with access check ────────────────────────
+        organization_id = (
+            str(context.organization_id) if context.organization is not None else None
+        )
+        workspace_id = (
+            str(context.workspace_id) if context.workspace is not None else None
+        )
         cluster = db.get_cluster_with_access_check(
-            params.cluster_id, str(context.organization_id)
+            params.cluster_id,
+            organization_id,
+            workspace_id=workspace_id,
         )
         if not cluster:
             return ToolResult.not_found("Error cluster", params.cluster_id)
@@ -89,8 +97,11 @@ class AnalyzeErrorClusterTool(BaseTool):
         impact = cluster.combined_impact or "MEDIUM"
 
         # ── Gather trace data ───────────────────────────────────────
+        # Every read below stays in the cluster's own project: cluster ids
+        # are unique only per project, and trace ids are chosen by clients.
+        project_id = cluster.project_id
         trace_ids = db.get_cluster_trace_ids(
-            cluster.cluster_id, limit=params.max_traces
+            cluster.cluster_id, project_id=project_id, limit=params.max_traces
         )
 
         if not trace_ids:
@@ -109,8 +120,10 @@ class AnalyzeErrorClusterTool(BaseTool):
                 data={"cluster_id": cluster.cluster_id, "traces_analyzed": 0},
             )
 
-        error_details = list(db.get_error_details_for_traces(trace_ids))
-        analyses = list(db.get_analyses_for_traces(trace_ids))
+        error_details = list(
+            db.get_error_details_for_traces(trace_ids, project_id=project_id)
+        )
+        analyses = list(db.get_analyses_for_traces(trace_ids, project_id=project_id))
         analysis_by_trace = {str(a.trace_id): a for a in analyses}
 
         # ── Aggregate root causes ───────────────────────────────────
@@ -304,7 +317,7 @@ class AnalyzeErrorClusterTool(BaseTool):
             trace_link = dashboard_link(
                 "trace",
                 tid_str,
-                str(context.workspace_id) if context.workspace_id else None,
+                workspace_id,
                 label=tid_str[:8],
             )
             # Pick the top root cause for this trace's errors

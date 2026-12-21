@@ -1,0 +1,946 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.harness.io/",
+    "sha256": "246364fd46d2c63fe9604d943672432b490d216204f65b64199d5e078df1359e"
+  },
+  "tools": [
+    {
+      "name": "list_harness_pipelines",
+      "title": "List Harness harness pipelines",
+      "description": "Retrieve a paginated list of harness pipelines from Harness.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/projects/{project}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Harness org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harness pipelines per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harness_pipeline",
+      "title": "Get Harness harness pipeline",
+      "description": "Fetch full details for one Harness harness pipeline by pipeline_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/projects/{project}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Harness org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Harness harness pipeline identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harness_pipeline",
+      "title": "Create Harness harness pipeline",
+      "description": "Create a new harness pipeline record in Harness.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/projects/{project}/pipelines"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Harness org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline display name"
+          },
+          "pipeline_yaml": {
+            "type": "string",
+            "description": "Harness YAML definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "identifier",
+          "name",
+          "pipeline_yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_harness_pipeline",
+      "title": "Update Harness harness pipeline",
+      "description": "Update fields on an existing Harness harness pipeline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orgs/{org}/projects/{project}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Harness org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Harness harness pipeline identifier"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Pipeline identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Pipeline display name"
+          },
+          "pipeline_yaml": {
+            "type": "string",
+            "description": "Harness YAML definition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harness_pipeline",
+      "title": "Delete Harness harness pipeline",
+      "description": "Permanently delete a harness pipeline from Harness.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org}/projects/{project}/pipelines/{pipeline_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Harness org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Harness harness pipeline identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harness_services",
+      "title": "List Harness harness services",
+      "description": "Retrieve a paginated list of harness services from Harness.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/projects/{project}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harness services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harness_service",
+      "title": "Get Harness harness service",
+      "description": "Fetch full details for one Harness harness service by service_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/projects/{project}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Harness harness service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harness_service",
+      "title": "Create Harness harness service",
+      "description": "Create a new harness service record in Harness.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/projects/{project}/services"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "CD service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "Service spec YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "identifier",
+          "name",
+          "yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_harness_service",
+      "title": "Update Harness harness service",
+      "description": "Update fields on an existing Harness harness service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/orgs/{org}/projects/{project}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Harness harness service identifier"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "CD service identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Service name"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "Service spec YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harness_service",
+      "title": "Delete Harness harness service",
+      "description": "Permanently delete a harness service from Harness.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org}/projects/{project}/services/{service_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "service_id": {
+            "type": "string",
+            "description": "Harness harness service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "service_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harness_connectors",
+      "title": "List Harness harness connectors",
+      "description": "Retrieve a paginated list of harness connectors from Harness.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/projects/{project}/connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harness connectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harness_connector",
+      "title": "Get Harness harness connector",
+      "description": "Fetch full details for one Harness harness connector by connector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/projects/{project}/connectors/{connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "connector_id": {
+            "type": "string",
+            "description": "Harness harness connector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harness_connector",
+      "title": "Create Harness harness connector",
+      "description": "Create a new harness connector record in Harness.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/projects/{project}/connectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Connector ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Connector name"
+          },
+          "type": {
+            "type": "string",
+            "description": "K8sCluster, Aws, or Github"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "identifier",
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harness_connector",
+      "title": "Delete Harness harness connector",
+      "description": "Permanently delete a harness connector from Harness.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org}/projects/{project}/connectors/{connector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "connector_id": {
+            "type": "string",
+            "description": "Harness harness connector identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "connector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_harness_freezes",
+      "title": "List Harness harness freezes",
+      "description": "Retrieve a paginated list of harness freezes from Harness.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/projects/{project}/freeze-windows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum harness freezes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_harness_freeze",
+      "title": "Get Harness harness freeze",
+      "description": "Fetch full details for one Harness harness freeze by freeze_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/orgs/{org}/projects/{project}/freeze-windows/{freeze_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "freeze_id": {
+            "type": "string",
+            "description": "Harness harness freeze identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "freeze_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_harness_freeze",
+      "title": "Create Harness harness freeze",
+      "description": "Create a new harness freeze record in Harness.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/projects/{project}/freeze-windows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "identifier": {
+            "type": "string",
+            "description": "Freeze window ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Freeze label"
+          },
+          "yaml": {
+            "type": "string",
+            "description": "Freeze schedule YAML"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "identifier",
+          "name",
+          "yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_harness_freeze",
+      "title": "Delete Harness harness freeze",
+      "description": "Permanently delete a harness freeze from Harness.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/orgs/{org}/projects/{project}/freeze-windows/{freeze_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "freeze_id": {
+            "type": "string",
+            "description": "Harness harness freeze identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "freeze_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_harness_pipeline",
+      "title": "Execute Harness CI/CD pipeline",
+      "description": "Trigger an on-demand Harness pipeline run with input set overrides.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/projects/{project}/pipelines/{pipeline_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "Pipeline ID"
+          },
+          "input_set_yaml": {
+            "type": "string",
+            "description": "Runtime input overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "pipeline_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "approve_harness_stage",
+      "title": "Approve Harness manual stage",
+      "description": "Approve or reject a waiting Harness CD deployment approval gate.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/orgs/{org}/projects/{project}/approvals/{approval_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "project": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "approval_id": {
+            "type": "string",
+            "description": "Approval instance ID"
+          },
+          "action": {
+            "type": "string",
+            "description": "APPROVE or REJECT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.harness.io",
+        "required": [
+          "org",
+          "project",
+          "approval_id",
+          "action"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

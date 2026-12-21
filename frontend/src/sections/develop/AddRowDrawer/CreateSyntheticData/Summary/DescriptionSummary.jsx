@@ -88,8 +88,8 @@ const DescriptionSummary = ({ showTitle }) => {
         <Typography
           fontWeight={"fontWeightRegular"}
           color="text.primary"
-          fontSize="12px"
-          lineHeight="18px"
+          fontSize="11px"
+          lineHeight="16px"
         >
           This dataset should simulate user complaints related to failed digital
           payments within a mobile banking app. It should reflect typical issues

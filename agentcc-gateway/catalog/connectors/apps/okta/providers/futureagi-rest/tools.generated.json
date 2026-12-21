@@ -1,0 +1,219 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.okta.com/docs/api/",
+    "sha256": "d1163256075b2b967208698f716c34c806bcbda49fef931449f99bd4fd55a923"
+  },
+  "tools": [
+    {
+      "name": "list_users",
+      "title": "List Okta users",
+      "description": "Search and list enterprise IAM users in Okta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "search": {
+            "type": "string",
+            "description": "SCIM filter query"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 200
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-org.okta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_user",
+      "title": "Get Okta user",
+      "description": "Retrieve profile, status, and credentials info for an Okta user.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/users/{userId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "Okta user ID or login email"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "userId"
+        ],
+        "x-origin": "https://your-org.okta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_user",
+      "title": "Create Okta user",
+      "description": "Provision a new enterprise IAM user in Okta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "type": "object",
+            "description": "User profile: firstName, lastName, email, login",
+            "additionalProperties": true
+          },
+          "activate": {
+            "type": "boolean",
+            "description": "Activate immediately"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "profile"
+        ],
+        "x-origin": "https://your-org.okta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "suspend_user",
+      "title": "Suspend Okta user",
+      "description": "Immediately suspend an Okta user's SSO access.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/users/{userId}/lifecycle/suspend"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "Okta user ID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "userId"
+        ],
+        "x-origin": "https://your-org.okta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_groups",
+      "title": "List Okta groups",
+      "description": "List SSO security and application groups in Okta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Group name prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-org.okta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_system_logs",
+      "title": "Query Okta System Log",
+      "description": "Retrieve IAM authentication and admin audit events from Okta System Log.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/logs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "type": "string",
+            "description": "ISO-8601 start timestamp"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Log event filter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Max events",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-org.okta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

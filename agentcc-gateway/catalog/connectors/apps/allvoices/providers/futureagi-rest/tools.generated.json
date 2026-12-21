@@ -1,0 +1,746 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.allvoices.co/integrations",
+    "sha256": "9fb8e915ef55331be20e907232b2a92274d7ca74508da2349d5744685d92e1f7"
+  },
+  "tools": [
+    {
+      "name": "list_er_cases",
+      "title": "List AllVoices er cases",
+      "description": "Retrieve a paginated list of er cases from AllVoices.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum er cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_er_case",
+      "title": "Get AllVoices er case",
+      "description": "Fetch full details for one AllVoices er case by case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices er case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_er_cases",
+      "title": "Search AllVoices er cases",
+      "description": "Search and filter AllVoices er cases by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for er cases"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_er_case",
+      "title": "Create AllVoices er case",
+      "description": "Create a new er case record in AllVoices.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Harassment, Ethics, or Safety category"
+          },
+          "location": {
+            "type": "string",
+            "description": "Office or plant location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "category",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_er_case",
+      "title": "Update AllVoices er case",
+      "description": "Update fields on an existing AllVoices er case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cases/{case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices er case identifier"
+          },
+          "category": {
+            "type": "string",
+            "description": "Harassment, Ethics, or Safety category"
+          },
+          "location": {
+            "type": "string",
+            "description": "Office or plant location"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_case_interviews",
+      "title": "List AllVoices case interviews",
+      "description": "Retrieve a paginated list of case interviews from AllVoices.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{case_id}/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum case interviews per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_case_interview",
+      "title": "Get AllVoices case interview",
+      "description": "Fetch full details for one AllVoices case interview by interview_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{case_id}/interviews/{interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "interview_id": {
+            "type": "string",
+            "description": "AllVoices case interview identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id",
+          "interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_case_interview",
+      "title": "Create AllVoices case interview",
+      "description": "Create a new case interview record in AllVoices.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cases/{case_id}/interviews"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "participant_role": {
+            "type": "string",
+            "description": "Reporter, Witness, or Subject"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Confidential interview notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id",
+          "participant_role",
+          "summary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_case_interview",
+      "title": "Update AllVoices case interview",
+      "description": "Update fields on an existing AllVoices case interview.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/cases/{case_id}/interviews/{interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "interview_id": {
+            "type": "string",
+            "description": "AllVoices case interview identifier"
+          },
+          "participant_role": {
+            "type": "string",
+            "description": "Reporter, Witness, or Subject"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Confidential interview notes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id",
+          "interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_case_interview",
+      "title": "Delete AllVoices case interview",
+      "description": "Permanently delete a case interview from AllVoices.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cases/{case_id}/interviews/{interview_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "interview_id": {
+            "type": "string",
+            "description": "AllVoices case interview identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id",
+          "interview_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_er_policies",
+      "title": "List AllVoices er policies",
+      "description": "Retrieve a paginated list of er policies from AllVoices.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum er policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_er_policy",
+      "title": "Get AllVoices er policy",
+      "description": "Fetch full details for one AllVoices er policy by policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "AllVoices er policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_er_policy",
+      "title": "Create AllVoices er policy",
+      "description": "Create a new er policy record in AllVoices.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/policies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Workplace conduct policy title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_er_policy",
+      "title": "Update AllVoices er policy",
+      "description": "Update fields on an existing AllVoices er policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/policies/{policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "AllVoices er policy identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Workplace conduct policy title"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_case_actions",
+      "title": "List AllVoices case actions",
+      "description": "Retrieve a paginated list of case actions from AllVoices.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{case_id}/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum case actions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_case_action",
+      "title": "Get AllVoices case action",
+      "description": "Fetch full details for one AllVoices case action by action_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/cases/{case_id}/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "AllVoices case action identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_case_action",
+      "title": "Create AllVoices case action",
+      "description": "Create a new case action record in AllVoices.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cases/{case_id}/actions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "action_type": {
+            "type": "string",
+            "description": "Coaching, Training, or Remediation"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id",
+          "action_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_case_action",
+      "title": "Delete AllVoices case action",
+      "description": "Permanently delete a case action from AllVoices.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/cases/{case_id}/actions/{action_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "action_id": {
+            "type": "string",
+            "description": "AllVoices case action identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id",
+          "action_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_anonymous_reply",
+      "title": "Message anonymous AllVoices reporter",
+      "description": "Send an encrypted two-way follow-up question to an anonymous reporter.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cases/{case_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": {
+            "type": "string",
+            "description": "AllVoices case UUID"
+          },
+          "body": {
+            "type": "string",
+            "description": "Investigator message body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co",
+        "required": [
+          "case_id",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_er_trends",
+      "title": "Fetch employee relations trends",
+      "description": "Retrieve anonymized case volume and resolution SLA metrics by office.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/analytics/trends"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "quarter": {
+            "type": "string",
+            "description": "Reporting quarter e.g. 2026-Q4"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.allvoices.co"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

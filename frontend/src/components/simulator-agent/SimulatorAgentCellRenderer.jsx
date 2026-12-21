@@ -1,3 +1,4 @@
+import { localProviderLogo } from "src/utils/localProviderLogo";
 import {
   Box,
   Button,
@@ -58,7 +59,7 @@ const SimulatorAgentCellRenderer = (params) => {
         return (
           <Typography
             variant="body2"
-            sx={{ fontWeight: 500, fontSize: "12px", color: "text.primary" }}
+            sx={{ fontWeight: 500, fontSize: "11px", color: "text.primary" }}
           >
             {value}
           </Typography>
@@ -81,14 +82,14 @@ const SimulatorAgentCellRenderer = (params) => {
             {data?.logoUrl ? (
               <Box
                 component="img"
-                src={data?.logoUrl}
+                src={localProviderLogo(data)}
                 alt={data?.model_name}
                 sx={{
                   width: theme.spacing(2),
                   height: theme.spacing(2),
                   objectFit: "cover",
                   ...(theme.palette.mode === "dark" &&
-                    isBlackBackgroundLogo(data?.logoUrl) && {
+                    isBlackBackgroundLogo(localProviderLogo(data)) && {
                       filter: "invert(1) brightness(2)",
                     }),
                 }}
@@ -161,8 +162,8 @@ const SimulatorAgentCellRenderer = (params) => {
                   <SvgColor
                     src="/assets/icons/ic_pen.svg"
                     sx={{
-                      width: 16,
-                      height: 16,
+                      width: 14,
+                      height: 14,
                       ml: 0.5,
                     }}
                   />
@@ -180,8 +181,8 @@ const SimulatorAgentCellRenderer = (params) => {
                   <SvgColor
                     src="/assets/icons/ic_delete.svg"
                     sx={{
-                      height: 16,
-                      width: 16,
+                      height: 14,
+                      width: 14,
                     }}
                   />
                 </ListItemIcon>

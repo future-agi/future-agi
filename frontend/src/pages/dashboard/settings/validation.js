@@ -3,17 +3,19 @@ import { z } from "zod";
 
 export const CreateUserFormValidation = z.object({
   userName: z
-    .string({ required_error: "User Name is required." })
+    .string({ error: "User Name is required." })
     .min(1, "User Name is required."),
   email: z
     .string({
-      invalid_type_error: "Email is required.",
-      required_error: "Email is required",
+      error: (iss) =>
+        iss.input === undefined ? "Email is required" : "Email is required.",
     })
     .email("Invalid email address"),
   organization_role: z.string({
-    invalid_type_error: "Organization Role is required.",
-    required_error: "Organization Role is required",
+    error: (iss) =>
+      iss.input === undefined
+        ? "Organization role is required"
+        : "Organization role is required.",
   }),
 });
 
@@ -25,7 +27,7 @@ export const AddFundsFormValidation = z.object({
       return isNaN(parsedValue) ? undefined : parsedValue; // Return undefined if not a number
     },
     z
-      .number({ required_error: "Amount is required." })
+      .number({ error: "Amount is required." })
       .min(1, "Amount must be at least 1."),
   ),
 });
@@ -38,7 +40,7 @@ export const EditAutoReloadSettingsFormValidation = z
         return isNaN(parsedValue) ? undefined : parsedValue;
       },
       z
-        .number({ required_error: "Threshold is required." })
+        .number({ error: "Threshold is required." })
         .min(1, "Threshold must be at least 1."),
     ),
 
@@ -48,7 +50,7 @@ export const EditAutoReloadSettingsFormValidation = z
         return isNaN(parsedValue) ? undefined : parsedValue;
       },
       z
-        .number({ required_error: "Amount is required." })
+        .number({ error: "Amount is required." })
         .min(1, "Amount must be at least 1."),
     ),
   })
@@ -81,14 +83,14 @@ export const BillingInfoFormValidation = z.object({
 
 export const FullNameFormValidation = z.object({
   name: z
-    .string({ required_error: "Full Name is required." })
+    .string({ error: "Full Name is required." })
     .min(1, "Full Name is required."),
 });
 
 const customConfigurationValidation = z.array(
   z.object({
-    key: z.string().min(1, "Key is required"),
-    value: z.string().min(1, "Value is required"),
+    key: z.string().optional().default(""),
+    value: z.string().optional().default(""),
   }),
 );
 
@@ -124,8 +126,12 @@ const vertexJSONValidation = z
 const tokenCostValidation = (label) =>
   z
     .number({
-      required_error: `${label} is required`,
-      invalid_type_error: `${label} is required`,
+      // Zod 4 rejects +/-Infinity as an invalid type, so the finite message
+      // comes from the same error function as the required one.
+      error: (iss) =>
+        iss.input === Infinity || iss.input === -Infinity
+          ? `${label} must be finite`
+          : `${label} is required`,
     })
     .min(0, `${label} cannot be negative`);
 
@@ -136,6 +142,17 @@ export const customModelValidation = (currentTab) =>
       modelName: z.string().min(1, "Model name is required"),
       inputTokenCost: tokenCostValidation("Input token cost"),
       outputTokenCost: tokenCostValidation("Output token cost"),
+      matchPattern: z
+        .string()
+        .max(200)
+        .refine((value) => !/[\s?[\]]/.test(value))
+        .optional(),
+      matchPriority: z.coerce
+        .number()
+        .int()
+        .min(-2147483648)
+        .max(2147483647)
+        .optional(),
       key: z.string().optional(),
       apiBaseUrl: z.string().optional(),
       awsAccessKeyId: z.string().optional(),
@@ -273,13 +290,13 @@ export const customModelValidation = (currentTab) =>
       }
 
       if (data.modelProvider === "custom") {
-        if (
-          !data.customConfiguration ||
-          data.customConfiguration.length === 0
-        ) {
+        const filled = (data.customConfiguration || []).filter(
+          (item) => item?.key?.trim() && item?.value?.trim(),
+        );
+        if (!data.apiBase?.trim() && filled.length === 0) {
           ctx.addIssue({
             path: ["customConfiguration"],
-            message: "At least one custom configuration is required",
+            message: "At least one custom configuration (e.g. api_base) is required",
             code: "custom",
           });
         }

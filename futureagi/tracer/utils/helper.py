@@ -10,6 +10,7 @@ from rest_framework import serializers
 from model_hub.models.choices import AnnotationTypeChoices, DataTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
+from tracer.models.why import RESCORE_CONFIG_KEY
 from tracer.utils.constants import (
     LIST_OPS,
     NO_VALUE_OPS,
@@ -106,6 +107,7 @@ def get_default_trace_config():
         FieldConfig(id="output", name="Output", is_visible=True, group_by=None),
         FieldConfig(id="start_time", name="Timestamp", is_visible=True, group_by=None),
         FieldConfig(id="status", name="Status", is_visible=True, group_by=None),
+        FieldConfig(id="issues", name="Issues", is_visible=True, group_by=None),
         FieldConfig(id="latency", name="Latency", is_visible=True, group_by=None),
         FieldConfig(id="total_tokens", name="Tokens", is_visible=True, group_by=None),
         FieldConfig(id="cost", name="Total Cost", is_visible=True, group_by=None),
@@ -619,13 +621,19 @@ def get_project_eval_configs(
     project_id,
 ) -> tuple[list[CustomEvalConfig], list[str]]:
     """Non-deleted eval configs for a project, read from PG (no ClickHouse).
+    A Why re-score's own pinned copies (configs holding the re-score key) are
+    left out.
 
     Replaces the CH ``dictGet('trace_dict',...)`` discovery scan on the voice
     endpoints. Uses the ``(project, created_at)`` index. Returns
     ``(eval_configs, eval_config_ids)``.
     """
+    from django.db.models import Q
+
     qs = CustomEvalConfig.objects.filter(
-        project_id=project_id, deleted=False
+        Q(config__isnull=True) | ~Q(config__has_key=RESCORE_CONFIG_KEY),
+        project_id=project_id,
+        deleted=False,
     ).select_related("eval_template")
     configs = list(qs)
     return configs, [str(c.id) for c in configs]
@@ -851,7 +859,7 @@ def get_annotation_labels_by_project(
     result: dict[str, list[AnnotationsLabels]] = {
         project_id: [] for project_id in normalized
     }
-    if not normalized:
+    if not normalized or organization is None:
         return result
 
     score_label_ids = AnnotationLabelScoresProjectPG().label_ids_by_project(
@@ -864,8 +872,7 @@ def get_annotation_labels_by_project(
         Q(project_id__in=normalized) | Q(id__in=referenced_ids),
         deleted=False,
     )
-    if organization is not None:
-        label_query = label_query.filter(organization=organization)
+    label_query = label_query.filter(organization=organization)
     labels = list(label_query.distinct())
     labels_by_id = {str(label.id): label for label in labels}
 

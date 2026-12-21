@@ -1,3 +1,4 @@
+import { formatExactMoney } from "src/sections/common/format/money";
 import React, { useEffect, useState, useRef } from "react";
 import { TreeView, treeItemClasses } from "@mui/x-tree-view";
 import { TreeItem } from "@mui/x-tree-view";
@@ -144,7 +145,7 @@ const TreeNode = ({
                 // @ts-ignore
                 icon="solar:alt-arrow-right-linear"
                 color="text.secondary"
-                width={20}
+                width={18}
                 sx={{
                   position: "absolute",
                   zIndex: 1,
@@ -207,7 +208,7 @@ const TreeNode = ({
                 typography="s2"
                 noWrap
                 sx={{
-                  fontSize: "12px",
+                  fontSize: "11px",
                   fontWeight: 500,
                   color: "text.primary",
                   marginLeft: "8px",
@@ -383,7 +384,7 @@ const TraceTree = ({
         }}
       >
         <Box sx={{ flex: 1 }}>
-          <Typography color="text.secondary" fontSize="12px" fontWeight={600}>
+          <Typography color="text.secondary" fontSize="11px" fontWeight={600}>
             {label}
           </Typography>
         </Box>
@@ -405,7 +406,7 @@ const TraceTree = ({
           <Iconify
             icon="solar:chevrons-down-up-linear"
             color="text.primary"
-            width={14}
+            width={13}
           />
         </Box>
         <Box
@@ -472,7 +473,7 @@ const TraceTree = ({
                     label={
                       <Typography
                         sx={{
-                          fontSize: "12px",
+                          fontSize: "11px",
                           color: "text.primary",
                           fontWeight: 400,
                         }}
@@ -649,8 +650,8 @@ const RightSection = ({
               <Iconify
                 // @ts-ignore
                 icon="solar:clock-circle-linear"
-                width="12px"
-                height="12px"
+                width="11px"
+                height="11px"
                 color="text.secondary"
               />
               <Typography
@@ -678,7 +679,7 @@ const RightSection = ({
               <SvgColor
                 // @ts-ignore
                 src={`/assets/icons/components/ic_coin.svg`}
-                sx={{ width: "12px", height: "15px", color: "text.secondary" }}
+                sx={{ width: "11px", height: "14px", color: "text.secondary" }}
               />
               <Typography
                 typography="s3"
@@ -705,7 +706,7 @@ const RightSection = ({
               <SvgColor
                 // @ts-ignore
                 src={`/assets/icons/components/ic_evalsCount.svg`}
-                sx={{ width: "12px", height: "15px", color: "text.secondary" }}
+                sx={{ width: "11px", height: "14px", color: "text.secondary" }}
               />
               <Typography
                 typography="s3"
@@ -732,7 +733,7 @@ const RightSection = ({
               <SvgColor
                 // @ts-ignore
                 src={`/assets/icons/components/ic_annotationsCount.svg`}
-                sx={{ width: "12px", height: "15px", color: "text.secondary" }}
+                sx={{ width: "11px", height: "14px", color: "text.secondary" }}
               />
               <Typography
                 typography="s3"
@@ -759,7 +760,7 @@ const RightSection = ({
               <SvgColor
                 // @ts-ignore
                 src={`/assets/icons/components/ic-eventsCount.svg`}
-                sx={{ width: "12px", height: "15px", color: "text.secondary" }}
+                sx={{ width: "11px", height: "14px", color: "text.secondary" }}
               />
               <Typography
                 typography="s3"
@@ -786,7 +787,7 @@ const RightSection = ({
               <SvgColor
                 // @ts-ignore
                 src={`/assets/icons/components/ic_cost.svg`}
-                sx={{ width: "12px", height: "15px", color: "text.secondary" }}
+                sx={{ width: "11px", height: "14px", color: "text.secondary" }}
               />
               <Typography
                 typography="s3"
@@ -796,9 +797,7 @@ const RightSection = ({
               >
                 {(() => {
                   const cost = node?.cost;
-                  return cost > 0 && cost < 0.0001
-                    ? "<0.0001"
-                    : `< ${cost.toFixed(4)}`;
+                  return formatExactMoney(cost);
                 })()}
               </Typography>
             </Box>

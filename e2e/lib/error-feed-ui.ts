@@ -21,7 +21,7 @@ export interface StoredIssue {
     transition_reason: string }; progress?: { frozen_baseline: string; entry_checks: number; recovery_checks: number } };
 }
 export const STATUS_LABELS: Record<string, string> = {
-  for_review: 'For review', escalating: 'Escalating', acknowledged: 'Acknowledged', resolved: 'Resolved',
+  for_review: 'For review', reopened: 'Reopened', escalating: 'Escalating', acknowledged: 'Acknowledged', resolved: 'Resolved',
 };
 
 export async function listIssues(scopes: ScopeActors, project: FixtureProject, status?: string) {

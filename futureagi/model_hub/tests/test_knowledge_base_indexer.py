@@ -170,22 +170,30 @@ class TestProcessFileDispatch:
 
         process_content.assert_not_called()
 
-    @pytest.mark.parametrize("filename", ["doc.csv", "doc.PDF", "doc"])
+    @pytest.mark.parametrize("filename", ["doc.csv", "doc.xlsx", "doc"])
     def test_unsupported_extension_fails_rather_than_silently_passing(
         self, mocker, indexer, filename
     ):
-        """An unroutable extension fails loudly rather than indexing nothing.
-
-        No ``else`` branch assigns ``text``, so the guard raises
-        UnboundLocalError. The dispatch is case-sensitive, so ``.PDF`` takes the
-        same path as ``.csv``.
-        """
+        """An unroutable extension fails loudly with ValueError rather than indexing nothing."""
         process_content = mocker.patch.object(indexer, "process_content")
 
-        with pytest.raises((UnboundLocalError, ValueError)):
+        with pytest.raises(ValueError, match="Unsupported file format"):
             indexer.process_file(f"/tmp/{filename}", "file-1", "kb-1", "org-1")
 
         process_content.assert_not_called()
+
+    def test_uppercase_pdf_extension_dispatches_to_process_pdf(self, mocker, indexer):
+        process_pdf = mocker.patch.object(
+            indexer, "process_pdf", return_value="extracted pdf"
+        )
+        process_content = mocker.patch.object(indexer, "process_content")
+
+        indexer.process_file("/tmp/doc.PDF", "file-1", "kb-1", "org-1")
+
+        process_pdf.assert_called_once_with("/tmp/doc.PDF")
+        process_content.assert_called_once_with(
+            "extracted pdf", "file-1", "kb-1", "org-1"
+        )
 
 
 class TestProcessContent:
@@ -387,12 +395,33 @@ class TestSearchAndDelete:
         assert kwargs["input_cols"] == [KB_INDEX_COL_NAME]
 
     def test_get_subset_kb_id_delegates_with_index_col_type(self, indexer):
-        indexer._test_embedding_manager.get_relevant_chunks.return_value = "kb-subset"
+        indexer._test_embedding_manager.get_relevant_chunks.return_value = ["doc-1"]
 
-        assert indexer.get_subset_kb_id("query", "kb-1") == "kb-subset"
+        assert indexer.get_subset_kb_id("query", "kb-1") == ["doc-1"]
         kwargs = indexer._test_embedding_manager.get_relevant_chunks.call_args.kwargs
         assert kwargs["eval_id"] == "kb-1"
         assert kwargs["table_name"] == KB_TABLE_NAME
+        assert kwargs["filter_by"] is None
+
+    def test_get_subset_kb_id_passes_optional_organization_filter(self, indexer):
+        indexer._test_embedding_manager.get_relevant_chunks.return_value = ["doc-1"]
+
+        assert indexer.get_subset_kb_id("query", "kb-1", organization_id="org-42") == [
+            "doc-1"
+        ]
+        kwargs = indexer._test_embedding_manager.get_relevant_chunks.call_args.kwargs
+        assert kwargs["filter_by"] == {"organization_id": "org-42"}
+
+    @pytest.mark.parametrize(
+        "sentinel",
+        [False, None, "11111111-1111-1111-1111-111111111111"],
+    )
+    def test_get_subset_kb_id_returns_empty_list_for_no_match_or_error_sentinel(
+        self, indexer, sentinel
+    ):
+        indexer._test_embedding_manager.get_relevant_chunks.return_value = sentinel
+
+        assert indexer.get_subset_kb_id("query", "kb-1") == []
 
     def test_get_data_subset_passes_top_k_and_threshold(self, indexer):
         indexer.get_data_subset_kb_id(["a", "b"], "kb-1", top_k=7)

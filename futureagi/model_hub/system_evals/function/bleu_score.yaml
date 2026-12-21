@@ -1,5 +1,6 @@
 eval_id: 101
 name: bleu_score
+display_name: "BLEU Score"
 description: Computes a bleu score between the expected gold answer and the model output.
 criteria: Check if the generated caption or description is similar to the reference caption or description. If the generated
   caption or description is not similar to the reference caption or description then return Failed else return Passed

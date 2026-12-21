@@ -27,15 +27,63 @@ _BYPASSES_SHOWN = 5
 # How many flagged calls are read per report: enough to count every bypass of the recent runs.
 BYPASS_CALLS_READ = 500
 
-# Why ALK's run holds a case back (`worker-limits.json` `scenarios.<key>.cause`), as the reason a person reads.
+# Where the test's tool gateway can stand in front of an agent's tools: what ALK looks for when it builds.
+_TOOL_SERVICE = (
+    "a tool service the agent calls over HTTP, run in its source as a service named"
+    " tools-api or declared as its runtime's tool service"
+)
+_THEN = "then save an agent version and rebuild the environment"
+_FRONT = (
+    "run it in the agent's source as a service named tools-api, or declare it as its"
+    f" runtime's tool service, {_THEN}"
+)
+_SERVE = f"serve the agent's tools from {_TOOL_SERVICE}, {_THEN}"
+_SERVE_APART = (
+    f"serve the agent's tools from {_TOOL_SERVICE}, give each worker its own address"
+    f" for it, {_THEN}"
+)
+
+# Why ALK's run holds a case back (`worker-limits.json` `scenarios.<key>.cause`), as the reason a person reads, with
+# what would change it. Read in the run dialog and inside a refused run's message, so lower case and no full stop.
 _CAUSE_REASONS = {
-    "in_process": "the test's tool gateway inside the agent cannot tell the workers' calls apart",
-    "shared_worker": "a worker wired as shared cannot be told apart by the world",
-    "tool_service_not_fronted": "the agent's tool service does not run behind the test's tool gateway",
+    "in_process": (
+        "the test's tool gateway inside the agent cannot tell the workers' calls apart;"
+        f" {_SERVE_APART}"
+    ),
+    "shared_worker": (
+        "a worker wired as shared cannot be told apart by the world; give it its own"
+        f" address for its tools and record it as separate in the contract, {_THEN}"
+    ),
+    "tool_service_not_fronted": (
+        f"the agent's tool service does not run behind the test's tool gateway; {_FRONT}"
+    ),
     "sealed_before_worker_limits": "the environment was built before worker limits; rebuild it to hold them",
-    "no_tool_proxy": "the agent's tools are not reached through the test's tool gateway",
+    "no_tool_proxy": (
+        "the agent's tools are not reached through the test's tool gateway; serve them"
+        f" from {_TOOL_SERVICE}, {_THEN}"
+    ),
 }
-_UNKNOWN_CAUSE = "the world cannot hold the limits this case relies on"
+# A seal with no cause was built before ALK recorded one, and a rebuild records it. A cause this version does not
+# know comes from a newer ALK: none of the fixes above is known to be its own, so none is offered.
+_CAUSE_NOT_RECORDED = (
+    "the world cannot hold the limits this case relies on, and its build did not record"
+    " why; rebuild the environment so the build records it"
+)
+
+
+def _cause_reason(cause: object) -> str:
+    if cause is None or cause == "":
+        return _CAUSE_NOT_RECORDED
+    return _CAUSE_REASONS.get(
+        str(cause),
+        f"the environment's build gave a cause this version does not know ({_word(cause)})",
+    )
+
+
+def _word(value: object) -> str:
+    """A word ALK sealed that this version does not know, shown as it came, cut to a length a sentence can hold."""
+    return str(value)[:80]
+
 
 # The status word a worker row shows, by status; a row whose code has its own word reads that instead.
 _STATUS_LABELS: dict[Status, str] = {
@@ -108,11 +156,7 @@ def case_holds(pairing: Pairing, evidence: Evidence) -> Mapping[str, CaseHold] |
         holds[scenario_token(key)] = CaseHold(
             held=entry["held"],
             workers=tuple(sorted(str(one) for one in entry.get("workers") or [])),
-            reason=(
-                _CAUSE_REASONS.get(str(entry.get("cause")), _UNKNOWN_CAUSE)
-                if entry["held"]
-                else None
-            ),
+            reason=(_cause_reason(entry.get("cause")) if entry["held"] else None),
             relies=entry.get("relies_on_worker_limits") is True,
             unheld=(
                 tuple(str(one) for one in entry["unheld_workers"])
@@ -202,21 +246,65 @@ def _rebuild(name: str, action: str) -> Fix:
     }
 
 
-def _no_door(reason: str) -> tuple[str, str]:
-    """The code and reason for a build ALK sealed without a door (`door.json` `present: false`), per ALK's reason."""
+def _tool_fix(name: str, worker_id: str, action: str) -> Fix:
+    return {
+        "type": "serve_tools",
+        "category": "tool_routing",
+        "target": worker_id,
+        "action": action[:1].upper() + action[1:],
+        "would": f"{name}'s calls are held to its own tools",
+        "recheck": None,
+    }
+
+
+def _no_door(reason: str, name: str, worker_id: str) -> tuple[str, str, Fix]:
+    """The code, reason and fix for a build ALK sealed without a door (`door.json` `present: false`), per ALK's
+    reason. Whatever the reason, no gateway stands in front of the agent's tools, so a tool service it can stand in
+    front of is the fix; with no reason recorded, a rebuild records one first."""
     if reason == "tool_service_not_fronted":
         return (
             reason,
             "This agent's tool service does not run behind the test's tool gateway, so no worker's limits are held.",
+            _tool_fix(
+                name,
+                worker_id,
+                f"run the agent's tool service in its source as a service named tools-api, or"
+                f" declare it as its runtime's tool service, {_THEN}",
+            ),
         )
     if reason == "in_process_unbound":
         return (
             reason,
             "This agent's tools run inside it, where the test cannot check its calls, so no worker's limits are held.",
+            _tool_fix(name, worker_id, _SERVE),
+        )
+    if reason == "no_tool_service":
+        return (
+            reason,
+            "This agent has no tool service for the test's tool gateway to stand in front of, so no worker's limits are held.",
+            _tool_fix(name, worker_id, _SERVE),
+        )
+    if not reason:
+        # Sealed by an ALK from before it recorded why (`no_tool_service` kept: the code is part of the API).
+        return (
+            "no_tool_service",
+            "This environment's build did not record why no tool gateway stands in front of the agent's tools, so no"
+            " worker's limits are held.",
+            {
+                **_rebuild(name, "Rebuild the environment so its build records why"),
+                "target": worker_id,
+                # The rebuild holds nothing yet: the row then names the fix that would.
+                "would": (
+                    "The build records why no tool gateway stands in front of the agent's tools,"
+                    f" and this row then names what would hold {name}'s limits"
+                ),
+            },
         )
     return (
         "no_tool_service",
-        "This agent has no tool service for the test's tool gateway to stand in front of, so no worker's limits are held.",
+        f"This environment's build gave a reason this version does not know ({_word(reason)}), and no tool gateway"
+        " stands in front of the agent's tools, so no worker's limits are held.",
+        _tool_fix(name, worker_id, _SERVE),
     )
 
 
@@ -285,15 +373,18 @@ def worker_boundaries(
                 name, "Rebuild the environment so its world holds worker limits"
             )
         elif not outcome.get("present"):
-            # A rebuild cannot add a door to a build ALK found none could stand in front of.
+            # A rebuild alone cannot add a door to a build ALK found none could stand in front of.
             status = _unheld_status(limited)
-            code, reason = _no_door(str(outcome.get("reason") or ""))
+            code, reason, fix = _no_door(
+                str(outcome.get("reason") or ""), name, worker_id
+            )
         elif outcome.get("surface") == "in_process" and worker_id not in {
             str(one) for one in outcome.get("workers") or []
         }:
             # The door inside the agent holds only the workers it lists; ALK holds this one's budgeted cases.
             status, code = _unheld_status(limited), "in_process_not_held"
             reason = "The test's tool gateway inside the agent does not hold this worker's deadline or its permitted tools."
+            fix = _tool_fix(name, worker_id, _SERVE_APART)
         elif outcome.get("surface") == "in_process":
             status, code = "partial", "in_process_door"
             reason = (
@@ -305,7 +396,8 @@ def worker_boundaries(
             reason = "Its calls reach the world without its name, so no limit is held for it."
             fix = _rebuild(
                 name,
-                f"Record {name} as separate in the contract, then rebuild the environment",
+                f"Give {name} its own address for its tools and record it as separate in"
+                f" the contract, {_THEN}",
             )
         elif isinstance(sealed, Mapping):
             status, code, held = "partial", "held_at_world_cooperative", True

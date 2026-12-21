@@ -42,7 +42,11 @@ from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.exact_aggregation_cache import normalize_exact_observe_identity
 from tracer.tests._ch_seed import _get_ch_client, seed_ch_spans
 
-pytestmark = [pytest.mark.integration, pytest.mark.django_db]
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.django_db,
+    pytest.mark.usefixtures("ch_eval_logger_table"),
+]
 
 # (trace, span, parent, observation_type, provider, latency_ms, raw_log)
 # * the voice call is a conversation root with one llm child (the F2 shape);
