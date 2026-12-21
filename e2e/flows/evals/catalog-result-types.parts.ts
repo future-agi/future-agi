@@ -469,7 +469,11 @@ export async function runCatalogResultTypes(
 
     // Second isolated browser context for 2-lane UI checks (within the 4-browser
     // backend ceiling across 2 CI workers), keeping Observe localStorage separate.
-    extraContext = await browser.newContext({ baseURL: E2E.appUrl });
+    // A new context does not inherit test.use({ viewport }); match the page's.
+    extraContext = await browser.newContext({
+      baseURL: E2E.appUrl,
+      viewport: page.viewportSize() ?? undefined,
+    });
     await extraContext.addInitScript(authInitScript, {
       access: actor.tokens.access,
       refresh: actor.tokens.refresh,

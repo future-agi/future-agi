@@ -28,8 +28,7 @@ from agentic_eval.core.utils.model_config import (
     ModelConfigs,
 )
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
-    cost_is_unknown,
-    known_total_cost,
+    usage_cost as _usage_cost,
 )
 
 logger = structlog.get_logger(__name__)
@@ -166,21 +165,6 @@ def _usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
     """``UsageEvent`` keyword arguments for ``event_id``: none when it is
     unknown, so the event gets a fresh id."""
     return {"event_id": event_id} if event_id else {}
-
-
-def _usage_cost(cost: dict | None, **log_fields: Any) -> tuple[float, dict[str, str]]:
-    """The dollars a generation job's usage event bills, and the event
-    properties that flag an unknown price.
-
-    A model with no known price reports ``total_cost: None`` and
-    ``pricing_source: "unknown"``. That bills 0 (and is logged), like an eval
-    run on such a model, and the event says so instead of looking like a free
-    call that was priced.
-    """
-    return (
-        known_total_cost(cost, **log_fields),
-        {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
-    )
 
 
 # =============================================================================

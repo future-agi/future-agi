@@ -1013,11 +1013,6 @@ CELERY_IMPORTS = [
     "agentcc.tasks",
 ]
 
-# Temporal Test Execution Configuration
-# When enabled, test executions use Temporal workflows instead of Celery tasks
-TEMPORAL_TEST_EXECUTION_ENABLED = os.getenv(
-    "TEMPORAL_TEST_EXECUTION_ENABLED", "false"
-).lower() in ("true", "1", "yes")
 # Stamp eval-only reruns with an owner id (e<ms><hex>) on CallExecution
 # metadata and child workflow ids so cancelled or superseded children cannot
 # overwrite results and stalled ANALYZING calls can be recovered. Off: legacy
@@ -1063,6 +1058,13 @@ EVAL_TASK_SWEEP_RECOVER_FAILED = os.getenv(
 # can author code evals is trusted. Ignored when CLOUD_DEPLOYMENT is US, EU or DEV.
 CODE_EXECUTOR_LOCAL_FALLBACK = os.getenv(
     "CODE_EXECUTOR_LOCAL_FALLBACK", "false"
+).lower() in ("true", "1", "yes")
+
+# Agent playground code nodes run user Python/JavaScript on the code-executor
+# service. Default OFF. While off, code nodes are not listed, cannot be
+# created or edited, and never run.
+AGENT_PLAYGROUND_CODE_NODE_ENABLED = os.getenv(
+    "AGENT_PLAYGROUND_CODE_NODE_ENABLED", "false"
 ).lower() in ("true", "1", "yes")
 
 # How Jev evaluators reach TypeSafe, always on the org's own key. "gateway"
@@ -1991,6 +1993,10 @@ RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]
+# Multi-harness Path B CLI training/evaluation (OpenCode, Claude Code, Codex, Mini-SWE-Agent).
+RL_CLI_HARNESS = _rl_flag("RL_CLI_HARNESS", False)
+# BYO customer-bucket corpus registration (requires legal sign-off before enabling).
+RL_BYO_CORPORA = _rl_flag("RL_BYO_CORPORA", False)
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(

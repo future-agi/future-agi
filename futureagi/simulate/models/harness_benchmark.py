@@ -34,6 +34,15 @@ class BenchmarkTaskSelectionMode(models.TextChoices):
 class BenchmarkAccessStatus(models.TextChoices):
     AVAILABLE = "available", "Available"
     NEEDS_ACCESS = "needs_access", "Needs access"
+    COMING_SOON = "coming_soon", "Coming soon"
+
+
+# Private repo listings are either connected ("available") or awaiting repo access ("needs_access");
+# keeping this tuple pinned to the 0145 migration avoids a no-op AlterField on that table.
+_PRIVATE_BENCHMARK_ACCESS_CHOICES = [
+    ("available", "Available"),
+    ("needs_access", "Needs access"),
+]
 
 
 class HarnessPrivateBenchmarkListing(BaseModel):
@@ -55,7 +64,7 @@ class HarnessPrivateBenchmarkListing(BaseModel):
     domain = models.CharField(max_length=64, default="support")
     access_status = models.CharField(
         max_length=32,
-        choices=BenchmarkAccessStatus.choices,
+        choices=_PRIVATE_BENCHMARK_ACCESS_CHOICES,
         default=BenchmarkAccessStatus.NEEDS_ACCESS,
     )
     access_note = models.CharField(
