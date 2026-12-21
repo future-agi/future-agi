@@ -1,3 +1,4 @@
+import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -35,7 +36,7 @@ def test_prompt_simulation_list_annotates_last_run_at():
         patch.object(ps, "harness_run_tests_context", return_value={}),
         patch.object(ps, "RunTestSerializer", return_value=serializer),
     ):
-        response = ps.PromptSimulationListCreateView.get.__wrapped__(
+        response = inspect.unwrap(ps.PromptSimulationListCreateView.get)(
             view, request, "00000000-0000-0000-0000-000000000001"
         )
 
