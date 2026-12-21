@@ -74,9 +74,7 @@ class PortCrudViewSet(ModelViewSet):
                 return self._gm.bad_request(DERIVED_PORTS_MESSAGE)
 
             if node_reference_unusable(port.node) or port_reference_unusable(port):
-                return self._gm.bad_request(
-                    get_error_message("FAILED_TO_UPDATE_PORT")
-                )
+                return self._gm.bad_request(get_error_message("FAILED_TO_UPDATE_PORT"))
 
             serializer = UpdatePortSerializer(data=request.data)
             if not serializer.is_valid():
