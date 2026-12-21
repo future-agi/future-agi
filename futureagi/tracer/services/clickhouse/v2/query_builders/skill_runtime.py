@@ -376,9 +376,7 @@ class SkillRuntimeQueryBuilder(V2RewriteMixin):
             kept[:] = sorted(values.union(row["value"] for row in rows))[: limit + 1]
             return [{"value": value} for value in kept]
 
-        return unpaged, _FactPages(
-            params, statements, merge=merge, unpaged_first=True
-        )
+        return unpaged, _FactPages(params, statements, merge=merge, unpaged_first=True)
 
     def build_observed_files(self, *, verified_identities, limit):
         """Distinct observed (version, ordinal) pairs; limit + 1 rows mean excess.

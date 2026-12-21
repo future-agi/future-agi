@@ -504,9 +504,7 @@ def test_picker_stops_nominating_identities_it_has_decided(monkeypatch):
         field="skill.version_id", verified_identities=[busy, quiet], after=busy[1]
     )
     service.nominated.clear()
-    assert read_runtime_statement(session, after, max_rows=101) == [
-        {"value": quiet[1]}
-    ]
+    assert read_runtime_statement(session, after, max_rows=101) == [{"value": quiet[1]}]
     assert service.nominated == [[quiet]]
 
 

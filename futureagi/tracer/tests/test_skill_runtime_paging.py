@@ -244,9 +244,7 @@ def test_unpaged_picker_sql_still_maps_real_replay_overflow(picker, runtime_sess
     # the session then pages (next test).
     sql, binds = picker.build_filter_values(
         field="skill.version_id",
-        verified_identities=[
-            (evidence.SKILL, evidence.OTHER_VERSION, evidence.DIGEST)
-        ],
+        verified_identities=[(evidence.SKILL, evidence.OTHER_VERSION, evidence.DIGEST)],
     )
     with pytest.raises(SkillsHubError) as denial:
         read_runtime_statement(runtime_session, (sql, dict(binds)), max_rows=101)
@@ -347,9 +345,7 @@ def test_context_and_failed_name_pickers_page_past_one_replay_batch(
     assert sum(replayed) == 1025
 
 
-def test_observed_files_page_past_one_replay_batch(
-    skill_query_client, runtime_session
-):
+def test_observed_files_page_past_one_replay_batch(skill_query_client, runtime_session):
     project = str(uuid4())
     rows = []
     for i in range(1025):
