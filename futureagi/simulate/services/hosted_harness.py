@@ -6057,12 +6057,38 @@ def _authored_modality(job: HostedHarnessJob) -> str | None:
     return None
 
 
+def _connector_modality(job: HostedHarnessJob) -> str | None:
+    """Modality implied by the job's explicit connector, or None when unresolved."""
+    from simulate.serializers.harness_job import (
+        MCP_CLIENT,
+        PROVIDER_TARGET_CONNECTORS,
+        VOICE_CONNECTORS,
+    )
+
+    payload = job.payload if isinstance(job.payload, dict) else {}
+    agent = payload.get("agent")
+    if not isinstance(agent, dict):
+        return None
+    connector = str(agent.get("connector") or "").strip().lower()
+    if not connector or connector == "auto":
+        return None
+    if connector in VOICE_CONNECTORS:
+        return "voice"
+    if connector in PROVIDER_TARGET_CONNECTORS or connector in {
+        "chat_endpoint",
+        MCP_CLIENT,
+    }:
+        return "text"
+    return None
+
+
 def _connected_agent_type(
     job: HostedHarnessJob, definition: Any, modality: str
 ) -> None:
-    """A connected agent runs only calls of its own type. A repository agent whose type
-    is not fixed takes the type its code was authored as; otherwise a run of another
-    type is refused here, saying why."""
+    """A connected agent runs only calls of its own type, except a code agent whose
+    run selects an explicit connector matching the call's modality. A repository agent
+    whose type is not fixed takes the type its code was authored as; otherwise a run
+    of another type is refused here, saying why."""
     from simulate.models import AgentDefinition
     from simulate.services.harness_agent_versions import align_repo_agent_type
 
@@ -6074,6 +6100,11 @@ def _connected_agent_type(
         definition.id, modality
     ):
         definition.agent_type = wanted
+        return
+    if (
+        not getattr(definition, "provider", None)
+        and _connector_modality(job) == modality
+    ):
         return
     current = "voice" if definition.agent_type == Types.VOICE else "chat"
     wanted_name = "voice" if modality == "voice" else "chat"
