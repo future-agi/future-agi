@@ -2506,7 +2506,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["TRACE_RETENTION_DAYS"]
     default = "`0`: keep every trace"
     setups = ["S", "D", "H"]
-    text = "Days of ClickHouse trace data to keep, 1 to 3650. Nothing is deleted automatically: `python manage.py ch_trace_retention` prints what would go, and only `--apply` drops whole partitions older than this window plus `TRACE_RETENTION_GRACE_DAYS`. Deleted data cannot be recovered, so back ClickHouse up first. Helm: `config.extraEnv`."
+    text = "Days of ClickHouse trace data to keep, 1 to 3650. Nothing is deleted automatically: `python manage.py ch_trace_retention` prints what would go, and only `--apply` drops whole partitions older than this window plus `TRACE_RETENTION_GRACE_DAYS`. Run `--apply` as a one-shot operator process: `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator python manage.py ch_trace_retention --apply`. Deleted data cannot be recovered, so back ClickHouse up first. Helm: `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TRACE_RETENTION_GRACE_DAYS"]
@@ -2540,7 +2540,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["PRIVATE_STORAGE_BUCKET"]
-    default = "`futureagi-private` in both compose files and bundled Helm; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
+    default = "empty in both compose files (passes your `.env` value through; empty = unset); the app defaults to `futureagi-private` on bundled MinIO, and bundled Helm sets `futureagi-private`; external S3/MinIO: unset falls back to `UPLOAD_BUCKET_NAME` for one release with an error log; external GCS: required (fails closed)"
     setups = ["S", "D", "H"]
     text = "Dedicated private object-storage bucket with no public or anonymous access for agent source archives, harness artifacts, knowledge-base documents, Falcon attachments and RL logs. Must differ from `UPLOAD_BUCKET_NAME`. Bundled MinIO creates this bucket privately on startup. Helm: `objectStorage.privateBucket`."
 

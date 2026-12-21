@@ -31,9 +31,11 @@ from django.core.exceptions import (
 from django.db import DatabaseError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
+from minio.error import MinioException
 from rest_framework import status
 from rest_framework.response import Response
 from temporalio.exceptions import TemporalError
+from urllib3.exceptions import HTTPError as StorageTransportError
 
 from simulate.credential_validation import (
     filter_user_environment_names,
@@ -68,6 +70,7 @@ from simulate.services.prebuild_gate import (
     PREBUILD_SKIP_DIRS,
 )
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.private_storage import PrivateStorageConfigurationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -8710,7 +8713,32 @@ class HostedHarnessProvider:
             )
 
         def store(files, paths, name):
-            stored = store_source_archive(organization, files, paths, name)
+            # Storage outages and misconfiguration answer 503 JSON, not Django's HTML 500.
+            # Log only type and S3 code: storage errors carry URLs and bucket names.
+            try:
+                stored = store_source_archive(organization, files, paths, name)
+            except PrivateStorageConfigurationError as exc:
+                logger.error(
+                    "source_upload_storage_misconfigured error_type=%s",
+                    type(exc).__name__,
+                )
+                raise HostedHarnessError(
+                    "storage_configuration_error",
+                    "File storage isn't configured correctly. Contact your administrator.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                ) from exc
+            except (MinioException, StorageTransportError) as exc:
+                logger.error(
+                    "source_upload_storage_unavailable error_type=%s code=%s",
+                    type(exc).__name__,
+                    getattr(exc, "code", None),
+                )
+                raise HostedHarnessError(
+                    "storage_unavailable",
+                    "Couldn't save the uploaded source because file storage is unavailable. Try again.",
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    retryable=True,
+                ) from exc
             # Not for the client.
             stored.pop("source_fingerprint")
             return stored

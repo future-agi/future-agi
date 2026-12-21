@@ -4230,6 +4230,67 @@ export const AgentPlaygroundGraphsVersionsNodesPossibleEdgeMappingsResponse =
   });
 
 /**
+ * Runs a code node's saved code once with sample inputs. Nothing is stored.
+ * @summary POST /agent-playground/graphs/{pk}/versions/{version_id}/nodes/{node_id}/test-run/
+ */
+export const AgentPlaygroundGraphsVersionsNodesTestRunCreateParams = zod.object(
+  {
+    id: zod.string(),
+    version_id: zod.string(),
+    node_id: zod.string(),
+  },
+);
+
+export const agentPlaygroundGraphsVersionsNodesTestRunCreateBodyInputsDefault =
+  {};
+
+export const AgentPlaygroundGraphsVersionsNodesTestRunCreateBody = zod.object({
+  inputs: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .default(agentPlaygroundGraphsVersionsNodesTestRunCreateBodyInputsDefault),
+});
+
+export const agentPlaygroundGraphsVersionsNodesTestRunCreateResponseStatusDefault =
+  true;
+
+export const AgentPlaygroundGraphsVersionsNodesTestRunCreateResponse =
+  zod.object({
+    status: zod
+      .boolean()
+      .default(
+        agentPlaygroundGraphsVersionsNodesTestRunCreateResponseStatusDefault,
+      ),
+    result: zod.object({
+      ok: zod.boolean(),
+      output: zod.looseObject({}),
+      error: zod.string().min(1),
+      stdout: zod.string(),
+      stderr: zod.string(),
+      execution_time: zod.number(),
+    }),
+  });
+
+/**
+ * Runs the node's registered runner with caller-supplied (possibly
+unsaved) configuration and sample inputs, and returns its output.
+
+This never persists anything: it does not write to Node.config,
+create a GraphExecution/ExecutionData record, or otherwise affect
+the saved workflow. It works regardless of version status (draft or
+active) since nothing is mutated.
+ * @summary POST /graphs/{pk}/versions/{version_id}/nodes/{node_id}/test/
+ */
+export const AgentPlaygroundGraphsVersionsNodesTestRunParams = zod.object({
+  id: zod.string(),
+  version_id: zod.string(),
+  node_id: zod.string(),
+});
+
+export const AgentPlaygroundGraphsVersionsNodesTestRunBody = zod.looseObject(
+  {},
+);
+
+/**
  * PATCH /graphs/{pk}/versions/{version_id}/ports/{port_id}/
  */
 export const AgentPlaygroundGraphsVersionsPortsPartialUpdateParams = zod.object(
@@ -19966,6 +20027,8 @@ export const falconAiSkillsCreateBodyIconDefault = `mdi:star`;
 export const falconAiSkillsCreateBodyIconMax = 50;
 
 export const falconAiSkillsCreateBodyToolNamesDefault = [];
+export const falconAiSkillsCreateBodyToolNamesMax = 40;
+
 export const falconAiSkillsCreateBodyExampleTrajectoriesDefault = [];
 
 export const FalconAiSkillsCreateBody = zod.object({
@@ -19979,6 +20042,7 @@ export const FalconAiSkillsCreateBody = zod.object({
   instructions: zod.string().min(1),
   tool_names: zod
     .array(zod.string().min(1))
+    .max(falconAiSkillsCreateBodyToolNamesMax)
     .default(falconAiSkillsCreateBodyToolNamesDefault),
   example_trajectories: zod
     .array(zod.record(zod.string(), zod.string()))
@@ -20041,6 +20105,8 @@ export const falconAiSkillsPartialUpdateBodyNameMax = 100;
 
 export const falconAiSkillsPartialUpdateBodyIconMax = 50;
 
+export const falconAiSkillsPartialUpdateBodyToolNamesMax = 40;
+
 export const FalconAiSkillsPartialUpdateBody = zod.object({
   name: zod
     .string()
@@ -20054,7 +20120,10 @@ export const FalconAiSkillsPartialUpdateBody = zod.object({
     .max(falconAiSkillsPartialUpdateBodyIconMax)
     .optional(),
   instructions: zod.string().min(1).optional(),
-  tool_names: zod.array(zod.string().min(1)).optional(),
+  tool_names: zod
+    .array(zod.string().min(1))
+    .max(falconAiSkillsPartialUpdateBodyToolNamesMax)
+    .optional(),
   trigger_phrases: zod.array(zod.string().min(1)).optional(),
   is_active: zod.boolean().optional(),
 });
@@ -23084,7 +23153,48 @@ export const ModelHubAnnotationQueuesExportAnnotationsResponse = zod.object({
   status: zod
     .boolean()
     .default(modelHubAnnotationQueuesExportAnnotationsResponseStatusDefault),
-  result: zod.array(zod.looseObject({})),
+  result: zod.array(
+    zod.object({
+      item_id: zod.string().min(1),
+      source_type: zod.string().min(1),
+      source_id: zod.string(),
+      status: zod.string().min(1),
+      order: zod.number(),
+      review: zod.object({
+        requires_review: zod.boolean(),
+        status: zod.string(),
+        notes: zod.string(),
+        reviewed_at: zod.string().min(1),
+        reviewed_by_id: zod.string().min(1),
+        reviewed_by_name: zod.string(),
+        reviewed_by_email: zod.string(),
+      }),
+      item_notes: zod.string(),
+      annotations: zod.array(
+        zod.object({
+          label_id: zod.string().min(1),
+          label_name: zod.string().min(1),
+          value: zod.looseObject({}).describe("Any valid JSON value."),
+          notes: zod.string(),
+          annotator_id: zod.string().min(1),
+          annotator_name: zod.string(),
+          annotator_email: zod.string(),
+          score_source: zod.string(),
+          created_at: zod.string().min(1),
+          updated_at: zod.string().min(1),
+        }),
+      ),
+      annotation_metrics: zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+      evals: zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+      source: zod.looseObject({}).describe("Any valid JSON value."),
+    }),
+  ),
 });
 
 /**
@@ -28142,9 +28252,14 @@ export const ModelHubColumnsRerunOperationCreateParams = zod.object({
   column_id: zod.string(),
 });
 
+export const modelHubColumnsRerunOperationCreateBodyScopeDefault = `all`;
+
 export const ModelHubColumnsRerunOperationCreateBody = zod.object({
   operation_type: zod.string().min(1),
   config: zod.looseObject({}).optional(),
+  scope: zod
+    .enum(["all", "failed", "failed_only"])
+    .default(modelHubColumnsRerunOperationCreateBodyScopeDefault),
 });
 
 export const ModelHubColumnsRerunOperationCreateResponse = zod.object({
@@ -29346,6 +29461,7 @@ export const ModelHubDatasetColumnsReadResponse = zod.object({
         id: zod.guid(),
         name: zod.string().min(1),
         data_type: zod.string().optional(),
+        source: zod.string().optional(),
       }),
     ),
   }),
@@ -69341,22 +69457,40 @@ export const ModelHubSkillsGithubPreviewsReadResponse = zod.object({
   }),
 });
 
+export const modelHubSkillsImportCreateBodyLabelsDefault = `[]`;
+
+export const modelHubSkillsImportCreateBodyAcknowledgeWarningsDefault = false;
+export const modelHubSkillsImportCreateBodyExpectedReleaseRevisionsDefault = `{}`;
+
+export const modelHubSkillsImportCreateBodyAcknowledgedOmissionsDefault = `{}`;
+export const modelHubSkillsImportCreateBodyAcknowledgedOmissionsMax = 100000;
+
 export const ModelHubSkillsImportCreateBody = zod.object({
   files: zod.instanceof(File),
   selected: zod
     .string()
+    .min(1)
     .describe("JSON array of bundle keys returned by preview."),
-  labels: zod.string().optional().describe("JSON array of labels to move."),
-  acknowledge_warnings: zod.boolean().optional(),
+  labels: zod
+    .string()
+    .min(1)
+    .default(modelHubSkillsImportCreateBodyLabelsDefault)
+    .describe("JSON array of labels to move."),
+  acknowledge_warnings: zod
+    .boolean()
+    .default(modelHubSkillsImportCreateBodyAcknowledgeWarningsDefault),
   expected_release_revisions: zod
     .string()
-    .optional()
+    .min(1)
+    .default(modelHubSkillsImportCreateBodyExpectedReleaseRevisionsDefault)
     .describe(
       "JSON object mapping preview bundle keys to reviewed release revisions.",
     ),
   acknowledged_omissions: zod
     .string()
-    .optional()
+    .min(1)
+    .max(modelHubSkillsImportCreateBodyAcknowledgedOmissionsMax)
+    .default(modelHubSkillsImportCreateBodyAcknowledgedOmissionsDefault)
     .describe(
       "JSON object mapping bundle keys to the exact reviewed omitted path/reason pairs. Required to import a supported subset.",
     ),
@@ -75387,7 +75521,7 @@ export const modelHubSkillsWebhooksCreateBodyDescriptionMax = 200;
 
 export const modelHubSkillsWebhooksCreateBodyEventTypesItemMax = 64;
 
-export const modelHubSkillsWebhooksCreateBodyEventTypesMax = 5;
+export const modelHubSkillsWebhooksCreateBodyEventTypesMax = 14;
 
 export const ModelHubSkillsWebhooksCreateBody = zod.object({
   url: zod
@@ -75410,7 +75544,9 @@ export const ModelHubSkillsWebhooksCreateBody = zod.object({
     )
     .max(modelHubSkillsWebhooksCreateBodyEventTypesMax)
     .optional()
-    .describe("Defaults to every supported type: skill.label.moved"),
+    .describe(
+      "Defaults to skill.label.moved. Supported events: skill.archived, skill.label.moved, skill.release_request.decided, skill.release_request.executed, skill.release_request.renewed, skill.release_request.submitted, skill.release_request.superseded, skill.restored, skill.version.created, skill.version.restored",
+    ),
 });
 
 export const ModelHubSkillsWebhooksCreateResponse = zod.object({
@@ -83014,13 +83150,15 @@ export const OmegaHubV1ReviewVersionsYankCreateBody = zod.object({
   reason: zod.string(),
 });
 
+export const omegaHubV1SubmissionsCreateBodyNotesMax = 500;
+
 export const OmegaHubV1SubmissionsCreateBody = zod.object({
   bundle: zod.instanceof(File),
   publisher: zod.string().optional(),
-  channel: zod.string().optional(),
+  channel: zod.enum(["cli", "web", "github"]).optional(),
   name: zod.string().optional(),
   version: zod.string().optional(),
-  notes: zod.string().optional(),
+  notes: zod.string().max(omegaHubV1SubmissionsCreateBodyNotesMax).optional(),
   githubCommit: zod.string().optional(),
 });
 
@@ -85716,6 +85854,7 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
     ])
     .optional(),
   no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+  can_settle_connector: zod.boolean().optional(),
   source: zod
     .union([
       zod.object({
@@ -86062,6 +86201,7 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
         ])
         .optional(),
       no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+      can_settle_connector: zod.boolean().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     })
@@ -86497,6 +86637,7 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
     ])
     .optional(),
   no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+  can_settle_connector: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   participants: zod
@@ -86711,6 +86852,7 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
           ])
           .optional(),
         no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+        can_settle_connector: zod.boolean().optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -87966,6 +88108,7 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
           ])
           .optional(),
         no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+        can_settle_connector: zod.boolean().optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -88159,6 +88302,7 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
           ])
           .optional(),
         no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
+        can_settle_connector: zod.boolean().optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -90252,9 +90396,20 @@ export const SimulateApiAgentFixEngineCandidatesParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiAgentFixEngineCandidatesBodyAttemptMax = 32767;
+
+export const simulateApiAgentFixEngineCandidatesBodySummaryDefault = ``;
+export const simulateApiAgentFixEngineCandidatesBodySummaryMax = 4000;
+
 export const SimulateApiAgentFixEngineCandidatesBody = zod.object({
-  attempt: zod.number(),
-  summary: zod.string().optional(),
+  attempt: zod
+    .number()
+    .min(1)
+    .max(simulateApiAgentFixEngineCandidatesBodyAttemptMax),
+  summary: zod
+    .string()
+    .max(simulateApiAgentFixEngineCandidatesBodySummaryMax)
+    .default(simulateApiAgentFixEngineCandidatesBodySummaryDefault),
   tree: zod.instanceof(File),
 });
 
@@ -90465,8 +90620,12 @@ export const SimulateApiAgentFixEngineReportBody = zod.object({
           .object({
             accepted: zod.boolean(),
             reason: zod.string().min(1),
-            target_pass_rate: zod.array(zod.number()).optional(),
-            held_back_pass_rate: zod.array(zod.number()).optional(),
+            target_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
+            held_back_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
             must_pass_regressions: zod.array(zod.string().min(1)),
             must_pass_within_noise: zod
               .array(zod.string().min(1))
@@ -92629,8 +92788,12 @@ export const SimulateApiAgentFixRunsListResponse = zod.object({
               zod.object({
                 accepted: zod.boolean(),
                 reason: zod.string().min(1),
-                target_pass_rate: zod.array(zod.number()).optional(),
-                held_back_pass_rate: zod.array(zod.number()).optional(),
+                target_pass_rate: zod
+                  .union([zod.array(zod.number()), zod.null()])
+                  .optional(),
+                held_back_pass_rate: zod
+                  .union([zod.array(zod.number()), zod.null()])
+                  .optional(),
                 must_pass_regressions: zod.array(zod.string().min(1)),
                 must_pass_within_noise: zod
                   .array(zod.string().min(1))
@@ -92871,14 +93034,26 @@ export const SimulateApiAgentFixRunsCreateBody = zod.object({
 checks it as a short Epoch: no model proposes a change, but each check runs the
 agent on the run's cases and uses credits. Read its verdict.
  */
+export const simulateApiAgentFixRunsSubmitAttemptBodySummaryDefault = ``;
+export const simulateApiAgentFixRunsSubmitAttemptBodySummaryMax = 2000;
+
+export const simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitDefault = ``;
+export const simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitMax = 64;
+
 export const simulateApiAgentFixRunsSubmitAttemptBodyLockedPathsItemMax = 512;
+
+export const simulateApiAgentFixRunsSubmitAttemptBodyBudgetCreditsMax = 500;
 
 export const SimulateApiAgentFixRunsSubmitAttemptBody = zod.object({
   source_run_id: zod.guid(),
-  summary: zod.string().optional(),
+  summary: zod
+    .string()
+    .max(simulateApiAgentFixRunsSubmitAttemptBodySummaryMax)
+    .default(simulateApiAgentFixRunsSubmitAttemptBodySummaryDefault),
   base_commit: zod
     .string()
-    .optional()
+    .max(simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitMax)
+    .default(simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitDefault)
     .describe(
       "A GitHub agent's change is refused unless this is the brief's base_commit.",
     ),
@@ -92892,11 +93067,13 @@ export const SimulateApiAgentFixRunsSubmitAttemptBody = zod.object({
     .optional(),
   budget_credits: zod
     .number()
+    .min(1)
+    .max(simulateApiAgentFixRunsSubmitAttemptBodyBudgetCreditsMax)
     .optional()
     .describe(
       "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
     ),
-  tree: zod.instanceof(File),
+  tree: zod.instanceof(Blob),
 });
 
 /**
@@ -94029,8 +94206,12 @@ export const SimulateApiAgentFixRunsReadResponse = zod.object({
           zod.object({
             accepted: zod.boolean(),
             reason: zod.string().min(1),
-            target_pass_rate: zod.array(zod.number()).optional(),
-            held_back_pass_rate: zod.array(zod.number()).optional(),
+            target_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
+            held_back_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
             must_pass_regressions: zod.array(zod.string().min(1)),
             must_pass_within_noise: zod
               .array(zod.string().min(1))
@@ -94833,8 +95014,12 @@ export const SimulateApiAgentFixRunsDispositionResponse = zod.object({
           zod.object({
             accepted: zod.boolean(),
             reason: zod.string().min(1),
-            target_pass_rate: zod.array(zod.number()).optional(),
-            held_back_pass_rate: zod.array(zod.number()).optional(),
+            target_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
+            held_back_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
             must_pass_regressions: zod.array(zod.string().min(1)),
             must_pass_within_noise: zod
               .array(zod.string().min(1))
@@ -95718,8 +95903,12 @@ export const SimulateApiAgentFixRunsStopResponse = zod.object({
           zod.object({
             accepted: zod.boolean(),
             reason: zod.string().min(1),
-            target_pass_rate: zod.array(zod.number()).optional(),
-            held_back_pass_rate: zod.array(zod.number()).optional(),
+            target_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
+            held_back_pass_rate: zod
+              .union([zod.array(zod.number()), zod.null()])
+              .optional(),
             must_pass_regressions: zod.array(zod.string().min(1)),
             must_pass_within_noise: zod
               .array(zod.string().min(1))
@@ -96524,12 +96713,31 @@ export const SimulateApiAlkSimulateCallExecutionsRecordingUploadParams =
     call_execution_id: zod.string(),
   });
 
+export const simulateApiAlkSimulateCallExecutionsRecordingUploadBodyFilenameMax = 200;
+
+export const simulateApiAlkSimulateCallExecutionsRecordingUploadBodySha256RegExp =
+  new RegExp("^(?:sha256:)?[0-9a-fA-F]{64}$");
+export const simulateApiAlkSimulateCallExecutionsRecordingUploadBodyKindDefault = `combined`;
+
 export const SimulateApiAlkSimulateCallExecutionsRecordingUploadBody =
   zod.object({
     file: zod.instanceof(File),
-    filename: zod.string().optional(),
-    sha256: zod.string().optional(),
-    kind: zod.string().optional(),
+    filename: zod
+      .string()
+      .max(simulateApiAlkSimulateCallExecutionsRecordingUploadBodyFilenameMax)
+      .optional(),
+    sha256: zod
+      .string()
+      .min(1)
+      .regex(
+        simulateApiAlkSimulateCallExecutionsRecordingUploadBodySha256RegExp,
+      )
+      .optional(),
+    kind: zod
+      .enum(["combined", "stereo", "customer", "assistant"])
+      .default(
+        simulateApiAlkSimulateCallExecutionsRecordingUploadBodyKindDefault,
+      ),
   });
 
 export const simulateApiAlkSimulateCallExecutionsRecordingUploadResponseStatusDefault =
@@ -97573,9 +97781,16 @@ export const SimulateApiHarnessBenchmarksListResponse = zod.object({
       test_only: zod.boolean(),
       rl_allowed: zod.boolean(),
       rl_message: zod.string().min(1),
-      access_status: zod.enum(["available", "needs_access"]),
+      access_status: zod.enum(["available", "needs_access", "coming_soon"]),
       access_label: zod.string().min(1),
       access_note: zod.string().min(1),
+      license_spdx: zod.string().optional(),
+      license_label: zod.string().optional(),
+      commercial_use: zod.boolean().optional(),
+      backed_task_count: zod.number().optional(),
+      evaluation_only: zod.boolean().optional(),
+      module: zod.string().optional(),
+      attribution: zod.string().optional(),
       default_runtime_config: zod.record(zod.string(), zod.string()),
       upstream_runtime_config: zod.record(zod.string(), zod.string()),
       known_failure_task: zod.string().min(1),
@@ -97980,6 +98195,46 @@ export const SimulateApiHarnessBenchmarksImportsParityFixParams = zod.object({
 
 export const SimulateApiHarnessBenchmarksImportsParityFixBody = zod.object({
   action: zod.enum(["raise_limit_to_match", "match_upstream_config"]),
+});
+
+/**
+ * Requires a signed-in user (never an API key alone) so license acknowledgements are
+attributable to a person.
+ * @summary Register a customer's BYO corpus release + bucket source (gated on RL_BYO_CORPORA).
+ */
+export const simulateApiHarnessCorporaCreateBodyBucketMax = 255;
+
+export const simulateApiHarnessCorporaCreateBodyEndpointDefault = ``;
+export const simulateApiHarnessCorporaCreateBodyEndpointMax = 2048;
+
+export const simulateApiHarnessCorporaCreateBodyRegionDefault = ``;
+export const simulateApiHarnessCorporaCreateBodyRegionMax = 64;
+
+export const simulateApiHarnessCorporaCreateBodyPrefixDefault = ``;
+export const simulateApiHarnessCorporaCreateBodyPrefixMax = 1024;
+
+export const simulateApiHarnessCorporaCreateBodyArchiveB64Default = ``;
+
+export const SimulateApiHarnessCorporaCreateBody = zod.object({
+  provider: zod.enum(["s3", "gcs", "minio", "hf"]),
+  bucket: zod.string().min(1).max(simulateApiHarnessCorporaCreateBodyBucketMax),
+  endpoint: zod
+    .string()
+    .max(simulateApiHarnessCorporaCreateBodyEndpointMax)
+    .default(simulateApiHarnessCorporaCreateBodyEndpointDefault),
+  region: zod
+    .string()
+    .max(simulateApiHarnessCorporaCreateBodyRegionMax)
+    .default(simulateApiHarnessCorporaCreateBodyRegionDefault),
+  prefix: zod
+    .string()
+    .max(simulateApiHarnessCorporaCreateBodyPrefixMax)
+    .default(simulateApiHarnessCorporaCreateBodyPrefixDefault),
+  archive_b64: zod
+    .string()
+    .default(simulateApiHarnessCorporaCreateBodyArchiveB64Default),
+  credentials: zod.looseObject({}).optional(),
+  license_acknowledgement: zod.looseObject({}).optional(),
 });
 
 /**
@@ -119342,16 +119597,21 @@ export const SimulateApiHarnessEnvironmentsUploadFileParams = zod.object({
   id: zod.string(),
 });
 
+export const simulateApiHarnessEnvironmentsUploadFileBodyExpectedRevisionMin = 0;
+
 export const SimulateApiHarnessEnvironmentsUploadFileBody = zod.object({
   file: zod.instanceof(File),
   kind: zod
-    .string()
+    .enum(["knowledge"])
     .describe(
       "What the file is for: `knowledge`, a document an actor may be given to read.",
     ),
-  expected_revision: zod.number().optional(),
+  expected_revision: zod
+    .number()
+    .min(simulateApiHarnessEnvironmentsUploadFileBodyExpectedRevisionMin)
+    .optional(),
   role: zod
-    .string()
+    .enum(["policy", "seed_records", "evaluator_only"])
     .optional()
     .describe(
       "The file's role: `policy` (a policy or reference), `seed_records` (records the world starts with) or `evaluator_only` (kept from the agent and every actor). Left out, the file has no role.",
@@ -123516,16 +123776,38 @@ export const SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadPara
     id: zod.string(),
   });
 
+export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyIdempotencyKeyMax = 128;
+
+export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTargetTableMax = 255;
+
+export const simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyExpectedDraftRevisionMin = 0;
+
 export const SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBody =
   zod.object({
     import_ref: zod.guid().optional(),
-    expected_revision: zod.number().optional(),
-    idempotency_key: zod.string().optional(),
+    expected_revision: zod.number().min(1).optional(),
+    idempotency_key: zod
+      .string()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyIdempotencyKeyMax,
+      )
+      .optional(),
     expected_environment_version_id: zod.guid(),
-    target_table: zod.string().optional(),
+    target_table: zod
+      .string()
+      .min(1)
+      .max(
+        simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyTargetTableMax,
+      )
+      .optional(),
     expected_draft_id: zod.guid().optional(),
-    expected_draft_revision: zod.number(),
-    purpose: zod.string().optional(),
+    expected_draft_revision: zod
+      .number()
+      .min(
+        simulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadBodyExpectedDraftRevisionMin,
+      ),
+    purpose: zod.enum(["policy", "reference", "seed_records"]).optional(),
     file: zod.instanceof(File).optional(),
     files: zod.instanceof(File).optional(),
   });
@@ -128984,10 +129266,12 @@ export const SimulateApiHarnessJobsPreflightResponse = zod.object({
 selects its managed sandbox runtime.
  * @summary Provider-neutral control plane for hosted ALK harness jobs.
  */
+
 export const SimulateApiHarnessJobsSecretFileUploadBody = zod.object({
   file: zod.instanceof(File),
   environment_name: zod
     .string()
+    .min(1)
     .describe("Environment variable that will point to the mounted file."),
 });
 
@@ -132334,6 +132618,15 @@ export const SimulateApiHarnessReleasesCatalogueResponse = zod.object({
           .optional(),
         benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
+      license_spdx: zod.string().optional(),
+      license_label: zod.string().optional(),
+      commercial_use: zod.boolean().optional(),
+      backed_task_count: zod.number().optional(),
+      upstream_total_tasks: zod.number().optional(),
+      evaluation_only: zod.boolean().optional(),
+      domain: zod.string().optional(),
+      module: zod.string().optional(),
+      attribution: zod.string().optional(),
     }),
   ),
   total: zod.number(),
@@ -132620,6 +132913,15 @@ export const SimulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse =
           .optional(),
         benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
+      license_spdx: zod.string().optional(),
+      license_label: zod.string().optional(),
+      commercial_use: zod.boolean().optional(),
+      backed_task_count: zod.number().optional(),
+      upstream_total_tasks: zod.number().optional(),
+      evaluation_only: zod.boolean().optional(),
+      domain: zod.string().optional(),
+      module: zod.string().optional(),
+      attribution: zod.string().optional(),
     }),
     created: zod.boolean(),
   });
@@ -133954,6 +134256,19 @@ export const simulateApiHarnessAttemptsResultsBodyCallPolicyAttemptedCallsMin = 
 
 export const simulateApiHarnessAttemptsResultsBodyCallRewardDefinitionMax = 128;
 
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessHarnessMax = 64;
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessVersionMax = 128;
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessToolCallsMin = 0;
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessDroppedToolsItemMax = 128;
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessDroppedToolsDefault =
+  [];
+
+export const simulateApiHarnessAttemptsResultsBodyCallCliHarnessTranscriptArtifactRegExp =
+  new RegExp("^sha256:[0-9a-f]{64}$");
 export const simulateApiHarnessAttemptsResultsBodyFailureStageMax = 64;
 
 export const simulateApiHarnessAttemptsResultsBodyFailureCodeMax = 128;
@@ -134168,6 +134483,45 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       .string()
       .min(1)
       .max(simulateApiHarnessAttemptsResultsBodyCallRewardDefinitionMax)
+      .optional(),
+    cli_harness: zod
+      .object({
+        harness: zod
+          .string()
+          .min(1)
+          .max(simulateApiHarnessAttemptsResultsBodyCallCliHarnessHarnessMax),
+        version: zod
+          .string()
+          .max(simulateApiHarnessAttemptsResultsBodyCallCliHarnessVersionMax)
+          .optional(),
+        stop_reason: zod
+          .enum(["completed", "call_limit", "timeout", "exited_nonzero"])
+          .optional(),
+        exit_code: zod.number().optional(),
+        tool_calls: zod
+          .number()
+          .min(simulateApiHarnessAttemptsResultsBodyCallCliHarnessToolCallsMin)
+          .optional(),
+        dropped_tools: zod
+          .array(
+            zod
+              .string()
+              .min(1)
+              .max(
+                simulateApiHarnessAttemptsResultsBodyCallCliHarnessDroppedToolsItemMax,
+              ),
+          )
+          .default(
+            simulateApiHarnessAttemptsResultsBodyCallCliHarnessDroppedToolsDefault,
+          ),
+        transcript_artifact: zod
+          .string()
+          .min(1)
+          .regex(
+            simulateApiHarnessAttemptsResultsBodyCallCliHarnessTranscriptArtifactRegExp,
+          )
+          .optional(),
+      })
       .optional(),
   }),
   failure: zod.object({
@@ -136663,30 +137017,68 @@ export const SimulateApiRlUiReadyAttemptsListResponse = zod.object({
       attempt_ref: zod.string().min(1),
       kind: zod.string().min(1),
       number: zod.number(),
-      round: zod.number(),
-      checkpoint: zod.string().min(1),
+      round: zod.union([zod.number(), zod.null()]),
+      checkpoint: zod.union([zod.string().min(1), zod.null()]),
       scenario: zod.string().min(1),
       title: zod.string().min(1),
       result: zod.string().min(1),
-      reward: zod.number(),
+      reward: zod.union([zod.number(), zod.null()]),
       weighted_reward: zod
-        .object({
-          definition: zod.string().min(1),
-          value: zod.number(),
-          reason: zod.string().min(1).optional(),
-          partial_cap: zod.number().optional(),
-          progress: zod.record(zod.string(), zod.string()).optional(),
-          sub_goals: zod.record(zod.string(), zod.string()).optional(),
-          score: zod.record(zod.string(), zod.string()).optional(),
-        })
+        .union([
+          zod.object({
+            definition: zod.string().min(1),
+            value: zod.union([zod.number(), zod.null()]),
+            reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+            partial_cap: zod.union([zod.number(), zod.null()]).optional(),
+            progress: zod
+              .union([
+                zod.object({
+                  met_weight: zod.number(),
+                  credited_weight: zod.number(),
+                  total_weight: zod.number(),
+                }),
+                zod.null(),
+              ])
+              .optional(),
+            sub_goals: zod
+              .union([
+                zod.record(
+                  zod.string(),
+                  zod.object({
+                    role: zod.string().min(1).optional(),
+                    met: zod.union([zod.boolean(), zod.null()]),
+                    weight: zod.number().optional(),
+                  }),
+                ),
+                zod.null(),
+              ])
+              .optional(),
+            score: zod
+              .union([
+                zod.object({
+                  value: zod.number(),
+                  pass_threshold: zod
+                    .union([zod.number(), zod.null()])
+                    .optional(),
+                  verifier_id: zod.string().min(1),
+                }),
+                zod.null(),
+              ])
+              .optional(),
+          }),
+          zod.null(),
+        ])
         .optional(),
-      weighted_reward_definition: zod.string().min(1).optional(),
+      weighted_reward_definition: zod
+        .union([zod.string().min(1), zod.null()])
+        .optional(),
       status: zod.string().min(1),
-      not_scored_reason: zod.string().min(1),
+      not_scored_reason: zod.union([zod.string().min(1), zod.null()]),
       steps: zod.number(),
-      credits: zod.string().min(1),
-      opened_at: zod.iso.datetime({ offset: true }),
-      finished_at: zod.iso.datetime({ offset: true }),
+      credits: zod.union([zod.string().min(1), zod.null()]),
+      opened_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      finished_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      harness: zod.union([zod.string().min(1), zod.null()]).optional(),
     }),
   ),
 });
@@ -136705,31 +137097,66 @@ export const SimulateApiRlUiReadyAttemptsReadResponse = zod.object({
   scenario: zod.string().min(1),
   title: zod.string().min(1),
   result: zod.string().min(1),
-  reward: zod.number(),
-  reward_version: zod.string().min(1),
+  reward: zod.union([zod.number(), zod.null()]),
+  reward_version: zod.union([zod.string().min(1), zod.null()]),
   weighted_reward: zod
-    .object({
-      definition: zod.string().min(1),
-      value: zod.number(),
-      reason: zod.string().min(1).optional(),
-      partial_cap: zod.number().optional(),
-      progress: zod.record(zod.string(), zod.string()).optional(),
-      sub_goals: zod.record(zod.string(), zod.string()).optional(),
-      score: zod.record(zod.string(), zod.string()).optional(),
-    })
+    .union([
+      zod.object({
+        definition: zod.string().min(1),
+        value: zod.union([zod.number(), zod.null()]),
+        reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+        partial_cap: zod.union([zod.number(), zod.null()]).optional(),
+        progress: zod
+          .union([
+            zod.object({
+              met_weight: zod.number(),
+              credited_weight: zod.number(),
+              total_weight: zod.number(),
+            }),
+            zod.null(),
+          ])
+          .optional(),
+        sub_goals: zod
+          .union([
+            zod.record(
+              zod.string(),
+              zod.object({
+                role: zod.string().min(1).optional(),
+                met: zod.union([zod.boolean(), zod.null()]),
+                weight: zod.number().optional(),
+              }),
+            ),
+            zod.null(),
+          ])
+          .optional(),
+        score: zod
+          .union([
+            zod.object({
+              value: zod.number(),
+              pass_threshold: zod.union([zod.number(), zod.null()]).optional(),
+              verifier_id: zod.string().min(1),
+            }),
+            zod.null(),
+          ])
+          .optional(),
+      }),
+      zod.null(),
+    ])
     .optional(),
-  weighted_reward_definition: zod.string().min(1).optional(),
-  credits: zod.string().min(1),
-  round: zod.number(),
-  checkpoint: zod.string().min(1),
+  weighted_reward_definition: zod
+    .union([zod.string().min(1), zod.null()])
+    .optional(),
+  credits: zod.union([zod.string().min(1), zod.null()]),
+  round: zod.union([zod.number(), zod.null()]),
+  checkpoint: zod.union([zod.string().min(1), zod.null()]),
   run_ref: zod.string().min(1),
   rules: zod.array(
     zod.object({
       rule: zod.string().min(1),
       what: zod.string(),
       kind: zod.string().min(1),
-      held: zod.boolean(),
-      sentence: zod.string().min(1),
+      held: zod.union([zod.boolean(), zod.null()]),
+      sentence: zod.union([zod.string().min(1), zod.null()]),
     }),
   ),
   replay: zod.array(
@@ -136739,11 +137166,12 @@ export const SimulateApiRlUiReadyAttemptsReadResponse = zod.object({
       tool: zod.string().optional(),
       arguments: zod.record(zod.string(), zod.string()).optional(),
       ok: zod.boolean().optional(),
-      output: zod.looseObject({}).optional(),
+      output: zod.union([zod.looseObject({}), zod.null()]).optional(),
     }),
   ),
-  not_scored_reason: zod.string().min(1),
+  not_scored_reason: zod.union([zod.string().min(1), zod.null()]),
   has_log: zod.boolean(),
+  harness: zod.union([zod.string().min(1), zod.null()]).optional(),
 });
 
 /**
@@ -136757,7 +137185,7 @@ export const SimulateApiRlUiReadyAttemptsLogListParams = zod.object({
 export const SimulateApiRlUiReadyAttemptsLogListResponse = zod.object({
   lines: zod.array(
     zod.object({
-      at: zod.string().min(1),
+      at: zod.union([zod.string().min(1), zod.null()]),
       level: zod.string().min(1),
       text: zod.string(),
     }),
@@ -136780,12 +137208,15 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
     zod.object({
       run_ref: zod.string().min(1),
       name: zod.string().min(1),
-      held_out: zod.object({
-        checkpoint: zod.string().min(1),
-        pass_rate: zod.number(),
-        ci95: zod.array(zod.number()),
-      }),
-      training_pass_rate: zod.number(),
+      held_out: zod.union([
+        zod.object({
+          checkpoint: zod.string().min(1),
+          pass_rate: zod.union([zod.number(), zod.null()]),
+          ci95: zod.union([zod.array(zod.number()), zod.null()]),
+        }),
+        zod.null(),
+      ]),
+      training_pass_rate: zod.union([zod.number(), zod.null()]),
     }),
   ),
   headline: zod.object({
@@ -136831,7 +137262,7 @@ export const SimulateApiRlUiReadyCompareListResponse = zod.object({
       by_run: zod.array(
         zod.object({
           run_ref: zod.string().min(1),
-          pass_rate: zod.number(),
+          pass_rate: zod.union([zod.number(), zod.null()]),
           scored: zod.number(),
         }),
       ),
@@ -136862,10 +137293,10 @@ export const SimulateApiRlUiReadyHeldOutListResponse = zod.object({
   results: zod.array(
     zod.object({
       evaluation_id: zod.guid(),
-      lock: zod.guid(),
+      lock: zod.union([zod.guid(), zod.null()]),
       checkpoint: zod.string().min(1),
       trains: zod.string().min(1),
-      run_ref: zod.string().min(1),
+      run_ref: zod.union([zod.string().min(1), zod.null()]),
       state: zod.string().min(1),
       auto_started: zod.boolean(),
       total: zod.number(),
@@ -136873,12 +137304,31 @@ export const SimulateApiRlUiReadyHeldOutListResponse = zod.object({
       running: zod.number(),
       waiting: zod.number(),
       ungraded: zod.number(),
-      eta_seconds: zod.number(),
-      pass_rate: zod.number(),
-      ci95: zod.array(zod.number()),
+      eta_seconds: zod.union([zod.number(), zod.null()]),
+      pass_rate: zod.union([zod.number(), zod.null()]),
+      ci95: zod.union([zod.array(zod.number()), zod.null()]),
       coverage_too_low: zod.boolean(),
+      harnesses: zod.array(zod.string().min(1)).optional(),
+      per_harness: zod
+        .union([
+          zod.record(
+            zod.string(),
+            zod.object({
+              graded: zod.number(),
+              passed: zod.number(),
+              failed: zod.number(),
+              ungraded: zod.number(),
+              pass_rate: zod.number(),
+              pass_rate_wilson_95: zod.array(zod.number()),
+              mean_tool_calls: zod.number(),
+            }),
+          ),
+          zod.null(),
+        ])
+        .optional(),
+      mean_reward: zod.union([zod.number(), zod.null()]).optional(),
       started_at: zod.iso.datetime({ offset: true }),
-      ended_at: zod.iso.datetime({ offset: true }),
+      ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
   ),
 });
@@ -136898,6 +137348,17 @@ export const simulateApiRlUiReadyHeldOutCreateBodyPolicyModelMax = 200;
 
 export const simulateApiRlUiReadyHeldOutCreateBodyAgentPromptMax = 8000;
 
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessOneMaxCallsDefault = 17;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessOneMaxCallsMax = 100;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessOneTimeoutSecondsDefault = 600;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessOneTimeoutSecondsMin = 60;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessOneTimeoutSecondsMax = 1800;
+
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessOneContextTokensDefault = 131072;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessOneContextTokensMin = 8192;
+export const simulateApiRlUiReadyHeldOutCreateBodyHarnessOneContextTokensMax = 1048576;
+
 export const SimulateApiRlUiReadyHeldOutCreateBody = zod.object({
   checkpoint: zod
     .string()
@@ -136909,7 +137370,7 @@ export const SimulateApiRlUiReadyHeldOutCreateBody = zod.object({
     .min(1)
     .max(simulateApiRlUiReadyHeldOutCreateBodyTrialsMax)
     .default(simulateApiRlUiReadyHeldOutCreateBodyTrialsDefault),
-  run_ref: zod.string().optional(),
+  run_ref: zod.union([zod.string(), zod.null()]).optional(),
   policy: zod.object({
     base_url: zod
       .string()
@@ -136925,6 +137386,37 @@ export const SimulateApiRlUiReadyHeldOutCreateBody = zod.object({
     .string()
     .max(simulateApiRlUiReadyHeldOutCreateBodyAgentPromptMax)
     .optional(),
+  harness: zod
+    .union([
+      zod.object({
+        names: zod.array(
+          zod.enum(["opencode", "claude-code", "codex", "mini-swe-agent"]),
+        ),
+        max_calls: zod
+          .number()
+          .min(1)
+          .max(simulateApiRlUiReadyHeldOutCreateBodyHarnessOneMaxCallsMax)
+          .default(
+            simulateApiRlUiReadyHeldOutCreateBodyHarnessOneMaxCallsDefault,
+          ),
+        timeout_seconds: zod
+          .number()
+          .min(simulateApiRlUiReadyHeldOutCreateBodyHarnessOneTimeoutSecondsMin)
+          .max(simulateApiRlUiReadyHeldOutCreateBodyHarnessOneTimeoutSecondsMax)
+          .default(
+            simulateApiRlUiReadyHeldOutCreateBodyHarnessOneTimeoutSecondsDefault,
+          ),
+        context_tokens: zod
+          .number()
+          .min(simulateApiRlUiReadyHeldOutCreateBodyHarnessOneContextTokensMin)
+          .max(simulateApiRlUiReadyHeldOutCreateBodyHarnessOneContextTokensMax)
+          .default(
+            simulateApiRlUiReadyHeldOutCreateBodyHarnessOneContextTokensDefault,
+          ),
+      }),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 export const SimulateApiRlUiReadyHeldOutReadParams = zod.object({
@@ -136934,10 +137426,10 @@ export const SimulateApiRlUiReadyHeldOutReadParams = zod.object({
 
 export const SimulateApiRlUiReadyHeldOutReadResponse = zod.object({
   evaluation_id: zod.guid(),
-  lock: zod.guid(),
+  lock: zod.union([zod.guid(), zod.null()]),
   checkpoint: zod.string().min(1),
   trains: zod.string().min(1),
-  run_ref: zod.string().min(1),
+  run_ref: zod.union([zod.string().min(1), zod.null()]),
   state: zod.string().min(1),
   auto_started: zod.boolean(),
   total: zod.number(),
@@ -136945,12 +137437,31 @@ export const SimulateApiRlUiReadyHeldOutReadResponse = zod.object({
   running: zod.number(),
   waiting: zod.number(),
   ungraded: zod.number(),
-  eta_seconds: zod.number(),
-  pass_rate: zod.number(),
-  ci95: zod.array(zod.number()),
+  eta_seconds: zod.union([zod.number(), zod.null()]),
+  pass_rate: zod.union([zod.number(), zod.null()]),
+  ci95: zod.union([zod.array(zod.number()), zod.null()]),
   coverage_too_low: zod.boolean(),
+  harnesses: zod.array(zod.string().min(1)).optional(),
+  per_harness: zod
+    .union([
+      zod.record(
+        zod.string(),
+        zod.object({
+          graded: zod.number(),
+          passed: zod.number(),
+          failed: zod.number(),
+          ungraded: zod.number(),
+          pass_rate: zod.number(),
+          pass_rate_wilson_95: zod.array(zod.number()),
+          mean_tool_calls: zod.number(),
+        }),
+      ),
+      zod.null(),
+    ])
+    .optional(),
+  mean_reward: zod.union([zod.number(), zod.null()]).optional(),
   started_at: zod.iso.datetime({ offset: true }),
-  ended_at: zod.iso.datetime({ offset: true }),
+  ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
 });
 
 /**
@@ -136974,8 +137485,8 @@ export const SimulateApiRlUiReadyPassRulesListResponse = zod.object({
       scenarios: zod.number(),
       checked: zod.number(),
       passed: zod.number(),
-      pass_rate: zod.number(),
-      common_sentence: zod.string().min(1),
+      pass_rate: zod.union([zod.number(), zod.null()]),
+      common_sentence: zod.union([zod.string().min(1), zod.null()]),
     }),
   ),
 });
@@ -137023,7 +137534,10 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
             id: zod.guid(),
             label: zod.string().min(1),
             locked_at: zod.iso.datetime({ offset: true }),
-            unlocked_at: zod.iso.datetime({ offset: true }),
+            unlocked_at: zod.union([
+              zod.iso.datetime({ offset: true }),
+              zod.null(),
+            ]),
           })
           .describe(
             "The lock the run's first attempt was played on; null before any attempt.",
@@ -137043,12 +137557,30 @@ export const SimulateApiRlUiReadyRunsListResponse = zod.object({
       held_out: zod.union([
         zod.object({
           evaluation_id: zod.guid(),
-          lock: zod.guid(),
+          lock: zod.union([zod.guid(), zod.null()]),
           state: zod.string().min(1),
           checkpoint: zod.string().min(1),
-          pass_rate: zod.number(),
-          ci95: zod.array(zod.number()),
+          pass_rate: zod.union([zod.number(), zod.null()]),
+          ci95: zod.union([zod.array(zod.number()), zod.null()]),
           coverage_too_low: zod.boolean(),
+          harnesses: zod.array(zod.string().min(1)).optional(),
+          per_harness: zod
+            .union([
+              zod.record(
+                zod.string(),
+                zod.object({
+                  graded: zod.number(),
+                  passed: zod.number(),
+                  failed: zod.number(),
+                  ungraded: zod.number(),
+                  pass_rate: zod.number(),
+                  pass_rate_wilson_95: zod.array(zod.number()),
+                  mean_tool_calls: zod.number(),
+                }),
+              ),
+              zod.null(),
+            ])
+            .optional(),
         }),
         zod.null(),
       ]),
@@ -137075,7 +137607,10 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
         id: zod.guid(),
         label: zod.string().min(1),
         locked_at: zod.iso.datetime({ offset: true }),
-        unlocked_at: zod.iso.datetime({ offset: true }),
+        unlocked_at: zod.union([
+          zod.iso.datetime({ offset: true }),
+          zod.null(),
+        ]),
       })
       .describe(
         "The lock the run's first attempt was played on; null before any attempt.",
@@ -137083,32 +137618,50 @@ export const SimulateApiRlUiReadyRunsReadResponse = zod.object({
     zod.null(),
   ]),
   tiles: zod.object({
-    training_pass_rate: zod.number(),
+    training_pass_rate: zod.union([zod.number(), zod.null()]),
     attempts: zod.number(),
     not_scored: zod.number(),
-    credits: zod.string().min(1),
+    credits: zod.union([zod.string().min(1), zod.null()]),
     credits_partial: zod.boolean(),
   }),
   by_round: zod.array(
     zod.object({
-      round: zod.number(),
-      date: zod.string().min(1),
+      round: zod.union([zod.number(), zod.null()]),
+      date: zod.union([zod.string().min(1), zod.null()]),
       attempts: zod.number(),
       scored: zod.number(),
       passed: zod.number(),
-      pass_rate: zod.number(),
-      checkpoint: zod.string().min(1),
+      pass_rate: zod.union([zod.number(), zod.null()]),
+      checkpoint: zod.union([zod.string().min(1), zod.null()]),
     }),
   ),
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.guid(),
-      lock: zod.guid(),
+      lock: zod.union([zod.guid(), zod.null()]),
       checkpoint: zod.string().min(1),
       state: zod.string().min(1),
-      pass_rate: zod.number(),
-      ci95: zod.array(zod.number()),
+      pass_rate: zod.union([zod.number(), zod.null()]),
+      ci95: zod.union([zod.array(zod.number()), zod.null()]),
       coverage_too_low: zod.boolean(),
+      harnesses: zod.array(zod.string().min(1)).optional(),
+      per_harness: zod
+        .union([
+          zod.record(
+            zod.string(),
+            zod.object({
+              graded: zod.number(),
+              passed: zod.number(),
+              failed: zod.number(),
+              ungraded: zod.number(),
+              pass_rate: zod.number(),
+              pass_rate_wilson_95: zod.array(zod.number()),
+              mean_tool_calls: zod.number(),
+            }),
+          ),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
 });
@@ -137142,7 +137695,7 @@ export const SimulateApiRlUiReadyRunsLogsListResponse = zod.object({
       scenario: zod.string().min(1),
       result: zod.string().min(1),
       errors: zod.number(),
-      finished_at: zod.iso.datetime({ offset: true }),
+      finished_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
   ),
 });
@@ -137175,20 +137728,23 @@ export const SimulateApiRlUiReadyScenariosListResponse = zod.object({
     zod.object({
       scenario: zod.string().min(1),
       title: zod.string().min(1),
-      category: zod.string().min(1),
+      category: zod.union([zod.string().min(1), zod.null()]),
       attempts: zod.number(),
       scored: zod.number(),
       passed: zod.number(),
       not_scored: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.union([zod.number(), zod.null()]),
       last_20: zod.array(zod.number()),
-      most_common_failure: zod.object({
-        rule: zod.string().min(1),
-        what: zod.string(),
-        kind: zod.string().min(1),
-        missed: zod.number(),
-        sentence: zod.string().min(1),
-      }),
+      most_common_failure: zod.union([
+        zod.object({
+          rule: zod.string().min(1),
+          what: zod.string(),
+          kind: zod.string().min(1),
+          missed: zod.number(),
+          sentence: zod.union([zod.string().min(1), zod.null()]),
+        }),
+        zod.null(),
+      ]),
     }),
   ),
 });
@@ -137212,29 +137768,40 @@ export const SimulateApiRlUiReadySupportListResponse = zod.object({
   ]),
   outside_agent: zod.object({
     supported: zod.boolean(),
-    reason_code: zod.string().min(1),
-    reason: zod.string().min(1),
+    reason_code: zod.union([zod.string().min(1), zod.null()]),
+    reason: zod.union([zod.string().min(1), zod.null()]),
     unserved_scenarios: zod.object({
       known: zod.boolean(),
       count: zod.number(),
       items: zod.array(
         zod.object({
           scenario: zod.string().min(1),
-          reason: zod.string().min(1).optional(),
+          reason: zod.union([zod.string().min(1), zod.null()]).optional(),
         }),
       ),
     }),
   }),
   hosted_agent: zod.object({
     supported: zod.boolean(),
-    reason_code: zod.string().min(1),
-    reason: zod.string().min(1),
+    reason_code: zod.union([zod.string().min(1), zod.null()]),
+    reason: zod.union([zod.string().min(1), zod.null()]),
   }),
   held_out: zod.object({
     available: zod.boolean(),
-    reason_code: zod.string().min(1),
-    reason: zod.string().min(1),
+    reason_code: zod.union([zod.string().min(1), zod.null()]),
+    reason: zod.union([zod.string().min(1), zod.null()]),
   }),
+  world_runtime: zod.union([zod.string(), zod.null()]).optional(),
+  unserved: zod.record(zod.string(), zod.string().min(1)).optional(),
+  license_spdx: zod.union([zod.string(), zod.null()]).optional(),
+  license_label: zod.union([zod.string(), zod.null()]).optional(),
+  commercial_use: zod.union([zod.boolean(), zod.null()]).optional(),
+  backed_task_count: zod.union([zod.number(), zod.null()]).optional(),
+  upstream_total_tasks: zod.union([zod.number(), zod.null()]).optional(),
+  evaluation_only: zod.union([zod.boolean(), zod.null()]).optional(),
+  domain: zod.union([zod.string(), zod.null()]).optional(),
+  module: zod.union([zod.string(), zod.null()]).optional(),
+  attribution: zod.union([zod.string(), zod.null()]).optional(),
 });
 
 /**
@@ -137266,7 +137833,10 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
             id: zod.guid(),
             label: zod.string().min(1),
             locked_at: zod.iso.datetime({ offset: true }),
-            unlocked_at: zod.iso.datetime({ offset: true }),
+            unlocked_at: zod.union([
+              zod.iso.datetime({ offset: true }),
+              zod.null(),
+            ]),
           })
           .describe(
             "The lock the run's first attempt was played on; null before any attempt.",
@@ -137286,7 +137856,10 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
                 id: zod.guid(),
                 label: zod.string().min(1),
                 locked_at: zod.iso.datetime({ offset: true }),
-                unlocked_at: zod.iso.datetime({ offset: true }),
+                unlocked_at: zod.union([
+                  zod.iso.datetime({ offset: true }),
+                  zod.null(),
+                ]),
               })
               .describe(
                 "The lock the run's first attempt was played on; null before any attempt.",
@@ -137306,12 +137879,30 @@ export const SimulateApiRlUiWorkspaceRunsListResponse = zod.object({
           held_out: zod.union([
             zod.object({
               evaluation_id: zod.guid(),
-              lock: zod.guid(),
+              lock: zod.union([zod.guid(), zod.null()]),
               state: zod.string().min(1),
               checkpoint: zod.string().min(1),
-              pass_rate: zod.number(),
-              ci95: zod.array(zod.number()),
+              pass_rate: zod.union([zod.number(), zod.null()]),
+              ci95: zod.union([zod.array(zod.number()), zod.null()]),
               coverage_too_low: zod.boolean(),
+              harnesses: zod.array(zod.string().min(1)).optional(),
+              per_harness: zod
+                .union([
+                  zod.record(
+                    zod.string(),
+                    zod.object({
+                      graded: zod.number(),
+                      passed: zod.number(),
+                      failed: zod.number(),
+                      ungraded: zod.number(),
+                      pass_rate: zod.number(),
+                      pass_rate_wilson_95: zod.array(zod.number()),
+                      mean_tool_calls: zod.number(),
+                    }),
+                  ),
+                  zod.null(),
+                ])
+                .optional(),
             }),
             zod.null(),
           ]),
@@ -137355,30 +137946,68 @@ export const SimulateApiRlUiAttemptsListResponse = zod.object({
       attempt_ref: zod.string().min(1),
       kind: zod.string().min(1),
       number: zod.number(),
-      round: zod.number(),
-      checkpoint: zod.string().min(1),
+      round: zod.union([zod.number(), zod.null()]),
+      checkpoint: zod.union([zod.string().min(1), zod.null()]),
       scenario: zod.string().min(1),
       title: zod.string().min(1),
       result: zod.string().min(1),
-      reward: zod.number(),
+      reward: zod.union([zod.number(), zod.null()]),
       weighted_reward: zod
-        .object({
-          definition: zod.string().min(1),
-          value: zod.number(),
-          reason: zod.string().min(1).optional(),
-          partial_cap: zod.number().optional(),
-          progress: zod.record(zod.string(), zod.string()).optional(),
-          sub_goals: zod.record(zod.string(), zod.string()).optional(),
-          score: zod.record(zod.string(), zod.string()).optional(),
-        })
+        .union([
+          zod.object({
+            definition: zod.string().min(1),
+            value: zod.union([zod.number(), zod.null()]),
+            reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+            partial_cap: zod.union([zod.number(), zod.null()]).optional(),
+            progress: zod
+              .union([
+                zod.object({
+                  met_weight: zod.number(),
+                  credited_weight: zod.number(),
+                  total_weight: zod.number(),
+                }),
+                zod.null(),
+              ])
+              .optional(),
+            sub_goals: zod
+              .union([
+                zod.record(
+                  zod.string(),
+                  zod.object({
+                    role: zod.string().min(1).optional(),
+                    met: zod.union([zod.boolean(), zod.null()]),
+                    weight: zod.number().optional(),
+                  }),
+                ),
+                zod.null(),
+              ])
+              .optional(),
+            score: zod
+              .union([
+                zod.object({
+                  value: zod.number(),
+                  pass_threshold: zod
+                    .union([zod.number(), zod.null()])
+                    .optional(),
+                  verifier_id: zod.string().min(1),
+                }),
+                zod.null(),
+              ])
+              .optional(),
+          }),
+          zod.null(),
+        ])
         .optional(),
-      weighted_reward_definition: zod.string().min(1).optional(),
+      weighted_reward_definition: zod
+        .union([zod.string().min(1), zod.null()])
+        .optional(),
       status: zod.string().min(1),
-      not_scored_reason: zod.string().min(1),
+      not_scored_reason: zod.union([zod.string().min(1), zod.null()]),
       steps: zod.number(),
-      credits: zod.string().min(1),
-      opened_at: zod.iso.datetime({ offset: true }),
-      finished_at: zod.iso.datetime({ offset: true }),
+      credits: zod.union([zod.string().min(1), zod.null()]),
+      opened_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      finished_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
+      harness: zod.union([zod.string().min(1), zod.null()]).optional(),
     }),
   ),
 });
@@ -137397,31 +138026,66 @@ export const SimulateApiRlUiAttemptsReadResponse = zod.object({
   scenario: zod.string().min(1),
   title: zod.string().min(1),
   result: zod.string().min(1),
-  reward: zod.number(),
-  reward_version: zod.string().min(1),
+  reward: zod.union([zod.number(), zod.null()]),
+  reward_version: zod.union([zod.string().min(1), zod.null()]),
   weighted_reward: zod
-    .object({
-      definition: zod.string().min(1),
-      value: zod.number(),
-      reason: zod.string().min(1).optional(),
-      partial_cap: zod.number().optional(),
-      progress: zod.record(zod.string(), zod.string()).optional(),
-      sub_goals: zod.record(zod.string(), zod.string()).optional(),
-      score: zod.record(zod.string(), zod.string()).optional(),
-    })
+    .union([
+      zod.object({
+        definition: zod.string().min(1),
+        value: zod.union([zod.number(), zod.null()]),
+        reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+        partial_cap: zod.union([zod.number(), zod.null()]).optional(),
+        progress: zod
+          .union([
+            zod.object({
+              met_weight: zod.number(),
+              credited_weight: zod.number(),
+              total_weight: zod.number(),
+            }),
+            zod.null(),
+          ])
+          .optional(),
+        sub_goals: zod
+          .union([
+            zod.record(
+              zod.string(),
+              zod.object({
+                role: zod.string().min(1).optional(),
+                met: zod.union([zod.boolean(), zod.null()]),
+                weight: zod.number().optional(),
+              }),
+            ),
+            zod.null(),
+          ])
+          .optional(),
+        score: zod
+          .union([
+            zod.object({
+              value: zod.number(),
+              pass_threshold: zod.union([zod.number(), zod.null()]).optional(),
+              verifier_id: zod.string().min(1),
+            }),
+            zod.null(),
+          ])
+          .optional(),
+      }),
+      zod.null(),
+    ])
     .optional(),
-  weighted_reward_definition: zod.string().min(1).optional(),
-  credits: zod.string().min(1),
-  round: zod.number(),
-  checkpoint: zod.string().min(1),
+  weighted_reward_definition: zod
+    .union([zod.string().min(1), zod.null()])
+    .optional(),
+  credits: zod.union([zod.string().min(1), zod.null()]),
+  round: zod.union([zod.number(), zod.null()]),
+  checkpoint: zod.union([zod.string().min(1), zod.null()]),
   run_ref: zod.string().min(1),
   rules: zod.array(
     zod.object({
       rule: zod.string().min(1),
       what: zod.string(),
       kind: zod.string().min(1),
-      held: zod.boolean(),
-      sentence: zod.string().min(1),
+      held: zod.union([zod.boolean(), zod.null()]),
+      sentence: zod.union([zod.string().min(1), zod.null()]),
     }),
   ),
   replay: zod.array(
@@ -137431,11 +138095,12 @@ export const SimulateApiRlUiAttemptsReadResponse = zod.object({
       tool: zod.string().optional(),
       arguments: zod.record(zod.string(), zod.string()).optional(),
       ok: zod.boolean().optional(),
-      output: zod.looseObject({}).optional(),
+      output: zod.union([zod.looseObject({}), zod.null()]).optional(),
     }),
   ),
-  not_scored_reason: zod.string().min(1),
+  not_scored_reason: zod.union([zod.string().min(1), zod.null()]),
   has_log: zod.boolean(),
+  harness: zod.union([zod.string().min(1), zod.null()]).optional(),
 });
 
 /**
@@ -137449,7 +138114,7 @@ export const SimulateApiRlUiAttemptsLogListParams = zod.object({
 export const SimulateApiRlUiAttemptsLogListResponse = zod.object({
   lines: zod.array(
     zod.object({
-      at: zod.string().min(1),
+      at: zod.union([zod.string().min(1), zod.null()]),
       level: zod.string().min(1),
       text: zod.string(),
     }),
@@ -137472,12 +138137,15 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
     zod.object({
       run_ref: zod.string().min(1),
       name: zod.string().min(1),
-      held_out: zod.object({
-        checkpoint: zod.string().min(1),
-        pass_rate: zod.number(),
-        ci95: zod.array(zod.number()),
-      }),
-      training_pass_rate: zod.number(),
+      held_out: zod.union([
+        zod.object({
+          checkpoint: zod.string().min(1),
+          pass_rate: zod.union([zod.number(), zod.null()]),
+          ci95: zod.union([zod.array(zod.number()), zod.null()]),
+        }),
+        zod.null(),
+      ]),
+      training_pass_rate: zod.union([zod.number(), zod.null()]),
     }),
   ),
   headline: zod.object({
@@ -137523,7 +138191,7 @@ export const SimulateApiRlUiCompareListResponse = zod.object({
       by_run: zod.array(
         zod.object({
           run_ref: zod.string().min(1),
-          pass_rate: zod.number(),
+          pass_rate: zod.union([zod.number(), zod.null()]),
           scored: zod.number(),
         }),
       ),
@@ -137554,10 +138222,10 @@ export const SimulateApiRlUiHeldOutListResponse = zod.object({
   results: zod.array(
     zod.object({
       evaluation_id: zod.guid(),
-      lock: zod.guid(),
+      lock: zod.union([zod.guid(), zod.null()]),
       checkpoint: zod.string().min(1),
       trains: zod.string().min(1),
-      run_ref: zod.string().min(1),
+      run_ref: zod.union([zod.string().min(1), zod.null()]),
       state: zod.string().min(1),
       auto_started: zod.boolean(),
       total: zod.number(),
@@ -137565,12 +138233,31 @@ export const SimulateApiRlUiHeldOutListResponse = zod.object({
       running: zod.number(),
       waiting: zod.number(),
       ungraded: zod.number(),
-      eta_seconds: zod.number(),
-      pass_rate: zod.number(),
-      ci95: zod.array(zod.number()),
+      eta_seconds: zod.union([zod.number(), zod.null()]),
+      pass_rate: zod.union([zod.number(), zod.null()]),
+      ci95: zod.union([zod.array(zod.number()), zod.null()]),
       coverage_too_low: zod.boolean(),
+      harnesses: zod.array(zod.string().min(1)).optional(),
+      per_harness: zod
+        .union([
+          zod.record(
+            zod.string(),
+            zod.object({
+              graded: zod.number(),
+              passed: zod.number(),
+              failed: zod.number(),
+              ungraded: zod.number(),
+              pass_rate: zod.number(),
+              pass_rate_wilson_95: zod.array(zod.number()),
+              mean_tool_calls: zod.number(),
+            }),
+          ),
+          zod.null(),
+        ])
+        .optional(),
+      mean_reward: zod.union([zod.number(), zod.null()]).optional(),
       started_at: zod.iso.datetime({ offset: true }),
-      ended_at: zod.iso.datetime({ offset: true }),
+      ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
   ),
 });
@@ -137590,6 +138277,17 @@ export const simulateApiRlUiHeldOutCreateBodyPolicyModelMax = 200;
 
 export const simulateApiRlUiHeldOutCreateBodyAgentPromptMax = 8000;
 
+export const simulateApiRlUiHeldOutCreateBodyHarnessOneMaxCallsDefault = 17;
+export const simulateApiRlUiHeldOutCreateBodyHarnessOneMaxCallsMax = 100;
+
+export const simulateApiRlUiHeldOutCreateBodyHarnessOneTimeoutSecondsDefault = 600;
+export const simulateApiRlUiHeldOutCreateBodyHarnessOneTimeoutSecondsMin = 60;
+export const simulateApiRlUiHeldOutCreateBodyHarnessOneTimeoutSecondsMax = 1800;
+
+export const simulateApiRlUiHeldOutCreateBodyHarnessOneContextTokensDefault = 131072;
+export const simulateApiRlUiHeldOutCreateBodyHarnessOneContextTokensMin = 8192;
+export const simulateApiRlUiHeldOutCreateBodyHarnessOneContextTokensMax = 1048576;
+
 export const SimulateApiRlUiHeldOutCreateBody = zod.object({
   checkpoint: zod
     .string()
@@ -137601,7 +138299,7 @@ export const SimulateApiRlUiHeldOutCreateBody = zod.object({
     .min(1)
     .max(simulateApiRlUiHeldOutCreateBodyTrialsMax)
     .default(simulateApiRlUiHeldOutCreateBodyTrialsDefault),
-  run_ref: zod.string().optional(),
+  run_ref: zod.union([zod.string(), zod.null()]).optional(),
   policy: zod.object({
     base_url: zod
       .string()
@@ -137617,6 +138315,35 @@ export const SimulateApiRlUiHeldOutCreateBody = zod.object({
     .string()
     .max(simulateApiRlUiHeldOutCreateBodyAgentPromptMax)
     .optional(),
+  harness: zod
+    .union([
+      zod.object({
+        names: zod.array(
+          zod.enum(["opencode", "claude-code", "codex", "mini-swe-agent"]),
+        ),
+        max_calls: zod
+          .number()
+          .min(1)
+          .max(simulateApiRlUiHeldOutCreateBodyHarnessOneMaxCallsMax)
+          .default(simulateApiRlUiHeldOutCreateBodyHarnessOneMaxCallsDefault),
+        timeout_seconds: zod
+          .number()
+          .min(simulateApiRlUiHeldOutCreateBodyHarnessOneTimeoutSecondsMin)
+          .max(simulateApiRlUiHeldOutCreateBodyHarnessOneTimeoutSecondsMax)
+          .default(
+            simulateApiRlUiHeldOutCreateBodyHarnessOneTimeoutSecondsDefault,
+          ),
+        context_tokens: zod
+          .number()
+          .min(simulateApiRlUiHeldOutCreateBodyHarnessOneContextTokensMin)
+          .max(simulateApiRlUiHeldOutCreateBodyHarnessOneContextTokensMax)
+          .default(
+            simulateApiRlUiHeldOutCreateBodyHarnessOneContextTokensDefault,
+          ),
+      }),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 export const SimulateApiRlUiHeldOutReadParams = zod.object({
@@ -137626,10 +138353,10 @@ export const SimulateApiRlUiHeldOutReadParams = zod.object({
 
 export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   evaluation_id: zod.guid(),
-  lock: zod.guid(),
+  lock: zod.union([zod.guid(), zod.null()]),
   checkpoint: zod.string().min(1),
   trains: zod.string().min(1),
-  run_ref: zod.string().min(1),
+  run_ref: zod.union([zod.string().min(1), zod.null()]),
   state: zod.string().min(1),
   auto_started: zod.boolean(),
   total: zod.number(),
@@ -137637,12 +138364,31 @@ export const SimulateApiRlUiHeldOutReadResponse = zod.object({
   running: zod.number(),
   waiting: zod.number(),
   ungraded: zod.number(),
-  eta_seconds: zod.number(),
-  pass_rate: zod.number(),
-  ci95: zod.array(zod.number()),
+  eta_seconds: zod.union([zod.number(), zod.null()]),
+  pass_rate: zod.union([zod.number(), zod.null()]),
+  ci95: zod.union([zod.array(zod.number()), zod.null()]),
   coverage_too_low: zod.boolean(),
+  harnesses: zod.array(zod.string().min(1)).optional(),
+  per_harness: zod
+    .union([
+      zod.record(
+        zod.string(),
+        zod.object({
+          graded: zod.number(),
+          passed: zod.number(),
+          failed: zod.number(),
+          ungraded: zod.number(),
+          pass_rate: zod.number(),
+          pass_rate_wilson_95: zod.array(zod.number()),
+          mean_tool_calls: zod.number(),
+        }),
+      ),
+      zod.null(),
+    ])
+    .optional(),
+  mean_reward: zod.union([zod.number(), zod.null()]).optional(),
   started_at: zod.iso.datetime({ offset: true }),
-  ended_at: zod.iso.datetime({ offset: true }),
+  ended_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
 });
 
 /**
@@ -137658,17 +138404,20 @@ export const SimulateApiRlUiLocksListResponse = zod.object({
       id: zod.guid(),
       label: zod.string().min(1),
       locked_at: zod.iso.datetime({ offset: true }),
-      unlocked_at: zod.iso.datetime({ offset: true }),
+      unlocked_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
       stale: zod
         .boolean()
         .describe(
           "The environment's scenario or environment version is no longer the one this lock froze.",
         ),
-      changed_at: zod.iso
-        .datetime({ offset: true })
-        .describe(
-          "When the environment's current versions became its default (or last changed their default agent), if after the lock; else null.",
-        ),
+      changed_at: zod.union([
+        zod.iso
+          .datetime({ offset: true })
+          .describe(
+            "When the environment's current versions became its default (or last changed their default agent), if after the lock; else null.",
+          ),
+        zod.null(),
+      ]),
     }),
   ),
 });
@@ -137694,8 +138443,8 @@ export const SimulateApiRlUiPassRulesListResponse = zod.object({
       scenarios: zod.number(),
       checked: zod.number(),
       passed: zod.number(),
-      pass_rate: zod.number(),
-      common_sentence: zod.string().min(1),
+      pass_rate: zod.union([zod.number(), zod.null()]),
+      common_sentence: zod.union([zod.string().min(1), zod.null()]),
     }),
   ),
 });
@@ -137743,7 +138492,10 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
             id: zod.guid(),
             label: zod.string().min(1),
             locked_at: zod.iso.datetime({ offset: true }),
-            unlocked_at: zod.iso.datetime({ offset: true }),
+            unlocked_at: zod.union([
+              zod.iso.datetime({ offset: true }),
+              zod.null(),
+            ]),
           })
           .describe(
             "The lock the run's first attempt was played on; null before any attempt.",
@@ -137763,12 +138515,30 @@ export const SimulateApiRlUiRunsListResponse = zod.object({
       held_out: zod.union([
         zod.object({
           evaluation_id: zod.guid(),
-          lock: zod.guid(),
+          lock: zod.union([zod.guid(), zod.null()]),
           state: zod.string().min(1),
           checkpoint: zod.string().min(1),
-          pass_rate: zod.number(),
-          ci95: zod.array(zod.number()),
+          pass_rate: zod.union([zod.number(), zod.null()]),
+          ci95: zod.union([zod.array(zod.number()), zod.null()]),
           coverage_too_low: zod.boolean(),
+          harnesses: zod.array(zod.string().min(1)).optional(),
+          per_harness: zod
+            .union([
+              zod.record(
+                zod.string(),
+                zod.object({
+                  graded: zod.number(),
+                  passed: zod.number(),
+                  failed: zod.number(),
+                  ungraded: zod.number(),
+                  pass_rate: zod.number(),
+                  pass_rate_wilson_95: zod.array(zod.number()),
+                  mean_tool_calls: zod.number(),
+                }),
+              ),
+              zod.null(),
+            ])
+            .optional(),
         }),
         zod.null(),
       ]),
@@ -137795,7 +138565,10 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
         id: zod.guid(),
         label: zod.string().min(1),
         locked_at: zod.iso.datetime({ offset: true }),
-        unlocked_at: zod.iso.datetime({ offset: true }),
+        unlocked_at: zod.union([
+          zod.iso.datetime({ offset: true }),
+          zod.null(),
+        ]),
       })
       .describe(
         "The lock the run's first attempt was played on; null before any attempt.",
@@ -137803,32 +138576,50 @@ export const SimulateApiRlUiRunsReadResponse = zod.object({
     zod.null(),
   ]),
   tiles: zod.object({
-    training_pass_rate: zod.number(),
+    training_pass_rate: zod.union([zod.number(), zod.null()]),
     attempts: zod.number(),
     not_scored: zod.number(),
-    credits: zod.string().min(1),
+    credits: zod.union([zod.string().min(1), zod.null()]),
     credits_partial: zod.boolean(),
   }),
   by_round: zod.array(
     zod.object({
-      round: zod.number(),
-      date: zod.string().min(1),
+      round: zod.union([zod.number(), zod.null()]),
+      date: zod.union([zod.string().min(1), zod.null()]),
       attempts: zod.number(),
       scored: zod.number(),
       passed: zod.number(),
-      pass_rate: zod.number(),
-      checkpoint: zod.string().min(1),
+      pass_rate: zod.union([zod.number(), zod.null()]),
+      checkpoint: zod.union([zod.string().min(1), zod.null()]),
     }),
   ),
   held_out: zod.array(
     zod.object({
       evaluation_id: zod.guid(),
-      lock: zod.guid(),
+      lock: zod.union([zod.guid(), zod.null()]),
       checkpoint: zod.string().min(1),
       state: zod.string().min(1),
-      pass_rate: zod.number(),
-      ci95: zod.array(zod.number()),
+      pass_rate: zod.union([zod.number(), zod.null()]),
+      ci95: zod.union([zod.array(zod.number()), zod.null()]),
       coverage_too_low: zod.boolean(),
+      harnesses: zod.array(zod.string().min(1)).optional(),
+      per_harness: zod
+        .union([
+          zod.record(
+            zod.string(),
+            zod.object({
+              graded: zod.number(),
+              passed: zod.number(),
+              failed: zod.number(),
+              ungraded: zod.number(),
+              pass_rate: zod.number(),
+              pass_rate_wilson_95: zod.array(zod.number()),
+              mean_tool_calls: zod.number(),
+            }),
+          ),
+          zod.null(),
+        ])
+        .optional(),
     }),
   ),
 });
@@ -137862,7 +138653,7 @@ export const SimulateApiRlUiRunsLogsListResponse = zod.object({
       scenario: zod.string().min(1),
       result: zod.string().min(1),
       errors: zod.number(),
-      finished_at: zod.iso.datetime({ offset: true }),
+      finished_at: zod.union([zod.iso.datetime({ offset: true }), zod.null()]),
     }),
   ),
 });
@@ -137895,20 +138686,23 @@ export const SimulateApiRlUiScenariosListResponse = zod.object({
     zod.object({
       scenario: zod.string().min(1),
       title: zod.string().min(1),
-      category: zod.string().min(1),
+      category: zod.union([zod.string().min(1), zod.null()]),
       attempts: zod.number(),
       scored: zod.number(),
       passed: zod.number(),
       not_scored: zod.number(),
-      pass_rate: zod.number(),
+      pass_rate: zod.union([zod.number(), zod.null()]),
       last_20: zod.array(zod.number()),
-      most_common_failure: zod.object({
-        rule: zod.string().min(1),
-        what: zod.string(),
-        kind: zod.string().min(1),
-        missed: zod.number(),
-        sentence: zod.string().min(1),
-      }),
+      most_common_failure: zod.union([
+        zod.object({
+          rule: zod.string().min(1),
+          what: zod.string(),
+          kind: zod.string().min(1),
+          missed: zod.number(),
+          sentence: zod.union([zod.string().min(1), zod.null()]),
+        }),
+        zod.null(),
+      ]),
     }),
   ),
 });
@@ -137932,29 +138726,40 @@ export const SimulateApiRlUiSupportListResponse = zod.object({
   ]),
   outside_agent: zod.object({
     supported: zod.boolean(),
-    reason_code: zod.string().min(1),
-    reason: zod.string().min(1),
+    reason_code: zod.union([zod.string().min(1), zod.null()]),
+    reason: zod.union([zod.string().min(1), zod.null()]),
     unserved_scenarios: zod.object({
       known: zod.boolean(),
       count: zod.number(),
       items: zod.array(
         zod.object({
           scenario: zod.string().min(1),
-          reason: zod.string().min(1).optional(),
+          reason: zod.union([zod.string().min(1), zod.null()]).optional(),
         }),
       ),
     }),
   }),
   hosted_agent: zod.object({
     supported: zod.boolean(),
-    reason_code: zod.string().min(1),
-    reason: zod.string().min(1),
+    reason_code: zod.union([zod.string().min(1), zod.null()]),
+    reason: zod.union([zod.string().min(1), zod.null()]),
   }),
   held_out: zod.object({
     available: zod.boolean(),
-    reason_code: zod.string().min(1),
-    reason: zod.string().min(1),
+    reason_code: zod.union([zod.string().min(1), zod.null()]),
+    reason: zod.union([zod.string().min(1), zod.null()]),
   }),
+  world_runtime: zod.union([zod.string(), zod.null()]).optional(),
+  unserved: zod.record(zod.string(), zod.string().min(1)).optional(),
+  license_spdx: zod.union([zod.string(), zod.null()]).optional(),
+  license_label: zod.union([zod.string(), zod.null()]).optional(),
+  commercial_use: zod.union([zod.boolean(), zod.null()]).optional(),
+  backed_task_count: zod.union([zod.number(), zod.null()]).optional(),
+  upstream_total_tasks: zod.union([zod.number(), zod.null()]).optional(),
+  evaluation_only: zod.union([zod.boolean(), zod.null()]).optional(),
+  domain: zod.union([zod.string(), zod.null()]).optional(),
+  module: zod.union([zod.string(), zod.null()]).optional(),
+  attribution: zod.union([zod.string(), zod.null()]).optional(),
 });
 
 /**
@@ -137970,6 +138775,17 @@ export const simulateApiRlV1EvaluationsCreateBodyTrialsDefault = 1;
 export const simulateApiRlV1EvaluationsCreateBodyTrialsMax = 3;
 
 export const simulateApiRlV1EvaluationsCreateBodyAgentPromptMax = 8000;
+
+export const simulateApiRlV1EvaluationsCreateBodyHarnessMaxCallsDefault = 17;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessMaxCallsMax = 100;
+
+export const simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsDefault = 600;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsMin = 60;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsMax = 1800;
+
+export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault = 131072;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMin = 8192;
+export const simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMax = 1048576;
 
 export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
   env_name: zod.string().optional(),
@@ -137998,7 +138814,35 @@ export const SimulateApiRlV1EvaluationsCreateBody = zod.object({
     .string()
     .max(simulateApiRlV1EvaluationsCreateBodyAgentPromptMax)
     .optional(),
+  harness: zod
+    .object({
+      names: zod.array(
+        zod.enum(["opencode", "claude-code", "codex", "mini-swe-agent"]),
+      ),
+      max_calls: zod
+        .number()
+        .min(1)
+        .max(simulateApiRlV1EvaluationsCreateBodyHarnessMaxCallsMax)
+        .default(simulateApiRlV1EvaluationsCreateBodyHarnessMaxCallsDefault),
+      timeout_seconds: zod
+        .number()
+        .min(simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsMin)
+        .max(simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsMax)
+        .default(
+          simulateApiRlV1EvaluationsCreateBodyHarnessTimeoutSecondsDefault,
+        ),
+      context_tokens: zod
+        .number()
+        .min(simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMin)
+        .max(simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensMax)
+        .default(
+          simulateApiRlV1EvaluationsCreateBodyHarnessContextTokensDefault,
+        ),
+    })
+    .optional(),
 });
+
+export const simulateApiRlV1EvaluationsCreateResponseHarnessesDefault = [];
 
 export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
   evaluation_id: zod.guid(),
@@ -138029,6 +138873,24 @@ export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
   ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
+  mean_reward: zod.number().optional(),
+  harnesses: zod
+    .array(zod.string().min(1))
+    .default(simulateApiRlV1EvaluationsCreateResponseHarnessesDefault),
+  per_harness: zod
+    .record(
+      zod.string(),
+      zod.object({
+        graded: zod.number(),
+        passed: zod.number(),
+        failed: zod.number(),
+        ungraded: zod.number(),
+        pass_rate: zod.number(),
+        pass_rate_wilson_95: zod.array(zod.number()),
+        mean_tool_calls: zod.number(),
+      }),
+    )
+    .optional(),
   coverage_too_low: zod.boolean(),
   limited_validation: zod.boolean(),
   test_exposures: zod.number(),
@@ -138053,6 +138915,8 @@ export const SimulateApiRlV1EvaluationsCreateResponse = zod.object({
 export const SimulateApiRlV1EvaluationsReadParams = zod.object({
   evaluation_id: zod.string(),
 });
+
+export const simulateApiRlV1EvaluationsReadResponseHarnessesDefault = [];
 
 export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
   evaluation_id: zod.guid(),
@@ -138083,6 +138947,24 @@ export const SimulateApiRlV1EvaluationsReadResponse = zod.object({
   ),
   pass_rate: zod.number(),
   pass_rate_wilson_95: zod.array(zod.number()),
+  mean_reward: zod.number().optional(),
+  harnesses: zod
+    .array(zod.string().min(1))
+    .default(simulateApiRlV1EvaluationsReadResponseHarnessesDefault),
+  per_harness: zod
+    .record(
+      zod.string(),
+      zod.object({
+        graded: zod.number(),
+        passed: zod.number(),
+        failed: zod.number(),
+        ungraded: zod.number(),
+        pass_rate: zod.number(),
+        pass_rate_wilson_95: zod.array(zod.number()),
+        mean_tool_calls: zod.number(),
+      }),
+    )
+    .optional(),
   coverage_too_low: zod.boolean(),
   limited_validation: zod.boolean(),
   test_exposures: zod.number(),
@@ -138149,6 +139031,17 @@ export const simulateApiRlV1RunsCreateBodyParallelismMax = 8;
 export const simulateApiRlV1RunsCreateBodyPolicyUrlModeDefault = `header`;
 export const simulateApiRlV1RunsCreateBodyPolicyModelMax = 255;
 
+export const simulateApiRlV1RunsCreateBodyHarnessMaxCallsDefault = 17;
+export const simulateApiRlV1RunsCreateBodyHarnessMaxCallsMax = 100;
+
+export const simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsDefault = 600;
+export const simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsMin = 60;
+export const simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsMax = 1800;
+
+export const simulateApiRlV1RunsCreateBodyHarnessContextTokensDefault = 131072;
+export const simulateApiRlV1RunsCreateBodyHarnessContextTokensMin = 8192;
+export const simulateApiRlV1RunsCreateBodyHarnessContextTokensMax = 1048576;
+
 export const simulateApiRlV1RunsCreateBodyMaxCreditsMin = 0.01;
 export const simulateApiRlV1RunsCreateBodyMaxCreditsMax = 2147483647;
 
@@ -138182,6 +139075,28 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
       .max(simulateApiRlV1RunsCreateBodyPolicyModelMax)
       .optional(),
   }),
+  harness: zod
+    .object({
+      names: zod.array(
+        zod.enum(["opencode", "claude-code", "codex", "mini-swe-agent"]),
+      ),
+      max_calls: zod
+        .number()
+        .min(1)
+        .max(simulateApiRlV1RunsCreateBodyHarnessMaxCallsMax)
+        .default(simulateApiRlV1RunsCreateBodyHarnessMaxCallsDefault),
+      timeout_seconds: zod
+        .number()
+        .min(simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsMin)
+        .max(simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsMax)
+        .default(simulateApiRlV1RunsCreateBodyHarnessTimeoutSecondsDefault),
+      context_tokens: zod
+        .number()
+        .min(simulateApiRlV1RunsCreateBodyHarnessContextTokensMin)
+        .max(simulateApiRlV1RunsCreateBodyHarnessContextTokensMax)
+        .default(simulateApiRlV1RunsCreateBodyHarnessContextTokensDefault),
+    })
+    .optional(),
   training_run: zod.string().optional(),
   round: zod.number().optional(),
   checkpoint: zod.string().optional(),
@@ -138326,6 +139241,9 @@ export const SimulateApiRlV1RunsEpisodesListResponse = zod.object({
         }),
       ),
       policy_calls: zod.number(),
+      harness: zod.string().min(1).optional(),
+      tool_calls: zod.number().optional(),
+      stop_reason: zod.string().min(1).optional(),
     }),
   ),
   policy: zod.object({
@@ -143873,6 +144791,12 @@ export const SimulateScenariosCreateCreateBody = zod.object({
   name: zod.string().min(1).max(simulateScenariosCreateCreateBodyNameMax),
   description: zod.string().optional(),
   dataset_id: zod.guid().optional(),
+  selected_column_ids: zod
+    .array(zod.guid())
+    .optional()
+    .describe(
+      "Optional list of source dataset column IDs to import when kind is 'dataset'. If omitted, all eligible columns are imported.",
+    ),
   kind: zod
     .enum(["graph", "script", "dataset"])
     .default(simulateScenariosCreateCreateBodyKindDefault),
@@ -149296,6 +150220,10 @@ export const SimulateV3TestExecutionAskCheckResponse = zod.object({
           present: zod.number(),
           not_applicable: zod.number(),
           not_captured: zod.record(zod.string(), zod.number()),
+          trials_by_cause: zod
+            .record(zod.string(), zod.array(zod.string().min(1)))
+            .optional(),
+          not_applicable_trials: zod.array(zod.string().min(1)).optional(),
         }),
       ),
       fingerprint: zod.string().min(1),
@@ -153912,6 +154840,95 @@ export const tracerDashboardFilterValuesCreateResponseResultActivationFingerprin
 export const TracerDashboardFilterValuesCreateResponse =
   TracerDashboardFilterValuesResponse;
 
+export const tracerDashboardImportDashboardBodyDashboardNameMax = 255;
+
+export const tracerDashboardImportDashboardBodyDashboardDescriptionDefault = ``;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemNameMax = 255;
+
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemDescriptionDefault = ``;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemPositionDefault = 0;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemPositionMin = 0;
+
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthDefault = 12;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthMax = 12;
+
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightDefault = 4;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightMax = 100;
+
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemQueryConfigDefault =
+  {};
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemChartConfigDefault =
+  {};
+export const tracerDashboardImportDashboardBodyDashboardWidgetsDefault = [];
+
+export const TracerDashboardImportDashboardBody = zod.object({
+  schema_version: zod.number(),
+  exported_at: zod.iso.datetime({ offset: true }).optional(),
+  dashboard: zod.object({
+    name: zod
+      .string()
+      .min(1)
+      .max(tracerDashboardImportDashboardBodyDashboardNameMax),
+    description: zod
+      .string()
+      .default(tracerDashboardImportDashboardBodyDashboardDescriptionDefault),
+    widgets: zod
+      .array(
+        zod.object({
+          name: zod
+            .string()
+            .min(1)
+            .max(tracerDashboardImportDashboardBodyDashboardWidgetsItemNameMax),
+          description: zod
+            .string()
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemDescriptionDefault,
+            ),
+          position: zod
+            .number()
+            .min(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemPositionMin,
+            )
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemPositionDefault,
+            ),
+          width: zod
+            .number()
+            .min(1)
+            .max(tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthMax)
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthDefault,
+            ),
+          height: zod
+            .number()
+            .min(1)
+            .max(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightMax,
+            )
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightDefault,
+            ),
+          query_config: zod
+            .looseObject({})
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemQueryConfigDefault,
+            ),
+          chart_config: zod
+            .looseObject({})
+            .default(
+              tracerDashboardImportDashboardBodyDashboardWidgetsItemChartConfigDefault,
+            ),
+        }),
+      )
+      .default(tracerDashboardImportDashboardBodyDashboardWidgetsDefault),
+  }),
+});
+
+/**
+ * Backward compat: if ``workflow`` param is provided, return only
+that source's metrics in the old grouped format.
+ * @summary Return all available metrics across traces and datasets.
+ */
 export const tracerDashboardMetricsQueryProjectIdsDefault = ``;
 export const tracerDashboardMetricsQueryPerEvalConfigDefault = false;
 export const tracerDashboardMetricsQueryExcludeCustomAttributesDefault = false;
@@ -157339,6 +158356,107 @@ export const TracerDashboardPartialUpdateResponse = zod.object({
 
 export const TracerDashboardDeleteParams = zod.object({
   id: zod.string(),
+});
+
+/**
+ * Export a workspace dashboard and its widgets as versioned JSON.
+ */
+export const TracerDashboardExportParams = zod.object({
+  id: zod.string(),
+});
+
+export const tracerDashboardExportResponseStatusDefault = true;
+export const tracerDashboardExportResponseResultDashboardNameMax = 255;
+
+export const tracerDashboardExportResponseResultDashboardDescriptionDefault = ``;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemNameMax = 255;
+
+export const tracerDashboardExportResponseResultDashboardWidgetsItemDescriptionDefault = ``;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemPositionDefault = 0;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemPositionMin = 0;
+
+export const tracerDashboardExportResponseResultDashboardWidgetsItemWidthDefault = 12;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemWidthMax = 12;
+
+export const tracerDashboardExportResponseResultDashboardWidgetsItemHeightDefault = 4;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemHeightMax = 100;
+
+export const tracerDashboardExportResponseResultDashboardWidgetsItemQueryConfigDefault =
+  {};
+export const tracerDashboardExportResponseResultDashboardWidgetsItemChartConfigDefault =
+  {};
+export const tracerDashboardExportResponseResultDashboardWidgetsDefault = [];
+
+export const TracerDashboardExportResponse = zod.object({
+  status: zod.boolean().default(tracerDashboardExportResponseStatusDefault),
+  result: zod.object({
+    schema_version: zod.number(),
+    exported_at: zod.iso.datetime({ offset: true }).optional(),
+    dashboard: zod.object({
+      name: zod
+        .string()
+        .min(1)
+        .max(tracerDashboardExportResponseResultDashboardNameMax),
+      description: zod
+        .string()
+        .default(
+          tracerDashboardExportResponseResultDashboardDescriptionDefault,
+        ),
+      widgets: zod
+        .array(
+          zod.object({
+            name: zod
+              .string()
+              .min(1)
+              .max(
+                tracerDashboardExportResponseResultDashboardWidgetsItemNameMax,
+              ),
+            description: zod
+              .string()
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemDescriptionDefault,
+              ),
+            position: zod
+              .number()
+              .min(
+                tracerDashboardExportResponseResultDashboardWidgetsItemPositionMin,
+              )
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemPositionDefault,
+              ),
+            width: zod
+              .number()
+              .min(1)
+              .max(
+                tracerDashboardExportResponseResultDashboardWidgetsItemWidthMax,
+              )
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemWidthDefault,
+              ),
+            height: zod
+              .number()
+              .min(1)
+              .max(
+                tracerDashboardExportResponseResultDashboardWidgetsItemHeightMax,
+              )
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemHeightDefault,
+              ),
+            query_config: zod
+              .looseObject({})
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemQueryConfigDefault,
+              ),
+            chart_config: zod
+              .looseObject({})
+              .default(
+                tracerDashboardExportResponseResultDashboardWidgetsItemChartConfigDefault,
+              ),
+          }),
+        )
+        .default(tracerDashboardExportResponseResultDashboardWidgetsDefault),
+    }),
+  }),
 });
 
 /**
@@ -175131,6 +176249,36 @@ export const TracerFeedIssuesOverviewListResponse = zod.object({
       .default(
         tracerFeedIssuesOverviewListResponseResultRepresentativeTotalDefault,
       ),
+  }),
+});
+
+/**
+ * GET /tracer/feed/issues/{cluster_id}/rca-trace/
+ */
+export const TracerFeedIssuesRcaTraceListParams = zod.object({
+  cluster_id: zod.string(),
+});
+
+export const tracerFeedIssuesRcaTraceListResponseStatusDefault = true;
+
+export const TracerFeedIssuesRcaTraceListResponse = zod.object({
+  status: zod
+    .boolean()
+    .default(tracerFeedIssuesRcaTraceListResponseStatusDefault),
+  result: zod.object({
+    trace: zod.array(
+      zod.object({
+        type: zod.string().min(1),
+        text: zod.string().optional(),
+        call_id: zod.string().min(1).optional(),
+        tool: zod.string().min(1).optional(),
+        args: zod.looseObject({}).optional(),
+        result: zod.looseObject({}).optional(),
+        synthesis: zod.string().optional(),
+        fix: zod.string().optional(),
+        confidence: zod.string().min(1).optional(),
+      }),
+    ),
   }),
 });
 

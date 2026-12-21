@@ -27,6 +27,8 @@ import { useWorkspaceFromList } from "src/api/workspaces/list";
 import { isAuditLogConfigured } from "src/api/develop/dataset-access";
 import {
   formatOrgAuditAction,
+  formatOrgAuditDetails,
+  formatOrgAuditScope,
   matchesOrgAuditCategory,
   ORG_AUDIT_CATEGORIES,
   useOrganizationAuditLogPages,
@@ -44,28 +46,8 @@ const canSeeWorkspaceAudit = (orgRole, wsLevel) =>
 
 function OrgAuditEntryRow({ entry }) {
   const [expanded, setExpanded] = useState(false);
-  const details = useMemo(() => {
-    const pairs = [];
-    const changes =
-      entry?.changes && typeof entry.changes === "object" ? entry.changes : {};
-    Object.entries(changes).forEach(([k, v]) => {
-      pairs.push({
-        label: k.replace(/_/g, " "),
-        value: typeof v === "object" ? JSON.stringify(v) : String(v),
-      });
-    });
-    const metadata =
-      entry?.metadata && typeof entry.metadata === "object"
-        ? entry.metadata
-        : {};
-    Object.entries(metadata).forEach(([k, v]) => {
-      pairs.push({
-        label: k.replace(/_/g, " "),
-        value: typeof v === "object" ? JSON.stringify(v) : String(v),
-      });
-    });
-    return pairs;
-  }, [entry]);
+  const details = useMemo(() => formatOrgAuditDetails(entry), [entry]);
+  const scopeLabel = formatOrgAuditScope(entry.scope);
 
   return (
     <Box
@@ -85,12 +67,15 @@ function OrgAuditEntryRow({ entry }) {
         }}
         sx={{
           py: 1.25,
-          px: 0.5,
+          px: 0.75,
+          borderRadius: 0.75,
           cursor: details.length > 0 ? "pointer" : "default",
           display: "flex",
           alignItems: "center",
           gap: 1,
           flexWrap: "wrap",
+          "&:hover":
+            details.length > 0 ? { bgcolor: "action.hover" } : undefined,
         }}
       >
         <Iconify
@@ -108,21 +93,21 @@ function OrgAuditEntryRow({ entry }) {
             alignItems="center"
             spacing={1}
             flexWrap="wrap"
+            useFlexGap
           >
-            <Typography variant="body2" fontWeight={600}>
+            <Typography variant="s2" fontWeight={600} color="text.primary">
               {entry.actor_email || "System"}
             </Typography>
-            <Typography variant="body2" color="text.primary">
+            <Typography variant="s2" color="text.primary">
               {formatOrgAuditAction(entry.action)}
             </Typography>
-            <Chip size="small" variant="outlined" label={entry.action} />
-            {entry.scope ? (
-              <Chip size="small" variant="soft" label={entry.scope} />
+            {scopeLabel ? (
+              <Chip size="small" variant="outlined" label={scopeLabel} />
             ) : null}
           </Stack>
         </Box>
         <Typography
-          variant="caption"
+          variant="s3"
           color="text.secondary"
           sx={{ whiteSpace: "nowrap" }}
         >
@@ -134,17 +119,33 @@ function OrgAuditEntryRow({ entry }) {
           sx={{ pl: 3.5, pb: 1.25, pr: 1 }}
           data-testid="org-audit-entry-details"
         >
-          <Stack spacing={0.5}>
+          <Box
+            sx={{
+              display: "grid",
+              gridTemplateColumns: "minmax(120px, 160px) 1fr",
+              columnGap: 2,
+              rowGap: 0.5,
+            }}
+          >
             {details.map((item) => (
-              <Typography
-                key={`${item.label}-${item.value}`}
-                variant="caption"
-                color="text.secondary"
-              >
-                <b>{item.label}:</b> {item.value}
-              </Typography>
+              <React.Fragment key={item.key}>
+                <Typography
+                  variant="s3"
+                  fontWeight={600}
+                  color="text.secondary"
+                >
+                  {item.label}
+                </Typography>
+                <Typography
+                  variant="s3"
+                  color="text.primary"
+                  sx={{ wordBreak: "break-word" }}
+                >
+                  {item.value}
+                </Typography>
+              </React.Fragment>
             ))}
-          </Stack>
+          </Box>
         </Box>
       </Collapse>
     </Box>
