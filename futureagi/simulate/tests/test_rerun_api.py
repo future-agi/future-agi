@@ -1826,6 +1826,7 @@ class TestTestExecutionRuntimeContracts:
         mock_test_executor.assert_not_called()
         test_execution.refresh_from_db()
         job.refresh_from_db()
+        assert job.cancel_requested_at is not None
         assert test_execution.status == TestExecution.ExecutionStatus.CANCELLING
         assert job.state == HostedHarnessJob.State.CLEANING_UP
 

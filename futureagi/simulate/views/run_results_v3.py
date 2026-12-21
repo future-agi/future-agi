@@ -15,6 +15,7 @@ from itertools import islice
 from typing import Any, get_args
 
 import structlog
+from django.core.cache import cache
 from django.db.models import Count, Max, Q, QuerySet
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -1220,6 +1221,29 @@ def must_pass_failures(execution: TestExecution) -> list[str]:
 _UNSET: Any = object()
 
 
+def _cached_connected_calls(
+    execution: TestExecution,
+    *,
+    total: int | None = None,
+    watermark: Any = None,
+) -> int:
+    """Return ``connected_call_count(execution)``, cached for settled runs."""
+    facets_key, timeout = facets_cache_spec(
+        execution,
+        total=total,
+        watermark=watermark,
+    )
+    if facets_key is None:
+        return connected_call_count(execution)
+    cache_key = f"{facets_key}:connected_calls"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return int(cached)
+    count = connected_call_count(execution)
+    cache.set(cache_key, count, timeout)
+    return count
+
+
 def _execution_capacity_queue(job: Any) -> dict[str, Any] | None:
     if job is None:
         return None
@@ -1525,11 +1549,17 @@ class RunCallsV3View(APIView):
             if is_coding_agent
             else regrade_drift_for_execution(execution, live_evals=live_evals)
         )
+        connected_calls = _cached_connected_calls(
+            execution,
+            total=calls_page["execution_summary"]["total"],
+            watermark=calls_page.get("watermark"),
+        )
         response = {
             "execution": {
                 **_execution_payload(
                     execution,
                     calls_page["execution_summary"],
+                    connected_calls=connected_calls,
                     coding_agent=is_coding_agent,
                     regrade_available=regrade_available,
                 ),

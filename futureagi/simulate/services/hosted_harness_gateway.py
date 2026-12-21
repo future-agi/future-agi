@@ -6244,11 +6244,15 @@ def _provider_egress_domains(secrets_map: Mapping[str, Any]) -> set[str]:
     """Return provider hosts implied by credential aliases and provider selectors."""
     aliases = {str(name).upper().removeprefix("SIMULATOR_") for name in secrets_map}
     values = {str(name).upper(): value for name, value in secrets_map.items()}
-    selected_audio_providers = {
-        str(values.get(name) or "").strip().lower()
-        for name in ("SIMULATOR_STT_PROVIDER", "SIMULATOR_TTS_PROVIDER")
-        if str(values.get(name) or "").strip()
-    }
+    raw_stt = str(values.get("SIMULATOR_STT_PROVIDER") or "").strip().lower()
+    raw_tts = str(values.get("SIMULATOR_TTS_PROVIDER") or "").strip().lower()
+    selected_audio_providers: set[str] = set()
+    if raw_stt or raw_tts:
+        # Simulator STT defaults to Deepgram when SIMULATOR_STT_PROVIDER is unset,
+        # so setting only SIMULATOR_TTS_PROVIDER must not drop Deepgram egress.
+        selected_audio_providers.add(raw_stt or "deepgram")
+        if raw_tts:
+            selected_audio_providers.add(raw_tts)
     selected_llm_provider = (
         str(values.get("SIMULATOR_LLM_PROVIDER") or "").strip().lower()
     )

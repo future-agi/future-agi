@@ -1265,11 +1265,6 @@ class TestNativeVoiceRunBudgets:
             updated_by=user,
         )
         monkeypatch.setattr(
-            "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
-            True,
-            raising=False,
-        )
-        monkeypatch.setattr(
             "simulate.views.run_test.app_settings.HOSTED_RUNNER_VOICE_ENABLED",
             False,
             raising=False,
@@ -2365,11 +2360,6 @@ class TestAuditRegressionsB1ToB10:
         monkeypatch.setattr(
             "simulate.views.run_test.app_settings.HOSTED_RUNNER_ENABLED",
             False,
-            raising=False,
-        )
-        monkeypatch.setattr(
-            "simulate.views.run_test.app_settings.TEMPORAL_TEST_EXECUTION_ENABLED",
-            True,
             raising=False,
         )
         monkeypatch.setattr(
