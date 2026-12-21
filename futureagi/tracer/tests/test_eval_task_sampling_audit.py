@@ -8,7 +8,7 @@ import pytest
 from accounts.models.audit_log import AuditAction, AuditLog, AuditScope
 from tracer.models.eval_task import EvalTask
 from tracer.models.project import Project
-from tracer.views.eval_task import EvalTaskViewSet
+from tracer.views.eval_task import EvalTaskView
 
 pytestmark = pytest.mark.django_db
 
@@ -32,7 +32,7 @@ def _make_task(
 
 def test_eval_task_sampling_update_records_audit_log(organization, workspace, user):
     task = _make_task(organization, workspace, user, sampling_rate=0.25)
-    view = EvalTaskViewSet()
+    view = EvalTaskView()
     view.request = SimpleNamespace(user=user)
 
     task.sampling_rate = 0.75
@@ -61,7 +61,7 @@ def test_eval_task_unchanged_sampling_does_not_write_audit_log(
     organization, workspace, user
 ):
     task = _make_task(organization, workspace, user, sampling_rate=0.5)
-    view = EvalTaskViewSet()
+    view = EvalTaskView()
     view.request = SimpleNamespace(user=user)
 
     view._record_sampling_audit(task, 0.5, None)
@@ -81,7 +81,7 @@ def test_eval_task_sampling_policy_change_records_audit_log(
     task = _make_task(
         organization, workspace, user, sampling_rate=0.1, sampling_policy=old_policy
     )
-    view = EvalTaskViewSet()
+    view = EvalTaskView()
     view.request = SimpleNamespace(user=user)
 
     task.sampling_policy = new_policy
