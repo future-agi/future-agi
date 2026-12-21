@@ -47,6 +47,11 @@ function reorderKnown(ids, order) {
 import EmptyContent from "src/components/empty-content";
 import { HOVER_CHECK_WIDTH } from "./constants";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
+import {
+  CLASSIC_ROW_HEIGHT,
+  CLASSIC_TABLE_HEADER_HEIGHT,
+  useClassicDensity,
+} from "src/theme/classic-density";
 
 /**
  * DataTable — thin wrapper on MUI X DataGrid (already in the project).
@@ -116,8 +121,8 @@ export default function DataTable({
   columnVisibility,
   onColumnVisibilityChange,
   emptyMessage = "No data found",
-  rowHeight = ROW_HEIGHT.default,
-  headerHeight = TABLE_HEADER_HEIGHT.default,
+  rowHeight: rowHeightProp,
+  headerHeight: headerHeightProp,
   enableSelection = false,
   // Additive (R3 P1): row class (active/focus ring), right-click per row,
   // a custom empty overlay node and the grid's accessible name.
@@ -158,6 +163,14 @@ export default function DataTable({
   pinnedRight,
 }) {
   const theme = useTheme();
+  // Inside <ClassicDensity> (projects list) rows, headers and text keep the
+  // pre-density sizes.
+  const classic = useClassicDensity();
+  const rowHeight =
+    rowHeightProp ?? (classic ? CLASSIC_ROW_HEIGHT : ROW_HEIGHT).default;
+  const headerHeight =
+    headerHeightProp ??
+    (classic ? CLASSIC_TABLE_HEADER_HEIGHT : TABLE_HEADER_HEIGHT).default;
   const lay = layout ?? NO_LAYOUT;
   const rootRef = useRef(null);
   const layoutById = useMemo(
@@ -254,7 +267,7 @@ export default function DataTable({
                   overflow: "hidden",
                   textOverflow: "ellipsis",
                   whiteSpace: "nowrap",
-                  fontSize: "12px",
+                  fontSize: classic ? "13px" : "12px",
                   fontWeight: 500,
                   color: "text.secondary",
                 }}
@@ -307,7 +320,7 @@ export default function DataTable({
     return order.map((f) => byField.get(f));
     // hm.open is stable; the menu reads the latest layout itself.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [columns, layout, layoutById, menuOn]);
+  }, [columns, layout, layoutById, menuOn, classic]);
 
   // Sort model — convert our format to MUI format
   const sortModel = useMemo(() => {
@@ -851,7 +864,7 @@ export default function DataTable({
           // Design system table: headers 11/500 in fg.tertiary, values 12/18.
           "& .MuiDataGrid-columnHeaderTitle": {
             fontSize: strongHeader ? "12px" : "11px",
-            lineHeight: "14px",
+            lineHeight: classic ? "16px" : "14px",
             fontWeight: 500,
             color: strongHeader
               ? theme.palette.text.secondary
@@ -869,7 +882,7 @@ export default function DataTable({
           "& .MuiDataGrid-cell": {
             borderBottom: "1px solid",
             borderColor: "divider",
-            fontSize: "11px",
+            fontSize: classic ? "12px" : "11px",
             cursor: onRowClick ? "pointer" : "default",
             // Keep pointer focus quiet; delegated controls own their ring.
             "&:not(:focus-visible)": { outline: "none" },

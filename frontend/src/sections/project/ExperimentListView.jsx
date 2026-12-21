@@ -8,6 +8,7 @@ import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import PropTypes from "prop-types";
+import { withClassicDensity } from "src/theme/classic-density";
 import { formatNumberWithCommas } from "../projects/UsersView/common";
 
 const SORT_FIELD_MAP = {
@@ -106,7 +107,7 @@ const ExperimentListView = React.forwardRef(
           size: 160,
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
               {formatNumberWithCommas(getValue())}
             </Typography>
           ),
@@ -118,7 +119,7 @@ const ExperimentListView = React.forwardRef(
           size: 160,
           enableSorting: false,
           cell: ({ getValue }) => (
-            <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
+            <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
               {formatNumberWithCommas(getValue() ?? 0)}
             </Typography>
           ),
@@ -133,7 +134,7 @@ const ExperimentListView = React.forwardRef(
             if (!val) return null;
             try {
               return (
-                <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
+                <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
                   {formatDistanceToNow(new Date(val), { addSuffix: true })}
                 </Typography>
               );
@@ -152,7 +153,7 @@ const ExperimentListView = React.forwardRef(
             if (!val) return null;
             try {
               return (
-                <Typography variant="body2" noWrap sx={{ fontSize: "11px" }}>
+                <Typography variant="body2" noWrap sx={{ fontSize: "12px" }}>
                   {formatDistanceToNow(new Date(val), { addSuffix: true })}
                 </Typography>
               );
@@ -226,4 +227,5 @@ ExperimentListView.defaultProps = {
   searchQuery: "",
 };
 
-export default ExperimentListView;
+// The projects list keeps its pre-density look (8px spacing, original sizes).
+export default withClassicDensity(ExperimentListView);

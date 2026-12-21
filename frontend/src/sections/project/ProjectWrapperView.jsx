@@ -320,10 +320,10 @@ const ProjectWrapperView = () => {
                   startIcon={
                     observeFilters?.length > 0 ? (
                       <Badge variant="dot" color="error" overlap="circular">
-                        <Iconify icon="solar:filter-linear" width={13} />
+                        <Iconify icon="solar:filter-linear" width={14} />
                       </Badge>
                     ) : (
-                      <Iconify icon="solar:filter-linear" width={13} />
+                      <Iconify icon="solar:filter-linear" width={14} />
                     )
                   }
                   onClick={(e) => setFilterAnchorEl(e.currentTarget)}

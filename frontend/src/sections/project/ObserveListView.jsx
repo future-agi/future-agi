@@ -1,4 +1,7 @@
-import { ROW_HEIGHT } from "src/theme/sizes";
+import {
+  CLASSIC_ROW_HEIGHT,
+  withClassicDensity,
+} from "src/theme/classic-density";
 import { Alert, Box, Button, Chip, Typography, useTheme } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
@@ -172,7 +175,7 @@ const ObserveListView = forwardRef(
             <Typography
               variant="body2"
               noWrap
-              sx={{ fontWeight: 500, fontSize: 11 }}
+              sx={{ fontWeight: 500, fontSize: 12 }}
             >
               {getValue()}
             </Typography>
@@ -192,7 +195,7 @@ const ObserveListView = forwardRef(
               return (
                 <Typography
                   variant="body2"
-                  sx={{ fontSize: 11, color: "text.disabled" }}
+                  sx={{ fontSize: 12, color: "text.disabled" }}
                 >
                   —
                 </Typography>
@@ -285,7 +288,7 @@ const ObserveListView = forwardRef(
                     flexShrink: 0,
                   }}
                 />
-                <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
+                <Typography variant="body2" noWrap sx={{ fontSize: 12 }}>
                   {formatLastActive(parsed, {
                     hourly:
                       activityDate !== null &&
@@ -365,7 +368,7 @@ const ObserveListView = forwardRef(
           }
           getRowId={(row) => row.id}
           enableSelection
-          rowHeight={ROW_HEIGHT.default}
+          rowHeight={CLASSIC_ROW_HEIGHT.default}
           emptyMessage={isError ? "" : EMPTY_MESSAGE}
         />
         <DataTablePagination
@@ -394,4 +397,5 @@ ObserveListView.propTypes = {
   filters: PropTypes.array,
 };
 
-export default ObserveListView;
+// The projects list keeps its pre-density look (8px spacing, original sizes).
+export default withClassicDensity(ObserveListView);

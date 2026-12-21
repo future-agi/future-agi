@@ -2334,7 +2334,7 @@ const EvalGroundTruthTab = ({
                   enableCellTextSelection
                   ensureDomOrder
                   overlayNoRowsTemplate="<span style='font-size:11px;opacity:0.5'>No data</span>"
-                  overlayLoadingTemplate="<span style='font-size:11px;opacity:0.5'>Loading...</span>"
+                  overlayLoadingTemplate="<span style='font-size:12px;opacity:0.5'>Loading...</span>"
                   loading={!previewData}
                 />
               </Box>

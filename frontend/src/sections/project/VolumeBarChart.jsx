@@ -82,7 +82,7 @@ const VolumeBarChart = ({
       >
         <Typography
           sx={{
-            fontSize: 11,
+            fontSize: 12,
             color: hovered ? "text.secondary" : "transparent",
             lineHeight: 1,
             whiteSpace: "nowrap",
@@ -92,7 +92,7 @@ const VolumeBarChart = ({
         </Typography>
         <Typography
           sx={{
-            fontSize: 11,
+            fontSize: 12,
             fontWeight: 500,
             color: hovered ? "text.secondary" : "transparent",
             lineHeight: 1,

@@ -10,6 +10,7 @@ import PropTypes from "prop-types";
 import React, { useEffect, useState } from "react";
 import SvgColor from "../../../components/svg-color/svg-color";
 import { ShowComponent } from "src/components/show";
+import { withClassicDensity } from "src/theme/classic-density";
 
 const textStatusMapper = {
   "default-synthetic": {
@@ -32,7 +33,7 @@ const textStatusMapper = {
   },
 };
 
-export default function DatasetLoader({
+function DatasetLoader({
   icon = "/assets/icons/action_buttons/ic_configure.svg",
   onAction = () => {},
   status = "default-synthetic",
@@ -130,7 +131,9 @@ export default function DatasetLoader({
             variant="s1"
             color={"text.primary"}
             fontWeight={"fontWeightRegular"}
-            data-testid={hideProgress ? "synthetic-generation-error" : undefined}
+            data-testid={
+              hideProgress ? "synthetic-generation-error" : undefined
+            }
             sx={{
               maxWidth: "432px",
               textAlign: "center",
@@ -201,3 +204,6 @@ DatasetLoader.propTypes = {
   updateProcessingSyntheticData: PropTypes.func,
   failureReason: PropTypes.string,
 };
+
+// Loading states keep their pre-density look (8px spacing).
+export default withClassicDensity(DatasetLoader);
