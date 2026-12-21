@@ -24,16 +24,6 @@ vi.mock("src/routes/hooks", () => ({
   useRouter: () => ({ push: vi.fn() }),
 }));
 
-vi.mock("src/services/twoFactor", () => ({
-  setupTotp: vi.fn(() =>
-    Promise.resolve({
-      qr_code: "data:image/png;base64,iVBORw0KGgo=",
-      secret: "JBSWY3DPEHPK3PXP",
-    }),
-  ),
-  verifyTotpSetup: vi.fn(),
-}));
-
 function ApiKeyFormHarness({ isJsonKey = false }) {
   const { control } = useForm({ defaultValues: { key: "" } });
   return <APIKeyForm control={control} isJsonKey={isJsonKey} />;
