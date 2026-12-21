@@ -583,7 +583,7 @@ def _copy_of(active: AgentccOrgConfig | None, org: Organization) -> AgentccOrgCo
         config = AgentccOrgConfig(
             organization=org, managed_models=initial_managed_models(org)
         )
-        config.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]
+        config.disable_auto_workspace_assignment = True
         return config
     sections = {
         section: copy.deepcopy(getattr(active, section)) for section in CONFIG_SECTIONS
@@ -592,7 +592,7 @@ def _copy_of(active: AgentccOrgConfig | None, org: Organization) -> AgentccOrgCo
         sections["cost_tracking"]
     )
     config = AgentccOrgConfig(organization=org, **sections)
-    config.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]
+    config.disable_auto_workspace_assignment = True
     return config
 
 

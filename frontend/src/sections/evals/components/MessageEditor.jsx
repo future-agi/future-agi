@@ -57,6 +57,7 @@ const MessageEditor = ({
   openModelMenuSignal = 0,
   outputType,
   choiceCount,
+  excludeModels = null,
   // Parent-rendered params control shown beside the model selector (same
   // slot pattern as aiBar) — the eval picker uses it for judge model params.
   modelParamsSlot,
@@ -319,6 +320,7 @@ const MessageEditor = ({
                 openModelMenuSignal={openModelMenuSignal}
                 outputType={outputType}
                 choiceCount={choiceCount}
+                excludeModels={excludeModels}
               />
               {modelParamsSlot}
             </Box>
@@ -386,6 +388,7 @@ MessageEditor.propTypes = {
   openModelMenuSignal: PropTypes.number,
   outputType: PropTypes.string,
   choiceCount: PropTypes.number,
+  excludeModels: PropTypes.arrayOf(PropTypes.string),
   modelParamsSlot: PropTypes.node,
   aiBar: PropTypes.node,
   onFalconClick: PropTypes.func,

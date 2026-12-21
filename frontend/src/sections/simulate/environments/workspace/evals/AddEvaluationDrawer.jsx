@@ -43,6 +43,7 @@ const STALE_LIST =
 // render, which would re-run both `useMemo`s below even when the run test's
 // configs have not changed.
 const NO_CONFIGS = [];
+const VOICE_UNSUPPORTED_EVAL_MODELS = ["turing_small", "turing_flash"];
 // The harness can't grade a composite eval on an environment run yet, so the
 // picker neither lists nor creates one here.
 const SINGLE_EVALS_ONLY = { template_type: ["single"] };
@@ -108,10 +109,8 @@ export default function AddEvaluationDrawer({
     harnessEnvironmentQuery(envId, { enabled: open }),
   );
   const runTestId = detailQuery.data?.overview?.run?.run_test_id || "";
-  const sourceColumns =
-    detailQuery.data?.overview?.agent_type === "voice"
-      ? voiceEvalColumns
-      : chatEvalColumns;
+  const isVoice = detailQuery.data?.overview?.agent_type === "voice";
+  const sourceColumns = isVoice ? voiceEvalColumns : chatEvalColumns;
   const runTestQuery = useEnvironmentRunTest(runTestId, {
     enabled: open && Boolean(runTestId),
   });
@@ -307,6 +306,7 @@ export default function AddEvaluationDrawer({
         source="simulation"
         sourceId={runTestId}
         sourceColumns={sourceColumns}
+        excludeModels={isVoice ? VOICE_UNSUPPORTED_EVAL_MODELS : undefined}
         existingEvals={editMode ? NO_CONFIGS : existingEvals}
         addedEvals={editMode ? null : addedEvals}
         initialEval={initialEval}
