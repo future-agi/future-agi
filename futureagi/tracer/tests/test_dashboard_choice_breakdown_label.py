@@ -6,7 +6,6 @@ import pytest
 
 from tracer.services.clickhouse.query_builders.dashboard import (
     DashboardQueryBuilder,
-    DashboardQueryBuilderV2,
     eval_choice_label_expr,
 )
 
@@ -38,10 +37,7 @@ def test_eval_choice_label_expr_extracts_structured_choice_and_choices():
 
 
 @pytest.mark.parametrize("output_type", ["CHOICE", "CHOICES"])
-@pytest.mark.parametrize(
-    "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
-)
-def test_same_eval_choice_breakdown_uses_choice_label_expr(builder_cls, output_type):
+def test_same_eval_choice_breakdown_uses_choice_label_expr(output_type):
     eval_id = str(uuid.uuid4())
     metric = {
         "type": "eval_metric",
@@ -51,18 +47,13 @@ def test_same_eval_choice_breakdown_uses_choice_label_expr(builder_cls, output_t
     }
     config = _base_config([metric], breakdowns=[dict(metric)])
 
-    sql, _, _ = builder_cls(config).build_all_queries()[0]
+    sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
 
     assert f"{eval_choice_label_expr('e.eval_output_str')} AS breakdown_value" in sql
 
 
 @pytest.mark.parametrize("output_type", ["CHOICE", "CHOICES"])
-@pytest.mark.parametrize(
-    "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
-)
-def test_companion_eval_choice_breakdown_uses_choice_label_expr(
-    builder_cls, output_type
-):
+def test_companion_eval_choice_breakdown_uses_choice_label_expr(output_type):
     metric = {
         "type": "eval_metric",
         "name": str(uuid.uuid4()),
@@ -76,7 +67,7 @@ def test_companion_eval_choice_breakdown_uses_choice_label_expr(
     }
     config = _base_config([metric], breakdowns=[breakdown])
 
-    sql, _, _ = builder_cls(config).build_all_queries()[0]
+    sql, _, _ = DashboardQueryBuilder(config).build_all_queries()[0]
     expected_label = eval_choice_label_expr("ev_bd0.eval_output_str")
 
     assert (
@@ -86,10 +77,7 @@ def test_companion_eval_choice_breakdown_uses_choice_label_expr(
 
 
 @pytest.mark.parametrize("output_type", ["CHOICE", "CHOICES"])
-@pytest.mark.parametrize(
-    "builder_cls", [DashboardQueryBuilder, DashboardQueryBuilderV2]
-)
-def test_span_eval_choice_breakdown_uses_choice_label_expr(builder_cls, output_type):
+def test_span_eval_choice_breakdown_uses_choice_label_expr(output_type):
     eval_id = str(uuid.uuid4())
     metric = {
         "type": "system_metric",
@@ -104,7 +92,7 @@ def test_span_eval_choice_breakdown_uses_choice_label_expr(builder_cls, output_t
     }
     config = _base_config([metric], breakdowns=[breakdown])
 
-    bd_info = builder_cls(config)._resolve_all_breakdowns({})[0]
+    bd_info = DashboardQueryBuilder(config)._resolve_all_breakdowns({})[0]
     expected_label = eval_choice_label_expr("ev0.eval_output_str")
 
     assert (
