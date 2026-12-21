@@ -1011,9 +1011,7 @@ class TestV2TenantGate:
         probe_call = analytics.query_calls[3]
         probe_sql, probe_params, probe_timeout_ms, probe_kwargs = probe_call
         assert probe_sql == (
-            simulation_recordings.capped_candidate_probe_statement(
-                provider_ids=False
-            )
+            simulation_recordings.capped_candidate_probe_statement(provider_ids=False)
         )
         assert probe_params["ev_pairs"] == (("P1", "T1"), ("", ""))
         assert probe_kwargs["settings"]["max_result_rows"] == 2

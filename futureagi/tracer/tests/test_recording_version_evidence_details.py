@@ -3274,6 +3274,8 @@ def test_voice_call_detail_is_unavailable_when_the_run_lookup_fails(
 
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
     assert sent == []
+
+
 def test_known_org_without_calls_skips_evidence_read_for_raw_log_only_candidate(
     organization: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
