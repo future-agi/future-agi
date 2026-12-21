@@ -624,7 +624,7 @@ _MONITOR_STATEMENT = filed(
     CHILDREN_MONITOR_RESPONSE_TIME,
     CHILDREN_MONITOR_FUNCTION_ERRORS,
     why=(
-        "monitor statement over _spans_base_where, for the project of the monitor "
+        "monitor statement over _live_spans_source, for the project of the monitor "
         "row; a monitor metric adds up every span, children included"
     ),
     row="tracer.UserAlertMonitor",
@@ -1693,6 +1693,14 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "MonitorMetricsQueryBuilder._build_eval_stats_query": _EVAL_MONITOR,
         "MonitorMetricsQueryBuilder._build_eval_time_series_query": _EVAL_MONITOR,
         "MonitorMetricsQueryBuilder._eval_rows_source": _EVAL_MONITOR,
+        "MonitorMetricsQueryBuilder._live_spans_source": filed(
+            ROW_DRIVEN,
+            why=(
+                "newest live version of each window span that every monitor "
+                "statement reads, for the project of the monitor row"
+            ),
+            row="tracer.UserAlertMonitor",
+        ),
         "MonitorMetricsQueryBuilder.build_historical_stats_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_metric_value_query": _MONITOR_STATEMENT,
         "MonitorMetricsQueryBuilder.build_time_series_query": _MONITOR_STATEMENT,
