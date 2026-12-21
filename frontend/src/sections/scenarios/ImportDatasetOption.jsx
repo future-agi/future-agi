@@ -179,12 +179,7 @@ const ImportDatasetOption = ({ control }) => {
               )}
             </Typography>
             {!isLoadingColumns && eligibleColumns.length > 0 && (
-              <Button
-                size="small"
-                variant="text"
-                onClick={handleToggleAll}
-                sx={{ minWidth: "auto", px: 1, textTransform: "none" }}
-              >
+              <Button size="small" variant="text" onClick={handleToggleAll}>
                 {allSelected ? "Clear all" : "Select all"}
               </Button>
             )}
