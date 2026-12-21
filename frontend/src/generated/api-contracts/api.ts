@@ -2012,6 +2012,7 @@ import type {
   QuickTestRequestApi,
   QuickTestResponseApi,
   RBACMessageResponseApi,
+  RcaTraceApiResponseApi,
   ReadAttachmentRecordingPreviewParams,
   ReadRecordingManifestParams,
   ReasonApi,
@@ -148890,6 +148891,74 @@ export const tracerFeedIssuesOverviewList = async (
 ): Promise<tracerFeedIssuesOverviewListResponse> => {
   return apiMutator<tracerFeedIssuesOverviewListResponse>(
     getTracerFeedIssuesOverviewListUrl(clusterId, params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type tracerFeedIssuesRcaTraceListResponse200 = {
+  data: RcaTraceApiResponseApi;
+  status: 200;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type tracerFeedIssuesRcaTraceListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+};
+
+export type tracerFeedIssuesRcaTraceListResponseSuccess =
+  tracerFeedIssuesRcaTraceListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerFeedIssuesRcaTraceListResponseError = (
+  | tracerFeedIssuesRcaTraceListResponse400
+  | tracerFeedIssuesRcaTraceListResponse403
+  | tracerFeedIssuesRcaTraceListResponse404
+  | tracerFeedIssuesRcaTraceListResponse500
+  | tracerFeedIssuesRcaTraceListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type tracerFeedIssuesRcaTraceListResponse =
+  | tracerFeedIssuesRcaTraceListResponseSuccess
+  | tracerFeedIssuesRcaTraceListResponseError;
+
+export const getTracerFeedIssuesRcaTraceListUrl = (clusterId: string) => {
+  return `/tracer/feed/issues/${clusterId}/rca-trace/`;
+};
+
+/**
+ * GET /tracer/feed/issues/{cluster_id}/rca-trace/
+ */
+export const tracerFeedIssuesRcaTraceList = async (
+  clusterId: string,
+  options?: RequestInit,
+): Promise<tracerFeedIssuesRcaTraceListResponse> => {
+  return apiMutator<tracerFeedIssuesRcaTraceListResponse>(
+    getTracerFeedIssuesRcaTraceListUrl(clusterId),
     {
       ...options,
       method: "GET",
