@@ -37,7 +37,7 @@ def test_get_queryset_defaults_to_non_deleted_and_parses_boolean_param() -> None
         base_qs.filter.return_value = base_qs
 
         with patch(
-            "rest_framework.viewsets.ModelViewSet.get_queryset",
+            "tracer.views.project_version.BaseModelViewSetMixin.get_queryset",
             return_value=base_qs,
         ):
             view.get_queryset()
@@ -52,7 +52,12 @@ def test_get_queryset_defaults_to_non_deleted_and_parses_boolean_param() -> None
 
 def test_project_version_winner_excludes_null_version_and_uses_bulk_update() -> None:
     org = SimpleNamespace(id=uuid.uuid4())
-    project = SimpleNamespace(id=uuid.uuid4(), organization=org)
+    project = SimpleNamespace(
+        id=uuid.uuid4(),
+        organization=org,
+        config=[{"id": "rank", "is_visible": False}],
+        save=MagicMock(),
+    )
     pv1_id = uuid.uuid4()
     pv2_id = uuid.uuid4()
     pv1 = SimpleNamespace(id=pv1_id, avg_eval_score=None)
@@ -86,15 +91,23 @@ def test_project_version_winner_excludes_null_version_and_uses_bulk_update() -> 
         ]
     )
 
+    eval_config_qs = MagicMock()
+    eval_config_qs.using.return_value = eval_config_qs
+    eval_config_qs.filter.return_value = eval_config_qs
+    eval_config_qs.select_related.return_value = []
+
     pv_qs = MagicMock()
     pv_qs.in_bulk.return_value = {pv1_id: pv1, pv2_id: pv2}
+
+    winner_record = MagicMock()
 
     with (
         patch("tracer.views.project_version.Project.objects.get", return_value=project),
         patch("tracer.views.project_version.ObservationSpan.objects", span_qs),
+        patch("tracer.views.project_version.EvalLogger.objects", MagicMock()),
         patch(
-            "tracer.views.project_version.CustomEvalConfig.objects.filter",
-            return_value=[],
+            "tracer.views.project_version.CustomEvalConfig.objects",
+            eval_config_qs,
         ),
         patch(
             "tracer.views.project_version.ProjectVersion.objects.filter",
@@ -108,7 +121,8 @@ def test_project_version_winner_excludes_null_version_and_uses_bulk_update() -> 
             "tracer.views.project_version.ProjectVersion.objects.bulk_update"
         ) as mock_bulk_update,
         patch(
-            "tracer.views.project_version.ProjectVersionWinner.objects.update_or_create"
+            "tracer.views.project_version.ProjectVersionWinner.objects.get",
+            return_value=winner_record,
         ),
     ):
         response = view.project_version_winner(req)
@@ -118,3 +132,6 @@ def test_project_version_winner_excludes_null_version_and_uses_bulk_update() -> 
     mock_bulk_update.assert_called_once_with([pv1, pv2], ["avg_eval_score"])
     assert pv1.avg_eval_score == 3.0
     assert pv2.avg_eval_score == 6.0
+    assert winner_record.winner_version is pv2
+    winner_record.save.assert_called_once_with()
+    project.save.assert_called_once_with(update_fields=["config"])

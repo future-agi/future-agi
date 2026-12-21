@@ -598,10 +598,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     current_rank += 1
 
             winner_id = sorted_versions[0][0]
-            winner = ProjectVersion.objects.get(
-                id=winner_id,
-                project=project,
+            winner = next(
+                (pv for pv in versions_to_update if str(pv.id) == winner_id),
+                None,
             )
+            if winner is None:
+                winner = ProjectVersion.objects.get(
+                    id=winner_id,
+                    project=project,
+                )
 
             try:
                 project_version_winner_qs = ProjectVersionWinner.objects.get(
