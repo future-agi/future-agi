@@ -28,9 +28,7 @@ RUNNER_REF = {
 }
 
 
-def _upload_sandbox_file(
-    client: APIClient, raw: bytes = b'{"type":"service_account"}'
-):
+def _upload_sandbox_file(client: APIClient, raw: bytes = b'{"type":"service_account"}'):
     response = client.post(
         "/simulate/api/harness-jobs/secret-files/",
         {
