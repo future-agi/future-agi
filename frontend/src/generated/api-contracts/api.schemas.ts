@@ -15030,10 +15030,20 @@ export interface OperationConfigResponseApi {
 
 export type RerunOperationRequestApiConfig = { [key: string]: unknown };
 
+export type RerunOperationRequestApiScope =
+  (typeof RerunOperationRequestApiScope)[keyof typeof RerunOperationRequestApiScope];
+
+export const RerunOperationRequestApiScope = {
+  all: "all",
+  failed: "failed",
+  failed_only: "failed_only",
+} as const;
+
 export interface RerunOperationRequestApi {
   /** @minLength 1 */
   operation_type: string;
   config?: RerunOperationRequestApiConfig;
+  scope?: RerunOperationRequestApiScope;
 }
 
 export interface RerunOperationResultApi {

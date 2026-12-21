@@ -28203,9 +28203,14 @@ export const ModelHubColumnsRerunOperationCreateParams = zod.object({
   column_id: zod.string(),
 });
 
+export const modelHubColumnsRerunOperationCreateBodyScopeDefault = `all`;
+
 export const ModelHubColumnsRerunOperationCreateBody = zod.object({
   operation_type: zod.string().min(1),
   config: zod.looseObject({}).optional(),
+  scope: zod
+    .enum(["all", "failed", "failed_only"])
+    .default(modelHubColumnsRerunOperationCreateBodyScopeDefault),
 });
 
 export const ModelHubColumnsRerunOperationCreateResponse = zod.object({

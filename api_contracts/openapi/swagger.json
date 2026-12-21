@@ -217541,6 +217541,16 @@
                 "config": {
                     "title": "Config",
                     "type": "object"
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "failed",
+                        "failed_only"
+                    ],
+                    "default": "all"
                 }
             }
         },
