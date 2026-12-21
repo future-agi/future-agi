@@ -702,7 +702,11 @@ def test_oauth_start_split_origin_cors_and_samesite_none_cookie(
     )
 
     with (
-        override_settings(DEBUG=True, FI_REFRESH_COOKIE_SAMESITE="None"),
+        override_settings(
+            DEBUG=True,
+            FI_REFRESH_COOKIE_SAMESITE="None",
+            CORS_ALLOWED_ORIGINS=["https://app.example.com"],
+        ),
         patch(
             "agentcc.views.account_pools.gateway_client.get_gateway_client",
             return_value=gw,

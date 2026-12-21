@@ -57,6 +57,7 @@ vi.mock("src/api/develop/develop-detail", () => ({
   useGetDatasetColumns: (dataset, options) => ({
     data: options?.enabled && dataset === "seed-1" ? h.columns : undefined,
     isLoading: false,
+    refetch: vi.fn(),
   }),
 }));
 // The searchable picker, as a plain select on the same form field.
