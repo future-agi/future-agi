@@ -308,3 +308,113 @@ def test_request_event_attributes_api_key_actor_without_request_body():
     assert kwargs["source"] == "cli"
     assert kwargs["properties"]["method"] == "POST"
     assert "body" not in kwargs["properties"]
+
+
+@pytest.mark.parametrize("status_code", [404, 410])
+@pytest.mark.django_db
+def test_flush_pauses_six_hours_on_404_and_410_keeping_events_queued(
+    monkeypatch, status_code
+):
+    from tfc.deployment_telemetry.event_buffer import load_backoff
+    from tfc.deployment_telemetry.models import DeploymentTelemetryState
+    from tfc.deployment_telemetry.transport import TelemetryResponse
+
+    instance_id = uuid4()
+    DeploymentTelemetryState.objects.all().delete()
+    DeploymentTelemetryState.objects.create(
+        instance_id=instance_id,
+        instance_secret="secret-for-backoff-test",
+    )
+    store_event(
+        build_event(
+            "user_created",
+            instance_id=instance_id,
+            actor_type="human_user",
+            actor_id="user-1",
+            source="system",
+        )
+    )
+    now = 1_700_000_000.0
+    monkeypatch.setattr("tfc.deployment_telemetry.events.time.time", lambda: now)
+
+    calls = []
+
+    def _fake_post(_self, _path, _payload):
+        calls.append(status_code)
+        return TelemetryResponse(ok=False, status_code=status_code)
+
+    with patch(
+        "tfc.deployment_telemetry.events.TelemetryClient.post", new=_fake_post
+    ):
+        assert flush_events() == 0
+        # Second flush inside the 6-hour pause must make zero network calls.
+        assert flush_events() == 0
+
+    assert len(calls) == 1
+    assert len(pending_events(instance_id=instance_id)) == 1
+    backoff = load_backoff(instance_id)
+    assert backoff["next_attempt_at"] == pytest.approx(now + 6 * 3600)
+    assert backoff["failures"] == 1
+
+
+@pytest.mark.django_db
+def test_flush_honours_429_retry_after_and_clears_pause_on_success(monkeypatch):
+    from tfc.deployment_telemetry.event_buffer import load_backoff
+    from tfc.deployment_telemetry.models import DeploymentTelemetryState
+    from tfc.deployment_telemetry.transport import TelemetryResponse
+
+    instance_id = uuid4()
+    DeploymentTelemetryState.objects.all().delete()
+    DeploymentTelemetryState.objects.create(
+        instance_id=instance_id,
+        instance_secret="secret-for-429-test",
+    )
+    store_event(
+        build_event(
+            "user_logged_in",
+            instance_id=instance_id,
+            actor_type="human_user",
+            actor_id="user-1",
+            source="web",
+        )
+    )
+    clock = [1_700_000_000.0]
+    monkeypatch.setattr("tfc.deployment_telemetry.events.time.time", lambda: clock[0])
+
+    responses = iter(
+        [
+            TelemetryResponse(ok=False, status_code=429, retry_after=120.0),
+            TelemetryResponse(ok=True, status_code=200),
+        ]
+    )
+    with patch(
+        "tfc.deployment_telemetry.events.TelemetryClient.post",
+        side_effect=lambda *_a, **_k: next(responses),
+    ):
+        assert flush_events() == 0
+        assert load_backoff(instance_id)["next_attempt_at"] == pytest.approx(
+            clock[0] + 120.0
+        )
+        # Still paused at +60s.
+        clock[0] += 60.0
+        assert flush_events() == 0
+        # Resumes after Retry-After elapses and clears the pause on success.
+        clock[0] += 61.0
+        assert flush_events() == 1
+
+    assert load_backoff(instance_id) == {}
+    assert pending_events(instance_id=instance_id) == []
+
+
+def test_compute_backoff_seconds_scales_by_failure_class():
+    from tfc.deployment_telemetry.events import _compute_backoff_seconds
+
+    assert _compute_backoff_seconds(404, 1) == 6 * 3600
+    assert _compute_backoff_seconds(410, 1) == 6 * 3600
+    assert _compute_backoff_seconds(429, 1, retry_after=45.0) == 45.0
+    assert _compute_backoff_seconds(400, 1) == 60.0
+    assert _compute_backoff_seconds(400, 2) == 120.0
+    assert _compute_backoff_seconds(400, 20) == 6 * 3600
+    assert _compute_backoff_seconds(503, 1) == 15.0
+    assert _compute_backoff_seconds(503, 2) == 30.0
+    assert _compute_backoff_seconds(None, 20) == 15 * 60

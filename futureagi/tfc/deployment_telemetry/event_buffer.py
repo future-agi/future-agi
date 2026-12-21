@@ -229,3 +229,58 @@ def prune_events(
         except OSError:
             continue
     return removed
+
+
+def _backoff_path(instance_id: UUID | str) -> Path:
+    directory = _ensure_event_dir()
+    try:
+        scoped = str(UUID(str(instance_id)))
+    except (TypeError, ValueError, AttributeError):
+        scoped = "legacy"
+    return directory / f".backoff-{scoped}.json"
+
+
+def load_backoff(instance_id: UUID | str) -> dict:
+    """Read shared cross-process event-delivery backoff state for ``instance_id``."""
+    try:
+        path = _backoff_path(instance_id)
+        if not path.exists():
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, PermissionError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+
+
+def save_backoff(
+    instance_id: UUID | str,
+    *,
+    next_attempt_at: float,
+    failures: int,
+    status_code: int | None = None,
+) -> None:
+    """Atomically persist shared cross-process event-delivery backoff state."""
+    try:
+        path = _backoff_path(instance_id)
+        tmp = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
+        payload = {
+            "next_attempt_at": float(next_attempt_at),
+            "failures": int(failures),
+            "status_code": status_code,
+        }
+        tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        try:
+            os.chmod(tmp, stat.S_IRUSR | stat.S_IWUSR)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except (OSError, PermissionError):
+        logger.warning("deployment_telemetry_backoff_save_failed")
+
+
+def clear_backoff(instance_id: UUID | str) -> None:
+    """Clear shared event-delivery backoff state after a successful flush."""
+    try:
+        _backoff_path(instance_id).unlink(missing_ok=True)
+    except (OSError, PermissionError):
+        pass

@@ -14,6 +14,8 @@ import json
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import requests
@@ -53,11 +55,32 @@ def compute_signature(secret: str, body: bytes) -> str:
     return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
+def _parse_retry_after(header_value: str | None) -> float | None:
+    """Parse an HTTP ``Retry-After`` header (seconds or HTTP-date) into seconds."""
+    if not header_value:
+        return None
+    raw = str(header_value).strip()
+    if not raw:
+        return None
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    try:
+        target = parsedate_to_datetime(raw)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=UTC)
+        return max(0.0, (target - datetime.now(UTC)).total_seconds())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 @dataclass(frozen=True)
 class TelemetryResponse:
     ok: bool
     status_code: int | None = None
     data: dict | None = None
+    retry_after: float | None = None
 
 
 def _encode(payload: Mapping[str, Any]) -> bytes:
@@ -102,6 +125,7 @@ class TelemetryClient:
 
         url = f"{self._base_url}{path}"
         last_status_code: int | None = None
+        last_retry_after: float | None = None
         for attempt in range(_MAX_ATTEMPTS):
             if telemetry_is_disabled():
                 return TelemetryResponse(ok=False)
@@ -110,6 +134,12 @@ class TelemetryClient:
                     url, data=body, headers=headers, timeout=self._timeout
                 )
                 last_status_code = response.status_code
+                headers_obj = getattr(response, "headers", None) or {}
+                last_retry_after = (
+                    _parse_retry_after(headers_obj.get("Retry-After"))
+                    if response.status_code == 429
+                    else None
+                )
                 if 200 <= response.status_code < 300:
                     data = None
                     try:
@@ -127,10 +157,17 @@ class TelemetryClient:
                     status_code=response.status_code,
                     attempt=attempt + 1,
                 )
-                if is_final_rejection(response.status_code):
-                    return TelemetryResponse(ok=False, status_code=response.status_code)
+                if is_final_rejection(response.status_code) or (
+                    response.status_code == 429 and last_retry_after is not None
+                ):
+                    return TelemetryResponse(
+                        ok=False,
+                        status_code=response.status_code,
+                        retry_after=last_retry_after,
+                    )
             except requests.RequestException:
                 last_status_code = None
+                last_retry_after = None
                 logger.warning(
                     "deployment_telemetry_request_unreachable",
                     endpoint=path,
@@ -140,4 +177,8 @@ class TelemetryClient:
 
             if attempt < len(_RETRY_DELAYS_SECONDS):
                 time.sleep(_RETRY_DELAYS_SECONDS[attempt])
-        return TelemetryResponse(ok=False, status_code=last_status_code)
+        return TelemetryResponse(
+            ok=False,
+            status_code=last_status_code,
+            retry_after=last_retry_after,
+        )

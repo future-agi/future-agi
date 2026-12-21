@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
@@ -25,11 +26,14 @@ from tfc.deployment_telemetry.config import (
     telemetry_is_disabled,
 )
 from tfc.deployment_telemetry.event_buffer import (
+    clear_backoff,
     delete_event,
     event_flush_lock,
+    load_backoff,
     load_event,
     pending_events,
     prune_events,
+    save_backoff,
     store_event,
 )
 from tfc.deployment_telemetry.models import DeploymentTelemetryState
@@ -41,6 +45,46 @@ logger = structlog.get_logger(__name__)
 EVENT_ENDPOINT = "/telemetry/events/"
 EVENT_BATCH_SIZE = 50
 EVENT_SCHEMA_VERSION = 1
+
+_ENDPOINT_GONE_BACKOFF_SECONDS = 6 * 3600
+_CLIENT_ERROR_BASE_SECONDS = 60
+_CLIENT_ERROR_MAX_SECONDS = 6 * 3600
+_TRANSIENT_BASE_SECONDS = 15
+_TRANSIENT_MAX_SECONDS = 15 * 60
+_MAX_RETRY_AFTER_SECONDS = 6 * 3600
+
+
+def _compute_backoff_seconds(
+    status_code: int | None,
+    failures: int,
+    retry_after: float | None = None,
+) -> float:
+    """Compute the delivery pause duration after a failed event batch POST."""
+    attempt = max(1, failures)
+    if status_code in (404, 410):
+        return float(_ENDPOINT_GONE_BACKOFF_SECONDS)
+    if status_code == 429:
+        if retry_after is not None:
+            return max(1.0, min(float(retry_after), float(_MAX_RETRY_AFTER_SECONDS)))
+        return float(
+            min(
+                _CLIENT_ERROR_BASE_SECONDS * (2 ** (attempt - 1)),
+                _CLIENT_ERROR_MAX_SECONDS,
+            )
+        )
+    if status_code is not None and 400 <= status_code < 500:
+        return float(
+            min(
+                _CLIENT_ERROR_BASE_SECONDS * (2 ** (attempt - 1)),
+                _CLIENT_ERROR_MAX_SECONDS,
+            )
+        )
+    return float(
+        min(
+            _TRANSIENT_BASE_SECONDS * (2 ** (attempt - 1)),
+            _TRANSIENT_MAX_SECONDS,
+        )
+    )
 EVENT_NAMES = frozenset(
     {
         "deployment_booted",
@@ -185,6 +229,10 @@ def _flush_events() -> int:
             if not state or not state["instance_secret"]:
                 return 0
             instance_id = str(state["instance_id"])
+            now = time.time()
+            backoff = load_backoff(instance_id)
+            if float(backoff.get("next_attempt_at") or 0) > now:
+                return 0
             prune_events(instance_id=instance_id)
             events = []
             paths = []
@@ -214,7 +262,20 @@ def _flush_events() -> int:
                 EVENT_ENDPOINT, payload
             )
             if not response.ok:
+                failures = int(backoff.get("failures") or 0) + 1
+                delay = _compute_backoff_seconds(
+                    response.status_code,
+                    failures,
+                    response.retry_after,
+                )
+                save_backoff(
+                    instance_id,
+                    next_attempt_at=now + delay,
+                    failures=failures,
+                    status_code=response.status_code,
+                )
                 return 0
+            clear_backoff(instance_id)
             for path in paths:
                 delete_event(path)
             return len(paths)
