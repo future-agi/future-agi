@@ -902,3 +902,80 @@ def test_the_trial_pool_is_sized_to_one_orgs_test_trial_cap():
     assert (
         ap.POOLS["rl_test_trials"].threads == settings.RL_TEST_EVALUATION_ORG_SANDBOXES
     )
+
+
+def test_one_topics_warm_runs_at_a_time_and_the_eval_steps_never_wait_for_it():
+    """A dozen projects come due for their read-ahead together. One warm
+    runs, one waits for it, the rest are refused without running, and an Ask
+    run's control and answer steps start at once meanwhile."""
+    release = threading.Event()
+    ran = []
+
+    def hold():
+        ran.append(_thread_name())
+        release.wait()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        interceptor = ap.install(loop, specs=dict(ap.POOLS), default_max_workers=4)
+        pool = interceptor.pools["topics_warm"]
+        inbound = interceptor.intercept_activity(_AsgirefNext())
+        held = [
+            asyncio.ensure_future(
+                inbound.execute_activity(_call("topics_warm_explore", hold))
+            )
+            for _ in range(2)
+        ]
+        try:
+            assert await _until(lambda: pool.admitted == 2 and len(ran) == 1)
+            refused = []
+            for _ in range(10):
+                with pytest.raises(ApplicationError) as caught:
+                    await inbound.execute_activity(
+                        _call("topics_warm_explore", lambda: ran.append("late"))
+                    )
+                refused.append(caught.value.type)
+            started = time.perf_counter()
+            control = await asyncio.wait_for(
+                inbound.execute_activity(
+                    _call("claim_eval_batch_activity", _thread_name)
+                ),
+                timeout=5,
+            )
+            answer = await asyncio.wait_for(
+                inbound.execute_activity(_call("run_eval_entry_activity", _thread_name)),
+                timeout=5,
+            )
+            elapsed = time.perf_counter() - started
+            running, queued = pool.snapshot()["running"], pool.snapshot()["queued"]
+            return refused, control, answer, elapsed, running, queued, pool
+        finally:
+            release.set()
+            await asyncio.gather(*held)
+
+    try:
+        refused, control, answer, elapsed, running, queued, pool = asyncio.run(run())
+    finally:
+        release.set()
+    assert refused == [ap.SATURATED_ERROR_TYPE] * 10
+    assert pool.rejected_total == 10
+    assert (running, queued) == (1, 1)
+    # Both held warms ran, one after the other, on the warm pool's one thread;
+    # no refused warm ever ran.
+    assert len(ran) == 2 and "late" not in ran
+    assert all(name.startswith("activity-topics_warm") for name in ran)
+    assert control.startswith("activity-eval_control")
+    assert answer.startswith("activity-eval_run")
+    assert elapsed < 1
+    assert ap.ACTIVITY_POOL["topics_warm_explore"] == "topics_warm"
+    assert ap.POOLS["topics_warm"] == PoolSpec(threads=1, admission_cap=2)
+
+
+def test_the_topics_warm_pool_size_and_cap_follow_env():
+    specs = ap.load_specs(
+        {
+            "TEMPORAL_POOL_TOPICS_WARM_THREADS": "2",
+            "TEMPORAL_POOL_TOPICS_WARM_CAP": "3",
+        }
+    )
+    assert specs["topics_warm"] == PoolSpec(threads=2, admission_cap=3)

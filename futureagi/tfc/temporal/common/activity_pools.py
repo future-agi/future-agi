@@ -82,6 +82,15 @@ POOLS: dict[str, PoolSpec] = {
     # until it is found lost. A trial queued here past its last start goes back
     # to pending by itself (rl_test_trials._last_start).
     "rl_test_trials": PoolSpec(threads=8, admission_cap=None),
+    # The Topics read-ahead: pure-Python map, Explore and topic-page builds
+    # for every project whose landing was read lately, about every 5 minutes
+    # each. A dozen of them at once held the interpreter lock for most of
+    # every second, and every other activity and workflow task on the worker
+    # (an Ask run's control steps among them) slowed down in step. One runs
+    # at a time and one more waits for it; any other is refused at once and
+    # skipped (the warm has a single attempt and is read on request instead),
+    # and the sweep starts it again on a later pass while it is still due.
+    "topics_warm": PoolSpec(threads=1, admission_cap=2),
 }
 
 # Activity type name -> pool. Drop-in activities are named after their
@@ -111,6 +120,7 @@ ACTIVITY_POOL: dict[str, str] = {
     # tasks_l: long trials must not take the threads every other activity on
     # the worker shares.
     "play_rl_test_trial": "rl_test_trials",
+    "topics_warm_explore": "topics_warm",
 }
 
 
