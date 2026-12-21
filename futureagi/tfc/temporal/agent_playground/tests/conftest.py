@@ -40,7 +40,7 @@ from agent_playground.models.choices import (
     PortMode,
 )
 from agent_playground.models.node_connection import NodeConnection
-from agent_playground.services.engine import node_runner
+from agent_playground.services.engine import node_runner, output_sink
 from agent_playground.services.engine.node_runner import (
     BaseNodeRunner,
     register_runner,
@@ -48,7 +48,6 @@ from agent_playground.services.engine.node_runner import (
 from agent_playground.services.engine.output_sink import (
     BaseOutputSink,
     OutputSinkContext,
-    clear_sinks,
     register_sink,
 )
 
@@ -176,13 +175,18 @@ def register_mock_runners(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def register_mock_sinks():
-    """Register mock sinks before each test, clear after."""
-    clear_sinks()
+def register_mock_sinks(monkeypatch):
+    """Give each test a registry of only the mock sinks.
+
+    The registry is a module global that holds the real "cell" sink once the
+    sinks package is imported. Swapping it with monkeypatch puts the real one
+    back after the test; clearing it would drop the real sink for every test
+    that runs later in the session.
+    """
+    monkeypatch.setattr(output_sink, "_SINK_REGISTRY", {})
     register_sink("mock_sink", MockSink())
     register_sink("failing_sink", FailingSink())
     yield
-    clear_sinks()
 
 
 @pytest.fixture(autouse=True)
