@@ -120,8 +120,8 @@ def test_row_value_referencing_column_by_id_does_not_pull_that_column(
         template_format=template_format,
     )
 
-    # The {{<uuid>}} text itself is removed by the post-render UUID cleanup;
-    # what matters here is that the other column's value is never pulled in.
+    # The {{<uuid>}} text comes from the value, so it is kept as written; what
+    # matters here is that the other column's value is never pulled in.
     text = _rendered_text(rendered)
     assert "SECRET-OTHER-COLUMN" not in text
     assert EXPRESSION in text

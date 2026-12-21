@@ -28,6 +28,9 @@ from urllib3.exceptions import HTTPError as StorageTransportError
 from ee.falcon_ai import consumers as falcon_consumers
 from ee.falcon_ai.consumers import FalconAIConsumer
 from ee.falcon_ai.models import FalconFile
+from tfc.utils.private_storage import (
+    resolve_private_bucket as _real_resolve_private_bucket,
+)
 
 TEXT_MARKER = "synthetic-attachment-text"
 EMPTY_CONTENTS = {"text": "", "images": []}
@@ -35,6 +38,19 @@ PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"synthetic-image-body"
 # The browser-facing MinIO address of a distributed install; the server
 # reaches storage at a different, internal address.
 BROWSER_STORAGE_BASE = "http://localhost:9005"
+
+
+@pytest.fixture(autouse=True)
+def _attachments_in_one_bucket(monkeypatch):
+    """Most tests here serve attachments from one bucket: the private bucket
+    resolves to the upload bucket, as on an install without a separate private
+    bucket. The two-bucket read is covered on its own below."""
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+
+    monkeypatch.setattr(
+        "tfc.utils.private_storage.resolve_private_bucket",
+        lambda **_: UPLOAD_BUCKET_NAME,
+    )
 
 
 def _consumer(user, organization, workspace):
@@ -908,3 +924,62 @@ def test_slow_reads_in_one_org_do_not_starve_another_org(user, workspace, monkey
     res_b = asyncio.run(_run())
     assert len(res_b["images"]) == 1
     assert max_in_flight_slow <= per_org_cap
+
+
+class _TwoBucketStorage(_FakeStorage):
+    """Answers a missing object with NoSuchKey, as real storage does."""
+
+    def get_object(self, bucket_name, object_key):
+        from minio.error import S3Error
+
+        with self._lock:
+            self.calls.append((bucket_name, object_key))
+        if (bucket_name, object_key) not in self.objects:
+            raise S3Error(
+                code="NoSuchKey",
+                message="missing",
+                resource=object_key,
+                request_id="req",
+                host_id="host",
+                response=None,
+            )
+        return self.objects[(bucket_name, object_key)]
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("stored_in", ["private", "legacy"])
+def test_image_is_read_from_the_private_bucket_then_the_upload_bucket(
+    user, workspace, monkeypatch, settings, stored_in
+):
+    """New uploads are in the private bucket; uploads stored before it existed are
+    still found in the upload bucket."""
+    from tfc.settings.settings import UPLOAD_BUCKET_NAME
+
+    private_bucket = f"{UPLOAD_BUCKET_NAME}-attachments-private"
+    settings.UPLOAD_BUCKET_NAME = UPLOAD_BUCKET_NAME
+    settings.PRIVATE_STORAGE_BUCKET = private_bucket
+    settings.PRIVATE_STORAGE_LEGACY_FALLBACK = True
+    from tfc.utils import private_storage
+
+    # Drop the one-bucket pin for this test.
+    monkeypatch.setattr(
+        private_storage, "resolve_private_bucket", _real_resolve_private_bucket
+    )
+    image = _image_upload(user, workspace)
+    bucket = private_bucket if stored_in == "private" else UPLOAD_BUCKET_NAME
+    stored = _FakeObject(PNG_BYTES)
+    storage = _TwoBucketStorage({(bucket, image.storage_key): stored})
+    _use_storage(monkeypatch, storage)
+    _block_browser_fetch(monkeypatch)
+
+    consumer = _consumer(user, user.organization, workspace)
+    contents, _ = _lookups(consumer, [image.id])
+
+    assert "could not be loaded" not in contents["text"]
+    assert [image_block["source"]["data"] for image_block in contents["images"]] == [
+        base64.b64encode(PNG_BYTES).decode("ascii")
+    ]
+    expected_calls = [(private_bucket, image.storage_key)]
+    if stored_in == "legacy":
+        expected_calls.append((UPLOAD_BUCKET_NAME, image.storage_key))
+    assert storage.calls == expected_calls
