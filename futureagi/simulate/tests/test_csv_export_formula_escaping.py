@@ -69,6 +69,7 @@ def test_csv_export_view_escapes_formula_headers_and_cells():
 
     factory = APIRequestFactory()
     request = factory.get("/simulate/export/run-1/?type=runtest")
+    request.query_params = request.GET
     request.organization = SimpleNamespace(id="org-1")
     request.user = SimpleNamespace(
         is_authenticated=True,
