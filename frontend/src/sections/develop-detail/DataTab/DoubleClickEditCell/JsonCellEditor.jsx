@@ -7,29 +7,10 @@ import React, {
   useRef,
 } from "react";
 import PropTypes from "prop-types";
-import { defineDataType, JsonViewer } from "@textea/json-viewer";
+import { JsonViewer } from "@textea/json-viewer";
 import { Box, Button, Stack, TextField, useTheme } from "@mui/material";
 import { Icon } from "@iconify/react";
-
-const MiniImageRender = ({ value }) => (
-  <img
-    width={150}
-    src={value}
-    alt="Base64 Preview"
-    style={{ display: "inline-block" }}
-  />
-);
-
-MiniImageRender.propTypes = {
-  value: PropTypes.string,
-};
-
-const imageType = defineDataType({
-  is: (value) => {
-    return typeof value === "string" && value.startsWith("data:image");
-  },
-  Component: MiniImageRender,
-});
+import { JSON_MEDIA_VALUE_TYPES } from "src/components/custom-json-viewer/jsonMediaValueTypes";
 
 const JsonCellEditor = forwardRef((props, ref) => {
   const theme = useTheme();
@@ -342,7 +323,7 @@ const JsonCellEditor = forwardRef((props, ref) => {
           onDelete={handleRemoveElement}
           onAdd={handleInlineAdd}
           onChange={handleValueChange}
-          valueTypes={[imageType]}
+          valueTypes={JSON_MEDIA_VALUE_TYPES}
           sx={{
             fontSize: "12px",
             "& .jv-edit-input": {
