@@ -55,7 +55,7 @@ from pathlib import Path, PurePosixPath
 from typing import (Any, Callable, Collection, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, TextIO,
                     Tuple)
 
-from . import envfile, executor_token, mcp_state_keys, pepper
+from . import envfile, executor_token, host_binds, mcp_state_keys, pepper
 from .contracts import AutomationGuard, GuardBoundary, LockedContext, ReasonCode
 from .floating import ALLOW_VARIABLE, floating_allowed, floating_images
 from .install import COMPONENT_VARIABLES, PRODUCTION_ENV, Installation, component_for
@@ -1688,6 +1688,24 @@ class Updater:
         self.say(f"Set {mcp_state_keys.NAME} in its own env commit before the rollout")
         return True
 
+    def _set_host_binds(self, containers: List[Dict[str, Any]]) -> bool:
+        """One manual env commit before the rollout: keep the UI and gateway on every interface (host_binds)."""
+
+        changes = host_binds.changes(self.installation.env, self.installation.environ, containers,
+                                     lambda: self.installation.config(refresh=True))
+        if not changes:
+            return False
+        path = self._env_path()
+        recovery = envfile.recovery_record(path, changes)
+        try:
+            with signals_as_interrupt():
+                envfile.write_changes(path, changes, recovery=recovery)
+        except envfile.EnvCommitError as exc:
+            raise UpdateError(f"{exc}. Setting {', '.join(sorted(changes))} stopped before the rollout") from exc
+        self.installation.reload_env()
+        self.say(host_binds.kept_text(self._env_name(), changes))
+        return True
+
     def _pepper_refusal(self, *, stage: bool = False) -> None:
         """Refuse what the API secret pepper step must not do here (Blocked; GuardRefused when unattended).
 
@@ -2536,6 +2554,10 @@ class Updater:
             # A key the stopped update did not change was, before it, what this run found.
             previous_values = dict(found_values, **((resumed or {}).get("previous_values") or {}))
             containers = self.installation.containers()
+            # Finishing a staged update never changes the env file the stage's binding fingerprinted: the
+            # stage run (with this updater) wrote the bind variables already.
+            wrote_binds = (self.automation_guard is None and staged is None
+                           and self._set_host_binds(containers))
             identity = self._identity()
             record: Dict[str, Any] = {
                 "kind": "apply",
@@ -2561,7 +2583,7 @@ class Updater:
             }
             # An empty mapping is the host adapter's "nothing to bind" (an ordinary apply): it writes no metadata,
             # while the staged-resume check above still ran for any non-None binding.
-            if release_binding and wrote_secrets and not resumed:
+            if release_binding and (wrote_secrets or wrote_binds) and not resumed:
                 from .install import VERSION_VARIABLES
                 from .orchestrator import fingerprints
                 fresh = self.installation.fresh()

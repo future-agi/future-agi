@@ -1593,12 +1593,19 @@ When you upgrade from an earlier release, note these changes:
 
 - **UI and LLM gateway default to `127.0.0.1`.** Standalone, Distributed and
   `docker-compose.frontend.yml` now default `FI_UI_BIND` and `FI_GATEWAY_BIND`
-  to `127.0.0.1` instead of `0.0.0.0`. Existing remote installs reached from
-  another host directly on `:3000` or `:8090` will get connection refused after
-  upgrading (`./bin/update` or `git pull && ./bin/install`) unless `.env` sets
-  `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote callers use
-  the gateway on `:8090`) followed by `docker compose up -d`, or a reverse
-  proxy on the host forwards to `127.0.0.1`.
+  to `127.0.0.1` instead of `0.0.0.0`. An upgraded install keeps what it had:
+  when the UI or gateway container publishes its port on every interface and
+  `.env` (or `deploy/.env.production`) does not set the variable, a manual
+  `./bin/update apply` and `./bin/install` write `FI_UI_BIND=0.0.0.0` and/or
+  `FI_GATEWAY_BIND=0.0.0.0` and say so. Set them to `127.0.0.1` afterwards to
+  keep the UI and gateway to the host. Fresh installs, and upgrades that run
+  without those tools (a plain `git pull && docker compose up -d`, an
+  automatic update, or after `docker compose down` removed the containers),
+  get `127.0.0.1`: remote
+  browsers and clients on `:3000` or `:8090` then get connection refused until
+  `.env` sets `FI_UI_BIND=0.0.0.0` (and `FI_GATEWAY_BIND=0.0.0.0` if remote
+  callers use the gateway on `:8090`) followed by `docker compose up -d`, or a
+  reverse proxy on the host forwards to `127.0.0.1`.
 - An install with telemetry turned off sends nothing, no registration
   included. Earlier releases still sent one registration, without email
   addresses.
