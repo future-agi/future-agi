@@ -674,16 +674,6 @@ def create_selected_harness_run(
             "environment has no durable validated snapshot",
             status_code=409,
         )
-    from simulate.services.harness_provider import _refuse_paused_run
-
-    # Every caller, before any lookup or write: a paused run would only fail at launch.
-    _refuse_paused_run(
-        environment,
-        picks=picks,
-        rerun_of=rerun_of,
-        fix_run=fix_run,
-        reproduce_import=reproduce_import,
-    )
     if coding_agent_key_id is not None:
         idempotency_key = f"coding-agent:{coding_agent_key_id}:{idempotency_key}"
     child_idempotency_key = run_idempotency_key(environment, idempotency_key)
@@ -714,7 +704,18 @@ def create_selected_harness_run(
     )
     existing = same_key.first()
     if existing is not None and _replayed_run(existing, environment, request):
+        _refuse_if_saved_telephony_paused(getattr(existing, "payload", None) or {})
         return existing, False
+    from simulate.services.harness_provider import _refuse_paused_run
+
+    # Every caller, before any write: a paused run would only fail at launch.
+    _refuse_paused_run(
+        environment,
+        picks=picks,
+        rerun_of=rerun_of,
+        fix_run=fix_run,
+        reproduce_import=reproduce_import,
+    )
     # Resolved after the replay check, so replaying a run whose persona was later
     # deleted returns that run instead of persona_not_found.
     run_persona = (
@@ -1124,7 +1125,6 @@ def create_selected_harness_run(
             {
                 "environment_job_id": str(environment.id),
                 "simulation_only": True,
-                "execution_manifest": manifest,
                 "selected_scenario_keys": run_keys,
                 "trials": trials,
                 "scenario_edits": scenario_edits,
@@ -1206,7 +1206,6 @@ def create_selected_harness_run(
                     "harness_job_id": str(child.id),
                     "selected_scenario_keys": run_keys,
                     "trials": trials,
-                    "harness_executions": manifest,
                     **(
                         {"persona": run_persona, "persona_id": run_persona["id"]}
                         if run_persona is not None
@@ -1225,7 +1224,9 @@ def create_selected_harness_run(
                 HOSTED_HARNESS_RESULT_SINK,
             ),
         )
-        call_ids = precreate_alk_sim_call_executions(test_execution)
+        call_ids = precreate_alk_sim_call_executions(
+            test_execution, execution_manifest=manifest
+        )
         calls = CallExecution.no_workspace_objects.filter(id__in=call_ids)
         calls_by_key = {
             (call.call_metadata or {}).get("harness_execution_key"): call
@@ -1238,23 +1239,16 @@ def create_selected_harness_run(
                 status_code=500,
                 retryable=True,
             )
-        for entry in manifest:
-            entry["call_execution_id"] = str(calls_by_key[entry["execution_key"]].id)
         child_payload = dict(child.payload)
         child_metadata = dict(child_payload.get("metadata") or {})
-        child_metadata["execution_manifest"] = manifest
         if child_metadata.get("release_composition"):
             from simulate.services.harness_releases import freeze_run_manifest
 
             child_metadata["run_manifest"] = freeze_run_manifest(
                 environment, child, scenario_keys=run_keys, trials=trials
             )
-        child_payload["metadata"] = child_metadata
-        child.payload = child_payload
-        execution_metadata = dict(test_execution.execution_metadata or {})
-        execution_metadata["harness_executions"] = manifest
-        test_execution.execution_metadata = execution_metadata
-        test_execution.save(update_fields=["execution_metadata", "updated_at"])
+            child_payload["metadata"] = child_metadata
+            child.payload = child_payload
         HostedHarnessExecution.no_workspace_objects.bulk_create(
             [
                 HostedHarnessExecution(
@@ -3975,11 +3969,10 @@ def scope_dispatch_to_rerun(dispatch_payload: dict[str, Any]) -> dict[str, Any]:
     chosen = set(metadata.pop(RERUN_EXECUTION_KEYS, None) or ())
     if not chosen:
         return dispatch_payload
-    manifest = [
-        entry
-        for entry in metadata.get("execution_manifest") or []
-        if entry["execution_key"] in chosen
-    ]
+    raw_manifest = metadata.get("execution_manifest")
+    if not isinstance(raw_manifest, list):
+        return {**dispatch_payload, "scenario_count": len(chosen), "metadata": metadata}
+    manifest = [entry for entry in raw_manifest if entry["execution_key"] in chosen]
     metadata["execution_manifest"] = manifest
     return {**dispatch_payload, "scenario_count": len(manifest), "metadata": metadata}
 

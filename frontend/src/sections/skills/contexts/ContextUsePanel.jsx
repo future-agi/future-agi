@@ -11,7 +11,7 @@ import ActionReason, { reasonProps } from '../components/ActionReason';
 import IdentityChip from '../components/IdentityChip';
 import TechnicalDetails from '../components/TechnicalDetails';
 import { useSkillsAccess } from '../utils/access';
-import { buildSkillPlan, checkProfile, cliApplyCommand, cliPlanLines, installerPreview, registryScope, safeText } from '../utils/install';
+import { buildSkillPlan, checkProfile, cliApplyCommand, cliPlanLines, DEFAULT_PROFILE_ID, DEFAULT_PROJECT, installerOptions, registryScope, safeText } from '../utils/install';
 
 const NAME_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,9 +32,9 @@ export function buildContextPlan({ snapshot, origin, organizationId, workspaceId
 // copy rules are the same. A skill passes `snapshot.label` (or a `version`) as its selector.
 // `afterInstall` and `footer` are slots for the skill's no-Python fallback and for Check tracing.
 export function InstallSteps({ snapshot, origin, originError, organizationId, workspaceId, qualification, workspaceName, onViewFiles, onOpenLinks, runtimeAccess, productionVersion, viewingVersion, useViewed, onUseViewed, title, afterInstall, footer }) {
-  const [profileId, setProfileId] = useState('claude-code');
+  const [profileId, setProfileId] = useState(DEFAULT_PROFILE_ID);
   const [hasKey, setHasKey] = useState(false);
-  const [project, setProject] = useState('.');
+  const [project, setProject] = useState(DEFAULT_PROJECT);
   const [copied, setCopied] = useState(null);
   const [copyError, setCopyError] = useState('');
   const [copyBusy, setCopyBusy] = useState(false);
@@ -43,14 +43,14 @@ export function InstallSteps({ snapshot, origin, originError, organizationId, wo
   const noun = isSkill ? 'skill' : 'context';
   const Noun = isSkill ? 'Skill' : 'Context';
   const toolName = profileId === 'claude-code' ? 'Claude Code' : 'Codex';
-  const profile = qualification?.profiles?.find((item) => item.id === profileId);
-  const preview = installerPreview({ qualification, profile });
+  const options = installerOptions(qualification, profileId, project);
+  const { preview } = options;
   let command = '';
   let problem = '';
   if (originError || !origin) problem = 'This workspace has no public HTTPS API address configured. Ask an admin to set VITE_PUBLIC_API_ORIGIN.';
   else {
     try {
-      const common = { origin, organizationId, workspaceId, profile: profile || { id: profileId }, packageVersion: qualification?.packageVersion, project, preview };
+      const common = { origin, organizationId, workspaceId, ...options };
       command = isSkill
         ? buildSkillPlan({ ...common, name: snapshot.name, label: snapshot.label, version: snapshot.label ? undefined : snapshot.version })
         : buildContextPlan({ ...common, snapshot });

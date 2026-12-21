@@ -538,6 +538,81 @@ class TestProvisionRunTest:
         )
         assert CallExecution.objects.get(id=call_id).row_id == rows[0].id
 
+    def test_grouped_binding_survives_deleting_the_first_execution(self, auth_client):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {"name": "Sam", "scenario_name": "Shared"},
+                {"name": "Sam", "scenario_name": "Shared"},
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": "folder-alpha", "persona_name": "Sam"},
+            {"scenario_key": "folder-beta", "persona_name": "Sam"},
+        ]
+
+        first_id, _ = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors,
+        )
+        first = SimTestExecution.objects.get(id=first_id)
+        assert first.execution_metadata.get("alk_grouped_binding") is True
+        first.deleted = True
+        first.save(update_fields=["deleted"])
+
+        _, (call_id,) = _start_and_batch(
+            auth_client, run_test, scenario_selectors=[selectors[1]]
+        )
+        assert CallExecution.objects.get(id=call_id).row_id == rows[1].id
+
+    def test_grouped_opaque_folder_keys_sharing_persona_distinguished_after_reorder(
+        self, auth_client
+    ):
+        resp = self._provision(
+            auth_client,
+            name="refund-suite",
+            personas=[
+                {
+                    "name": "Sam",
+                    "scenario_key": "folder-alpha",
+                    "scenario_name": "Refund flow",
+                },
+                {
+                    "name": "Sam",
+                    "scenario_key": "folder-beta",
+                    "scenario_name": "Refund flow",
+                },
+            ],
+        )
+        assert resp.status_code == 200, resp.content
+        result = resp.json()["result"]
+        run_test = RunTest.objects.get(id=result["run_test_id"])
+        rows = list(run_test.scenarios.get().dataset.row_set.order_by("order"))
+        selectors = [
+            {"scenario_key": "folder-alpha", "persona_name": "Sam"},
+            {"scenario_key": "folder-beta", "persona_name": "Sam"},
+        ]
+
+        first_id, first_calls = _start_and_batch(
+            auth_client,
+            run_test,
+            scenario_ids=result["scenario_ids"],
+            scenario_selectors=selectors[::-1],
+        )
+        assert [CallExecution.objects.get(id=cid).row_id for cid in first_calls] == [
+            rows[1].id,
+            rows[0].id,
+        ]
+        first = run_test.executions.get(id=first_id)
+        assert "alk_grouped_binding" not in first.execution_metadata
+
     def test_grouped_start_after_a_row_deletion_binds_no_shifted_row(self, auth_client):
         resp = self._provision(
             auth_client,
@@ -8432,24 +8507,38 @@ class TestHostedRunnerActivityHelpers:
         )
 
     def test_child_environment_maps_internal_sink_secret(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "shared-service-secret")
         job = {
+            "organization_id": str(org_id),
             "sink": {
+                "test_execution_id": str(exec_id),
                 "secret_refs": {
                     "internal_api_secret": {
                         "manager": "env",
                         "key": "INTERNAL_API_SECRET",
                         "purpose": "internal_api_secret",
                     }
-                }
-            }
+                },
+            },
         }
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "shared-service-secret"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "shared-service-secret"
+        verified = verify_execution_submit_token(
+            submit_token, secret="shared-service-secret"
+        )
+        assert verified == (exec_id, org_id)
 
     def test_child_environment_denies_customer_provider_api_keys(self, monkeypatch):
         # A chat job declares no secret_env ref at all, so the ref-scoped
@@ -10861,7 +10950,9 @@ def _build_http_target(monkeypatch, creds):
     """Build the chat target as if a chat-endpoint source returned ``creds``."""
     from simulate.services import hosted_runner
 
-    monkeypatch.setattr(hosted_runner, "_chat_target_credentials", lambda _a: creds)
+    monkeypatch.setattr(
+        hosted_runner, "_chat_target_credentials", lambda _a, **_kw: creds
+    )
     return hosted_runner._build_target(SimpleNamespace())
 
 
@@ -10954,11 +11045,19 @@ class TestHostedChatTargetKey:
         assert "FI_INTERNAL_SUBMIT_SECRET" not in child_env
 
     def test_sink_submit_secret_still_set_from_sink_ref(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "sink-ref-value")
         monkeypatch.setenv("FI_INTERNAL_SUBMIT_SECRET", "worker-submit-value")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -10969,7 +11068,11 @@ class TestHostedChatTargetKey:
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "sink-ref-value"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token not in ("sink-ref-value", "worker-submit-value")
+        verified = verify_execution_submit_token(submit_token, secret="sink-ref-value")
+        assert verified == (exec_id, org_id)
         assert "INTERNAL_API_SECRET" not in child_env
 
     @pytest.mark.parametrize(
@@ -11090,11 +11193,19 @@ class TestHostedChatTargetKey:
         ]
 
     def test_runner_set_values_are_added_after_filtering(self, monkeypatch):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("INTERNAL_API_SECRET", "test-sink-value")
         monkeypatch.setenv("FI_BASE_URL", "http://worker.example.test")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -11105,7 +11216,11 @@ class TestHostedChatTargetKey:
 
         child_env = _child_environment(job)
 
-        assert child_env["FI_INTERNAL_SUBMIT_SECRET"] == "test-sink-value"
+        submit_token = child_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "test-sink-value"
+        verified = verify_execution_submit_token(submit_token, secret="test-sink-value")
+        assert verified == (exec_id, org_id)
         assert child_env["FI_BASE_URL"] == "http://localhost:8000"
         assert "INTERNAL_API_SECRET" not in child_env
 
@@ -11155,6 +11270,13 @@ class TestHostedChatTargetKey:
     def test_hosted_chat_job_starts_with_the_env_the_child_needs(
         self, monkeypatch, tmp_path
     ):
+        from simulate.authentication import (
+            EXECUTION_SUBMIT_TOKEN_PREFIX,
+            verify_execution_submit_token,
+        )
+
+        exec_id = uuid.uuid4()
+        org_id = uuid.uuid4()
         monkeypatch.setenv("AGENTCC_API_KEY", "synthetic-gateway-key")
         monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
         monkeypatch.setenv("ALK_UNSAFE_INPROCESS_CODE_ACTORS", "1")
@@ -11164,6 +11286,7 @@ class TestHostedChatTargetKey:
         monkeypatch.setenv("PG_PASSWORD", "synthetic-db-value")
         monkeypatch.setenv("CH_PASSWORD", "synthetic-ch-value")
         job = _chat_job({})
+        job["organization_id"] = str(org_id)
         # The backend emits a callable target for hosted chat today.
         job["spec"]["target"] = {
             "adapter": "callable",
@@ -11173,7 +11296,7 @@ class TestHostedChatTargetKey:
             "required_capabilities": ["text"],
         }
         job["sink"]["run_test_id"] = "run-test-x"
-        job["sink"]["test_execution_id"] = "test-execution-x"
+        job["sink"]["test_execution_id"] = str(exec_id)
         job["sink"]["secret_refs"] = {
             "internal_api_secret": {
                 "manager": "env",
@@ -11189,10 +11312,16 @@ class TestHostedChatTargetKey:
         assert seen_env["AGENTCC_API_KEY"] == "synthetic-gateway-key"
         assert seen_env["AGENTCC_BASE_URL"] == "https://gateway.example.test"
         assert seen_env["ALK_UNSAFE_INPROCESS_CODE_ACTORS"] == "1"
-        assert seen_env["FI_INTERNAL_SUBMIT_SECRET"] == "synthetic-sink-value"
+        submit_token = seen_env["FI_INTERNAL_SUBMIT_SECRET"]
+        assert submit_token.startswith(EXECUTION_SUBMIT_TOKEN_PREFIX)
+        assert submit_token != "synthetic-sink-value"
+        verified = verify_execution_submit_token(
+            submit_token, secret="synthetic-sink-value"
+        )
+        assert verified == (exec_id, org_id)
         assert seen_env["FI_BASE_URL"] == "http://localhost:8000"
         assert seen_env["FI_RUN_TEST_ID"] == "run-test-x"
-        assert seen_env["FI_TEST_EXECUTION_ID"] == "test-execution-x"
+        assert seen_env["FI_TEST_EXECUTION_ID"] == str(exec_id)
         assert seen_env["FI_RUN_ROOT"] == str(tmp_path / "job-x")
         for name in (
             "INTERNAL_API_SECRET",

@@ -233,3 +233,72 @@ def test_run_creation_and_alk_call_detection_fallback_without_manifest() -> None
     assert (
         '"total_calls": len(manifest) or int(child.scenario_count or 0)' in provider_src
     )
+
+
+def test_create_selected_harness_run_omits_duplicated_manifest_json() -> None:
+    create_run_src = ast.unparse(
+        _function_node("hosted_harness.py", "create_selected_harness_run")
+    )
+    assert "'execution_manifest'" not in create_run_src
+    assert "'harness_executions'" not in create_run_src
+    assert "execution_manifest=manifest" in create_run_src
+
+
+def test_build_expected_call_executions_accepts_explicit_manifest() -> None:
+    captured: list[list[dict[str, Any]]] = []
+
+    def _fake_build(test_execution: Any, manifest: list[dict[str, Any]]) -> list[Any]:
+        captured.append(manifest)
+        return ["built"]
+
+    fn = _exec_function(
+        "alk_simulate_ingestion.py",
+        "_build_expected_call_executions",
+        {
+            "TestExecution": Any,
+            "CallExecution": Any,
+            "_build_manifest_call_executions": _fake_build,
+        },
+    )
+    explicit = [{"execution_key": "k1", "scenario_id": "s1", "trial_index": 1}]
+    exec_without_meta = SimpleNamespace(execution_metadata={})
+    assert fn(exec_without_meta, execution_manifest=explicit) == ["built"]
+    assert captured[-1] == explicit
+
+    legacy = [{"execution_key": "k2", "scenario_id": "s2", "trial_index": 1}]
+    exec_with_legacy = SimpleNamespace(
+        execution_metadata={"harness_executions": legacy}
+    )
+    assert fn(exec_with_legacy) == ["built"]
+    assert captured[-1] == legacy
+
+
+def test_scope_dispatch_to_rerun_uses_chosen_count_without_payload_manifest() -> None:
+    fn = _exec_function(
+        "hosted_harness.py",
+        "scope_dispatch_to_rerun",
+        {"RERUN_EXECUTION_KEYS": "rerun_execution_keys"},
+    )
+    payload = {
+        "scenario_count": 20,
+        "runtime": {"parallelism": 4},
+        "metadata": {
+            "simulation_only": True,
+            "rerun_execution_keys": ["e0", "e1", "e2", "e3"],
+        },
+    }
+    scoped = fn(payload)
+    assert scoped["scenario_count"] == 4
+    assert "rerun_execution_keys" not in scoped["metadata"]
+    assert "execution_manifest" not in scoped["metadata"]
+
+    legacy_payload = {
+        "scenario_count": 20,
+        "metadata": {
+            "execution_manifest": [{"execution_key": f"e{i}"} for i in range(20)],
+            "rerun_execution_keys": ["e0", "e1", "e2", "e3"],
+        },
+    }
+    legacy_scoped = fn(legacy_payload)
+    assert legacy_scoped["scenario_count"] == 4
+    assert len(legacy_scoped["metadata"]["execution_manifest"]) == 4

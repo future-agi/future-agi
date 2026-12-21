@@ -739,17 +739,17 @@ class ExtractJsonColumnView(APIView):
             if not cell.value:
                 return None
 
-            # Parse the string as a Python literal
+            # Parse strict JSON first; fall back to Python literal for legacy cells.
             try:
-                python_obj = ast.literal_eval(cell.value)
-            except (ValueError, SyntaxError) as e:
-                raise ValueError(
-                    f"Invalid data format - cannot parse as JSON: {e}"
-                ) from e
-
-            # Convert Python object to JSON
-            json_data = json.dumps(python_obj)
-            json_data = json.loads(json_data)
+                json_data = json.loads(cell.value)
+            except (json.JSONDecodeError, TypeError):
+                try:
+                    python_obj = ast.literal_eval(cell.value)
+                except (ValueError, SyntaxError) as e:
+                    raise ValueError(
+                        f"Invalid data format - cannot parse as JSON: {e}"
+                    ) from e
+                json_data = json.loads(json.dumps(python_obj))
 
             # Handle nested keys using dot notation (e.g., "key1.key2")
             value = json_data
@@ -1211,6 +1211,7 @@ class AddApiColumnView(APIView):
     @staticmethod
     def _resolve_cell_value(variable_id, row):
         """Resolve a column reference (UUID, optionally followed by a JSON path) to its value."""
+        variable_id = variable_id.strip()
         base_col_id = variable_id
         json_path = None
         if len(variable_id) > 36 and variable_id[36] in (".", "["):
@@ -1726,19 +1727,12 @@ class ConditionalColumnView(PlatformFeatureLimited, APIView):
                 matches = re.findall(r"\{{(.*?)\}}", condition)
                 for match in matches:
                     try:
-                        cell = Cell.objects.get(column__id=match, row=row)
-                        value = cell.value
-                        if value:
-                            try:
-                                json_data = json.loads(value)
-                                value = json.dumps(
-                                    json_data
-                                )  # Keep JSON data as string for evaluation
-                            except json.JSONDecodeError:
-                                value = str(value).strip().lower()
+                        resolved_value = AddApiColumnView._resolve_cell_value(
+                            match, row
+                        )
                         condition = condition.replace(
                             f"{{{{{match}}}}}",
-                            str(cell.value) if cell.value is not None else "",
+                            str(resolved_value) if resolved_value is not None else "",
                         )
                     except Exception as e:
                         logger.error(f"Error replacing variable in condition: {str(e)}")
