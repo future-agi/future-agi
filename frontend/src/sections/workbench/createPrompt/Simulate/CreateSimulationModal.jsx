@@ -159,8 +159,15 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
   };
 
   const handleCreateNewScenario = () => {
-    // Open scenarios page in new tab
-    window.open("/dashboard/simulate/scenarios/create", "_blank");
+    // Open scenarios page in new tab with the current prompt context so fields pre-populate
+    const params = new URLSearchParams();
+    if (promptTemplateId) params.set("promptTemplateId", promptTemplateId);
+    if (formData.versionId) params.set("promptVersionId", formData.versionId);
+    const query = params.toString();
+    window.open(
+      `/dashboard/simulate/scenarios/create${query ? `?${query}` : ""}`,
+      "_blank",
+    );
   };
 
   const { mutate: createSimulation, isPending: isCreating } = useMutation({
