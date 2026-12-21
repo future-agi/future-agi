@@ -1403,7 +1403,8 @@
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
-          "clickhouse_change"
+          "clickhouse_change",
+          "clickhouse_mutation"
         ],
         "tables": [
           "clickhouse:events"
