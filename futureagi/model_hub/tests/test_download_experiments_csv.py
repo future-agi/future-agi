@@ -24,36 +24,43 @@ def test_download_experiment_csv_preserves_multi_variant_eval_reason_and_metadat
     input_col = Column.no_workspace_objects.create(
         dataset=dataset,
         name="question",
+        data_type="text",
         source=SourceChoices.OTHERS.value,
     )
     v1_out = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Output",
+        data_type="text",
         source=SourceChoices.EXPERIMENT.value,
     )
     v1_eval = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Accuracy",
+        data_type="text",
         source=SourceChoices.EXPERIMENT_EVALUATION.value,
     )
     v1_reason = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Accuracy_reason",
+        data_type="text",
         source=SourceChoices.EVALUATION_REASON.value,
     )
     v2_out = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Output",
+        data_type="text",
         source=SourceChoices.EXPERIMENT.value,
     )
     v2_eval = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Accuracy",
+        data_type="text",
         source=SourceChoices.EXPERIMENT_EVALUATION.value,
     )
     v2_reason = Column.no_workspace_objects.create(
         dataset=dataset,
         name="Accuracy_reason",
+        data_type="text",
         source=SourceChoices.EVALUATION_REASON.value,
     )
 
@@ -139,6 +146,7 @@ def test_download_experiment_csv_preserves_multi_variant_eval_reason_and_metadat
     client.force_authenticate(user=user)
     response = client.get(
         f"/model-hub/experiments/{experiment.id}/download/",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
         HTTP_X_WORKSPACE_ID=str(workspace.id),
     )
 
