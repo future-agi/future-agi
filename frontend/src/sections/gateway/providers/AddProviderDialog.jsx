@@ -2,6 +2,7 @@ import React, {
   useContext,
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
   useRef,
@@ -19,6 +20,7 @@ import {
   AlertTitle,
   Chip,
   Autocomplete,
+  createFilterOptions,
   MenuItem,
   Checkbox,
   CircularProgress,
@@ -31,6 +33,7 @@ import { enqueueSnackbar } from "notistack";
 import { useTheme } from "@mui/material/styles";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClosableDialog } from "src/components/custom-dialog";
+import Iconify from "src/components/iconify";
 import { LogoMark } from "../components/frame";
 import { providerBrandFor, providerBrandSrc } from "./providerBrands";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -193,6 +196,13 @@ const splitModelTokens = (value) =>
 // server-admitted response via serverModelIds. No second admission regex here.
 const normalizeModels = (list) =>
   Array.isArray(list) ? list.flatMap(splitModelTokens) : [];
+
+const filterModelIds = createFilterOptions();
+
+const VISIBLE_MODEL_CHIPS = 3;
+const MIN_MODEL_LIST_HEIGHT = 160;
+const TWO_MODEL_ROWS_HEIGHT = 72;
+const MODEL_LIST_GAP = 8;
 
 // A message as a sentence: it ends with a full stop unless it already ends
 // with one, a question mark or an exclamation mark.
@@ -370,6 +380,11 @@ const AddProviderDialog = ({
   const missingConnectedConfig =
     !isEditMode && name !== "custom" && connectedNames.includes(name);
   const [modelInput, setModelInput] = useState("");
+  const [pickedDuringInput, setPickedDuringInput] = useState(false);
+  const [showAllModelChips, setShowAllModelChips] = useState(false);
+  const [modelListMaxHeight, setModelListMaxHeight] = useState(null);
+  const [modelListOpen, setModelListOpen] = useState(false);
+  const modelFieldRef = useRef(null);
   // The saved name of a custom provider; `name` holds the preset key.
   const [customName, setCustomName] = useState("custom");
   const [baseUrl, setBaseUrl] = useState(
@@ -577,6 +592,8 @@ const AddProviderDialog = ({
       // from the previous one. Saved credentials are never put into inputs.
       fetchSeqRef.current += 1;
       setModelInput("");
+      setPickedDuringInput(false);
+      setShowAllModelChips(false);
       setModelOptions([]);
       setFetchError("");
       setKeyFetchError("");
@@ -837,6 +854,8 @@ const AddProviderDialog = ({
   const resetForm = () => {
     fetchSeqRef.current += 1;
     setModelInput("");
+    setPickedDuringInput(false);
+    setShowAllModelChips(false);
     const defaultPreset = PROVIDER_PRESETS[addDefaultName];
     setName(addDefaultName);
     setCustomName("custom");
@@ -937,6 +956,7 @@ const AddProviderDialog = ({
     if (!tokens.length) return;
     setModels((prev) => Array.from(new Set([...prev, ...tokens])));
     setModelInput("");
+    setPickedDuringInput(false);
   };
 
   // What the model rules below match on. The format rides along so the
@@ -1000,26 +1020,80 @@ const AddProviderDialog = ({
     [pickerOptions, modelContext],
   );
 
+  const isSearchingModels = modelInput.trim() !== "";
+  const selectScope = useMemo(
+    () =>
+      isSearchingModels
+        ? filterModelIds(bulkSelectable, {
+            inputValue: modelInput,
+            getOptionLabel: (option) => option,
+          })
+        : bulkSelectable,
+    [isSearchingModels, bulkSelectable, modelInput],
+  );
+
   const allSelected =
-    bulkSelectable.length > 0 &&
-    bulkSelectable.every((m) => models.includes(m));
+    selectScope.length > 0 && selectScope.every((m) => models.includes(m));
+
+  const selectButtonLabel = isSearchingModels
+    ? `${allSelected ? "Deselect" : "Select"} ${selectScope.length} matching`
+    : allSelected
+      ? "Deselect all"
+      : `Select all ${selectScope.length}`;
 
   const handleSelectAll = () => {
-    if (allSelected) {
+    if (allSelected && isSearchingModels) {
+      const matching = new Set(selectScope);
+      setModels((prev) => prev.filter((m) => !matching.has(m)));
+    } else if (allSelected) {
       setModels([]);
     } else {
       // Union, not replacement: a tagged model the user picked on purpose, or
       // one restored from the saved config, must survive this.
-      setModels((prev) => Array.from(new Set([...prev, ...bulkSelectable])));
+      setModels((prev) => Array.from(new Set([...prev, ...selectScope])));
     }
+    setModelInput("");
+    setPickedDuringInput(false);
   };
+
+  useLayoutEffect(() => {
+    const content = contentRef.current;
+    const field = modelFieldRef.current;
+    if (!modelListOpen || !content || !field) return;
+    const spaceBelowField = () =>
+      content.getBoundingClientRect().bottom -
+      field.getBoundingClientRect().bottom -
+      MODEL_LIST_GAP;
+    if (spaceBelowField() < MIN_MODEL_LIST_HEIGHT) {
+      field.scrollIntoView?.({ block: "start" });
+    }
+    setModelListMaxHeight(Math.max(spaceBelowField(), TWO_MODEL_ROWS_HEIGHT));
+  }, [modelListOpen, models]);
+
+  // Pending typed text that is not an exact (case-insensitive) match to any
+  // listed option and was not left over from picking an option during this
+  // search. Using exact match (not substring filtering) ensures unlisted IDs
+  // that are prefixes/substrings of listed IDs (e.g. `gpt-4` alongside
+  // `gpt-4o`) are committed rather than silently dropped.
+  const pendingUnlistedModels = useMemo(() => {
+    const trimmed = modelInput.trim();
+    if (!trimmed || pickedDuringInput) return [];
+    const lowered = trimmed.toLowerCase();
+    const exactMatch = autocompleteOptions.some(
+      (option) => option.toLowerCase() === lowered,
+    );
+    return exactMatch ? [] : splitModelTokens(trimmed);
+  }, [modelInput, pickedDuringInput, autocompleteOptions]);
 
   // A model the provider never offered was typed in by hand, overriding an
   // empty listing: the azure and custom presets are probed with a plain
   // `{base_url}/models` a working endpoint need not serve, so an empty list
   // there is no proof the key is bad. Derived, so removing the chip re-arms
   // the gate.
-  const manualModels = models.some((m) => !offeredModels.current.has(m));
+  const manualModels =
+    models.some((m) => !offeredModels.current.has(m)) ||
+    (PROVIDER_MODEL_DISCOVERY_ENABLED &&
+      pendingUnlistedModels.some((m) => !offeredModels.current.has(m)));
 
   const validate = (timeoutSeconds) => {
     const newErrors = {};
@@ -1198,7 +1272,20 @@ const AddProviderDialog = ({
       )
         config.conn_pool_size = saved.conn_pool_size;
     }
-    if (models.length > 0) config.models = models;
+    // Commit a typed unlisted model ID (e.g. a fine-tune or deployment alias)
+    // when the user clicks Save without pressing Enter, while ignoring exact
+    // matches to listed options and leftover search text after picking an option.
+    const pendingManualModels = pendingUnlistedModels;
+    const modelsToSave =
+      pendingManualModels.length > 0
+        ? Array.from(new Set([...models, ...pendingManualModels]))
+        : models;
+    if (pendingManualModels.length > 0) {
+      setModels(modelsToSave);
+      setModelInput("");
+      setPickedDuringInput(false);
+    }
+    if (modelsToSave.length > 0) config.models = modelsToSave;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
     const maxConcurrentTrimmed = String(maxConcurrent ?? "").trim();
     if (maxConcurrentTrimmed) {
@@ -1266,6 +1353,14 @@ const AddProviderDialog = ({
     (PROVIDER_MODEL_DISCOVERY_ENABLED &&
       !isSystemOne &&
       (fetchScheduled || fetchModels.isPending));
+
+  const canRefreshModels =
+    PROVIDER_MODEL_DISCOVERY_ENABLED &&
+    !isAwsAuth &&
+    !isVertexAuth &&
+    !isSystemOne &&
+    !requiresDeploymentIds &&
+    (Boolean(apiKey.trim()) || (isEditMode && Boolean(provider?.name)));
 
   // A typed key answered with an empty list; hand-entered models lift it.
   const typedKeyUnverified = !isSystemOne && !!keyFetchError && !manualModels;
@@ -1493,11 +1588,22 @@ const AddProviderDialog = ({
               error={!!errors.name}
               helperText={errors.name || <PresetNote preset={preset} />}
               SelectProps={{
-                MenuProps: { PaperProps: { sx: { maxHeight: 420 } } },
+                MenuProps: { PaperProps: { sx: { maxHeight: 420, pt: 0 } } },
               }}
             >
               {PROVIDER_GROUPS.flatMap((group) => [
-                <ListSubheader key={`group-${group.label}`}>
+                <ListSubheader
+                  key={`group-${group.label}`}
+                  sx={{
+                    typography: "s1",
+                    fontWeight: "fontWeightSemiBold",
+                    lineHeight: "28px",
+                    color: "text.primary",
+                    bgcolor: "background.muted",
+                    mx: "-4px",
+                    px: "12px",
+                  }}
+                >
                   {group.label}
                 </ListSubheader>,
                 ...group.ids.map((id) => (
@@ -1739,7 +1845,9 @@ const AddProviderDialog = ({
                 >
                   {models.length} selected
                 </Typography>
-                {modelsLoading && <CircularProgress size={14} sx={{ ml: 1 }} />}
+                {modelsLoading && !canRefreshModels && (
+                  <CircularProgress size={14} sx={{ ml: 1 }} />
+                )}
                 {hasFetched && modelOptions.length > 0 && (
                   <Typography
                     component="span"
@@ -1752,36 +1860,43 @@ const AddProviderDialog = ({
                 )}
               </Typography>
               <Stack direction="row" spacing={1} alignItems="center">
-                {PROVIDER_MODEL_DISCOVERY_ENABLED &&
-                  !isAwsAuth &&
-                  !isVertexAuth &&
-                  !isSystemOne &&
-                  !requiresDeploymentIds &&
-                  (Boolean(apiKey.trim()) ||
-                    (isEditMode && Boolean(provider?.name))) && (
-                    <Button
-                      size="small"
-                      disabled={modelsLoading}
-                      onClick={() =>
-                        doFetchModels({
-                          providerName:
-                            isEditMode && !apiKey.trim()
-                              ? provider?.name
-                              : undefined,
-                          url: baseUrl.trim(),
-                          key: apiKey.trim() || undefined,
-                          format: apiFormat,
-                          prefix: apiPathPrefix.trim(),
-                        })
-                      }
-                      data-testid="refresh-provider-models-btn"
-                    >
-                      Refresh models
-                    </Button>
-                  )}
+                {canRefreshModels && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={
+                      modelsLoading ? (
+                        <CircularProgress size={14} color="inherit" />
+                      ) : (
+                        <Iconify icon="solar:refresh-linear" width={14} />
+                      )
+                    }
+                    disabled={modelsLoading}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      doFetchModels({
+                        providerName:
+                          isEditMode && !apiKey.trim()
+                            ? provider?.name
+                            : undefined,
+                        url: baseUrl.trim(),
+                        key: apiKey.trim() || undefined,
+                        format: apiFormat,
+                        prefix: apiPathPrefix.trim(),
+                      })
+                    }
+                    data-testid="refresh-provider-models-btn"
+                  >
+                    Refresh models
+                  </Button>
+                )}
                 {modelOptions.length > 0 && (
-                  <Button onClick={handleSelectAll}>
-                    {allSelected ? "Deselect all" : "Select all"}
+                  <Button
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleSelectAll}
+                    disabled={modelsLoading || selectScope.length === 0}
+                  >
+                    {selectButtonLabel}
                   </Button>
                 )}
               </Stack>
@@ -1819,22 +1934,70 @@ const AddProviderDialog = ({
               alignItems="flex-start"
             >
               <Autocomplete
+                ref={modelFieldRef}
                 multiple
                 freeSolo
                 fullWidth
-                autoSelect={PROVIDER_MODEL_DISCOVERY_ENABLED}
+                autoSelect={
+                  PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                  autocompleteOptions.length === 0
+                }
                 inputValue={modelInput}
-                onInputChange={(_, value) => setModelInput(value)}
+                onInputChange={(_, value, reason) => {
+                  if (reason !== "reset") {
+                    setPickedDuringInput(false);
+                    setModelInput(value);
+                  }
+                }}
+                onBlur={() => {
+                  if (
+                    PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                    pendingUnlistedModels.length > 0
+                  ) {
+                    addManualModels(modelInput);
+                  }
+                }}
+                onKeyDown={(event) => {
+                  const removesHiddenChip =
+                    event.key === "Backspace" &&
+                    !modelInput &&
+                    !showAllModelChips &&
+                    models.length > VISIBLE_MODEL_CHIPS;
+                  if (removesHiddenChip) {
+                    event.defaultMuiPrevented = true;
+                    setShowAllModelChips(true);
+                  }
+                }}
+                onOpen={() => setModelListOpen(true)}
+                onClose={() => setModelListOpen(false)}
+                ListboxProps={{
+                  style: modelListMaxHeight
+                    ? { maxHeight: `min(40vh, ${modelListMaxHeight}px)` }
+                    : undefined,
+                }}
                 disableCloseOnSelect
                 size="small"
                 sx={{
                   "&:hover .MuiAutocomplete-input, &.Mui-focused .MuiAutocomplete-input":
                     { minWidth: 30 },
+                  ...(showAllModelChips && {
+                    "& .MuiAutocomplete-inputRoot": {
+                      maxHeight: 160,
+                      overflowY: "auto",
+                    },
+                  }),
                 }}
                 options={autocompleteOptions}
                 value={models}
-                onChange={(_, val) => {
+                onChange={(_, val, reason) => {
+                  if (reason === "selectOption") {
+                    setPickedDuringInput(true);
+                  }
                   setModels(Array.from(new Set(normalizeModels(val))));
+                  if (reason === "createOption" || reason === "blur") {
+                    setPickedDuringInput(false);
+                    setModelInput("");
+                  }
                 }}
                 renderOption={(props, option, { selected }) => (
                   <li {...props} key={option}>
@@ -1848,27 +2011,51 @@ const AddProviderDialog = ({
                     )}
                   </li>
                 )}
-                renderTags={(value, getTagProps) =>
-                  value.map((option, index) => (
-                    <Chip
-                      variant="outlined"
-                      label={
-                        <>
-                          <span>{option}</span>
-                          {responsesOnly.has(option) && (
-                            <EndpointTag label={RESPONSES_ONLY_TAG} />
-                          )}
-                          {decisionsOnly.has(option) && (
-                            <EndpointTag label={DECISIONS_ONLY_TAG} />
-                          )}
-                        </>
-                      }
-                      size="small"
-                      {...getTagProps({ index })}
-                      key={option}
-                    />
-                  ))
-                }
+                renderTags={(value, getTagProps) => {
+                  const hiddenCount = showAllModelChips
+                    ? 0
+                    : Math.max(value.length - VISIBLE_MODEL_CHIPS, 0);
+                  const shown = value.slice(0, value.length - hiddenCount);
+                  return [
+                    ...shown.map((option, index) => (
+                      <Chip
+                        variant="outlined"
+                        label={
+                          <>
+                            <span>{option}</span>
+                            {responsesOnly.has(option) && (
+                              <EndpointTag label={RESPONSES_ONLY_TAG} />
+                            )}
+                            {decisionsOnly.has(option) && (
+                              <EndpointTag label={DECISIONS_ONLY_TAG} />
+                            )}
+                          </>
+                        }
+                        size="small"
+                        {...getTagProps({ index })}
+                        key={option}
+                      />
+                    )),
+                    hiddenCount > 0 && (
+                      <Chip
+                        key="show-all-models"
+                        size="small"
+                        variant="outlined"
+                        label={`+${hiddenCount} more`}
+                        onClick={() => setShowAllModelChips(true)}
+                      />
+                    ),
+                    showAllModelChips && value.length > VISIBLE_MODEL_CHIPS && (
+                      <Chip
+                        key="show-fewer-models"
+                        size="small"
+                        variant="outlined"
+                        label="Show less"
+                        onClick={() => setShowAllModelChips(false)}
+                      />
+                    ),
+                  ];
+                }}
                 renderInput={(params) => (
                   <TextField
                     {...params}
@@ -2162,7 +2349,10 @@ const AddProviderDialog = ({
             modelsLoading ||
             savedModelsFailed ||
             typedKeyUnverified ||
-            (models.length === 0 && !keepsHeldBackModels)
+            (models.length === 0 &&
+              (!PROVIDER_MODEL_DISCOVERY_ENABLED ||
+                pendingUnlistedModels.length === 0) &&
+              !keepsHeldBackModels)
           }
         >
           {modelsLoading
