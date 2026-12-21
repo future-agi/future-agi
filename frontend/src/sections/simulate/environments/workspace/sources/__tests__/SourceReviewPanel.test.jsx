@@ -1,10 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import {
-  focusManager,
-  QueryClient,
-  QueryClientProvider,
-} from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SourceReviewPanel from "../SourceReviewPanel";
 import { sourceReviewKey } from "src/api/simulate-environments/sourceImports";
 
@@ -85,6 +81,8 @@ const policyPreview = {
   },
 };
 let serverReview;
+
+afterEach(() => vi.useRealTimers());
 
 beforeEach(() => {
   window.sessionStorage.clear();
@@ -405,6 +403,7 @@ describe("Prebuild source review", () => {
   });
 
   it("waits on an accept the server finishes in the background, then reports it once", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const onAccepted = vi.fn();
     serverReview = { ...repair, state: "ready", preview: policyPreview };
     api.post.mockImplementation(async () => {
@@ -423,6 +422,9 @@ describe("Prebuild source review", () => {
     expect(onAccepted).not.toHaveBeenCalled();
     // The next poll finds the background apply done.
     serverReview = { ...serverReview, state: "accepted", revision: 3 };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
     expect(
       await screen.findByText("Source review accepted.", {}, { timeout: 3000 }),
     ).toBeInTheDocument();
@@ -696,8 +698,10 @@ describe("Prebuild source review", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply 1 fix" }));
     await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
+    const visibility = vi.spyOn(document, "visibilityState", "get");
     try {
-      act(() => focusManager.setFocused(false));
+      visibility.mockReturnValue("hidden");
+      fireEvent(document, new Event("visibilitychange"));
       serverReview = {
         ...repair,
         state: "reading",
@@ -706,11 +710,12 @@ describe("Prebuild source review", () => {
         preview: {},
       };
       // Coming back to the tab refetches; the review is now being read for another reason.
-      act(() => focusManager.setFocused(true));
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
       expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: /Apply/ })).toBeNull();
     } finally {
-      focusManager.setFocused(undefined);
+      visibility.mockRestore();
     }
   });
 

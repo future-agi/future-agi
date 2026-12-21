@@ -20,12 +20,6 @@ const gatewayException = (reason) =>
     next: NEXT_GATEWAY_API_STEP,
   });
 
-const GATEWAY_MCP = gatewayException(
-  "AI Gateway MCP management, approvals, credentials, tool calls, and registry API; backend Swagger regeneration pending.",
-);
-const GATEWAY_MODELS_LOGS = gatewayException(
-  "AI Gateway managed models, playground stream, account pools analytics, and request-log volume API; backend Swagger regeneration pending.",
-);
 const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
 );
@@ -40,9 +34,6 @@ const modelHubException = (reason) =>
 
 const MODEL_HUB_EXPERIMENTS = modelHubException(
   "Experiment run-control and frozen results routes not yet in backend Swagger.",
-);
-const MODEL_HUB_EVALS = modelHubException(
-  "Composite jury config/report routes not yet in backend Swagger.",
 );
 
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
@@ -59,7 +50,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
     reason: "Agent workspace session-exchange endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
-  "/agentcc/gateways/{id}/mcp-served-tools/": GATEWAY_MCP,
   "/agentcc/mcp-oauth/.well-known/openid-configuration": Object.freeze({
     group: "agentcc",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
@@ -67,7 +57,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
       "RFC 8414 metadata of the AI Gateway MCP OAuth authorization server (agentcc/urls_mcp_oauth.py), a public discovery document outside the Management API.",
     next: "Keep outside apiPath(): discovery documents are not part of the generated Management API contract; switch to apiPath() only if the backend adds it to swagger.json.",
   }),
-  "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,

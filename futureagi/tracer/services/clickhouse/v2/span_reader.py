@@ -4515,6 +4515,49 @@ class CHSpanReader:
         ).result_rows
         return int(rows[0][0]) if rows else 0
 
+    def recent_ids_with_filters(
+        self,
+        *,
+        project_id: str,
+        limit: int,
+        observation_type: list[str] | str | None = None,
+        created_at_gte: datetime | None = None,
+        created_at_range: tuple[datetime, datetime] | None = None,
+    ) -> list[str]:
+        """Ids of up to ``limit`` of a project's newest spans, narrowed by the
+        same eval-task filter subset ``count_with_filters`` takes.
+
+        A small sample read for a synchronous request: no FINAL, and a short
+        execution cap. Without FINAL a just-deleted or just-updated span can
+        still be listed; callers re-read the ids with ``list_by_ids``, which
+        reads the current row.
+        """
+        if not project_id or limit <= 0:
+            return []
+        where = ["is_deleted = 0", "project_id = %(pid)s"]
+        params: dict[str, Any] = {"pid": str(project_id), "lim": int(limit)}
+        if observation_type:
+            if isinstance(observation_type, list | tuple | set):
+                where.append("observation_type IN %(otypes)s")
+                params["otypes"] = tuple(observation_type)
+            else:
+                where.append("observation_type = %(otype)s")
+                params["otype"] = observation_type
+        if created_at_gte:
+            where.append("created_at >= %(cag)s")
+            params["cag"] = created_at_gte
+        if created_at_range:
+            where.append("created_at BETWEEN %(cr_s)s AND %(cr_e)s")
+            params["cr_s"], params["cr_e"] = created_at_range
+        rows = self._client.query(
+            "SELECT DISTINCT id, start_time FROM spans "
+            f"WHERE {' AND '.join(where)} "
+            "ORDER BY start_time DESC, id LIMIT %(lim)s",
+            parameters=params,
+            settings={"max_execution_time": 5},
+        ).result_rows
+        return [str(row[0]) for row in rows]
+
     # ─── Candidate session ids for a session-level eval (P3b step2, Slice C) ──
     def distinct_session_ids_with_filters(
         self,

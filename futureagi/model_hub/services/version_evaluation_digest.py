@@ -28,6 +28,8 @@ EXCLUDED_FIELDS = frozenset(
         "organization",
         "workspace",
         "eval_tags",
+        # Test panel inputs saved with the version; display state only.
+        "test_mapping",
     }
 )
 HASHED_FIELDS = frozenset(
