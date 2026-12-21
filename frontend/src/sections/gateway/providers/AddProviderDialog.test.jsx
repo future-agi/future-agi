@@ -2307,6 +2307,26 @@ describe("AddProviderDialog OpenAI decision models", () => {
     ]);
   });
 
+  it("shows 3 model chips, expands the rest, and collapses back", async () => {
+    fetchMutate.mockImplementation(
+      deferred((_vars, opts) =>
+        opts?.onSuccess?.({ models: ["m1", "m2", "m3", "m4", "m5"] }),
+      ),
+    );
+    renderCreateDialog();
+
+    await userEvent.type(screen.getByLabelText(/^API key/), "sk-good");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Select all 5" }),
+    );
+    await userEvent.click(screen.getByText("+2 more"));
+    expect(screen.getByText("m5")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByText("Show less"));
+    expect(screen.queryByText("m5")).toBeNull();
+    expect(screen.getByText("+2 more")).toBeInTheDocument();
+  });
+
   it("does not let gpt-6-luna stand in for a listing that came back empty", async () => {
     fetchMutate.mockImplementation(
       deferred((_vars, opts) =>

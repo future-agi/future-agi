@@ -1876,7 +1876,7 @@ const AddProviderDialog = ({
                 {modelOptions.length > 0 && (
                   <Button
                     onClick={handleSelectAll}
-                    disabled={selectScope.length === 0}
+                    disabled={modelsLoading || selectScope.length === 0}
                   >
                     {selectButtonLabel}
                   </Button>
@@ -1996,8 +1996,18 @@ const AddProviderDialog = ({
                       <Chip
                         key="show-all-models"
                         size="small"
+                        variant="outlined"
                         label={`+${hiddenCount} more`}
                         onClick={() => setShowAllModelChips(true)}
+                      />
+                    ),
+                    showAllModelChips && value.length > VISIBLE_MODEL_CHIPS && (
+                      <Chip
+                        key="show-fewer-models"
+                        size="small"
+                        variant="outlined"
+                        label="Show less"
+                        onClick={() => setShowAllModelChips(false)}
                       />
                     ),
                   ];
