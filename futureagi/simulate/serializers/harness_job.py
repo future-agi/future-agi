@@ -154,7 +154,9 @@ class RunLockedVersionLabelSerializer(serializers.Serializer):
 
 
 class SecretReferenceSerializer(serializers.Serializer):
-    manager = serializers.ChoiceField(choices=("platform-vault", "platform-config"))
+    manager = serializers.ChoiceField(
+        choices=("platform-vault", "platform-config", "harness_environment_file")
+    )
     key = serializers.CharField(max_length=255)
     version = serializers.CharField(max_length=255, required=False, allow_null=True)
     purpose = serializers.ChoiceField(
@@ -166,6 +168,23 @@ class SecretReferenceSerializer(serializers.Serializer):
             "target_site_login",
         )
     )
+
+    def validate(self, attrs):
+        if attrs.get("manager") == "harness_environment_file":
+            import uuid
+
+            try:
+                uuid.UUID(str(attrs["key"]))
+            except (TypeError, ValueError):
+                raise serializers.ValidationError(
+                    {
+                        "key": (
+                            "uploaded credential file reference key must be a valid"
+                            " UUID"
+                        )
+                    }
+                ) from None
+        return attrs
 
 
 class WebsiteSourceSerializer(StrictInputSerializer):
@@ -668,9 +687,13 @@ class HarnessAgentSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     f"runner-reserved environment-variable alias: {alias!r}"
                 )
-            if reference["manager"] != "platform-vault":
+            if reference["manager"] not in (
+                "platform-vault",
+                "harness_environment_file",
+            ):
                 raise serializers.ValidationError(
-                    "agent secret_refs only accept manager platform-vault"
+                    "agent secret_refs only accept manager platform-vault or "
+                    "harness_environment_file"
                 )
             if reference["purpose"] not in (
                 "target_provider",

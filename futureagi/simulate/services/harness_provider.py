@@ -9069,6 +9069,42 @@ class SandboxHarnessProvider:
         resolved_sha = branch_head_of(organization_id, workspace_id, source)
         return {**data, "source": {**source, "commit_sha": resolved_sha}}
 
+    def _materialize_secret_refs(
+        self,
+        secret_refs: dict[str, dict[str, Any]],
+        *,
+        organization,
+        workspace=None,
+    ) -> dict[str, dict[str, Any]]:
+        from django.core.exceptions import ValidationError
+
+        from simulate.models import HarnessCredentialFile
+        from simulate.services.harness_credentials import (
+            PLATFORM_FILE_MANAGER,
+            materialize_secret_refs,
+        )
+
+        if not any(
+            isinstance(ref, dict) and ref.get("manager") == PLATFORM_FILE_MANAGER
+            for ref in secret_refs.values()
+        ):
+            return dict(secret_refs)
+        if organization is None:
+            raise _SandboxMappingError(
+                "an organization is required to resolve uploaded credential files"
+            )
+        try:
+            return materialize_secret_refs(
+                secret_refs,
+                organization=organization,
+                workspace=workspace,
+                client=self._client(),
+            )
+        except (HarnessCredentialFile.DoesNotExist, ValidationError, ValueError):
+            raise _SandboxMappingError(
+                "uploaded credential file reference was not found"
+            ) from None
+
     def create(self, request) -> Response:
         from simulate.services.harness_credentials import (
             request_scope,
@@ -9110,6 +9146,12 @@ class SandboxHarnessProvider:
             payload = self._flatten_source(
                 payload_data, environment_values=environment_values
             )
+            durable_secret_refs = dict(payload.get("secret_refs") or {})
+            payload["secret_refs"] = self._materialize_secret_refs(
+                durable_secret_refs,
+                organization=organization,
+                workspace=workspace,
+            )
             result = self._client().submit(payload)
             job_id = self._job_id(result)
             if job_id:
@@ -9117,7 +9159,7 @@ class SandboxHarnessProvider:
                     save_environment_credentials(
                         job_id,
                         environment_values=environment_values,
-                        secret_refs=payload.get("secret_refs") or {},
+                        secret_refs=durable_secret_refs,
                         organization=organization,
                         workspace=workspace,
                     )
@@ -9204,6 +9246,11 @@ class SandboxHarnessProvider:
         )
         try:
             payload = self._flatten_source(payload_data)
+            payload["secret_refs"] = self._materialize_secret_refs(
+                payload.get("secret_refs") or {},
+                organization=organization,
+                workspace=workspace,
+            )
             report = self._client().preflight(payload)
         except _SandboxMappingError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
