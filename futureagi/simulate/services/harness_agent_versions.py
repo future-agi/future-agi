@@ -3087,18 +3087,16 @@ def _record_stored_rejections(
     runtime: HarnessAgentVersionRuntime, rejected: list[str]
 ) -> None:
     """Persist rejected key names onto ``runtime.preflight_report`` idempotently."""
-    existing_report = (
-        dict(runtime.preflight_report)
-        if isinstance(runtime.preflight_report, Mapping)
-        else {}
-    )
+    raw_report = getattr(runtime, "preflight_report", None)
+    existing_report = dict(raw_report) if isinstance(raw_report, Mapping) else {}
     previous = {str(name) for name in existing_report.get("rejected") or []}
     merged = sorted(previous | set(rejected))
     if merged == sorted(previous) and existing_report.get("rejected") == merged:
         return
     updated_report = {**existing_report, "rejected": merged}
-    if runtime.pk is not None:
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(pk=runtime.pk).update(
+    runtime_pk = getattr(runtime, "pk", None)
+    if runtime_pk is not None:
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(pk=runtime_pk).update(
             preflight_report=updated_report,
             updated_at=timezone.now(),
         )

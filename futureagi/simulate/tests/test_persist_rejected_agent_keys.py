@@ -57,10 +57,11 @@ def test_refuse_rejected_values_persists_to_db_so_stored_rejections_reads_it(
     organization, workspace
 ) -> None:
     definition = AgentDefinition.objects.create(
-        name="Persisted Rejection Agent",
+        agent_name="Persisted Rejection Agent",
+        agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        inbound=True,
         organization=organization,
         workspace=workspace,
-        agent_type="chat",
     )
     version = AgentVersion.objects.create(
         agent_definition=definition,
@@ -71,8 +72,12 @@ def test_refuse_rejected_values_persists_to_db_so_stored_rejections_reads_it(
     )
     runtime = HarnessAgentVersionRuntime.no_workspace_objects.create(
         agent_version=version,
+        agent_definition=definition,
         organization=organization,
         workspace=workspace,
+        hash="sha256:" + "1" * 64,
+        source_kind="github",
+        trigger="connect",
         preflight_status="passed",
         preflight_report={"missing": [], "invalid": [], "checks": []},
     )
