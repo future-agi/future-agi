@@ -251,7 +251,8 @@ async function mountAndFindCreateMutation(site) {
     mockPost.mockClear();
     mockPost.mockReturnValue(new Promise(() => {}));
     try {
-      options.mutationFn?.(site.variables ?? {});
+      const result = options.mutationFn?.(site.variables ?? {});
+      result?.catch?.(() => {});
     } catch {
       return false;
     }
