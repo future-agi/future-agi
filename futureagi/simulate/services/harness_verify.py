@@ -232,7 +232,7 @@ def _behind(
 ) -> bool:
     """Whether the set is still to be chosen from, or carried to, the default suite,
     or the default pair's lock or permanent TEST splits changed since it was chosen."""
-    lock_id = lock.id if isinstance(lock, LockedVersionSplits) else lock
+    lock_id = lock if isinstance(lock, UUID) or lock is None else lock.id
     return suite_version_id is not None and (
         chosen is None
         or chosen.suite_version_id != suite_version_id
