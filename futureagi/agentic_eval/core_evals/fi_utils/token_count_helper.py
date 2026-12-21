@@ -257,6 +257,13 @@ def _per_1k_character_costs(
     return prompt_cost, completion_cost
 
 
+# ``pricing_source`` of a usage event whose model cost nobody collected: the
+# work made model calls, but nothing reads their cost, so the event bills a
+# model cost of 0. That is not an unknown price (``"unknown"`` means the price
+# list lacks a model), and is kept apart so counts of unknown prices stay clean.
+PRICING_SOURCE_NOT_COLLECTED = "not_collected"
+
+
 def cost_is_unknown(cost: dict | None) -> bool:
     """Whether a cost dict is for a model with no known price: no total and the
     source ``"unknown"``. Billing bills such a cost as 0 (``known_total_cost``)
