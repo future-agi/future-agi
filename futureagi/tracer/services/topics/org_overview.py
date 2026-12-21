@@ -33,6 +33,10 @@ from tracer.services.topics import pg_memory, scope
 logger = structlog.get_logger(__name__)
 
 MAX_LIVE_PROJECTS = 50
+# What a read answers (``overview``): the whole page, or its counts first.
+ALL = "all"
+COUNTS = "counts"
+COUNTS_PREFIX = "counts:"
 # How many projects' rows are read at once (each reads its parts at once).
 PROJECT_WORKERS = 3
 CACHE_SECONDS = 300
@@ -696,13 +700,36 @@ def _totals_of(mods, project, unit: str, window, matching, stamp) -> Callable | 
     )
 
 
+def _all_units_of(mods, project, unit: str, window, stamp, store) -> Callable[[], int]:
+    """The window's units before any filter (a filtered row's
+    ``sessions_all``), kept under the lens's stamp as its window totals are
+    (``analytics.shared_read``): the counts (``COUNTS``) and the full read
+    sent beside them count them once and print the same number, as they
+    print the same matched units. Without a stamp or the analytics they
+    are counted here, in each read."""
+
+    def count() -> int:
+        return int(store.facts(project, unit=unit, window=window).count())
+
+    shared = getattr(getattr(mods, "analytics", None), "shared_read", None)
+    if stamp is None or shared is None:
+        return count
+    payload = {"unit": unit, "window": list(window)}
+    return lambda: int(
+        shared("org_units_all", project, WANT, payload, count, stamp=stamp)
+    )
+
+
 # The 14 days' ids, left to be joined from the two weeks' (``_scopes``).
 _JOIN = object()
 
 
-def _scopes(mods, project, unit: str, filters, window, previous) -> tuple:
+def _scopes(
+    mods, project, unit: str, filters, window, previous, *, span_too: bool = True
+) -> tuple:
     """The units ``filters`` keep in the window and in its compare window
     (``previous``; None for no compare), each None when nothing narrows.
+    ``span_too`` False (the counts, ``COUNTS``) reads the two alone.
 
     With filters the two are read at once, beside the SPARKLINE_DAYS the
     topics' series, the hero card and the movers' sparklines read
@@ -750,7 +777,8 @@ def _scopes(mods, project, unit: str, filters, window, previous) -> tuple:
     calls = {"now": keep("now", window)}
     if previous is not None:
         calls["before"] = keep("before", previous)
-    calls["span"] = read_span
+    if span_too:
+        calls["span"] = read_span
     prefetch = getattr(getattr(mods, "analytics", None), "prefetch", None)
     if prefetch is not None:
         prefetch(list(calls.values()))
@@ -765,6 +793,8 @@ def _scopes(mods, project, unit: str, filters, window, previous) -> tuple:
         if not done:
             raise value
         found[name] = value
+    if not span_too:
+        return found["now"], found.get("before")
     if out["span"][1] is _JOIN:
         joined = scope.joined_unit_ids(
             project_id,
@@ -835,6 +865,11 @@ def _series_ahead(mods, project, unit: str, filters, window, stamp) -> Callable 
 
 # A project's topics that could not be read (the row shows without them).
 _UNREAD = object()
+
+
+def _no_card() -> None:
+    """The counts' card read (``COUNTS``): none."""
+    return None
 
 
 def _guarded(project, fn: Callable) -> Callable:
@@ -952,16 +987,21 @@ def _topic_reads(
 
 
 def _live_row(
-    project, config, *, window, compare, filters, store, mods
+    project, config, *, window, compare, filters, store, mods, counts_only=False
 ) -> tuple[dict, dict]:
     """The row of a live project, and what the cross-project parts need. Its
-    reads that need none of the others run at once."""
+    reads that need none of the others run at once. ``counts_only`` (the
+    page's first answer, ``COUNTS``) reads the row's numbers alone, as the
+    full row reads them and under the same keeps, and leaves its topics
+    (Worth a look, New topics) None."""
     from tracer.models.topics import TopicReviewItem
 
     row = _blank_row(project, config)
     unit = _unit(config)
     compare, previous = _project_compare(mods, project, window, compare)
-    matching, previous_ids = _scopes(mods, project, unit, filters, window, previous)
+    matching, previous_ids = _scopes(
+        mods, project, unit, filters, window, previous, span_too=not counts_only
+    )
     facts = store.facts(project, unit=unit, window=window, unit_ids=matching)
     previous_facts = (
         store.facts(project, unit=unit, window=previous, unit_ids=previous_ids)
@@ -973,6 +1013,7 @@ def _live_row(
     )
     stamp = (want_context or {}).get("stamp")
     totals_of = _totals_of(mods, project, unit, window, matching, stamp)
+    all_units = _all_units_of(mods, project, unit, window, stamp, store)
     # Under filters, the compare window's units, outcomes and rate: one read
     # of its totals (kept as the window's are), not three passes over the
     # filtered units. Without filters the three counts read the window
@@ -992,11 +1033,7 @@ def _live_row(
         days = _totals_days(totals)
         found = {
             "sessions": sessions,
-            "sessions_all": (
-                sessions
-                if matching is None
-                else store.facts(project, unit=unit, window=window).count()
-            ),
+            "sessions_all": sessions if matching is None else all_units(),
             "outcomes": outcomes if outcomes is not None else _outcomes(facts),
             "daily": days if days is not None else _daily(facts, window[1]),
             "value": None,
@@ -1033,21 +1070,25 @@ def _live_row(
             found["value"] = mods.measures.value(MEASURE_ID, previous_facts)
         return found
 
-    topic_calls, card_call = _topic_reads(
-        project,
-        config,
-        window=window,
-        compare=compare,
-        filters=filters,
-        matching=matching,
-        previous_ids=previous_ids,
-        mods=mods,
-        want_context=want_context,
-        totals_of=totals_of,
-    )
+    topic_calls: dict = {}
+    card_call: Callable = _no_card
+    series: Callable | None = None
+    if not counts_only:
+        topic_calls, card_call = _topic_reads(
+            project,
+            config,
+            window=window,
+            compare=compare,
+            filters=filters,
+            matching=matching,
+            previous_ids=previous_ids,
+            mods=mods,
+            want_context=want_context,
+            totals_of=totals_of,
+        )
+        series = _series_ahead(mods, project, unit, filters, window, stamp)
     # The longest first: a reader short of threads starts on the card.
     calls = {**topic_calls, "now": read_now, "before": read_before}
-    series = _series_ahead(mods, project, unit, filters, window, stamp)
     if series is not None and "card" in topic_calls:
         # Second: the card reads it once its rows are in.
         calls = {"series": series, **calls}
@@ -1083,9 +1124,13 @@ def _live_row(
                 min_points=0.01,
             )
         )
-    suggested = TopicReviewItem._base_manager.filter(
-        project_id=project.id, deleted=False, state="open"
-    ).count()
+    suggested = (
+        None
+        if counts_only
+        else TopicReviewItem._base_manager.filter(
+            project_id=project.id, deleted=False, state="open"
+        ).count()
+    )
     row.update(
         {
             "matched": (not filters) or sessions > 0,
@@ -1104,7 +1149,8 @@ def _live_row(
                 "delta": delta,
                 "significant": significant,
             },
-            "new_topics": 0,
+            # The counts leave the topics to the full read.
+            "new_topics": None if counts_only else 0,
             "suggested": suggested,
         }
     )
@@ -1114,7 +1160,7 @@ def _live_row(
         "matching": matching,
         "unit": unit,
     }
-    if mods is None:
+    if mods is None or counts_only:
         return row, extra
     want, short = read["want"], read["short"]
     if want is _UNREAD or short is _UNREAD:
@@ -1469,7 +1515,7 @@ def _busiest(store, live_projects, configs, window) -> set[str]:
     return {str(project.id) for _, project in counted[:MAX_LIVE_PROJECTS]}
 
 
-def _compute(projects, *, window, compare, filters) -> dict:
+def _compute(projects, *, window, compare, filters, counts_only=False) -> dict:
     from tracer.models.topics import TopicConfig
 
     configs = {
@@ -1499,6 +1545,7 @@ def _compute(projects, *, window, compare, filters) -> dict:
             filters=filters,
             store=store,
             mods=mods,
+            counts_only=counts_only,
         )
 
     # The live projects' rows, PROJECT_WORKERS at a time (each reads its own
@@ -1528,24 +1575,40 @@ def _compute(projects, *, window, compare, filters) -> dict:
         rows.append(row)
     rows.sort(key=_order)
     counted = [row for _, row, _ in live]
+    across = mods is not None and not counts_only
     return {
         "projects": rows,
         "total": {
             "sessions": sum(row["sessions_all"] or 0 for row in counted),
             "matched_sessions": sum(row["sessions"] or 0 for row in counted),
         },
-        "shared_topics": _shared_topics(live) if mods is not None else [],
+        "shared_topics": _shared_topics(live) if across else [],
         "movers": _movers(live, window=window, filters=filters, mods=mods)
-        if mods is not None
+        if across
         else [],
     }
 
 
 @pg_memory.parallel_fallback()
-def overview(projects, *, window, compare: str = "prev7", filters=None) -> dict:
+def overview(
+    projects, *, window, compare: str = "prev7", filters=None, part: str = ALL
+) -> dict:
     """The E21 result for ``projects`` (the caller's Observe projects) over
     ``window``, compared as ``compare``, on the units ``filters`` keep.
-    Raises scope.ScopeUnavailable when the filters can't be read."""
+    Raises scope.ScopeUnavailable when the filters can't be read.
+
+    ``part`` COUNTS is the page's first answer under a new filter: every
+    row's numbers (its units, the week before, its bars, how its
+    conversations ended, its rate and change) and the totals, without its
+    topics (Worth a look and New topics None) or the shared topics and the
+    movers. The page asks for it beside the full answer (ALL) and paints
+    it first. Both read the filters' units once between them
+    (``scope.matching_unit_ids`` waits for a read under way), and the
+    counts' window totals and units before any filter are the ones the full
+    rows read (kept under the lens's stamp, ``analytics.shared_read``), so
+    each number is the same in both, though sessions land between them. A
+    project with no stamp (its topics never read) counts each in each read.
+    A full answer kept already answers the counts too."""
     projects = list(projects)
     filters = list(filters or [])
     if not projects:
@@ -1555,6 +1618,16 @@ def overview(projects, *, window, compare: str = "prev7", filters=None) -> dict:
     hit: dict | None = _cache_get(key)
     if hit is not None:
         return hit
+    if part == COUNTS:
+        counts_key = COUNTS_PREFIX + key
+        hit = _cache_get(counts_key)
+        if hit is not None:
+            return hit
+        result = _compute(
+            projects, window=window, compare=compare, filters=filters, counts_only=True
+        )
+        _cache_set(counts_key, result)
+        return result
     result = _compute(projects, window=window, compare=compare, filters=filters)
     _cache_set(key, result)
     return result
