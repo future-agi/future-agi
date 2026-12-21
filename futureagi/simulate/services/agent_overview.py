@@ -780,6 +780,7 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             "environments_count": {},
             "library_skills": {},
             "reading_environments": {},
+            "can_settle_connector": {},
         }
     from simulate.models import HarnessAgentVersionRuntime
     from simulate.services.agent_skills import resolve_version_skills
@@ -842,11 +843,59 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             if linked_vid is not None:
                 direct_counts[linked_vid] = direct_counts.get(linked_vid, 0) + 1
 
+    can_settle: dict[UUID, bool] = {}
+    passed_auto = [
+        (vid, runtime)
+        for vid, runtime in runtimes.items()
+        if runtime.preflight_status == HarnessAgentVersionRuntime.PreflightStatus.PASSED
+        and str((runtime.agent_payload or {}).get("connector") or "auto")
+        .strip()
+        .lower()
+        == "auto"
+    ]
+    if passed_auto:
+        from simulate.models.agent_definition import ProviderCredentials
+        from simulate.services.harness_agent_versions import (
+            settleable_provider_connector,
+        )
+
+        def_ids = {runtime.agent_definition_id for _, runtime in passed_auto}
+        definitions_by_id = {
+            row.id: row
+            for row in AgentDefinition._base_manager.filter(id__in=def_ids).only(
+                "id", "agent_type", "provider", "deleted"
+            )
+        }
+        legacy_vids = [
+            vid
+            for vid, runtime in passed_auto
+            if not (runtime.credential_fingerprints or {})
+        ]
+        provider_row_vids = (
+            set(
+                ProviderCredentials.objects.filter(
+                    agent_version_id__in=legacy_vids
+                ).values_list("agent_version_id", flat=True)
+            )
+            if legacy_vids
+            else set()
+        )
+        for vid, runtime in passed_auto:
+            can_settle[vid] = (
+                settleable_provider_connector(
+                    runtime,
+                    definition=definitions_by_id.get(runtime.agent_definition_id),
+                    has_provider_row=vid in provider_row_vids,
+                )
+                is not None
+            )
+
     return {
         "runtimes": runtimes,
         "environments_count": direct_counts,
         "library_skills": resolve_version_skills(versions),
         "reading_environments": reading_environments(versions),
+        "can_settle_connector": can_settle,
     }
 
 

@@ -20,16 +20,20 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 )
 
-const defaultAnthropicVersion = "2023-06-01"
+const (
+	defaultAnthropicVersion = "2023-06-01"
+	anthropicOAuthBeta      = "oauth-2025-04-20"
+)
 
 // Provider implements the Provider interface for the Anthropic Messages API.
 type Provider struct {
-	id         string
-	baseURL    string
-	apiKey     string
-	httpClient *http.Client
-	slots      *admission.Limiter
-	headers    map[string]string
+	id          string
+	baseURL     string
+	apiKey      string
+	oauthBearer bool
+	httpClient  *http.Client
+	slots       *admission.Limiter
+	headers     map[string]string
 }
 
 // New creates a new Anthropic provider.
@@ -56,9 +60,10 @@ func New(id string, cfg config.ProviderConfig) (*Provider, error) {
 	}
 
 	return &Provider{
-		id:      id,
-		baseURL: strings.TrimRight(cfg.BaseURL, "/"),
-		apiKey:  cfg.APIKey,
+		id:          id,
+		baseURL:     strings.TrimRight(cfg.BaseURL, "/"),
+		apiKey:      cfg.APIKey,
+		oauthBearer: cfg.OAuthBearer,
 		httpClient: &http.Client{
 			Transport:     transport,
 			Timeout:       timeout,
@@ -409,7 +414,9 @@ func (p *Provider) StreamAnthropicMessage(ctx context.Context, reqBody []byte, h
 // setNativeHeaders sets headers for native Anthropic API requests.
 func (p *Provider) setNativeHeaders(req *http.Request, headers map[string]string) {
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", p.apiKey)
+	if !p.oauthBearer {
+		req.Header.Set("x-api-key", p.apiKey)
+	}
 
 	// Set default version if not overridden.
 	version := defaultAnthropicVersion
@@ -431,6 +438,40 @@ func (p *Provider) setNativeHeaders(req *http.Request, headers map[string]string
 			req.Header.Set(k, v)
 		}
 	}
+	p.applyOAuthBearerHeaders(req)
+}
+
+func (p *Provider) applyOAuthBearerHeaders(req *http.Request) {
+	if !p.oauthBearer {
+		return
+	}
+	req.Header.Del("x-api-key")
+	req.Header.Set("Authorization", "Bearer "+p.apiKey)
+	req.Header.Set("anthropic-beta", mergeAnthropicBeta(req.Header.Get("anthropic-beta"), anthropicOAuthBeta))
+}
+
+func mergeAnthropicBeta(existing, required string) string {
+	parts := strings.Split(existing, ",")
+	seen := make(map[string]struct{}, len(parts)+1)
+	out := make([]string, 0, len(parts)+1)
+	for _, raw := range parts {
+		tok := strings.TrimSpace(raw)
+		if tok == "" {
+			continue
+		}
+		if _, ok := seen[tok]; ok {
+			continue
+		}
+		seen[tok] = struct{}{}
+		out = append(out, tok)
+	}
+	reqTok := strings.TrimSpace(required)
+	if reqTok != "" {
+		if _, ok := seen[reqTok]; !ok {
+			out = append(out, reqTok)
+		}
+	}
+	return strings.Join(out, ",")
 }
 
 // semaphoreReadCloser wraps an io.ReadCloser to release a semaphore on Close.
@@ -454,7 +495,9 @@ func (p *Provider) Close() error {
 
 func (p *Provider) setHeaders(req *http.Request) {
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", p.apiKey)
+	if !p.oauthBearer {
+		req.Header.Set("x-api-key", p.apiKey)
+	}
 
 	// Set anthropic-version from config headers or use default.
 	version := defaultAnthropicVersion
@@ -470,4 +513,5 @@ func (p *Provider) setHeaders(req *http.Request) {
 		}
 		req.Header.Set(k, v)
 	}
+	p.applyOAuthBearerHeaders(req)
 }
