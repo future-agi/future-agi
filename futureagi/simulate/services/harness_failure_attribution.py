@@ -434,6 +434,7 @@ _PLATFORM_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
         "service_schema_change_refused",
     ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+    "capability_lost": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
 # Guest v1 cause fallback when no v2 reason.code is present (Precedence 4).
@@ -495,6 +496,7 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
         "surface_mismatch",
     ),
     "dependency_not_ready_in_time": (Attribution.PLATFORM_INTERNAL, "internal_error"),
+    "capability_lost": (Attribution.PLATFORM_INTERNAL, "internal_error"),
 }
 
 
@@ -503,6 +505,7 @@ _GUEST_V1_CAUSE_MAP: Mapping[str, tuple[Attribution, str]] = {
 AUTHORING_VALIDATION_FAILED = "authoring_runtime_validation_failed"
 _PROVIDER_CONFIG_CODES: Mapping[str, str] = {
     "provider_import_public_capability_ambiguous": "entrypoint_ambiguous",
+    "provider_import_public_capability_invalid": "entrypoint_ambiguous",
     "provider_tool_implementation_missing": "tool_not_bound",
 }
 _CAPABILITY_CANDIDATES_RE = re.compile(r"found \[([^\]]*)\]")
@@ -1070,6 +1073,9 @@ def provider_config_failure(
         if public_code == "entrypoint_ambiguous" and found:
             names = (name.strip().strip("'\"") for name in found.group(1).split(","))
             fields["options"] = [name for name in names if name]
+            # No HTTP capability at all: no public code fits, so it stays internal.
+            if not fields["options"]:
+                return None
         return public_code, validate_public_fields(fields)
     if any(
         _PROVIDER_REQUEST_RE.search(line) and _REJECTED_STATUS_RE.search(line)
@@ -1974,7 +1980,7 @@ def render_code_sentence(
         options = safe_fields.get("options")
         if options:
             return COPY[code].format(options=", ".join(options))
-        return "We found more than one way to start your agent."
+        return "We couldn't tell which way to start your agent."
     if code == "tool_not_bound":
         tools = safe_fields.get("tools")
         shape = _expected_shape_for(
