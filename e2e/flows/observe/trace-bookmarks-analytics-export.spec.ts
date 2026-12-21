@@ -52,6 +52,7 @@ test(
         'POST /tracer/trace/list_traces_of_session/ carries bookmarked=true when the Bookmarked toggle is enabled',
         'POST /model-hub/annotation-queues/{id}/items/add-items/ under Bookmarked select-all sends explicit items (not filter mode) and model_hub_queueitem stores only the bookmarked trace',
         'POST /tracer/bulk-exports/ carries filters.bookmarked = true and the exported CSV includes the bookmarked trace and excludes the unbookmarked trace',
+        'the exported object is private: its download URL without the signature is refused with 403 by the object store',
         'GET /tracer/score-analytics/ returns 200 with distribution n=2 and mean=55',
         'a second tenant receives 403/404 on bookmark PATCH, score-analytics GET, and bulk-exports GET/POST while trace_overlay remains unchanged',
       ],
@@ -259,6 +260,10 @@ test(
         expect(text).toContain(todayId);
         expect(text).not.toContain(yId);
         await expect(page.getByRole('alert')).toHaveCount(0);
+        // Private export storage: the same object without its signature is refused.
+        const signed = new URL(status.download_url, page.url());
+        const unsigned = await req.get(`${signed.origin}${signed.pathname}`, { maxRedirects: 0 });
+        expect(unsigned.status()).toBe(403);
       });
 
       await test.step('Export options and Manage schedules open cleanly', async () => {

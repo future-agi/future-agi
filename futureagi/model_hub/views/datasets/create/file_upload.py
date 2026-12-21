@@ -113,17 +113,30 @@ def _request_dataset_queryset(request):
     )
 
 
-def normalize_cell_value(value):
+_JSON_CONTAINER_DATA_TYPES = frozenset(
+    {
+        DataTypeChoices.JSON.value,
+        DataTypeChoices.ARRAY.value,
+    }
+)
+
+
+def normalize_cell_value(value, *, data_type=None):
     """
     Normalize a cell value by converting empty strings, NaN, and None to None.
-    Handles pandas Series/arrays and regular values safely.
+    Handles pandas Series/arrays and regular values safely. For JSON and ARRAY
+    columns, preserves native dict/list containers as strict JSON text.
 
     Args:
         value: The value to normalize (can be pandas Series, string, number, etc.)
+        data_type: Optional target column DataTypeChoices value.
 
     Returns:
-        Normalized value (None for empty/null values, str(value) otherwise)
+        Normalized value (None for empty/null values, strict JSON for native
+        containers in JSON/ARRAY columns, str(value) otherwise)
     """
+    if data_type in _JSON_CONTAINER_DATA_TYPES and isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, allow_nan=False)
     try:
         # Check for NaN/None values first (works for pandas Series and regular values)
         if pd.isna(value):
@@ -399,7 +412,9 @@ def handle_columns_bulk(dataset_id, data, column_mapping, row_mapping):
                                 )
                             else:
                                 # Handle pandas Series/arrays and regular values safely
-                                cell_value = normalize_cell_value(value)
+                                cell_value = normalize_cell_value(
+                                    value, data_type=column.data_type
+                                )
 
                             cells_to_create.append(
                                 Cell(

@@ -42,10 +42,7 @@ from simulate.services.hosted_harness_gateway import (
     closed_failure_cause,
 )
 from simulate.services.hosted_harness_ingestion import graded_call_receipt
-from simulate.services.run_compare import (
-    trial_verdict,
-    wilson_interval,
-)
+from simulate.services.run_compare import trial_verdict
 
 # The environment payload metadata key; never copied to a run's payload.
 HELD_BACK_METADATA_KEY = "verify_held_back"
@@ -55,6 +52,9 @@ VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify run's payload metadata key: how many of the lock's test split it left out
 # because a coding agent had read them before the lock.
 VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
+# A verify run's payload metadata key: total held-back cases available before capping
+# to one run's execution cap, set only when the held-back set exceeded that cap.
+VERIFY_HELD_BACK_TOTAL_KEY = "held_back_total_cases"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -393,10 +393,23 @@ CAUSE_WORDS = {
         "This agent's voice transport isn't one we can connect to yet. "
         "Changing the repo won't fix this today."
     ),
+    FailureCause.VOICE_AGENT_NEVER_ANSWERED: (
+        "Stopped — the voice agent never answered the call. "
+        "Check that the voice endpoint is reachable and answers incoming calls, "
+        "then run it again."
+    ),
+    FailureCause.VOICE_AGENT_NEVER_SPOKE: (
+        "Stopped — the voice agent connected but never spoke. "
+        "Check that the agent greets or responds on the call, then run it again."
+    ),
     FailureCause.TOOL_NOT_BOUND: (
         "We couldn't connect your agent's tools to the test world. "
         "Your agent started and answered, so this isn't a start-up problem. "
         "Change the unbindable tools to a shape the world can bind, then build again."
+    ),
+    FailureCause.CAPABILITY_LOST: (
+        "Stopped — a capability this run needed was lost during the run, "
+        "not because of an agent failure. Run it again."
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
@@ -578,10 +591,12 @@ def version_verify(
 def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     """How an agent version did on the held-back cases, as counts only. A trial passes
     when every sub-goal held and fails on a failed required eval; one nothing decided
-    counts as neither. The range is the 95% Wilson interval of the trial pass rate,
-    once the run has finished. It says how the cases were chosen: a verify that ran
-    before its pair was locked held back a sample, and stays one. On a lock it counts
-    the test cases it left out because a coding agent had read them, never naming one."""
+    counts as neither. The range is the 95% Wilson interval with a case as the sampling
+    unit (via ``scenario_interval``), once the run has finished and enough cases have a
+    decided trial. It says how the cases were chosen: a verify that ran before its pair
+    was locked held back a sample, and stays one. On a lock it counts the test cases it
+    left out because a coding agent had read them, never naming one."""
+    from simulate.services.run_reliability_v3 import scenario_interval
     from simulate.services.run_results_v3 import call_outcome
     from simulate.services.run_results_v3_scoring import (
         LiveEvals,
@@ -604,10 +619,12 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
     specs = {eval_id: one.spec for eval_id, one in live.items()}
     judged_by_required = judged_by_required_evals(live.required_ids())
     passed = failed = total = 0
+    by_case: dict[Any, list[int]] = {}
     for execution in (
         HostedHarnessExecution.no_workspace_objects.filter(job=run)
         .select_related("call_execution")
         .only(
+            "source_scenario_id",
             "call_execution",
             "call_execution__status",
             "call_execution__eval_outputs",
@@ -630,11 +647,28 @@ def verify_result(run: HostedHarnessJob) -> dict[str, Any]:
             else None,
             judged=judged_by_required,
         )
-        passed += verdict is True
-        failed += verdict is False
+        if verdict is True:
+            passed += 1
+            counts = by_case.setdefault(execution.source_scenario_id, [0, 0])
+            counts[0] += 1
+            counts[1] += 1
+        elif verdict is False:
+            failed += 1
+            counts = by_case.setdefault(execution.source_scenario_id, [0, 0])
+            counts[1] += 1
     rate = None
-    if run.state in FINISHED_RUN_STATES and passed + failed:
-        rate = [round(bound, 4) for bound in wilson_interval(passed, passed + failed)]
+    if run.state in FINISHED_RUN_STATES and by_case:
+        interval = scenario_interval(
+            [
+                (case_passed, case_decided)
+                for case_passed, case_decided in by_case.values()
+            ]
+        )
+        if interval is not None:
+            rate = [
+                round(interval["low"] / 100, 4),
+                round(interval["high"] / 100, 4),
+            ]
     return {
         "state": run.state,
         "passed": passed,

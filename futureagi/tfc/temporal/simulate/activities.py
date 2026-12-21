@@ -27,6 +27,10 @@ from temporalio.exceptions import ApplicationError
 from agentic_eval.core.utils.model_config import (
     ModelConfigs,
 )
+from agentic_eval.core_evals.fi_utils.token_count_helper import (
+    cost_is_unknown,
+    known_total_cost,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -163,6 +167,21 @@ def _usage_event_id_kwargs(event_id: str | None) -> dict[str, Any]:
     return {"event_id": event_id} if event_id else {}
 
 
+def _usage_cost(cost: dict | None, **log_fields: Any) -> tuple[float, dict[str, str]]:
+    """The dollars a generation job's usage event bills, and the event
+    properties that flag an unknown price.
+
+    A model with no known price reports ``total_cost: None`` and
+    ``pricing_source: "unknown"``. That bills 0 (and is logged), like an eval
+    run on such a model, and the event says so instead of looking like a free
+    call that was priced.
+    """
+    return (
+        known_total_cost(cost, **log_fields),
+        {"pricing_source": "unknown"} if cost_is_unknown(cost) else {},
+    )
+
+
 # =============================================================================
 # Scenario Generation Activities
 # =============================================================================
@@ -294,20 +313,17 @@ async def generate_synthetic_data_activity(
                 except ImportError:
                     emit = None
 
-                cost_dict = getattr(agent.llm, "cost", None) or {}
-                raw_cost = cost_dict.get("total_cost")
-                actual_cost = raw_cost or 0
-                cost_unknown = (
-                    raw_cost is None and cost_dict.get("pricing_source") == "unknown"
+                actual_cost, cost_flag = _usage_cost(
+                    getattr(agent.llm, "cost", None),
+                    source="simulate_scenario_generation",
                 )
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
                 act_props = {
                     "source": "simulate_scenario_generation",
                     **token_usage_properties(agent.llm.token_usage),
+                    "raw_cost_usd": str(actual_cost),
+                    **cost_flag,
                 }
-                act_props["raw_cost_usd"] = str(actual_cost)
-                if cost_unknown:
-                    act_props["pricing_source"] = "unknown"
                 event_id = _scenario_usage_event_id(
                     _scenario_usage_scope(),
                     "generate_synthetic_data",
@@ -706,7 +722,9 @@ async def generate_column_data_activity(
                 except ImportError:
                     emit = None
 
-                actual_cost = (agent.llm.cost or {}).get("total_cost") or 0
+                actual_cost, _cost_flag = _usage_cost(
+                    agent.llm.cost, source="simulate_column_generation"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
                 event_id = _scenario_usage_event_id(
                     _scenario_usage_scope(),
@@ -720,6 +738,7 @@ async def generate_column_data_activity(
                         properties={
                             "source": "simulate_column_generation",
                             "raw_cost_usd": str(actual_cost),
+                            **_cost_flag,
                             **token_usage_properties(agent.llm.token_usage),
                         },
                         **_usage_event_id_kwargs(event_id),
@@ -1955,7 +1974,10 @@ def _create_dataset_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = graph_generator.sda.llm.cost.get("total_cost") or 0
+                _total_cost, _cost_flag = _usage_cost(
+                    graph_generator.sda.llm.cost,
+                    source="simulate_dataset_scenario_creation",
+                )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 event_id = _scenario_usage_event_id(
                     _scenario_usage_scope(), "dataset_scenario", str(scenario_id)
@@ -1969,6 +1991,7 @@ def _create_dataset_scenario_sync(
                             "source": "simulate_dataset_scenario_creation",
                             "source_id": str(scenario_id),
                             "raw_cost_usd": str(_total_cost),
+                            **_cost_flag,
                             **token_usage_properties(
                                 graph_generator.sda.llm.token_usage
                             ),
@@ -2177,7 +2200,9 @@ def _create_script_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost = enhanced_agent.llm.cost.get("total_cost") or 0
+                _cost, _cost_flag = _usage_cost(
+                    enhanced_agent.llm.cost, source="simulate_dataset_scenario"
+                )
                 event_id = _scenario_usage_event_id(
                     _scenario_usage_scope(), "script_scenario", str(scenario_id)
                 )
@@ -2190,6 +2215,7 @@ def _create_script_scenario_sync(
                             "source": "simulate_dataset_scenario",
                             "source_id": scenario_id,
                             "raw_cost_usd": str(_cost),
+                            **_cost_flag,
                             **token_usage_properties(enhanced_agent.llm.token_usage),
                         },
                         **_usage_event_id_kwargs(event_id),
@@ -2740,7 +2766,9 @@ def _create_graph_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _cost = enhanced_agent.llm.cost.get("total_cost") or 0
+                _cost, _cost_flag = _usage_cost(
+                    enhanced_agent.llm.cost, source="simulate_script_scenario"
+                )
                 event_id = _scenario_usage_event_id(
                     _scenario_usage_scope(), "graph_scenario", str(scenario_id)
                 )
@@ -2753,6 +2781,7 @@ def _create_graph_scenario_sync(
                             "source": "simulate_script_scenario",
                             "source_id": scenario_id,
                             "raw_cost_usd": str(_cost),
+                            **_cost_flag,
                             **token_usage_properties(enhanced_agent.llm.token_usage),
                         },
                         **_usage_event_id_kwargs(event_id),
@@ -3164,7 +3193,9 @@ def _setup_graph_scenario_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = graph_generator.sda.llm.cost.get("total_cost") or 0
+                _total_cost, _cost_flag = _usage_cost(
+                    graph_generator.sda.llm.cost, source="simulate_graph_scenario_setup"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 event_id = _scenario_usage_event_id(
                     _scenario_usage_scope(), "graph_setup", str(scenario_id)
@@ -3178,6 +3209,7 @@ def _setup_graph_scenario_sync(
                             "source": "simulate_graph_scenario_setup",
                             "source_id": str(scenario_id),
                             "raw_cost_usd": str(_total_cost),
+                            **_cost_flag,
                             **token_usage_properties(
                                 graph_generator.sda.llm.token_usage
                             ),
@@ -3418,7 +3450,8 @@ def _extract_intents_sync(
                     ensure_ascii=False,
                 )
                 cache_hash = hashlib.md5(
-                    (branches_json + agent_description).encode()
+                    (branches_json + agent_description).encode(),
+                    usedforsecurity=False,
                 ).hexdigest()
                 cache_key = f"intent_cache:{graph_id}:{cache_hash}"
 
@@ -3471,7 +3504,9 @@ def _extract_intents_sync(
                             except ImportError:
                                 emit = None
 
-                            _total_cost = llm.cost.get("total_cost") or 0
+                            _total_cost, _cost_flag = _usage_cost(
+                                llm.cost, source="simulate_extract_intents"
+                            )
                             credits = BillingConfig.get().calculate_ai_credits(
                                 _total_cost
                             )
@@ -3492,6 +3527,7 @@ def _extract_intents_sync(
                                         "source": "simulate_extract_intents",
                                         "source_id": str(graph_id),
                                         "raw_cost_usd": str(_total_cost),
+                                        **_cost_flag,
                                         **token_usage_properties(llm.token_usage),
                                     },
                                     **_usage_event_id_kwargs(event_id),
@@ -3663,7 +3699,9 @@ def _process_branches_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = agent.llm.cost.get("total_cost") or 0
+                _total_cost, _cost_flag = _usage_cost(
+                    agent.llm.cost, source="simulate_process_branches"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 event_id = _scenario_usage_event_id(
                     usage_scope, "process_branches", graph_id
@@ -3677,6 +3715,7 @@ def _process_branches_sync(
                             "source": "simulate_process_branches",
                             "source_id": str(graph_id),
                             "raw_cost_usd": str(_total_cost),
+                            **_cost_flag,
                             **token_usage_properties(agent.llm.token_usage),
                         },
                         **_usage_event_id_kwargs(event_id),
@@ -3946,7 +3985,9 @@ def _generate_cases_for_intent_sync(
                     except ImportError:
                         emit = None
 
-                    _cost = agent.llm.cost.get("total_cost") or 0
+                    _cost, _cost_flag = _usage_cost(
+                        agent.llm.cost, source="simulate_generate_cases_intent"
+                    )
                     event_id = _scenario_usage_event_id(
                         usage_scope, "generate_cases_for_intent", intent_id
                     )
@@ -3959,6 +4000,7 @@ def _generate_cases_for_intent_sync(
                                 "source": "simulate_generate_cases_intent",
                                 "source_id": str(intent_id),
                                 "raw_cost_usd": str(_cost),
+                                **_cost_flag,
                                 **token_usage_properties(agent.llm.token_usage),
                             },
                             **_usage_event_id_kwargs(event_id),
@@ -4870,7 +4912,9 @@ def _process_single_branch_sync(
                 except ImportError:
                     emit = None
 
-                _total_cost = _branch_llm_cost.get("total_cost") or 0
+                _total_cost, _cost_flag = _usage_cost(
+                    _branch_llm_cost, source="simulate_process_single_branch"
+                )
                 credits = BillingConfig.get().calculate_ai_credits(_total_cost)
                 if branch_usage_keys is None:
                     # The direct per-branch activity already identifies the branch.
@@ -4898,6 +4942,7 @@ def _process_single_branch_sync(
                             "source": "simulate_process_single_branch",
                             "source_id": str(graph_id),
                             "raw_cost_usd": str(_total_cost),
+                            **_cost_flag,
                             **token_usage_properties(
                                 _branch_llm_cost.get("token_usage")
                             ),

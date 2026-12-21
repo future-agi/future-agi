@@ -432,6 +432,8 @@ _TRACE_UNIT_SETTINGS = {
 _REMAP_ID_BATCH = 2500
 # Span ids bound into one saved-tags lookup (same statement-size bound).
 _SAVED_TAGS_ID_BATCH = 2500
+_LIST_BY_IDS_HEAVY_BATCH_SIZE = 200
+_LIST_BY_IDS_LIGHT_BATCH_SIZE = 1000
 
 # FINAL merges every part covering the queried key range, so its cost tracks the
 # project's span volume, not the number of ids asked for. On dev: a 500-id heavy
@@ -3030,9 +3032,40 @@ class CHSpanReader:
                 f"WHERE {' AND '.join(where)} ORDER BY id"
             )
             settings = _FINAL_SKIP_INDEX_SETTINGS
-        rows = self._client.query(sql, parameters=params, settings=settings).result_rows
+        unique_ids = list(dict.fromkeys(span_ids))
+        reads_heavy = include_heavy and (
+            read is None or any(col in _HEAVY_COLUMNS for col in read)
+        )
+        should_chunk = dedup_via_limit_by or reads_heavy
+        batch_size = (
+            _LIST_BY_IDS_HEAVY_BATCH_SIZE
+            if reads_heavy
+            else _LIST_BY_IDS_LIGHT_BATCH_SIZE
+        )
+        if should_chunk and len(unique_ids) > batch_size:
+            rows = []
+            for start in range(0, len(unique_ids), batch_size):
+                batch_params = {
+                    **params,
+                    "ids": tuple(unique_ids[start : start + batch_size]),
+                }
+                rows.extend(
+                    self._client.query(
+                        sql, parameters=batch_params, settings=settings
+                    ).result_rows
+                )
+            chunked = True
+        else:
+            rows = self._client.query(
+                sql,
+                parameters={**params, "ids": tuple(unique_ids)},
+                settings=settings,
+            ).result_rows
+            chunked = False
         if effective_columns is not None and columns is not None:
             dicts = [_row_to_dict(effective_columns, r) for r in rows]
+            if chunked and "id" in effective_columns:
+                dicts.sort(key=lambda d: str(d.get("id") or ""))
             if needs_hydration and dicts:
                 self._hydrate_dict_rows(
                     dicts,
@@ -3050,8 +3083,11 @@ class CHSpanReader:
                 }
                 for d in dicts
             ]
+        spans = [_row_to_chspan(r) for r in rows]
+        if chunked:
+            spans.sort(key=lambda s: s.id)
         return self._hydrate_chspans(
-            [_row_to_chspan(r) for r in rows],
+            spans,
             scope=_ReadScope.of(project_id=project_id, project_ids=pids, org_id=org_id),
         )
 
@@ -3625,11 +3661,16 @@ class CHSpanReader:
         exclude_ids: list[str] | None = None,
         observation_type: str | None = None,
         project_version_id: str | None = None,
+        limit: int | None = None,
     ) -> list[str]:
         """Live span ids of a project in (start_time, id) order. Reads no
         content, so nothing is hydrated. ``observation_type`` and
-        ``project_version_id`` narrow it as ``list_by_project`` does."""
+        ``project_version_id`` narrow it as ``list_by_project`` does.
+        ``limit`` returns at most that many ids, so a request-path caller can
+        bound how many ids it holds (read ``cap + 1`` to detect overflow)."""
         if not project_id:
+            return []
+        if limit is not None and limit <= 0:
             return []
         where = ["project_id = %(pid)s", "is_deleted = 0"]
         params: dict[str, Any] = {"pid": str(project_id)}
@@ -3645,10 +3686,14 @@ class CHSpanReader:
         if exclude_ids:
             where.append("id NOT IN %(exclude_ids)s")
             params["exclude_ids"] = tuple(exclude_ids)
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT %(lim)s"
+            params["lim"] = int(limit)
         rows = self._client.query(
             "SELECT id FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
-            "ORDER BY start_time, id",
+            f"ORDER BY start_time, id{limit_sql}",
             parameters=params,
         ).result_rows
         return [str(row[0]) for row in rows]
