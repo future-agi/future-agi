@@ -33,6 +33,7 @@ from simulate.services.harness_versioning.locked_versions import (
     locked_version_splits,
     pair_locked_version,
 )
+from simulate.services.harness_versioning.pair_exclusions import pair_exclusions
 from simulate.services.harness_versioning.read import version_not_found
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -233,6 +234,23 @@ def _suite_keys(suite_version_id: UUID) -> list[str]:
     )
 
 
+def _pair_excluded_keys(
+    environment: HostedHarnessJob, suite_version_id: UUID | None
+) -> frozenset[str]:
+    if suite_version_id is None:
+        return frozenset()
+    environment_version_id = getattr(environment, "environment_version_id", None)
+    if environment_version_id is None:
+        return frozenset()
+    return frozenset(
+        pair_exclusions(
+            environment,
+            environment_version_id=environment_version_id,
+            suite_version_id=suite_version_id,
+        )
+    )
+
+
 def _carried(
     environment: HostedHarnessJob,
     chosen: HeldBack | None,
@@ -250,7 +268,10 @@ def _carried(
         permanent_test_keys - read
     )
     seen = (set(chosen.seen_keys) if chosen is not None else set()).union(shown)
-    keys = _suite_keys(environment.suite_version_id)
+    excluded = _pair_excluded_keys(environment, environment.suite_version_id)
+    keys = [
+        key for key in _suite_keys(environment.suite_version_id) if key not in excluded
+    ]
     new = [key for key in keys if key not in held and key not in seen]
     target = round(len(held.union(seen, new)) / HELD_BACK_SHARE)
     held.update(_pick(str(environment.id), new, max(0, target - len(held))))
@@ -448,11 +469,18 @@ def start_verify(
             existing, environment=environment, agent_version_id=agent_version_id
         ):
             return existing
-    # A case its suite dropped stays held back but can no longer run. Without a suite
-    # version nothing was held back, so there is nothing to run either.
+    # A case its suite dropped or its pair's sealed exclusions record left out stays
+    # held back (or omitted) and can no longer run. Without a suite version nothing
+    # was held back, so there is nothing to run either.
+    excluded = (
+        _pair_excluded_keys(environment, chosen.suite_version_id)
+        if chosen is not None
+        else frozenset()
+    )
     cases = (
         sorted(
             set(chosen.scenario_keys).intersection(_suite_keys(chosen.suite_version_id))
+            - excluded
         )
         if chosen is not None
         else []

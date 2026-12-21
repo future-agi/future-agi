@@ -731,6 +731,17 @@ class QueueItemSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        fk_field = (
+            get_fk_field_name(instance.source_type) if instance.source_type else None
+        )
+        if fk_field:
+            fk_id = getattr(instance, f"{fk_field}_id", None)
+            if fk_id is None:
+                fk_val = getattr(instance, fk_field, None)
+                fk_id = getattr(fk_val, "pk", fk_val)
+            data["source_id"] = str(fk_id) if fk_id is not None else None
+        else:
+            data["source_id"] = None
         # ``get_source_preview`` has already decided ``instance`` on the shared
         # gate; apply the same URL rule to item review notes and metadata.
         gate = self.context.get("preview_recording_gate")

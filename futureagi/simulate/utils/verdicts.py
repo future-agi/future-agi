@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Mapping
 from typing import Any
 
 # The status strings a row can carry that mean "not a real verdict yet (or
@@ -118,3 +121,70 @@ def store_eval_row(outputs: dict[str, Any], key: str, row: dict[str, Any]) -> bo
             return True
     outputs[key] = row
     return True
+
+
+def _str_or_none(value: Any) -> str | None:
+    return str(value) if value is not None else None
+
+
+def eval_config_revision(eval_config: Any) -> str:
+    """Deterministic digest of the evaluator definition that produced a verdict.
+
+    Captures the attachment's grading configuration and its template's grading
+    fields (never ``status``, ``updated_at``, or the live ``config["required"]``
+    gate flag). Pure attribute reads so this module stays free of model imports.
+    """
+    template = getattr(eval_config, "eval_template", None)
+    raw_config = getattr(eval_config, "config", None)
+    grading_config = (
+        {k: v for k, v in raw_config.items() if k != "required"}
+        if isinstance(raw_config, Mapping)
+        else {}
+    )
+    payload: dict[str, Any] = {
+        "eval_template_id": _str_or_none(
+            getattr(eval_config, "eval_template_id", None)
+        ),
+        "config": grading_config,
+        "mapping": getattr(eval_config, "mapping", None),
+        "model": getattr(eval_config, "model", None),
+        "kb_id": _str_or_none(getattr(eval_config, "kb_id_id", None)),
+        "filters": getattr(eval_config, "filters", None),
+    }
+    if template is not None:
+        payload["template"] = {
+            "config": getattr(template, "config", None),
+            "criteria": getattr(template, "criteria", None),
+            "choices": getattr(template, "choices", None),
+            "multi_choice": getattr(template, "multi_choice", None),
+            "model": getattr(template, "model", None),
+            "eval_type": getattr(template, "eval_type", None),
+            "output_type_normalized": getattr(template, "output_type_normalized", None),
+            "pass_threshold": getattr(template, "pass_threshold", None),
+            "choice_scores": getattr(template, "choice_scores", None),
+            "aggregation_enabled": getattr(template, "aggregation_enabled", None),
+            "aggregation_function": getattr(template, "aggregation_function", None),
+        }
+    encoded = json.dumps(
+        payload, sort_keys=True, default=str, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()[:16]
+
+
+def stored_eval_revision(row: Any) -> str | None:
+    """The evaluator revision digest recorded on a stored verdict row, if any."""
+    if not isinstance(row, Mapping):
+        return None
+    rev = row.get("eval_revision")
+    return rev if isinstance(rev, str) and rev else None
+
+
+def is_current_verdict(row: Any, expected_revision: str | None = None) -> bool:
+    """True when ``row`` is a sealed verdict and does not carry a different
+    evaluator revision than ``expected_revision``."""
+    if not is_sealed_verdict(row):
+        return False
+    if expected_revision is None:
+        return True
+    row_rev = stored_eval_revision(row)
+    return row_rev is None or row_rev == expected_revision
