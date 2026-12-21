@@ -7,7 +7,6 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.workspace import Workspace
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
@@ -16,12 +15,12 @@ from tracer.serializers.project_version import ProjectVersionSerializer
 from tracer.views.project_version import ProjectVersionView
 
 
-def _make_request(method, path, *, user, organization, workspace, data=None):
+def _make_request(view, method, path, *, user, organization, workspace, data=None):
     factory = APIRequestFactory()
     fn = getattr(factory, method.lower())
-    request = fn(path, data or {}, format="json")
-    force_authenticate(request, user=user)
-    request.user = user
+    raw_request = fn(path, data or {}, format="json")
+    force_authenticate(raw_request, user=user)
+    request = view.initialize_request(raw_request)
     request.organization = organization
     request.workspace = workspace
     return request
@@ -29,11 +28,8 @@ def _make_request(method, path, *, user, organization, workspace, data=None):
 
 @pytest.mark.django_db
 def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
-    organization, user
+    organization, user, workspace
 ):
-    workspace = Workspace.objects.create(
-        name="live-parent-ws", organization=organization, is_default=True
-    )
     project = Project.no_workspace_objects.create(
         name="deleted-parent-proj",
         organization=organization,
@@ -44,14 +40,15 @@ def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
         project=project, name="orphan-version", version="v1"
     )
 
+    view = ProjectVersionView()
     request = _make_request(
+        view,
         "get",
         "/tracer/project-versions/",
         user=user,
         organization=organization,
         workspace=workspace,
     )
-    view = ProjectVersionView()
     view.request = request
     view.kwargs = {}
     view.format_kwarg = None
@@ -59,6 +56,7 @@ def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
     assert not view.get_queryset().filter(id=version.id).exists()
 
     cfg_req = _make_request(
+        view,
         "post",
         "/tracer/project-versions/update_project_version_config/",
         user=user,
@@ -73,11 +71,8 @@ def test_soft_deleted_parent_project_hides_versions_from_queryset_and_actions(
 
 @pytest.mark.django_db
 def test_missing_request_organization_fails_closed_even_with_legacy_user_org(
-    organization, user
+    organization, user, workspace
 ):
-    workspace = Workspace.objects.create(
-        name="legacy-org-ws", organization=organization, is_default=True
-    )
     project = Project.no_workspace_objects.create(
         name="live-proj", organization=organization, workspace=workspace
     )
@@ -85,14 +80,15 @@ def test_missing_request_organization_fails_closed_even_with_legacy_user_org(
         project=project, name="v1-run", version="v1"
     )
 
+    view = ProjectVersionView()
     request = _make_request(
+        view,
         "get",
         "/tracer/project-versions/",
         user=user,
         organization=None,
         workspace=workspace,
     )
-    view = ProjectVersionView()
     view.request = request
     view.kwargs = {}
     view.format_kwarg = None
@@ -117,16 +113,17 @@ def test_mutating_actions_without_workspace_require_org_wide_authority(
     ).update(role=OrganizationRoles.MEMBER, level=Level.MEMBER)
     user.refresh_from_db()
 
-    request = _make_request(
-        "post",
-        "/tracer/project-versions/",
-        user=user,
-        organization=organization,
-        workspace=None,
-    )
     for action in ("create", "update_project_version_config", "add_annotations"):
         view = ProjectVersionView()
         view.action = action
+        request = _make_request(
+            view,
+            "post",
+            "/tracer/project-versions/",
+            user=user,
+            organization=organization,
+            workspace=None,
+        )
         view.request = request
         with pytest.raises(PermissionDenied):
             view.check_permissions(request)
