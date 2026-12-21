@@ -1746,13 +1746,17 @@ def create_alk_sim_call_execution_batch(
 
 def precreate_alk_sim_call_executions(
     test_execution: TestExecution,
+    *,
+    execution_manifest: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """Create the hosted execution's visible PENDING rows before dispatch."""
     with transaction.atomic():
         locked_execution = TestExecution.objects.select_for_update().get(
             id=test_execution.id
         )
-        expected_calls = _build_expected_call_executions(locked_execution)
+        expected_calls = _build_expected_call_executions(
+            locked_execution, execution_manifest=execution_manifest
+        )
         existing_calls = list(
             locked_execution.calls.filter(deleted=False).order_by("created_at", "id")
         )
@@ -2147,12 +2151,18 @@ def _roll_up_external_execution(test_execution_id) -> bool:
 
 def _build_expected_call_executions(
     test_execution: TestExecution,
+    *,
+    execution_manifest: list[dict[str, Any]] | None = None,
 ) -> list[CallExecution]:
-    execution_manifest = list(
-        (test_execution.execution_metadata or {}).get("harness_executions") or []
+    manifest = (
+        list(execution_manifest)
+        if execution_manifest is not None
+        else list(
+            (test_execution.execution_metadata or {}).get("harness_executions") or []
+        )
     )
-    if execution_manifest:
-        return _build_manifest_call_executions(test_execution, execution_manifest)
+    if manifest:
+        return _build_manifest_call_executions(test_execution, manifest)
     run_test = test_execution.run_test
     agent_definition = run_test.agent_definition
     selected_version = test_execution.agent_version or agent_definition.latest_version
