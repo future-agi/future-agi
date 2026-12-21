@@ -318,7 +318,7 @@ export default function ToolLog({
           <Button
             size="small"
             color="inherit"
-            variant={errorsOnly ? "contained" : "outlined"}
+            variant="outlined"
             onClick={() => setErrorsOnly((previous) => !previous)}
             aria-pressed={errorsOnly}
             sx={

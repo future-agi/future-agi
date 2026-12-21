@@ -2,12 +2,11 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogContent,
-  IconButton,
   Stack,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import Iconify from "src/components/iconify";
 import { replayBlockProps } from "src/utils/replay-block";
 import useDialogGeneration from "./useDialogGeneration";
@@ -41,7 +40,7 @@ export const ShareDialogFrame = ({
   });
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -60,7 +59,7 @@ export const ShareDialogFrame = ({
           direction="row"
           justifyContent="space-between"
           alignItems="center"
-          sx={{ px: 2.5, pt: 2.5, pb: 1.5 }}
+          sx={{ px: 2.5, pt: 2.5, pb: 1.5, pr: 6 }}
         >
           <Stack direction="row" alignItems="center" spacing={1}>
             <Box
@@ -96,14 +95,6 @@ export const ShareDialogFrame = ({
               )}
             </Box>
           </Stack>
-          <IconButton
-            size="small"
-            aria-label="Close"
-            onClick={onClose}
-            sx={{ color: "text.disabled" }}
-          >
-            <Iconify icon="solar:close-linear" width={20} />
-          </IconButton>
         </Stack>
 
         <Box sx={{ px: 2.5, pb: 2.5 }}>
@@ -151,7 +142,7 @@ export const ShareDialogFrame = ({
             )}
             <Button
               size="small"
-              variant={copied ? "contained" : "outlined"}
+              variant="outlined"
               onClick={handleCopy}
               disabled={!copyReady}
               startIcon={
@@ -164,8 +155,13 @@ export const ShareDialogFrame = ({
                 flexShrink: 0,
                 ...(copied
                   ? {
-                      bgcolor: "primary.main",
-                      "&:hover": { bgcolor: "primary.dark" },
+                      borderColor: "primary.main",
+                      color: "primary.main",
+                      bgcolor: "action.selected",
+                      "&:hover": {
+                        borderColor: "primary.dark",
+                        bgcolor: "action.selected",
+                      },
                     }
                   : { borderColor: "divider", color: "text.secondary" }),
               }}
@@ -192,7 +188,7 @@ export const ShareDialogFrame = ({
                   variant="text"
                   onClick={onNoticeAction}
                   disabled={noticeActionDisabled}
-                  sx={{ textTransform: "none", fontSize: 12, flexShrink: 0 }}
+                  sx={{ flexShrink: 0 }}
                 >
                   {notice.action}
                 </Button>
@@ -203,6 +199,6 @@ export const ShareDialogFrame = ({
           {children}
         </Box>
       </DialogContent>
-    </Dialog>
+    </ClosableDialog>
   );
 };

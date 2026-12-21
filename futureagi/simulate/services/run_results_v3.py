@@ -720,7 +720,7 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
             or sources.scenario_dimensions.get("situation")
             or row_dimensions.get("situation")
         )
-    harness_scenario = sources.harness_scenario
+    harness_scenario = getattr(sources, "harness_scenario", None)
     scenario_name = call.scenario.name
     if harness_scenario is not None and live_view_enabled(
         org=getattr(harness_scenario, "_job_organization_id", None)

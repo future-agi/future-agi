@@ -374,30 +374,38 @@ export default function RunShareDialog({
                   : RUN_SHARE_COPY.dialog.revokeButton}
               </Button>
             )}
-            <Button
-              size="small"
-              variant={share ? "outlined" : "contained"}
-              onClick={handleCreateOrRotate}
-              disabled={isMutating || shareQuery.isLoading}
-              startIcon={
-                <Iconify
-                  icon={
-                    share
-                      ? "solar:refresh-linear"
-                      : "solar:link-minimalistic-2-linear"
-                  }
-                  width={15}
-                />
-              }
-            >
-              {isCreating
-                ? share
+            {share ? (
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={handleCreateOrRotate}
+                disabled={isMutating || shareQuery.isLoading}
+                startIcon={
+                  <Iconify icon="solar:refresh-linear" width={15} />
+                }
+              >
+                {isCreating
                   ? RUN_SHARE_COPY.dialog.rotatingButton
-                  : RUN_SHARE_COPY.dialog.creatingButton
-                : share
-                  ? RUN_SHARE_COPY.dialog.rotateButton
+                  : RUN_SHARE_COPY.dialog.rotateButton}
+              </Button>
+            ) : (
+              <Button
+                size="small"
+                variant="contained"
+                onClick={handleCreateOrRotate}
+                disabled={isMutating || shareQuery.isLoading}
+                startIcon={
+                  <Iconify
+                    icon="solar:link-minimalistic-2-linear"
+                    width={15}
+                  />
+                }
+              >
+                {isCreating
+                  ? RUN_SHARE_COPY.dialog.creatingButton
                   : RUN_SHARE_COPY.dialog.createButton}
-            </Button>
+              </Button>
+            )}
           </Stack>
         </Stack>
       )}

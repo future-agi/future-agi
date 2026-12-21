@@ -380,7 +380,7 @@ def _decode_and_assert_subscribe_only_jwt(
 
 
 def test_t17_vapi_call_monitor_ingest_resolve_and_lifecycle_clearing(
-    organization, workspace, caplog
+    organization, workspace, caplog, django_capture_on_commit_callbacks
 ) -> None:
     job, execution, call, capability = _setup_hosted_voice_or_text_run(
         organization,
@@ -482,7 +482,8 @@ def test_t17_vapi_call_monitor_ingest_resolve_and_lifecycle_clearing(
         ]
         is True
     )
-    request_cancellation(job2, "user_canceled")
+    with django_capture_on_commit_callbacks(execute=True):
+        request_cancellation(job2, "user_canceled")
     job2.refresh_from_db()
     assert (
         get_listen_url(

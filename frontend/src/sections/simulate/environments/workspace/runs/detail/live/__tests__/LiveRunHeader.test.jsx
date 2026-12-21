@@ -17,7 +17,7 @@ vi.mock("src/sections/common/simulation/hooks/useCancelExecution", () => ({
   useCancelExecution: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 
-vi.mock("../../../../hooks/useSimulationAccess", () => ({
+vi.mock("../../../../../hooks/useSimulationAccess", () => ({
   default: () => ({ canEdit: true, canRun: true }),
 }));
 

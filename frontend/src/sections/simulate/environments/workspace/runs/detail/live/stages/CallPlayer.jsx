@@ -1462,7 +1462,7 @@ export default function CallPlayer({
                   <Button
                     data-testid="call-listen-live-button"
                     size="small"
-                    variant={isListenButtonEnabled ? "contained" : "outlined"}
+                    variant="contained"
                     color={isListenButtonEnabled ? "primary" : "inherit"}
                     disabled={!isListenButtonEnabled}
                     onClick={toggleListenLive}

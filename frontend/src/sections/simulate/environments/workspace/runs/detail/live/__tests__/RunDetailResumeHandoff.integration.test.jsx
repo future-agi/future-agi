@@ -88,7 +88,7 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   }),
 }));
 
-vi.mock("../../../../hooks/useSimulationAccess", () => ({
+vi.mock("../../../../../hooks/useSimulationAccess", () => ({
   default: () => ({ canEdit: true, canRun: true }),
 }));
 
@@ -137,7 +137,7 @@ vi.mock("../../../../evals/AddEvaluationDrawer", () => ({
   default: () => null,
 }));
 vi.mock("../../../../evals/AddEvalsDrawer", () => ({ default: () => null }));
-vi.mock("../../../improvements/LaunchFixDialog", () => ({
+vi.mock("../../../../improvements/LaunchFixDialog", () => ({
   default: () => null,
 }));
 
