@@ -195,9 +195,7 @@ class ExternalEvalConfig(BaseModel):
             # hides them during ForeignKey.validate() in a workspace context.
             self.full_clean(exclude=["eval_template"])
             if self.eval_template_id is None:
-                raise ValidationError(
-                    {"eval_template": ["This field cannot be null."]}
-                )
+                raise ValidationError({"eval_template": ["This field cannot be null."]})
             if not EvalTemplate.no_workspace_objects.filter(
                 pk=self.eval_template_id
             ).exists():
