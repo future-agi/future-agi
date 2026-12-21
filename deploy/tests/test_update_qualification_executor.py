@@ -225,22 +225,38 @@ class TransactionPathTests(unittest.TestCase):
             reads.append(timeout)
             return runner(timeout, clock=clock)
 
+        completed = []
+
         def sample():
             q.QualificationRehearsal._collect_diagnostics(driver)
+            completed.append(True)
 
         error = p.RehearsalError('readiness failed')
         driver = object.__new__(q.QualificationRehearsal)
         driver.installation = Installation()
         driver.project = 'futureagi-qualification'
         driver._diagnostic_data = {'collection_errors': [], 'product_logs': {}, 'resources': []}
+        # What __init__ and the target phase set, so every layer runs to its end.
+        driver.cleanup_verified = False
+        driver.target_started = time.monotonic()
+        driver.guard_events = []
         started = []
-        with mock.patch.object(docker_host, 'ReadOnlyRunner', bounded_runner):
+        with tempfile.TemporaryDirectory() as temporary, \
+             mock.patch.object(docker_host, 'ReadOnlyRunner', bounded_runner):
+            driver.output = Path(temporary)
             self._failing_forward_with(driver, error, sample,
                                        recover=lambda exc: started.append(now[0]))
+            diagnostics_written = (driver.output / 'diagnostics.json').is_file()
         self.assertEqual(reads, [15, 15])
         self.assertEqual([e['kind'] for e in driver._diagnostic_data['collection_errors']],
                          ['timeout', 'timeout'])
         self.assertLessEqual(started[0], 2 * 15 + 1)
+        # The sampler returned: the restore's suppress hid no error, and every
+        # layer ran, the target layer's timings included.
+        self.assertEqual(completed, [True])
+        self.assertTrue(diagnostics_written)
+        self.assertIn('target-phase-timings.json',
+                      [call.args[0] for call in driver.record.call_args_list])
 
     def _failing_forward_with(self, driver, error, sample, *, recover):
         @contextmanager
