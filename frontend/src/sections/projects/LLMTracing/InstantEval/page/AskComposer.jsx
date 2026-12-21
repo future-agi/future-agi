@@ -684,7 +684,12 @@ function ScopeCard({
               )}
             </Typography>
           ) : (
-            <Stack direction="row" spacing={1} alignItems="center">
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              sx={{ minHeight: 18 }}
+            >
               <Typography
                 variant="body2"
                 sx={{
