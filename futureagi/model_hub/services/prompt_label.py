@@ -66,6 +66,131 @@ CAUSE_CHANGE, CAUSE_REPLACED, CAUSE_DELETED = (
     "version_deleted",
 )
 
+PROTECTED_SYSTEM_LABEL_NAMES = frozenset({"production"})
+
+
+class StaleLabelRevisionError(Exception):
+    """Raised when a caller's expected_revision does not match the locked head revision."""
+
+    def __init__(
+        self,
+        *,
+        label_id: str,
+        label_name: str,
+        expected_revision: int,
+        current_revision: int,
+    ):
+        self.label_id = label_id
+        self.label_name = label_name
+        self.expected_revision = expected_revision
+        self.current_revision = current_revision
+        super().__init__(
+            f"Label '{label_name}' has changed since revision {expected_revision} "
+            f"(current revision is {current_revision}). Refresh and retry."
+        )
+
+
+class ProtectedPromptLabelError(Exception):
+    """Raised when a caller without admin privileges tries to modify a protected prompt label."""
+
+    def __init__(self, *, label_ids: list[str], label_names: list[str]):
+        self.label_ids = label_ids
+        self.label_names = label_names
+        joined = ", ".join(label_names)
+        super().__init__(
+            f"Protected prompt label(s) ({joined}) require an organization or workspace admin role to modify."
+        )
+
+
+def is_protected_label(label: PromptLabel) -> bool:
+    """Return True if ``label`` is protected (the system Production label or metadata-protected)."""
+    if (
+        label.type == LabelTypeChoices.SYSTEM.value
+        and (label.name or "").strip().lower() in PROTECTED_SYSTEM_LABEL_NAMES
+    ):
+        return True
+    metadata = label.metadata if isinstance(label.metadata, dict) else {}
+    return bool(metadata.get("protected"))
+
+
+def can_modify_protected_label(user, workspace, *, organization=None) -> bool:
+    """Return True when ``user`` holds an organization or workspace admin role."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    from tfc.constants.roles import RolePermissions
+
+    org = (
+        organization
+        or getattr(workspace, "organization", None)
+        or getattr(user, "organization", None)
+    )
+    if org is not None and hasattr(user, "get_organization_role"):
+        org_role = user.get_organization_role(org)
+        if org_role in RolePermissions.ADMIN_ROLES:
+            return True
+    if workspace is not None and hasattr(user, "get_workspace_role"):
+        ws_role = user.get_workspace_role(workspace)
+        if ws_role in RolePermissions.ADMIN_ROLES:
+            return True
+    return False
+
+
+def _validate_expected_revision(value) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("expected_revision must be a non-negative integer")
+    return value
+
+
+def _normalize_expected_revisions(
+    expected_revisions: dict | None,
+) -> dict[str, int]:
+    if expected_revisions is None:
+        return {}
+    if not isinstance(expected_revisions, dict):
+        raise ValueError("expected_revisions must be a mapping of label_id to revision")
+    return {
+        str(lid): _validate_expected_revision(rev)
+        for lid, rev in expected_revisions.items()
+    }
+
+
+def _check_expected_revisions(
+    heads: dict, expected_revisions: dict[str, int]
+) -> None:
+    for lid, expected_rev in expected_revisions.items():
+        head = heads.get(lid)
+        current_rev = head.revision if head is not None else 0
+        if current_rev != expected_rev:
+            label_name = head.label.name if head is not None else lid
+            raise StaleLabelRevisionError(
+                label_id=lid,
+                label_name=label_name,
+                expected_revision=expected_rev,
+                current_revision=current_rev,
+            )
+
+
+def _check_protected_targets(
+    heads: dict, targets: dict, *, allow_protected: bool
+) -> None:
+    if allow_protected:
+        return
+    blocked_ids: list[str] = []
+    blocked_names: list[str] = []
+    for lid in sorted(targets):
+        head = heads[lid]
+        to, _ = targets[lid]
+        to_id = None if to is None else to.id
+        if head.version_id == to_id:
+            continue
+        if is_protected_label(head.label):
+            blocked_ids.append(lid)
+            blocked_names.append(head.label.name)
+    if blocked_ids:
+        raise ProtectedPromptLabelError(
+            label_ids=blocked_ids, label_names=blocked_names
+        )
+
 
 @dataclass(frozen=True)
 class LabelChange:
@@ -330,58 +455,105 @@ def _template_of(version: PromptVersion) -> PromptTemplate:
 
 
 def assign_labels(
-    version: PromptVersion, labels, *, publish: bool = True
+    version: PromptVersion,
+    labels,
+    *,
+    publish: bool = True,
+    expected_revisions: dict[str, int] | None = None,
+    allow_protected: bool = True,
 ) -> list[LabelChange]:
     """Set-replace: ``version`` holds exactly ``labels`` afterwards. Each label moves to it from wherever it was, and
     each label it held that is not in ``labels`` is removed with ``cause: replaced`` (O2)."""
     template = _template_of(version)
     wanted = {str(lbl.id) for lbl in labels}
+    normalized_expected = _normalize_expected_revisions(expected_revisions)
     with transaction.atomic():
         lock_versions([version.pk])
-        heads = _lock_heads(template, label_ids=wanted, all_of_template=True)
+        heads = _lock_heads(
+            template,
+            label_ids=wanted | set(normalized_expected.keys()),
+            all_of_template=True,
+        )
         if wanted:
             refuse_deleted_target(version)
+        if normalized_expected:
+            _check_expected_revisions(heads, normalized_expected)
         targets: dict[str, tuple[PromptVersion | None, str]] = dict.fromkeys(
             wanted, (version, CAUSE_CHANGE)
         )
         for lid, head in heads.items():
             if head.version_id == version.id and lid not in wanted:
                 targets[lid] = (None, CAUSE_REPLACED)
+        _check_protected_targets(heads, targets, allow_protected=allow_protected)
         return _apply(template, heads, targets, publish=publish)
 
 
 def move_label(
-    version: PromptVersion, label, *, publish: bool = True
+    version: PromptVersion,
+    label,
+    *,
+    publish: bool = True,
+    expected_revision: int | None = None,
+    allow_protected: bool = True,
 ) -> list[LabelChange]:
     """Put ``label`` on ``version`` (assigned, or moved from the version that held it). Other labels are untouched."""
     template = _template_of(version)
+    lid = str(label.id)
+    expected_map = (
+        {lid: _validate_expected_revision(expected_revision)}
+        if expected_revision is not None
+        else {}
+    )
     with transaction.atomic():
         lock_versions([version.pk])
-        heads = _lock_heads(template, label_ids=[str(label.id)])
+        heads = _lock_heads(template, label_ids=[lid])
         refuse_deleted_target(version)
-        return _apply(
-            template, heads, {str(label.id): (version, CAUSE_CHANGE)}, publish=publish
-        )
+        if expected_map:
+            _check_expected_revisions(heads, expected_map)
+        targets = {lid: (version, CAUSE_CHANGE)}
+        _check_protected_targets(heads, targets, allow_protected=allow_protected)
+        return _apply(template, heads, targets, publish=publish)
 
 
 def remove_label(
-    version: PromptVersion, label, *, publish: bool = True
+    version: PromptVersion,
+    label,
+    *,
+    publish: bool = True,
+    expected_revision: int | None = None,
+    allow_protected: bool = True,
 ) -> list[LabelChange]:
     """Take ``label`` off ``version``. Nothing happens (and nothing is published) when it is not there; a label that
     was never on the prompt gets no head row either."""
     template = _template_of(version)
     lid = str(label.id)
+    validated_expected = (
+        _validate_expected_revision(expected_revision)
+        if expected_revision is not None
+        else None
+    )
     with transaction.atomic():
         lock_versions([version.pk])
         if not ever_on(template, lid):
+            if validated_expected is not None and validated_expected != 0:
+                raise StaleLabelRevisionError(
+                    label_id=lid,
+                    label_name=label.name,
+                    expected_revision=validated_expected,
+                    current_revision=0,
+                )
             return []
         heads = _lock_heads(template, label_ids=[lid])
+        if validated_expected is not None:
+            _check_expected_revisions(heads, {lid: validated_expected})
         if heads[lid].version_id != version.id:
             _through().objects.filter(
                 promptversion_id=version.id, promptlabel_id=lid
             ).delete()
             return []
-        return _apply(template, heads, {lid: (None, CAUSE_CHANGE)}, publish=publish)
+        targets = {lid: (None, CAUSE_CHANGE)}
+        _check_protected_targets(heads, targets, allow_protected=allow_protected)
+        return _apply(template, heads, targets, publish=publish)
 
 
 def release_deleted_versions(
@@ -444,7 +616,15 @@ def release_prompts(template_ids, *, publish: bool = True) -> list[PromptTemplat
 
 
 def assign_labels_to_version(
-    template_version_id, label_ids, user, workspace, *, actor=None, actor_kind=None
+    template_version_id,
+    label_ids,
+    user,
+    workspace,
+    *,
+    actor=None,
+    actor_kind=None,
+    expected_revisions: dict[str, int] | None = None,
+    allow_protected: bool | None = None,
 ) -> list[LabelChange]:
     """Authorize the live canonical parent before any writer side effect.
 
@@ -565,8 +745,22 @@ def assign_labels_to_version(
                 if effective_actor is NO_PERSON
                 else PromptLabelEventActorKind.USER
             )
+            effective_allow_protected = (
+                allow_protected
+                if allow_protected is not None
+                else can_modify_protected_label(
+                    user,
+                    workspace,
+                    organization=getattr(workspace, "organization", None),
+                )
+            )
             with acting_as(effective_actor, actor_kind=effective_kind):
-                return assign_labels(template_version, labels)
+                return assign_labels(
+                    template_version,
+                    labels,
+                    expected_revisions=expected_revisions,
+                    allow_protected=effective_allow_protected,
+                )
         except DeletedTarget:
             deny()
 
