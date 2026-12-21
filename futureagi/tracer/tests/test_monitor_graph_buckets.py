@@ -161,8 +161,7 @@ def test_monthly_spend_metric_keeps_its_trailing_window_bucket():
     monthly = _make_monitor(metric_type=MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT)
 
     assert (
-        _get_graph_bucket_seconds(monthly, end - timedelta(days=400), end)
-        == 30 * 86400
+        _get_graph_bucket_seconds(monthly, end - timedelta(days=400), end) == 30 * 86400
     )
 
 
