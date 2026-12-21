@@ -16,6 +16,7 @@ docker exec -it backend bash -c "export DJANGO_SETTINGS_MODULE=tfc.settings.test
 
 import asyncio
 import os
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -61,6 +62,21 @@ class _FakeResponse:
     def __init__(self, content: str = "ok"):
         self.choices = [_FakeChoice(content)]
         self.usage = _FakeUsage()
+
+
+@pytest.fixture
+def stub_provider_clients(monkeypatch):
+    """Replace the OpenAI SDK client constructors that ``LLM.__init__`` calls.
+
+    ``LLM(provider="openai")`` builds a real ``OpenAI`` client, which raises
+    when no ``OPENAI_API_KEY`` is set. The fallback tests send every request
+    through ``litellm.completion`` / ``litellm.acompletion`` (patched in each
+    test), so the SDK client is never used and a stub is enough. The live
+    tests do not request this fixture and keep the real client.
+    """
+
+    monkeypatch.setattr(llm_module, "OpenAI", lambda **kwargs: MagicMock())
+    monkeypatch.setattr(llm_module, "AsyncOpenAI", lambda **kwargs: MagicMock())
 
 
 def _build_sonnet_messages(modality: str) -> list[dict]:
@@ -110,6 +126,7 @@ def _build_vertex_messages(modality: str) -> list[dict]:
 
 
 @pytest.mark.unit
+@pytest.mark.usefixtures("stub_provider_clients")
 @pytest.mark.parametrize("format_name", ["sonnet", "vertex"])
 @pytest.mark.parametrize("modality", ["text", "image", "audio", "pdf"])
 def test_sync_final_fallback_vertex_then_openai_by_modality(
@@ -128,7 +145,7 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self: None)
+    monkeypatch.setattr(LLM, "_update_cost", lambda self, *args, **kwargs: None)
 
     calls = {"n": 0}
 
@@ -171,6 +188,7 @@ def test_sync_final_fallback_vertex_then_openai_by_modality(
     assert out == "fallback ok"
 
 
+@pytest.mark.usefixtures("stub_provider_clients")
 @pytest.mark.parametrize("format_name", ["sonnet", "vertex"])
 @pytest.mark.parametrize("modality", ["text", "image", "audio", "pdf"])
 def test_async_final_fallback_vertex_then_openai_by_modality(
@@ -189,7 +207,7 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
     else:
         messages = _build_sonnet_messages(modality)
 
-    monkeypatch.setattr(LLM, "_update_cost", lambda self: None)
+    monkeypatch.setattr(LLM, "_update_cost", lambda self, *args, **kwargs: None)
 
     calls = {"n": 0}
 
