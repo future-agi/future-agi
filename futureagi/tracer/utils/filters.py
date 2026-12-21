@@ -13,6 +13,10 @@ from django.utils.dateparse import parse_datetime as django_parse_datetime
 from tracer.models.observability_provider import ProviderChoices
 from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
 from tracer.utils.helper import extract_date
+from tracer.utils.input_output_search import (
+    INPUT_OUTPUT_SEARCH_COLUMN,
+    validate_input_output_search,
+)
 
 
 def _finite_float(value):
@@ -212,6 +216,7 @@ class FilterEngine:
         "last_message",
         "has_eval",
         "has_annotation",
+        INPUT_OUTPUT_SEARCH_COLUMN,
     }
 
     # Voice system metric IDs that need custom SYSTEM_METRIC handling.
@@ -748,6 +753,24 @@ class FilterEngine:
         return sort_conditions
 
     @staticmethod
+    def _input_output_search_q(filter_type, filter_op, filter_value, field_map):
+        """Postgres form of the input/output search leaf: the same literal,
+        case-insensitive "contains" the ClickHouse compilers apply."""
+        input_field = (field_map or {}).get("input")
+        output_field = (field_map or {}).get("output")
+        try:
+            needle = validate_input_output_search(
+                str(filter_type or "").lower(), filter_op, filter_value
+            )
+        except ValueError:
+            return Q(pk__isnull=True)
+        if not input_field or not output_field:
+            return Q(pk__isnull=True)
+        return Q(**{f"{input_field}__icontains": needle}) | Q(
+            **{f"{output_field}__icontains": needle}
+        )
+
+    @staticmethod
     def get_filter_conditions_for_system_metrics(filters, field_map=None):
         """
         Convert filter conditions into Django Q objects for filtering aggregated fields.
@@ -819,6 +842,17 @@ class FilterEngine:
             filter_op = filter_config.get("filter_op")
             filter_value = filter_config.get("filter_value")
             filter_type = filter_config.get("filter_type")
+
+            if column_id == INPUT_OUTPUT_SEARCH_COLUMN:
+                # The Observe toolbar search: input OR output contains the
+                # literal text. It never silently widens a query: a leaf it
+                # cannot apply here matches nothing.
+                q_objects.append(
+                    FilterEngine._input_output_search_q(
+                        filter_type, filter_op, filter_value, field_map
+                    )
+                )
+                continue
 
             if not filter_op or not filter_type:
                 continue

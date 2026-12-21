@@ -30,6 +30,7 @@ from agentcc.views.console_run import (
     ConsoleRunSignView,
 )
 from agentcc.views.custom_property import AgentccCustomPropertySchemaViewSet
+from agentcc.views.decision_models import DecisionModelsView
 from agentcc.views.email_alert import AgentccEmailAlertViewSet
 from agentcc.views.gateway import AgentccGatewayViewSet
 from agentcc.views.guardrail_config import AgentccGuardrailConfigViewSet
@@ -182,6 +183,11 @@ urlpatterns = [
     *mcp_vendors_urlpatterns,
     path("", include("agentcc.urls_mcp_service_provisioning")),
     *account_pools_urlpatterns,
+    path(
+        "decisions/models/",
+        DecisionModelsView.as_view(),
+        name="agentcc-decision-models",
+    ),
     *siem_urlpatterns,
     path("", include("agentcc.urls_billing")),
     # Settled-entry stream for enterprise billing service credentials.
