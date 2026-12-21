@@ -470,7 +470,9 @@ def _fetch_trace_field_values(
                     error_code=read.metadata.query_error_code,
                 )
                 if read.metadata.query_error_code == "sample_limit":
-                    raise _grounding_too_many_values(metric_name)
+                    # AttributeReadSelector also sets sample_limit for incomplete
+                    # samples (skipped JSON lane, page/query/deadline caps).
+                    raise _grounding_too_broad()
                 raise _grounding_unavailable()
 
             values = []
