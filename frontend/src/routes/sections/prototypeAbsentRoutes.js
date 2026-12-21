@@ -16,7 +16,7 @@ export const PROTOTYPE_ABSENT_ROUTES = Object.freeze([
   /^\/dashboard\/simulate\/(environments|scenarios|personas|test)(\/|$)/,
   // Organization settings the mocks do not serve.
   // L7c g1: Falcon AI Connectors too (no connector can be added there).
-  /^\/dashboard\/settings\/(user-management|usage-summary|pricing|billing|mcp-server|org-settings|ee-licenses|integrations|falcon-ai-connectors)(\/|$)/,
+  /^\/dashboard\/settings\/(user-management|usage-summary|pricing|billing|mcp-server|org-settings|ee-licenses|deployment-health|integrations|falcon-ai-connectors)(\/|$)/,
   // Per-workspace settings the mocks do not serve.
   /^\/dashboard\/settings\/workspace\/[^/]+\/(members|integrations)(\/|$)/,
 ]);

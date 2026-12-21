@@ -159,6 +159,8 @@ export function useAttemptVerdict(
     // Only enabled with an id (an outside attempt is a stored Epoch).
     queryFn: () => getAttemptVerdict(fixId as string),
     enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
       FIX_LIVE_STATES.has(query.state.data?.state ?? fix?.state ?? "")
         ? connected

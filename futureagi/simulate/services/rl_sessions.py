@@ -99,6 +99,7 @@ from simulate.services.sandbox_relay import (
     RelayDeadlineExceededError,
     RelayResponseTooLargeError,
     apply_relayed_response_headers,
+    invalidate_sandbox_preview,
     read_bounded_response,
     sandbox_preview,
     target_url,
@@ -1038,6 +1039,18 @@ def _speech_tool_for(playable: Playable) -> str:
     return "say"
 
 
+def require_public_ingress() -> None:
+    """A session's trainer reaches the server in its sandbox through the provider's preview
+    URL, so a provider without public ingress cannot run one."""
+    if not hosted_sandbox.sandbox_supports_public_ingress():
+        raise HostedHarnessError(
+            "rl_ingress_unsupported",
+            "RL sessions need public ingress into the sandbox, which "
+            f"{hosted_sandbox.sandbox_provider_name()} sandboxes do not support.",
+            status_code=501,
+        )
+
+
 def open_session(request, playable: Playable) -> RlSession:
     """A session holds no sandbox until its first episode. An organization out of credits is
     refused here, before anything is made for it."""
@@ -1081,6 +1094,7 @@ def open_session_for(
     )
 
     require_admissions_open()
+    require_public_ingress()
     require_chat_environment(playable.lock)
     require_rl_usage(playable.lock, organization.id)
     now = timezone.now()
@@ -2210,7 +2224,7 @@ def close_session(session: RlSession) -> None:
     from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 
     if session.provider_ref:
-        _PREVIEWS.pop(session.provider_ref, None)
+        _drop_preview(session.provider_ref)
     RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now()
     )
@@ -2307,7 +2321,7 @@ def _delete_sandbox(
     retries; the session's own outcome is never touched here."""
     session = RlSession.no_workspace_objects.get(id=session_id)
     if session.provider_ref:
-        _PREVIEWS.pop(session.provider_ref, None)
+        _drop_preview(session.provider_ref)
     if not session.provider_ref or session.sandbox_deleted_at is not None:
         if (
             emit_usage
@@ -2409,7 +2423,7 @@ def sweep_sessions() -> dict[str, int]:
             if session is None:
                 continue
             if session.provider_ref:
-                _PREVIEWS.pop(session.provider_ref, None)
+                _drop_preview(session.provider_ref)
             if not session.provider_ref or session.sandbox_deleted_at is not None:
                 if (
                     session.finished_at is None
@@ -3248,7 +3262,7 @@ def _send_upstream(
             error_type=type(exc).__name__,
             error=str(exc),
         )
-        _PREVIEWS.pop(session.provider_ref, None)
+        _drop_preview(session.provider_ref)
         if _sandbox_gone(session):
             raise _sandbox_lost(session) from exc
         raise HostedHarnessError(
@@ -3263,14 +3277,14 @@ def _send_upstream(
         # A provider's edge answers for a sandbox that is gone with a 502 of its own; a live
         # sandbox's 502 is its answer and is relayed as it came. Pop cached preview so stale
         # preview URLs self-heal even when the sandbox is still alive.
-        _PREVIEWS.pop(session.provider_ref, None)
+        _drop_preview(session.provider_ref)
         if _sandbox_gone(session):
             upstream.close()
             raise _sandbox_lost(session)
     elif upstream.status_code in (503, 504):
         is_alk, prefix, prefix_eof = _inspect_alk_ors_error(upstream)
         if not is_alk:
-            _PREVIEWS.pop(session.provider_ref, None)
+            _drop_preview(session.provider_ref)
             if _sandbox_gone(session, gone_statuses=frozenset({404, 502})):
                 upstream.close()
                 raise _sandbox_lost(session)
@@ -3311,6 +3325,11 @@ _PREVIEWS: dict[str, tuple[SandboxPreview, float]] = {}
 _PREVIEW_REUSE_SECONDS = 300
 
 
+def _drop_preview(provider_ref: str) -> None:
+    _PREVIEWS.pop(provider_ref, None)
+    invalidate_sandbox_preview(provider_ref, SANDBOX_PORT)
+
+
 def _preview(provider_ref: str) -> SandboxPreview:
     hit = _PREVIEWS.get(provider_ref)
     if hit is not None and time.monotonic() - hit[1] < _PREVIEW_REUSE_SECONDS:
@@ -3332,7 +3351,10 @@ def _sandbox_gone(
     API, transient 503/504/429 edge overload, or the network failing, keeps the session."""
     try:
         preview = sandbox_preview(
-            session.provider_ref, SANDBOX_PORT, expires_in_seconds=60
+            session.provider_ref,
+            SANDBOX_PORT,
+            expires_in_seconds=60,
+            bypass_cache=True,
         )
         health = requests.get(
             target_url(preview.url, "health", ""),
@@ -3732,8 +3754,8 @@ def fetch_episode_log(session_id) -> bool:
     from minio.error import MinioException
     from urllib3.exceptions import HTTPError
 
-    from tfc.settings.settings import UPLOAD_BUCKET_NAME
-    from tfc.utils.storage_client import ensure_bucket, get_storage_client
+    from tfc.utils.private_storage import put_private_object
+    from tfc.utils.storage_client import get_storage_client
 
     session = RlSession.no_workspace_objects.filter(id=session_id).first()
     if session is None or session.log_key or session.test_evaluation_id is not None:
@@ -3798,13 +3820,12 @@ def fetch_episode_log(session_id) -> bool:
     key = f"rl-logs/{session.organization_id}/{session.id}.jsonl"
     try:
         client = get_storage_client()
-        ensure_bucket(client, UPLOAD_BUCKET_NAME)
-        client.put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=key,
-            data=io.BytesIO(payload),
-            length=len(payload),
+        put_private_object(
+            key,
+            io.BytesIO(payload),
+            len(payload),
             content_type="application/x-ndjson",
+            client=client,
         )
     except (MinioException, HTTPError, OSError):
         logger.warning(

@@ -77,9 +77,14 @@ on:
       - ".github/workflows/standalone-ci.yml"
       - ".github/actions/pull-pinned-buildkit/**"
   workflow_dispatch:
-  # Weekly upgrade check (Monday) + nightly default Standalone compose smoke.
+  # Weekly upgrade check (Mondays 01:53 UTC) + nightly default Standalone
+  # compose smoke (04:23 UTC). The upgrade starts 90 minutes before
+  # update-ci.yml's daily 03:23 nightly (two long rehearsals), not at the same
+  # minute. Only the starts are apart: a run near the job's 120-minute cap can
+  # still overlap e2e-ci.yml's 02:37 nightly and that 03:23 one. The upgrade
+  # and smoke job ifs compare these exact strings: change them together.
   schedule:
-    - cron: "23 3 * * 1"
+    - cron: "53 1 * * 1"
     - cron: "23 4 * * *"
 
 permissions:
@@ -697,7 +702,7 @@ jobs:
     # The label is read from the event: a re-run keeps the labels of the run
     # it repeats.
     if: >-
-      ((github.event_name == 'schedule' && github.event.schedule == '23 3 * * 1') || github.event_name == 'workflow_dispatch'
+      ((github.event_name == 'schedule' && github.event.schedule == '53 1 * * 1') || github.event_name == 'workflow_dispatch'
       || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'upgrade-check')))
       && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-latest

@@ -103,6 +103,7 @@ def _run_batch(
     lease = SimpleNamespace(
         id=uuid.uuid4(),
         attempt_id=uuid.uuid4(),
+        fence_hash="test-lease-fence",
         state="active",
         command_watermark=0,
         event_watermark=0,

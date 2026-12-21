@@ -5,6 +5,7 @@ import uuid
 from unittest.mock import patch
 
 import pytest
+from django.test import override_settings
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
@@ -223,9 +224,19 @@ def test_execute_python_code_async_rerun_writes_missing_cell(
             return "computed_new", {"ms": 5}
         return "computed_old", {"ms": 3}
 
-    with patch(
-        "model_hub.views.dynamic_columns.ExecutePythonCodeView._execute_python_code",
-        new=fake_process_row,
+    with (
+        override_settings(
+            CUSTOM_CODE_COLUMNS_ENABLED=True,
+            CUSTOM_CODE_EVALS_PAUSED=False,
+        ),
+        patch(
+            "agentic_eval.core_evals.fi_utils.sandbox._call_executor_service",
+            return_value={"status": "success", "data": {"result": "stubbed"}},
+        ),
+        patch(
+            "model_hub.views.dynamic_columns.ExecutePythonCodeView._execute_python_code",
+            new=fake_process_row,
+        ),
     ):
         execute_python_code_async(
             code="def main(**kwargs): return 1",

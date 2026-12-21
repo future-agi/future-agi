@@ -136,8 +136,12 @@ def test_api_key_list_response_is_an_unpaginated_success_envelope():
         "workspace",
         "last_used_at",
         "expires_at",
+        "previous_key_expires_at",
+        "secret_rotated_at",
     }
     assert properties["key_prefix"].get("minLength", 0) == 0
+    assert properties["previous_key_prefix"].get("minLength", 0) == 0
+    assert properties["previous_secret_active"]["type"] == "boolean"
     for name in ("allowed_models", "allowed_providers"):
         assert properties[name]["type"] == "array"
         assert properties[name]["items"]["type"] == "string"

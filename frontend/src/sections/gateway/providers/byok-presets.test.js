@@ -81,6 +81,7 @@ describe("BYOK presets against the gateway's presets.go", () => {
       "deepinfra",
       "deepseek",
       "fireworks",
+      "greenpt",
       "groq",
       "huggingface",
       "mistral",
@@ -156,11 +157,21 @@ describe("BYOK presets against the gateway's presets.go", () => {
       apiPathPrefix: "/v1",
       keyPlaceholder: "gsk_...",
     });
+    expect(PROVIDER_PRESETS.greenpt).toMatchObject({
+      label: "GreenPT",
+      baseUrl: "https://api.greenpt.ai",
+      apiPathPrefix: "/v1",
+      apiFormat: "openai",
+      supportedFormats: ["openai"],
+      keyPlaceholder: "Enter your GreenPT API key",
+      docsUrl: "https://docs.greenpt.ai/get-started",
+      source: "registry",
+    });
   });
 
-  it("sends Telnyx and API Route the base URL and path prefix presets.go uses", () => {
+  it("sends Telnyx, API Route and GreenPT the base URL and path prefix presets.go uses", () => {
     const known = gatewayPresets();
-    for (const id of ["telnyx", "api-route"]) {
+    for (const id of ["telnyx", "api-route", "greenpt"]) {
       expect(PROVIDER_PRESETS[id], id).toMatchObject({
         baseUrl: known[id].baseUrl,
         apiPathPrefix: known[id].pathPrefix,

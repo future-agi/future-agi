@@ -10,6 +10,7 @@ on:
     branches: [main, develop, dev, "release/*"]
     paths:
       - "api_contracts/**"
+      - "scripts/openapi-v3/**"
       - "frontend/src/api/contracts/**"
       - "frontend/src/generated/api-contracts/**"
       - "frontend/src/api/annotation-queues/**"
@@ -121,11 +122,14 @@ jobs:
       strict_mcp_check: ${{ steps.strict.outputs.strict_mcp || 'true' }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
-          fetch-depth: 1
-          sparse-checkout: .github/workflows
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/release-pointer
+            .github/scripts
+            .github/workflows
       - id: queue
         if: github.event_name == 'merge_group'
         env:
@@ -134,6 +138,34 @@ jobs:
           [[ $BASE_REF == refs/heads/* ]]
           git check-ref-format "$BASE_REF"
           printf 'target=%s\n' "${BASE_REF#refs/heads/}" >> "$GITHUB_OUTPUT"
+      - name: Refuse release-line pairing by name
+        # Hold release/vX.Y, release-named tag, and commit-alias refusals even
+        # when API Contracts selects no contract checks.
+        env:
+          HEAD: ${{ github.head_ref }}
+          BASE: ${{ github.base_ref || steps.queue.outputs.target }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          QUEUE_TARGET: ${{ steps.queue.outputs.target }}
+        run: |
+          set -euo pipefail
+          policy=$GITHUB_SHA
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            policy=$(git rev-parse --verify --quiet 'HEAD^1^{commit}') || policy=$GITHUB_SHA
+          elif [[ $GITHUB_EVENT_NAME == merge_group && -n ${QUEUE_TARGET:-} ]]; then
+            git fetch --no-tags --depth=1 origin "refs/heads/$QUEUE_TARGET:refs/remotes/origin/$QUEUE_TARGET" >/dev/null 2>&1 || true
+            policy=$(git merge-base HEAD "refs/remotes/origin/$QUEUE_TARGET" 2>/dev/null) || policy=${BASE_SHA:-$GITHUB_SHA}
+          fi
+          script=.github/actions/release-pointer/release-pointer.py
+          copy=$RUNNER_TEMP/contracts-release-pointer.py
+          if git ls-tree "$policy" -- "$script" | grep -q .; then
+            git show "$policy:$script" > "$copy"
+          elif git ls-tree "$policy" -- .github/scripts/release-pointer.py | grep -q .; then
+            git show "$policy:.github/scripts/release-pointer.py" > "$copy"
+          else
+            git show "$GITHUB_SHA:$script" > "$copy"
+          fi
+          GITHUB_OUTPUT="$RUNNER_TEMP/contracts-release-pointer.out" python3 -I "$copy"
       - name: Resolve landed base
         id: landed
         if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
@@ -199,6 +231,7 @@ jobs:
           # Compare the event trees, including deletions, against the push paths.
           contract_paths=(
             'api_contracts/**'
+            'scripts/openapi-v3/**'
             'frontend/src/api/contracts/**'
             'frontend/src/generated/api-contracts/**'
             'frontend/src/api/annotation-queues/**'
@@ -419,6 +452,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    # Measured on 34 successful runs to 20 Dec: median 6.6, max 7.8 min;
+    # the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: frontend
@@ -448,6 +484,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
@@ -500,6 +537,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contracts == 'true'
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
+    # Measured on 34 successful runs to 20 Dec: median 6.1, max 8.1 min
+    # (15.2 min in the 4 Dec sample); the cap is well above the max. A timeout fails the verdict, never skips.
+    timeout-minutes: 40
     outputs:
       # "true" when the committed Swagger schema is stale; frontend-contracts-regen
       # then regenerates the frontend contracts from the regenerated schema.
@@ -574,6 +614,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
@@ -660,6 +701,19 @@ jobs:
           --ch-user default
           --ch-database test_tfc
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: frontend/.nvmrc
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: scripts/openapi-v3/go.mod
+          cache: false
+      - name: Test the OpenAPI 3.0 converter
+        working-directory: scripts/openapi-v3
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts
+          node --test generate.test.mjs
+
       # Generation and the check are separate steps so the stale output is set
       # by a step that succeeded, whatever the check then decides.
       - name: Generate Swagger schema
@@ -699,6 +753,20 @@ jobs:
               exit 1
             fi
           fi
+
+      # openapi.json is not committed: it derives from the regenerated
+      # swagger.json left in the working tree and is published as an artifact.
+      - name: Generate OpenAPI 3.0 and compile the client
+        working-directory: scripts/openapi-v3
+        run: |
+          node generate.mjs
+          bash check-go.sh
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: openapi-v3
+          path: api_contracts/openapi/openapi.json
+          if-no-files-found: error
+          retention-days: 30
 
       # The Swagger check leaves the regenerated schema in the working tree;
       # refresh the MCP manifest from it and publish only those two files.
@@ -842,6 +910,7 @@ jobs:
         env:
           HEAD: ${{ github.head_ref }}
           BASE: ${{ github.base_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I .github/scripts/release-pointer.py
 
       - name: Checkout EE package
@@ -884,10 +953,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # No private checkout or credentials on forks. Compare the PR merge tree
+  # with its first parent before installing tools for relevant changes, then
+  # convert the committed Swagger and build a Go client from the result.
+  fork-openapi:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: scope
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- api_contracts scripts/openapi-v3 .github/workflows/api-contracts.yml; then
+            echo 'check=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.check == 'true'
+        with:
+          node-version-file: frontend/.nvmrc
+      - uses: actions/setup-go@v5
+        if: steps.scope.outputs.check == 'true'
+        with:
+          go-version-file: scripts/openapi-v3/go.mod
+          cache: false
+      - name: Convert the committed Swagger and build a Go client
+        if: steps.scope.outputs.check == 'true'
+        working-directory: scripts/openapi-v3
+        run: |
+          yarn install --frozen-lockfile --ignore-scripts
+          node --test generate.test.mjs
+          node generate.mjs
+          bash check-go.sh
+
   contracts-pass:
     name: API Contracts Pass
     if: ${{ always() }}
-    needs: [changes, frontend-contracts, backend-contracts]
+    needs: [changes, frontend-contracts, backend-contracts, fork-openapi]
     runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
@@ -897,7 +1003,9 @@ jobs:
           CONTRACTS: ${{ needs.changes.outputs.contracts }}
           FRONTEND: ${{ needs.frontend-contracts.result }}
           BACKEND: ${{ needs.backend-contracts.result }}
+          FORK: ${{ needs.fork-openapi.result }}
         run: |
+          [[ "$FORK" == success || "$FORK" == skipped ]] || exit 1
           echo "changes=$CHANGES contracts=$CONTRACTS frontend=$FRONTEND backend=$BACKEND"
           case "$CHANGES:$CONTRACTS:$FRONTEND:$BACKEND" in
             success:true:success:success|success:false:skipped:skipped) exit 0 ;;
