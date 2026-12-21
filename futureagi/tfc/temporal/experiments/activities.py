@@ -361,7 +361,7 @@ def _cleanup_running_cells_sync(experiment_id: str, *, manage_connections=True) 
         close_old_connections()
 
     try:
-        from model_hub.models.choices import CellStatus
+        from model_hub.models.choices import CellStatus, StatusType
         from model_hub.models.develop_dataset import Cell, Column
         from model_hub.models.experiments import ExperimentsTable
 
@@ -388,7 +388,7 @@ def _cleanup_running_cells_sync(experiment_id: str, *, manage_connections=True) 
         # Update running cells to error ONLY for this experiment's columns
         cells_updated = Cell.objects.filter(
             column_id__in=all_column_ids,
-            status=CellStatus.RUNNING.value,
+            status__in=[CellStatus.RUNNING.value, StatusType.RUNNING.value],
             deleted=False,
         ).update(status=CellStatus.ERROR.value)
 

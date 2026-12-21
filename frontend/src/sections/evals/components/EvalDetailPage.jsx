@@ -58,6 +58,7 @@ import {
 import InstructionEditor from "./InstructionEditor";
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import LLMPromptEditor from "./LLMPromptEditor";
+import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import FewShotExamples from "./FewShotExamples";
 import FewShotExamplesEditor, {
@@ -1817,8 +1818,7 @@ const EvalDetailPage = () => {
                       messages={messages}
                       onMessagesChange={(msgs) => {
                         setMessages(msgs);
-                        const sysMsg = msgs.find((m) => m.role === "system");
-                        if (sysMsg) setInstructions(sysMsg.content);
+                        setInstructions(deriveLlmInstructions(msgs));
                         markDirty();
                       }}
                       templateFormat={templateFormat}

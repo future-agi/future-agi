@@ -791,6 +791,9 @@ ORIGINAL_TRACE_CONTEXT_KEYS = {
     "error_count",
     "total_tokens",
     "total_latency_ms",
+    "total_cost",
+    "cost_coverage",
+    "cost_note",
     "has_error",
     "spans",
 }
