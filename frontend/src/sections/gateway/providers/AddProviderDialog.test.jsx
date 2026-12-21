@@ -2627,4 +2627,69 @@ describe("AddProviderDialog provider limit bounds", () => {
     const { config } = updateMutate.mock.calls[0][0];
     expect(config.models).toEqual(["gpt-4o", "ft:gpt-4o:acme:custom-v1"]);
   });
+
+  it("commits an unlisted prefix model ID (gpt-4 alongside gpt-4o) in Edit mode without Enter", async () => {
+    renderEditDialog({ models: ["gpt-4o"] });
+    await screen.findByText("(2 available)");
+    const combobox = await screen.findByRole("combobox");
+    await userEvent.type(combobox, "gpt-4");
+
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o", "gpt-4"]);
+  });
+
+  it("commits an unlisted prefix model ID (gpt-4 alongside gpt-4o) in Add mode after picking a listed model", async () => {
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-valid");
+    await screen.findByText("(2 available)", {}, { timeout: DEBOUNCED_WAIT });
+
+    const combobox = screen.getByRole("combobox", { name: /Model ID/i });
+    await userEvent.click(combobox);
+    await userEvent.click(screen.getByRole("option", { name: "gpt-4o-mini" }));
+    await userEvent.type(combobox, "gpt-4");
+
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o-mini", "gpt-4"]);
+  });
+
+  it("commits an unlisted typed model ID on blur in Add mode with a listing present and enables Add provider", async () => {
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-valid");
+    await screen.findByText("(2 available)", {}, { timeout: DEBOUNCED_WAIT });
+
+    const combobox = screen.getByRole("combobox", { name: /Model ID/i });
+    await userEvent.type(combobox, "ft:gpt-4o:acme:only");
+    await userEvent.tab();
+
+    expect(screen.getByText("ft:gpt-4o:acme:only")).toBeInTheDocument();
+    const addBtn = screen.getByRole("button", { name: "Add provider" });
+    expect(addBtn).toBeEnabled();
+
+    await userEvent.click(addBtn);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["ft:gpt-4o:acme:only"]);
+  });
+
+  it("does not commit leftover search text after picking a listed option", async () => {
+    renderCreateDialog();
+    await userEvent.type(screen.getByLabelText(/API Key/i), "sk-valid");
+    await screen.findByText("(2 available)", {}, { timeout: DEBOUNCED_WAIT });
+
+    const combobox = screen.getByRole("combobox", { name: /Model ID/i });
+    await userEvent.type(combobox, "gpt-4");
+    await userEvent.click(screen.getByRole("option", { name: "gpt-4o-mini" }));
+    await userEvent.tab();
+
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    const { config } = updateMutate.mock.calls[0][0];
+    expect(config.models).toEqual(["gpt-4o-mini"]);
+  });
 });

@@ -380,6 +380,7 @@ const AddProviderDialog = ({
   const missingConnectedConfig =
     !isEditMode && name !== "custom" && connectedNames.includes(name);
   const [modelInput, setModelInput] = useState("");
+  const [pickedDuringInput, setPickedDuringInput] = useState(false);
   const [showAllModelChips, setShowAllModelChips] = useState(false);
   const [modelListMaxHeight, setModelListMaxHeight] = useState(null);
   const [modelListOpen, setModelListOpen] = useState(false);
@@ -591,6 +592,7 @@ const AddProviderDialog = ({
       // from the previous one. Saved credentials are never put into inputs.
       fetchSeqRef.current += 1;
       setModelInput("");
+      setPickedDuringInput(false);
       setShowAllModelChips(false);
       setModelOptions([]);
       setFetchError("");
@@ -852,6 +854,7 @@ const AddProviderDialog = ({
   const resetForm = () => {
     fetchSeqRef.current += 1;
     setModelInput("");
+    setPickedDuringInput(false);
     setShowAllModelChips(false);
     const defaultPreset = PROVIDER_PRESETS[addDefaultName];
     setName(addDefaultName);
@@ -953,6 +956,7 @@ const AddProviderDialog = ({
     if (!tokens.length) return;
     setModels((prev) => Array.from(new Set([...prev, ...tokens])));
     setModelInput("");
+    setPickedDuringInput(false);
   };
 
   // What the model rules below match on. The format rides along so the
@@ -1049,6 +1053,7 @@ const AddProviderDialog = ({
       setModels((prev) => Array.from(new Set([...prev, ...selectScope])));
     }
     setModelInput("");
+    setPickedDuringInput(false);
   };
 
   useLayoutEffect(() => {
@@ -1065,12 +1070,30 @@ const AddProviderDialog = ({
     setModelListMaxHeight(Math.max(spaceBelowField(), TWO_MODEL_ROWS_HEIGHT));
   }, [modelListOpen, models]);
 
+  // Pending typed text that is not an exact (case-insensitive) match to any
+  // listed option and was not left over from picking an option during this
+  // search. Using exact match (not substring filtering) ensures unlisted IDs
+  // that are prefixes/substrings of listed IDs (e.g. `gpt-4` alongside
+  // `gpt-4o`) are committed rather than silently dropped.
+  const pendingUnlistedModels = useMemo(() => {
+    const trimmed = modelInput.trim();
+    if (!trimmed || pickedDuringInput) return [];
+    const lowered = trimmed.toLowerCase();
+    const exactMatch = autocompleteOptions.some(
+      (option) => option.toLowerCase() === lowered,
+    );
+    return exactMatch ? [] : splitModelTokens(trimmed);
+  }, [modelInput, pickedDuringInput, autocompleteOptions]);
+
   // A model the provider never offered was typed in by hand, overriding an
   // empty listing: the azure and custom presets are probed with a plain
   // `{base_url}/models` a working endpoint need not serve, so an empty list
   // there is no proof the key is bad. Derived, so removing the chip re-arms
   // the gate.
-  const manualModels = models.some((m) => !offeredModels.current.has(m));
+  const manualModels =
+    models.some((m) => !offeredModels.current.has(m)) ||
+    (PROVIDER_MODEL_DISCOVERY_ENABLED &&
+      pendingUnlistedModels.some((m) => !offeredModels.current.has(m)));
 
   const validate = (timeoutSeconds) => {
     const newErrors = {};
@@ -1250,17 +1273,9 @@ const AddProviderDialog = ({
         config.conn_pool_size = saved.conn_pool_size;
     }
     // Commit a typed unlisted model ID (e.g. a fine-tune or deployment alias)
-    // when the user clicks Save without pressing Enter, while ignoring leftover
-    // search text that still matches listed options.
-    const pendingInput = modelInput.trim();
-    const pendingManualModels =
-      pendingInput &&
-      filterModelIds(autocompleteOptions, {
-        inputValue: pendingInput,
-        getOptionLabel: (option) => option,
-      }).length === 0
-        ? splitModelTokens(pendingInput)
-        : [];
+    // when the user clicks Save without pressing Enter, while ignoring exact
+    // matches to listed options and leftover search text after picking an option.
+    const pendingManualModels = pendingUnlistedModels;
     const modelsToSave =
       pendingManualModels.length > 0
         ? Array.from(new Set([...models, ...pendingManualModels]))
@@ -1268,6 +1283,7 @@ const AddProviderDialog = ({
     if (pendingManualModels.length > 0) {
       setModels(modelsToSave);
       setModelInput("");
+      setPickedDuringInput(false);
     }
     if (modelsToSave.length > 0) config.models = modelsToSave;
     if (timeoutSeconds !== null) config.default_timeout = timeoutSeconds;
@@ -1926,7 +1942,18 @@ const AddProviderDialog = ({
                 }
                 inputValue={modelInput}
                 onInputChange={(_, value, reason) => {
-                  if (reason !== "reset") setModelInput(value);
+                  if (reason !== "reset") {
+                    setPickedDuringInput(false);
+                    setModelInput(value);
+                  }
+                }}
+                onBlur={() => {
+                  if (
+                    PROVIDER_MODEL_DISCOVERY_ENABLED &&
+                    pendingUnlistedModels.length > 0
+                  ) {
+                    addManualModels(modelInput);
+                  }
                 }}
                 onKeyDown={(event) => {
                   const removesHiddenChip =
@@ -1961,8 +1988,12 @@ const AddProviderDialog = ({
                 options={autocompleteOptions}
                 value={models}
                 onChange={(_, val, reason) => {
+                  if (reason === "selectOption") {
+                    setPickedDuringInput(true);
+                  }
                   setModels(Array.from(new Set(normalizeModels(val))));
                   if (reason === "createOption" || reason === "blur") {
+                    setPickedDuringInput(false);
                     setModelInput("");
                   }
                 }}
@@ -2316,7 +2347,10 @@ const AddProviderDialog = ({
             modelsLoading ||
             savedModelsFailed ||
             typedKeyUnverified ||
-            (models.length === 0 && !keepsHeldBackModels)
+            (models.length === 0 &&
+              (!PROVIDER_MODEL_DISCOVERY_ENABLED ||
+                pendingUnlistedModels.length === 0) &&
+              !keepsHeldBackModels)
           }
         >
           {modelsLoading
