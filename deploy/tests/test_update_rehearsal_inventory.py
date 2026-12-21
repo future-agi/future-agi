@@ -460,7 +460,9 @@ class GitReadTests(unittest.TestCase):
         with self.assertRaisesRegex(
             AssertionError, "^unknown revision no-such-revision-for-this-test"
         ):
-            sources._read("no-such-revision-for-this-test", "README.md")
+            # Any path: the revision fails first. One git does not track keeps
+            # this test off the update CI's list of files its jobs read.
+            sources._read("no-such-revision-for-this-test", "no/such/file.md")
 
     def test_a_failing_read_names_git_s_own_error(self):
         real = subprocess.run
