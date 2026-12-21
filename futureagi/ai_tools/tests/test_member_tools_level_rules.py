@@ -27,6 +27,7 @@ def _pending_admin_invitee(tool_context):
         tool_context,
         target,
         level=Level.ADMIN,
+        seats=[(tool_context.workspace, Level.WORKSPACE_ADMIN)],
         invited_by=tool_context.user,
     )
     return target, invite
