@@ -52,6 +52,9 @@ VERIFY_LOCKED_VERSION_KEY = "held_back_locked_version_id"
 # A verify run's payload metadata key: how many of the lock's test split it left out
 # because a coding agent had read them before the lock.
 VERIFY_READ_LEFT_OUT_KEY = "held_back_read_left_out"
+# A verify run's payload metadata key: total held-back cases available before capping
+# to one run's execution cap, set only when the held-back set exceeded that cap.
+VERIFY_HELD_BACK_TOTAL_KEY = "held_back_total_cases"
 # A verify that ended in one of these may be followed by another of the same version;
 # the partial unique constraint on verify runs leaves them out too.
 VERIFY_RETRYABLE_STATES = (
@@ -403,6 +406,10 @@ CAUSE_WORDS = {
         "We couldn't connect your agent's tools to the test world. "
         "Your agent started and answered, so this isn't a start-up problem. "
         "Change the unbindable tools to a shape the world can bind, then build again."
+    ),
+    FailureCause.CAPABILITY_LOST: (
+        "Stopped — a capability this run needed was lost during the run, "
+        "not because of an agent failure. Run it again."
     ),
     # No guest text reaches the reader, so the next step is the reader's own.
     UNKNOWN_FAILURE_CAUSE: (
