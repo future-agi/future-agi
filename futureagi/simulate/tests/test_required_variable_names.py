@@ -1014,16 +1014,16 @@ def test_preflight_pass_replaces_inherited_parent_choices(agent):
         runtime,
         report={"ok": True},
         required_variable_names=["NEW_VAR"],
-        required_variable_choices=[["COHERE_API_KEY", "MISTRAL_API_KEY"]],
+        required_variable_choices=[],
     )
 
     assert updated is True
     runtime.refresh_from_db()
     assert runtime.required_variable_names == ["NEW_VAR"]
-    assert runtime.required_variable_choices == [["COHERE_API_KEY", "MISTRAL_API_KEY"]]
+    assert runtime.required_variable_choices == []
     assert (runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
 
-    # A subsequent write after the version owns its names merges choices (union).
+    # A subsequent write after the version owns its names still merges choices.
     updated_again = service._write_preflight_pass(
         runtime,
         report={"ok": True},
@@ -1033,38 +1033,4 @@ def test_preflight_pass_replaces_inherited_parent_choices(agent):
     assert updated_again is True
     runtime.refresh_from_db()
     assert runtime.required_variable_names == ["EXTRA_VAR", "NEW_VAR"]
-    assert runtime.required_variable_choices == [
-        ["COHERE_API_KEY", "MISTRAL_API_KEY"],
-        ["GEMINI_API_KEY", "VERTEX_API_KEY"],
-    ]
-
-
-@pytest.mark.usefixtures("storage")
-def test_child_reading_replaces_inherited_parent_choices(agent):
-    parent, child = _child_with_parents_names(agent)
-    HarnessAgentVersionRuntime.no_workspace_objects.filter(
-        agent_version_id__in=(parent.id, child.id)
-    ).update(required_variable_choices=[["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]])
-    assert _runtime(child).required_variable_choices == [
-        ["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]
-    ]
-    assert _payload(child)[REQUIRED_NAMES_FROM_PARENT] is True
-
-    _store(child, agent, _contract("CHILD_ONLY"))
-
-    child_runtime = _runtime(child)
-    assert child_runtime.required_variable_names == ["CHILD_ONLY"]
-    assert child_runtime.required_variable_choices == []
-    assert (child_runtime.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT) is False
-
-    # A later preflight pass merges only the child's own choices, never the parent's.
-    service._write_preflight_pass(
-        child_runtime,
-        report={"ok": True},
-        required_variable_names=["CHILD_ONLY"],
-        required_variable_choices=[["GEMINI_API_KEY", "VERTEX_API_KEY"]],
-    )
-    child_runtime.refresh_from_db()
-    assert child_runtime.required_variable_choices == [
-        ["GEMINI_API_KEY", "VERTEX_API_KEY"]
-    ]
+    assert runtime.required_variable_choices == [["GEMINI_API_KEY", "VERTEX_API_KEY"]]

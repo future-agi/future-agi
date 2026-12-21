@@ -2137,7 +2137,6 @@ def _store_required_names(
     """Write the names the reading says the agent needs onto its version, on the row the
     store step holds locked, so a run warns of each one that has no value."""
     from simulate.services.harness_agent_versions import (
-        REQUIRED_NAMES_FROM_PARENT,
         NoAnswer,
         merge_required_names,
         reading_required_names,
@@ -2146,12 +2145,7 @@ def _store_required_names(
     # Storing the document may have saved the payload (the prompt's own mark comes off),
     # so it is read again under the lock already held.
     locked.refresh_from_db(
-        fields=[
-            "agent_payload",
-            "required_variable_names",
-            "required_variable_choices",
-            "preflight_status",
-        ]
+        fields=["agent_payload", "required_variable_names", "preflight_status"]
     )
     names = reading_required_names(contract, locked.agent_payload or {})
     if isinstance(names, NoAnswer):
@@ -2162,25 +2156,16 @@ def _store_required_names(
             agent_version_id=str(locked.agent_version_id),
         )
         return
-    pending = locked.preflight_status == Status.PENDING
-    mark = (locked.agent_payload or {}).get(REQUIRED_NAMES_FROM_PARENT)
-    replacing_parent = (
-        locked.required_variable_names is None
-        or mark is True
-        or (mark is None and pending)
-    )
     required, own_payload = merge_required_names(
         locked.required_variable_names,
         locked.agent_payload,
         names,
-        pending=pending,
+        pending=locked.preflight_status == Status.PENDING,
     )
     changes: dict[str, Any] = {
         "required_variable_names": required,
         "updated_at": timezone.now(),
     }
-    if replacing_parent:
-        changes["required_variable_choices"] = []
     if own_payload is not None:
         changes["agent_payload"] = own_payload
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=locked.id).update(

@@ -263,11 +263,16 @@ def version_credential_names(runtime: HarnessAgentVersionRuntime) -> list[str]:
 def missing_required_names(runtime: HarnessAgentVersionRuntime | None) -> list[str]:
     """Names the reading lists as required that the version has no value for. None
     known (no reading's list) is none missing: not knowing is not a warning."""
-    if runtime is None or runtime.required_variable_names is None:
+    if runtime is None or getattr(runtime, "required_variable_names", None) is None:
         return []
     held = set(version_credential_names(runtime))
     return sorted(
-        set(filter_user_environment_names(runtime.required_variable_names)) - held
+        set(
+            filter_user_environment_names(
+                getattr(runtime, "required_variable_names", None) or []
+            )
+        )
+        - held
     )
 
 
@@ -6798,13 +6803,9 @@ def ensure_environment_agent(
         )
     checked_required = getattr(check, "required_variable_names", None)
     if runtime.preflight_status == Status.PENDING and checked_required is not None:
-        mark = (stored or {}).get(REQUIRED_NAMES_FROM_PARENT)
-        replacing_parent = (
-            runtime.required_variable_names is None or mark is True or mark is None
-        )
         # A reading may have listed names already: the check adds its own, never erases.
         required, own_payload = merge_required_names(
-            runtime.required_variable_names,
+            getattr(runtime, "required_variable_names", None),
             stored,
             checked_required,
             pending=True,
@@ -6813,12 +6814,9 @@ def ensure_environment_agent(
         if own_payload is not None:
             stored = own_payload
             finished["agent_payload"] = stored
-        if check.required_variable_choices or replacing_parent:
+        if check.required_variable_choices:
             finished["required_variable_choices"] = merged_choices(
-                runtime,
-                check.required_variable_choices or (),
-                required,
-                replace=replacing_parent,
+                runtime, check.required_variable_choices, required
             )
     HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
         **finished
