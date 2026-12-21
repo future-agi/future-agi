@@ -97,7 +97,11 @@ function TopicList({ anchorEl, projectId, explanation, onClose, onPick }) {
         </MenuItem>
       )}
       {showAll && <Divider />}
-      <ListSubheader>{lens.name || "Topics"}</ListSubheader>
+      <ListSubheader
+        sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+      >
+        {lens.name || "Topics"}
+      </ListSubheader>
       {topics.isPending && <MenuItem disabled>Loading topics</MenuItem>}
       {topics.isError && (
         <MenuItem disabled>Couldn&apos;t load topics</MenuItem>

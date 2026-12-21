@@ -161,10 +161,28 @@ export function AttributePicker({
         inputProps={{ "aria-label": "Find an attribute" }}
       />
       <Box sx={{ maxHeight: 280, overflowY: "auto", mt: 0.5 }}>
-        {suggested.length > 0 && <ListSubheader>Suggested</ListSubheader>}
+        {suggested.length > 0 && (
+          <ListSubheader
+            sx={{
+              typography: "s3",
+              lineHeight: "25px",
+              color: "text.secondary",
+            }}
+          >
+            Suggested
+          </ListSubheader>
+        )}
         {suggested.map(row)}
         {suggested.length > 0 && rest.length > 0 && (
-          <ListSubheader>All</ListSubheader>
+          <ListSubheader
+            sx={{
+              typography: "s3",
+              lineHeight: "25px",
+              color: "text.secondary",
+            }}
+          >
+            All
+          </ListSubheader>
         )}
         {rest.map(row)}
         {!suggested.length && !rest.length && (

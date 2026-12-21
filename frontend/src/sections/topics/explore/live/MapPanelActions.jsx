@@ -147,7 +147,12 @@ export function PickMenu({
     ));
     if (!section.title) return items;
     const head = (
-      <ListSubheader key={`h:${section.title}`}>{section.title}</ListSubheader>
+      <ListSubheader
+        key={`h:${section.title}`}
+        sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+      >
+        {section.title}
+      </ListSubheader>
     );
     return [head, ...items];
   });

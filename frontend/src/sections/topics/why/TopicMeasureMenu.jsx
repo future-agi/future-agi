@@ -82,7 +82,14 @@ function TopicMeasureList({
       group = option.group;
       if (group) {
         items.push(
-          <ListSubheader key={`group-${option.groupId || group}`}>
+          <ListSubheader
+            key={`group-${option.groupId || group}`}
+            sx={{
+              typography: "s3",
+              lineHeight: "25px",
+              color: "text.secondary",
+            }}
+          >
             {/* The design heads the built-in numbers "Measures". */}
             {option.groupId === BUILT_IN ? MEASURES_GROUP : group}
           </ListSubheader>,
@@ -129,7 +136,16 @@ function TopicMeasureList({
         !query &&
         !isText(metric.run_id) &&
         !options.some((option) => option.groupId === "evals") && [
-          <ListSubheader key="evals-group">Evals</ListSubheader>,
+          <ListSubheader
+            key="evals-group"
+            sx={{
+              typography: "s3",
+              lineHeight: "25px",
+              color: "text.secondary",
+            }}
+          >
+            Evals
+          </ListSubheader>,
           <MenuItem
             key="evals-none"
             disabled
@@ -139,7 +155,13 @@ function TopicMeasureList({
           </MenuItem>,
         ]}
       {/* The project's recent Ask questions, explained over these days. */}
-      {questions.length > 0 && <ListSubheader>Ask questions</ListSubheader>}
+      {questions.length > 0 && (
+        <ListSubheader
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+        >
+          Ask questions
+        </ListSubheader>
+      )}
       {questions.map((option) => (
         <MenuItem
           key={option.id}

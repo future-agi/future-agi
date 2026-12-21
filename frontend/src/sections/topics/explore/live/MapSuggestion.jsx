@@ -149,9 +149,21 @@ function MergeMenu({ anchor, suggested, topics, unit, onPick, onClose }) {
           inputProps={{ "aria-label": "Find a topic" }}
         />
       </Box>
-      {suggested && !query && <ListSubheader>Suggested</ListSubheader>}
+      {suggested && !query && (
+        <ListSubheader
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+        >
+          Suggested
+        </ListSubheader>
+      )}
       {suggested && !query && row(suggested)}
-      {!query && <ListSubheader>All topics</ListSubheader>}
+      {!query && (
+        <ListSubheader
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+        >
+          All topics
+        </ListSubheader>
+      )}
       {shown.map(row)}
     </Menu>
   );

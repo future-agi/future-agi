@@ -117,7 +117,7 @@ function Bar({ list, filtered }) {
             icon={<Iconify icon="solar:hashtag-square-linear" width={13} />}
             label={`Topic is ${name}`}
             onDelete={clear}
-            sx={{ maxWidth: 360 }}
+            sx={{ maxWidth: 360, "& .MuiChip-deleteIcon": { ml: 0.25 } }}
           />
         ) : (
           <Typography variant="s1" color="text.secondary">

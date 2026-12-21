@@ -206,7 +206,15 @@ export default function TopicColumnHeader({ displayName, projectId, lenses }) {
         >
           {groups.flatMap(({ lens, topics, failed }) => {
             const rows = [
-              <ListSubheader key={`lens-${lens.id}`} disableSticky>
+              <ListSubheader
+                key={`lens-${lens.id}`}
+                disableSticky
+                sx={{
+                  typography: "s3",
+                  lineHeight: "25px",
+                  color: "text.secondary",
+                }}
+              >
                 {lens.name || lens.id}
               </ListSubheader>,
             ];

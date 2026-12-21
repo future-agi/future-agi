@@ -1218,7 +1218,11 @@ export default function CategoryExplorer({
           sx={{
             mt: 2,
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fill, minmax(118px, 1fr))",
+            gridTemplateColumns: {
+              xs: "repeat(3, minmax(0, 1fr))",
+              md: "repeat(4, minmax(0, 1fr))",
+              lg: "repeat(6, minmax(0, 1fr))",
+            },
             gap: 1,
           }}
         >

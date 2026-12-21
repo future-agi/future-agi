@@ -262,10 +262,30 @@ function MergeMenu({ anchor, item, topics, loading, onPick, onClose }) {
         inputProps={{ "aria-label": "Find a topic" }}
       />
       <List dense sx={{ maxHeight: 300, overflowY: "auto" }}>
-        {suggested && <ListSubheader disableSticky>Suggested</ListSubheader>}
+        {suggested && (
+          <ListSubheader
+            disableSticky
+            sx={{
+              typography: "s3",
+              lineHeight: "25px",
+              color: "text.secondary",
+            }}
+          >
+            Suggested
+          </ListSubheader>
+        )}
         {suggested && row(suggested)}
         {suggested && (others.length > 0 || loading) && (
-          <ListSubheader disableSticky>All topics</ListSubheader>
+          <ListSubheader
+            disableSticky
+            sx={{
+              typography: "s3",
+              lineHeight: "25px",
+              color: "text.secondary",
+            }}
+          >
+            All topics
+          </ListSubheader>
         )}
         {others.map(row)}
         {loading && !others.length && (

@@ -177,6 +177,7 @@ function CategoryChips({
               <Iconify icon="solar:close-linear" width={11} />
             </Box>
           }
+          sx={{ "& .MuiChip-deleteIcon": { ml: 0.25 } }}
         />
       ))}
       {categories.length < maxCategories && (

@@ -542,7 +542,7 @@ export default function NewGroupingDrawer({
                   key={`pick-${i}`}
                   data-testid="pick-pending"
                   variant="rounded"
-                  height={38}
+                  height={30}
                   sx={{ borderRadius: "8px" }}
                 />
               ))}

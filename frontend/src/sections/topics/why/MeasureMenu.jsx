@@ -103,12 +103,20 @@ function MeasureList({ anchorEl, projectId, explanation, onClose, onPick }) {
       MenuListProps={{ "aria-label": MEASURE_MENU_TITLE }}
     >
       <MenuSearch value={query} onChange={setQuery} label="Search numbers..." />
-      <ListSubheader>Measures</ListSubheader>
+      <ListSubheader
+        sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+      >
+        Measures
+      </ListSubheader>
       {systems.map((measure) => item(measure))}
       {query && systems.length === 0 && (
         <MenuItem disabled>No measures match</MenuItem>
       )}
-      <ListSubheader>Evals</ListSubheader>
+      <ListSubheader
+        sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+      >
+        Evals
+      </ListSubheader>
       {evals.isPending && <MenuItem disabled>Loading evals</MenuItem>}
       {evals.isError && !kept && (
         <MenuItem disabled>Couldn&apos;t load evals</MenuItem>
@@ -134,7 +142,13 @@ function MeasureList({ anchorEl, projectId, explanation, onClose, onPick }) {
         </MenuItem>
       )}
       {/* The project's recent Ask questions, explained over these days. */}
-      {questions.length > 0 && <ListSubheader>Ask questions</ListSubheader>}
+      {questions.length > 0 && (
+        <ListSubheader
+          sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+        >
+          Ask questions
+        </ListSubheader>
+      )}
       {questions.map((measure) => (
         <MenuItem
           key={measure.id}

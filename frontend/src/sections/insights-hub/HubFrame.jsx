@@ -679,6 +679,19 @@ function ProjectPicker({ projectId, activeTab, onChange }) {
         width: { xs: "min(45vw, 200px)", sm: 200 },
         "& .MuiInputBase-root": { minHeight: 30 },
       }}
+      slotProps={{
+        paper: {
+          sx: {
+            "& .MuiAutocomplete-groupLabel": {
+              typography: "s3",
+              fontWeight: 500,
+              color: "text.tertiary",
+              lineHeight: "28px",
+              px: 1.5,
+            },
+          },
+        },
+      }}
     />
   );
 }

@@ -12,9 +12,9 @@ export const ZOOM_ALL = 2.5;
 export const ZOOM_PARTS = 4;
 const PAD = 3;
 const EDGE = 4;
-const NAME_PX = 6.8;
-const COUNT_PX = 6.2;
-const HEIGHT = 18;
+const NAME_PX = 6.1;
+const COUNT_PX = 5.6;
+const HEIGHT = 16;
 // How far out a label moves from its halo: near first, then further for
 // a label that must show, then over the crowd on a leader.
 const NEAR_GAPS = [10, 26, 46, 70];

@@ -1577,6 +1577,7 @@ function HurtView({ data, items, open, pairs, explain, sessionsOf, units }) {
       />
       <ColumnHeads
         columns={HURT_COLUMNS}
+        trailing={explain ? actionColumn : undefined}
         labels={[
           "",
           short ? "How often it happens" : "0–100%",
@@ -1685,17 +1686,21 @@ function HurtView({ data, items, open, pairs, explain, sessionsOf, units }) {
                   </Box>
                 </ButtonBase>
               </RowTip>
-              {explain && item.topic_id && !item.weak && (
-                <Button
-                  size="small"
-                  color="inherit"
-                  className="row-action"
-                  onClick={() => explain(item, group)}
-                  aria-label={`Explain in Reports: why is ${item.name} worse on ${group}`}
-                  sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
-                >
-                  Explain in Reports
-                </Button>
+              {explain && (
+                <Box sx={actionColumn}>
+                  {item.topic_id && !item.weak && (
+                    <Button
+                      size="small"
+                      color="inherit"
+                      className="row-action"
+                      onClick={() => explain(item, group)}
+                      aria-label={`Explain in Reports: why is ${item.name} worse on ${group}`}
+                      sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                    >
+                      Explain in Reports
+                    </Button>
+                  )}
+                </Box>
               )}
             </Box>
           );
@@ -2460,6 +2465,7 @@ function SilentView({
       />
       <ColumnHeads
         columns={SILENT_COLUMNS}
+        trailing={ask ? actionColumn : undefined}
         labels={["", { text: "Errors", align: "right" }, signal, ""]}
       />
       <Box sx={fadeOthers}>
@@ -2483,6 +2489,7 @@ function SilentView({
           const askable = ask && item.topic_id && !item.expected;
           const cell = {
             minWidth: 0,
+            typography: "s1",
             borderRadius: "4px",
             "&.Mui-focusVisible": {
               outline: "2px solid",

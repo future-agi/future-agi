@@ -351,7 +351,7 @@ function subtopicLabels(group) {
       r: group.radius,
       ring: true,
       w: labelWidth(sub.name, formatCount(count)),
-      h: 18,
+      h: 16,
       priority: 70,
     });
   }
@@ -385,7 +385,7 @@ function partLabels(group, frame) {
       y,
       r: 6,
       w: labelWidth(part.name, formatCount(count)),
-      h: 18,
+      h: 16,
       keep: inFrame,
       priority: 55,
     });
@@ -477,7 +477,7 @@ export function labelCandidates({
         r: group.radius,
         ring: callout || Boolean(whole) || id === selected,
         w,
-        h: callout ? 20 : 18,
+        h: callout ? 18 : 16,
         remember: true,
         // The biggest groups under the cap are always named while in view:
         // crowded, the label moves out on a leader rather than going
@@ -508,7 +508,7 @@ export function labelCandidates({
         r: ring.r,
         ring: true,
         w: labelWidth(ring.lobe.name, formatCount(size)) + 12,
-        h: 18,
+        h: 16,
         priority: 75,
       });
     }

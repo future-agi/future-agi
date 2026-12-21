@@ -326,7 +326,11 @@ function ReleaseList({
           )}
         </MenuItem>
       )}
-      <ListSubheader>Before a release</ListSubheader>
+      <ListSubheader
+        sx={{ typography: "s3", lineHeight: "25px", color: "text.secondary" }}
+      >
+        Before a release
+      </ListSubheader>
       {query.isPending && <MenuItem disabled>Loading releases</MenuItem>}
       {query.isError && (
         <MenuItem disabled>Couldn&apos;t load releases</MenuItem>

@@ -250,7 +250,7 @@ function MiniChart({ topic, measure, units, tone, range, expected = [] }) {
     setHover(Math.min(days.length - 1, Math.max(0, i)));
   };
   return (
-    <Box sx={{ position: "relative", pl: axis ? 3.5 : 0 }}>
+    <Box sx={{ position: "relative", pl: axis ? "28px" : 0 }}>
       <Tooltip
         open={hover !== null}
         followCursor
