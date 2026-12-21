@@ -194,7 +194,7 @@ function CategoryChips({
           }}
           onBlur={add}
           inputProps={{ "aria-label": "Add a label", maxLength: 200 }}
-          sx={{ width: 200, "& .MuiInputBase-input": { py: 0.5 } }}
+          sx={{ width: 200, "& .MuiInputBase-input": { py: 0.25 } }}
         />
       )}
       <Tooltip
