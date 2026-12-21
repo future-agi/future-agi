@@ -113,7 +113,7 @@ export default function BuilderEditCommands({
               <Stack direction="row" alignItems="flex-start" spacing={1.25}>
                 <Iconify
                   icon="solar:lock-keyhole-minimalistic-linear"
-                  width={14}
+                  width={13}
                   sx={{ color: "text.tertiary", mt: "3px", flexShrink: 0 }}
                 />
                 <Box sx={{ flex: 1, minWidth: 0 }}>
@@ -182,7 +182,7 @@ export default function BuilderEditCommands({
                       >
                         <Iconify
                           icon="solar:chat-round-line-linear"
-                          width={13}
+                          width={12}
                           sx={{ color: "inherit", flexShrink: 0 }}
                         />
                         <Typography
@@ -199,7 +199,7 @@ export default function BuilderEditCommands({
                         </Typography>
                         <Iconify
                           icon="solar:arrow-right-linear"
-                          width={13}
+                          width={12}
                           sx={{ color: "inherit", flexShrink: 0 }}
                         />
                       </ButtonBase>
@@ -227,7 +227,7 @@ export default function BuilderEditCommands({
                               ? "solar:check-circle-linear"
                               : "solar:copy-linear"
                           }
-                          width={14}
+                          width={13}
                         />
                       </IconButton>
                     </Tooltip>
@@ -253,7 +253,7 @@ export default function BuilderEditCommands({
       >
         <Iconify
           icon="solar:shield-check-linear"
-          width={16}
+          width={14}
           sx={{ color: "primary.main", flexShrink: 0, mt: "1px" }}
         />
         <Typography sx={{ typography: "s3", color: "text.secondary" }}>

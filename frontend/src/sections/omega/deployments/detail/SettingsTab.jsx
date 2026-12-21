@@ -29,7 +29,7 @@ import { isBusy, liveRevisionOf } from "../lib/format";
 import { deploymentsPath, newDeploymentPath } from "../lib/links";
 import { Card } from "./OverviewTab";
 
-const mono = { fontFamily: "monospace", fontSize: 13 };
+const mono = { fontFamily: "monospace", fontSize: 12 };
 function VariablesCard({ deployment }) {
   const navigate = useNavigate();
   const noDowntime = useOmegaPart(OMEGA_PART.DEPLOY_NO_DOWNTIME);

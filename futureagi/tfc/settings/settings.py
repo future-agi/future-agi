@@ -237,14 +237,15 @@ ALLOWED_HOSTS = _split_env("ALLOWED_HOSTS", "*")
 RL_API_HOSTS = parse_rl_api_hosts(_split_env("RL_API_HOSTS"))
 
 # ── CORS (django-cors-headers) ────────────────────────────────────────────
-# Keep CORS_ALLOW_ALL_ORIGINS off when CORS_ALLOW_CREDENTIALS is enabled.
-# When neither CORS_ALLOWED_ORIGINS nor CORS_ALLOWED_ORIGIN_REGEXES is set,
-# default allowed origins are derived from the configured app/API URLs below.
-_cors_origins = [
-    origin for origin in _split_env("CORS_ALLOWED_ORIGINS") if origin and origin != "*"
-]
-CORS_ALLOW_ALL_ORIGINS = False
-CORS_ALLOWED_ORIGINS = _cors_origins
+# Provisional until the app URLs are known: explicit CORS_ALLOWED_ORIGINS
+# turn allow-all off here; the final policy (tfc.utils.cors_defaults) is
+# resolved after FRONTEND_BASE_URL below.
+_cors_origins = _split_env("CORS_ALLOWED_ORIGINS")
+if _cors_origins:
+    CORS_ALLOW_ALL_ORIGINS = False
+    CORS_ALLOWED_ORIGINS = _cors_origins
+else:
+    CORS_ALLOW_ALL_ORIGINS = True
 # Legacy alias (django-cors-headers pre-4.0)
 CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
 
@@ -2483,68 +2484,19 @@ APP_BASE_URL = _app_base_url(APP_URL, _APP_URL_SCHEME, _ssl)
 # page): FRONTEND_URL when set, else APP_BASE_URL. Empty when neither is set.
 FRONTEND_BASE_URL = (os.getenv("FRONTEND_URL", "").strip() or APP_BASE_URL).rstrip("/")
 
-_LOCAL_DEV_CORS_ORIGINS = (
-    "http://localhost:3000",
-    "http://localhost:5173",
-    "http://localhost:3031",
-    "http://127.0.0.1:3000",
-    "http://127.0.0.1:5173",
-    "http://127.0.0.1:3031",
+# CORS: explicit origins, else the UI's own origins once it has a public URL,
+# else any origin (see tfc.utils.cors_defaults for why).
+from tfc.utils.cors_defaults import resolve_cors_policy  # noqa: E402
+
+CORS_ALLOW_ALL_ORIGINS, CORS_ALLOWED_ORIGINS = resolve_cors_policy(
+    explicit_origins=_split_env("CORS_ALLOWED_ORIGINS"),
+    origin_regexes=CORS_ALLOWED_ORIGIN_REGEXES,
+    app_base_url=APP_BASE_URL,
+    frontend_base_url=FRONTEND_BASE_URL,
+    base_url=BASE_URL,
+    is_local=_is_local or DEBUG,
 )
-
-
-def _normalize_cors_origin(raw: str | None) -> str | None:
-    text = (raw or "").strip()
-    if not text:
-        return None
-    parsed = urlsplit(text)
-    scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https") or not parsed.hostname:
-        return None
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-    hostname = parsed.hostname
-    if ":" in hostname:
-        host = f"[{hostname.lower()}]"
-    else:
-        try:
-            host = hostname.encode("idna").decode("ascii").lower()
-        except UnicodeError:
-            return None
-    default_port = 443 if scheme == "https" else 80
-    if port is None or port == default_port:
-        return f"{scheme}://{host}"
-    return f"{scheme}://{host}:{port}"
-
-
-def _default_cors_allowed_origins(
-    *,
-    app_base_url: str | None,
-    frontend_base_url: str | None,
-    base_url: str | None,
-    is_local: bool,
-) -> list[str]:
-    candidates: list[str] = []
-    for raw in (frontend_base_url, app_base_url, base_url):
-        origin = _normalize_cors_origin(raw)
-        if origin and origin not in candidates:
-            candidates.append(origin)
-    if is_local:
-        for origin in _LOCAL_DEV_CORS_ORIGINS:
-            if origin not in candidates:
-                candidates.append(origin)
-    return candidates
-
-
-if not CORS_ALLOWED_ORIGINS and not CORS_ALLOWED_ORIGIN_REGEXES:
-    CORS_ALLOWED_ORIGINS = _default_cors_allowed_origins(
-        app_base_url=APP_BASE_URL,
-        frontend_base_url=FRONTEND_BASE_URL,
-        base_url=BASE_URL,
-        is_local=_is_local or DEBUG,
-    )
+CORS_ORIGIN_ALLOW_ALL = CORS_ALLOW_ALL_ORIGINS
 
 # Where SSO sends the browser back to the UI.
 default_next_url = f"{APP_BASE_URL}/dashboard/develop"

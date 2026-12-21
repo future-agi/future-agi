@@ -199,13 +199,22 @@ function TierCard({
           : "Everything in Free, with no usage caps. Pay only for what you use beyond the free allowance."}
       </Typography>
 
-      {!isCurrent && (
+      {!isCurrent && isFree && (
         <Button
-          variant={isFree ? "outlined" : "contained"}
+          variant="outlined"
           fullWidth
           onClick={() => onUpgrade(tier.key)}
         >
-          {isFree ? "Switch to Developer" : "Upgrade to PAYG"}
+          Switch to Developer
+        </Button>
+      )}
+      {!isCurrent && !isFree && (
+        <Button
+          variant="contained"
+          fullWidth
+          onClick={() => onUpgrade(tier.key)}
+        >
+          Upgrade to PAYG
         </Button>
       )}
       {isCurrent && (
@@ -473,7 +482,7 @@ function AddonCard({
             bgcolor: "action.hover",
           }}
         >
-          <Iconify icon={iconName} width={20} sx={{ color: "primary.main" }} />
+          <Iconify icon={iconName} width={18} sx={{ color: "primary.main" }} />
         </Box>
         <Box>
           <Typography variant="subtitle1" fontWeight={600}>
@@ -660,7 +669,7 @@ function BooleanFeatureList({ features, isRemove }) {
           <ListItemIcon sx={{ minWidth: 28 }}>
             <Iconify
               icon={isRemove ? "solar:close-linear" : "solar:check-linear"}
-              width={16}
+              width={14}
               sx={{ color: isRemove ? "error.main" : "success.main" }}
             />
           </ListItemIcon>
@@ -1012,7 +1021,7 @@ function FeatureMatrix({ plansData, pricingV2, isAnnual = false }) {
                         <TableCell key={p} align="center">
                           <Iconify
                             icon="solar:check-linear"
-                            width={20}
+                            width={18}
                             sx={{ color: "success.main" }}
                           />
                         </TableCell>
@@ -1053,13 +1062,13 @@ function FeatureMatrix({ plansData, pricingV2, isAnnual = false }) {
                           {has ? (
                             <Iconify
                               icon="solar:check-linear"
-                              width={20}
+                              width={18}
                               sx={{ color: "success.main" }}
                             />
                           ) : (
                             <Iconify
                               icon="solar:close-linear"
-                              width={16}
+                              width={14}
                               sx={{ color: "error.main", opacity: 0.7 }}
                             />
                           )}
@@ -1073,13 +1082,13 @@ function FeatureMatrix({ plansData, pricingV2, isAnnual = false }) {
                           {val ? (
                             <Iconify
                               icon="solar:check-linear"
-                              width={20}
+                              width={18}
                               sx={{ color: "success.main" }}
                             />
                           ) : (
                             <Iconify
                               icon="solar:close-linear"
-                              width={16}
+                              width={14}
                               sx={{ color: "error.main", opacity: 0.7 }}
                             />
                           )}
@@ -1698,7 +1707,7 @@ export default function PricingPage() {
             <Stack direction="row" alignItems="center" spacing={2}>
               <Iconify
                 icon="solar:stars-minimalistic-linear"
-                width={28}
+                width={25}
                 sx={{ color: "info.main" }}
               />
               <Box>
@@ -1762,7 +1771,7 @@ export default function PricingPage() {
                                     ? "solar:check-linear"
                                     : "solar:close-linear"
                                 }
-                                width={20}
+                                width={18}
                                 sx={{
                                   color: v ? "success.main" : "error.main",
                                 }}
@@ -1886,7 +1895,7 @@ export default function PricingPage() {
             <Stack direction="row" alignItems="center" spacing={2}>
               <Iconify
                 icon="solar:check-circle-bold"
-                width={24}
+                width={22}
                 sx={{ color: "success.main" }}
               />
               <Box>
@@ -2452,7 +2461,7 @@ export default function PricingPage() {
             aria-label="Close usage rates"
             onClick={() => setRatesDrawerOpen(false)}
           >
-            <Iconify icon="solar:close-linear" width={20} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
         <TableContainer

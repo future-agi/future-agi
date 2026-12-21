@@ -314,7 +314,7 @@ export default function IntegrationsList() {
           <Box display="flex" alignItems="center" gap={theme.spacing(2)}>
             <Iconify
               icon="solar:chart-2-linear"
-              width={20}
+              width={18}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
             <Box flex={1} minWidth={0}>
@@ -417,8 +417,8 @@ export default function IntegrationsList() {
                 {!settled(platform.id) && (
                   <Iconify
                     icon="solar:alt-arrow-right-linear"
-                    width={16}
-                    height={16}
+                    width={14}
+                    height={14}
                     sx={{ color: "text.disabled" }}
                   />
                 )}

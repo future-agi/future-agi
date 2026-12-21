@@ -373,7 +373,7 @@ export default function ParityCheckStep({
               variant="outlined"
               disabled={checking || fixing}
               onClick={onRerunCheck}
-              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
               sx={{ color: "text.primary", borderColor: "divider" }}
             >
               Re-run check
@@ -404,7 +404,7 @@ export default function ParityCheckStep({
               variant="outlined"
               disabled={checking || fixing}
               onClick={onRerunCheck}
-              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={13} />}
               sx={{ color: "text.primary", borderColor: "divider" }}
             >
               {checking ? "Checking…" : "Re-run check"}
@@ -496,7 +496,7 @@ export default function ParityCheckStep({
                             >
                               <Iconify
                                 icon="solar:close-circle-linear"
-                                width={16}
+                                width={14}
                                 sx={{
                                   color: "status.danger.fg",
                                   flexShrink: 0,
@@ -527,7 +527,7 @@ export default function ParityCheckStep({
                             >
                               <Iconify
                                 icon="solar:check-circle-linear"
-                                width={16}
+                                width={14}
                                 sx={{
                                   color: "status.success.fg",
                                   display: "block",

@@ -44,7 +44,7 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     // pipeline are counted (r7_limits_routes_test.go proves each).
     expect(
       screen.getByText(
-        /These limits count chat completions, completions, Responses, Anthropic Messages and Gemini \(\/v1beta\) requests/,
+        /These limits count chat completions, completions, embeddings \(\/v1\/embeddings\), Responses, Anthropic Messages and Gemini \(\/v1beta\) requests/,
       ),
     ).toBeInTheDocument();
     // The relayed Deepgram and Cartesia speech sessions are counted, one
@@ -65,9 +65,13 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Embeddings \(\/v1\/embeddings\), images, audio \(\/v1\/audio\), rerank, search, OCR, Assistants, video, realtime and scheduled requests are not counted or limited by this section/,
+        /Images, audio \(\/v1\/audio\), rerank, search, OCR, Assistants, video, realtime and scheduled requests are not counted or limited by this section/,
       ),
     ).toBeInTheDocument();
+    // Embeddings are counted for RPM and TPM (r7_limits_routes_test.go).
+    expect(
+      screen.queryByText(/Embeddings \(\/v1\/embeddings\), images/),
+    ).toBeNull();
     // The old copy claimed every request of the organization.
     expect(
       screen.queryByText(/All of this organization's requests/),
@@ -82,17 +86,17 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
 
     expect(
       screen.getByText(
-        /This organization's chat, completions, Responses, Messages and Gemini requests, from every key, counted together/,
+        /This organization's chat, completions, embeddings, Responses, Messages and Gemini requests, from every key, counted together/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Tokens \(prompt and completion\) of this organization's chat, completions, Responses, Messages and Gemini requests, counted together/,
+        /Tokens \(prompt and completion\) of this organization's chat, completions, embeddings, Responses, Messages and Gemini requests, counted together/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Each API key's chat, completions, Responses, Messages and Gemini requests, counted separately/,
+        /Each API key's chat, completions, embeddings, Responses, Messages and Gemini requests, counted separately/,
       ),
     ).toBeInTheDocument();
     expect(
@@ -100,12 +104,12 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Each API key's tokens on chat, completions, Responses, Messages and Gemini requests, counted separately/,
+        /Each API key's tokens on chat, completions, embeddings, Responses, Messages and Gemini requests, counted separately/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Each model's chat, completions, Responses, Messages and Gemini requests from every key of the organization, counted separately by the model name the request sends/,
+        /Each model's chat, completions, embeddings, Responses, Messages and Gemini requests from every key of the organization, counted separately by the model name the request sends/,
       ),
     ).toBeInTheDocument();
   });
@@ -118,21 +122,28 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
         /Each end user's requests from every key of the organization, counted separately/,
       ),
     ).toBeInTheDocument();
+    // The header names the user on every counted route, Messages and Gemini
+    // included (r7_limits_routes_test.go TestR7RoutesPerUserRPM).
     expect(
       screen.getByText(
-        /On chat completions the user is x-agentcc-user-id \(or metadata\.agent\.user_id\), else the body's user field/,
+        /On every counted route the user is the x-agentcc-user-id or x-agentcc-user header \(or metadata\.agent\.user_id\)/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /on completions and Responses it is the body's user field/,
+        /without one, chat completions, completions, embeddings and Responses use the body's user field/,
       ),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Anthropic Messages and Gemini requests, and a request that names no user, are not limited by this field/,
+        /A request that names no user is not limited by this field/,
       ),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        /Anthropic Messages and Gemini requests, and a request/,
+      ),
+    ).toBeNull();
     // The old helper named only the header; the R7 helper claimed the header
     // on every route.
     expect(screen.queryByText("Per x-agentcc-user-id limit")).toBeNull();
@@ -142,16 +153,29 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
   it("says how tokens are counted and how a refusal reads", () => {
     render(<RateLimitingConfigTab rateLimiting={enabled} onChange={vi.fn()} />);
 
+    // Strict admission: the estimate must fit before the request runs.
     expect(
       screen.getByText(
+        /A request is let through only when that estimate fits in what is left of this minute's token limit/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(
         /A request is let through while this minute's tokens are under the limit/,
+      ),
+    ).toBeNull();
+    // A request whose estimate alone is over a token limit is refused for
+    // good, with no Retry-After (multiscope strict TPM tests).
+    expect(
+      screen.getByText(
+        /A request whose estimate alone is larger than a token limit can never fit: it is refused at once, with no Retry-After, and retrying it does not help/,
       ),
     ).toBeInTheDocument();
     // The refusal's shape depends on the route's API
     // (r7_limits_routes_test.go checks both).
     expect(
       screen.getByText(
-        /on chat completions, completions and Responses it is rate_limit_exceeded naming the field that refused it, with Retry-After/,
+        /on chat completions, completions, embeddings and Responses it is rate_limit_exceeded naming the field that refused it, with Retry-After/,
       ),
     ).toBeInTheDocument();
     expect(
@@ -235,5 +259,14 @@ describe("RateLimitingConfigTab (R7-LIMITS)", () => {
       target: { value: "9" },
     });
     expect(onChange).toHaveBeenLastCalledWith({ ...enabled, per_model_rpm: 9 });
+
+    fireEvent.change(
+      screen.getByLabelText("Output tokens assumed per request"),
+      { target: { value: "512" } },
+    );
+    expect(onChange).toHaveBeenLastCalledWith({
+      ...enabled,
+      default_output_tokens: 512,
+    });
   });
 });

@@ -112,7 +112,7 @@ export default function DesignBuildStrip({
               <ShimmerText sx={{ flex: 1, minWidth: 0 }}>{line}</ShimmerText>
             ) : (
               <>
-                <Iconify icon={icon} width={16} sx={{ color, flexShrink: 0 }} />
+                <Iconify icon={icon} width={14} sx={{ color, flexShrink: 0 }} />
                 <Typography sx={{ typography: "s1", flex: 1, minWidth: 0 }}>
                   {line}
                 </Typography>
@@ -153,7 +153,7 @@ export default function DesignBuildStrip({
               endIcon={
                 <Iconify
                   icon="solar:alt-arrow-down-linear"
-                  width={14}
+                  width={13}
                   sx={{
                     transform: open ? "rotate(180deg)" : "none",
                     transition: (t) => t.transitions.create("transform"),

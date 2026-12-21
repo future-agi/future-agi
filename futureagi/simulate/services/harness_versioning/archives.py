@@ -62,6 +62,7 @@ SEALED_FILES = frozenset(
         "generic-harness/action-certification.json",
         "generic-harness/repair-history.json",
         "generic-harness/setup-checks-passed.json",
+        "generic-harness/excluded-scenarios.json",
         "rl-serve.json",
     }
 )

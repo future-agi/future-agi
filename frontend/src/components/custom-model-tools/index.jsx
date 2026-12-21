@@ -81,8 +81,8 @@ const CustomModelTools = ({
           <SvgColor
             src="/assets/prompt/tools.svg"
             sx={{
-              height: "16px",
-              width: "16px",
+              height: "14px",
+              width: "14px",
               flexShrink: 0,
             }}
           />

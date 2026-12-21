@@ -62,7 +62,7 @@ export function ColumnChooser({ extra, onChange, evalOptions = [] }) {
   const toggle = (key) => onChange(extra.includes(key) ? extra.filter((value) => value !== key) : [...extra, key]);
   return (
     <>
-      <Button size="small" color="inherit" startIcon={<Iconify icon="solar:settings-linear" width={16} />} aria-haspopup="menu" aria-controls={anchor ? id : undefined} onClick={(event) => setAnchor(event.currentTarget)}>
+      <Button size="small" color="inherit" startIcon={<Iconify icon="solar:settings-linear" width={14} />} aria-haspopup="menu" aria-controls={anchor ? id : undefined} onClick={(event) => setAnchor(event.currentTarget)}>
         {COLUMNS_LABEL}
       </Button>
       <Menu id={id} anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
@@ -236,7 +236,7 @@ export default function LoadedByTable({ skill, rows = [], allVersions = [], prod
                 <TableRow {...rowLinkProps(primary)} aria-expanded={open} data-row="version" selected={group.version === viewingVersion}>
                   <TableCell>
                     <Stack direction="row" spacing={0.5} alignItems="center">
-                      <Iconify icon={open ? 'solar:alt-arrow-down-linear' : 'solar:alt-arrow-right-linear'} width={14} aria-hidden />
+                      <Iconify icon={open ? 'solar:alt-arrow-down-linear' : 'solar:alt-arrow-right-linear'} width={13} aria-hidden />
                       {group.agents.length > 0 && <Typography variant="s1" component="span">{plural(group.agents.length, 'agent')}</Typography>}
                     </Stack>
                   </TableCell>

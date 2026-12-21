@@ -569,7 +569,7 @@ export default function LeaderboardEditor({
                         ranks ? (
                           <Iconify
                             icon="solar:medal-ribbon-linear"
-                            width={14}
+                            width={13}
                           />
                         ) : undefined
                       }

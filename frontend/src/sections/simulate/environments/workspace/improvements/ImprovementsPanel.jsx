@@ -273,40 +273,101 @@ const columns = [
   },
 ];
 
-// Launches an Epoch from this environment's newest finished run when Run Epoch
-// is clicked on the Epochs tab. Only mounted while open so no extra query fires
-// on tab render. One drawer throughout: the setup takes over once the newest
-// run's launch options have loaded.
+function formatRunFinishTime(iso) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function formatBaselineRunOption(run) {
+  const runName = run?.number != null ? `Run ${run.number}` : "Run";
+  const finished = formatRunFinishTime(run?.finished_at);
+  const failed =
+    typeof run?.failed_count === "number" ? `${run.failed_count} failed` : null;
+  return [runName, run?.agent_version_label, finished, failed]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// Launches an Epoch from a chosen finished run (defaulting to the newest) when
+// Run Epoch is clicked on the Epochs tab. Only mounted while open so no extra
+// query fires on tab render. One drawer throughout: the setup takes over once
+// the selected run's launch options have loaded.
 function EnvRunEpochDrawer({ envId, onClose }) {
   const { data, isLoading, isError, error, refetch } = useVerifyOptions(
     envId,
     null,
     { enabled: true },
   );
-  const latestRunId = data?.baseline_runs?.[0]?.id ?? null;
-  const launch = useFixLaunchOptions(latestRunId);
-  const setupReady = latestRunId && (launch.options || launch.error);
+  const baselineRuns = data?.baseline_runs ?? [];
+  const [selectedRunId, setSelectedRunId] = useState(null);
+  const activeRunId =
+    (selectedRunId && baselineRuns.some((r) => r.id === selectedRunId)
+      ? selectedRunId
+      : baselineRuns[0]?.id) ?? null;
+  const launch = useFixLaunchOptions(activeRunId);
+  const setupReady = Boolean(activeRunId) && (launch.options || launch.error);
+  const runPicker =
+    baselineRuns.length > 0 ? (
+      <TextField
+        select
+        fullWidth
+        size="small"
+        label="Source run"
+        value={activeRunId ?? ""}
+        onChange={(e) => setSelectedRunId(e.target.value)}
+        data-testid="env-run-epoch-source-run"
+        sx={{
+          "& .MuiSelect-select": {
+            typography: "s2",
+            fontVariantNumeric: "tabular-nums",
+          },
+        }}
+      >
+        {baselineRuns.map((run) => (
+          <MenuItem
+            key={run.id}
+            value={run.id}
+            sx={{ typography: "s2", fontVariantNumeric: "tabular-nums" }}
+          >
+            {formatBaselineRunOption(run)}
+          </MenuItem>
+        ))}
+      </TextField>
+    ) : null;
+  const subtitle =
+    baselineRuns.length > 1
+      ? "Choose a finished run to start an Epoch from."
+      : "Starts from this environment's newest finished run.";
   return (
     <SideDrawer open onClose={onClose} width={640}>
       {setupReady ? (
         <LaunchFixSetup
           open
           envId={envId}
-          sourceRunId={latestRunId}
+          sourceRunId={activeRunId}
+          lead={runPicker}
           onClose={onClose}
         />
       ) : (
         <SetupFrame
           titleId="env-run-epoch-title"
           title="Run Epoch"
-          subtitle="Starts from this environment's newest finished run."
+          subtitle={subtitle}
           footer={
             <SetupFooter onCancel={onClose}>
               <RunEpochButton disabled />
             </SetupFooter>
           }
         >
-          {isLoading || latestRunId ? (
+          {runPicker ? <Box sx={{ mb: 2.5 }}>{runPicker}</Box> : null}
+          {isLoading || activeRunId ? (
             <ContentSkeleton variant="rows" rows={3} />
           ) : isError ? (
             <ErrorState
@@ -400,7 +461,7 @@ export default function ImprovementsPanel({ env }) {
               size="small"
               variant="outlined"
               disabled={!canRun}
-              startIcon={<Iconify icon="solar:play-linear" width={16} />}
+              startIcon={<Iconify icon="solar:play-linear" width={14} />}
               onClick={() => setLaunching(true)}
               data-testid="epochs-tab-run-epoch"
             >
@@ -413,7 +474,7 @@ export default function ImprovementsPanel({ env }) {
               variant="outlined"
               disabled={!canRun}
               startIcon={
-                <Iconify icon="solar:check-circle-linear" width={16} />
+                <Iconify icon="solar:check-circle-linear" width={14} />
               }
               onClick={() => setVerifying(true)}
               data-testid="epochs-tab-verify-change"

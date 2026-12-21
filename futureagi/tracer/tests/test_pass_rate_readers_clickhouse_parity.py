@@ -48,9 +48,10 @@ CREATE TABLE IF NOT EXISTS spans (
     project_id UUID,
     start_time DateTime64(3, 'UTC'),
     created_at DateTime64(3, 'UTC'),
-    is_deleted UInt8 DEFAULT 0
+    is_deleted UInt8 DEFAULT 0,
+    _version UInt64 DEFAULT 1
 )
-ENGINE = MergeTree()
+ENGINE = ReplacingMergeTree(_version, is_deleted)
 ORDER BY (project_id, start_time, id)
 """
 

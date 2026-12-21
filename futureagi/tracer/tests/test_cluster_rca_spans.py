@@ -13,26 +13,56 @@ Also pins the query-layer search contract for ``search_spans_in_traces``,
 - page-read failure maps to ``(None, None)``, distinct from a real empty page
   ``([], (0, 0))`` / ``([], 0)``;
 - shared text predicate including ``status_message`` across all three searches.
+
+And pins that every raw read other than the text searches resolves the
+ReplacingMergeTree like ``CHSpanReader._dedup_sql``: newest ``_version`` per
+span (``trace_id, id``) first, then ``is_deleted = 0`` and the
+status/session predicates on that version (the live proof is in
+``test_trajectory_surfaces_ch25``). The text searches keep the dev statement,
+with the text predicate in the scan.
 """
 
+import re
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
+from tracer.services.clickhouse import cluster_rca_spans
 from tracer.services.clickhouse.cluster_rca_spans import (
     _AGENT_SPAN_KEYS,
+    _LATEST_SPANS_KEY_COLS,
     _SEARCH_COUNT_EXECUTION_CAP_MS,
+    _SPAN_COLS,
+    _SPAN_STORED_COLS,
     _chspan_to_agent_dict,
     _execute_read,
+    _latest_spans,
+    aggregate_span_field,
+    aggregate_trace_field,
+    distinct_sessions,
+    error_messages_in_traces,
+    list_spans_in_traces,
     search_sessions_in_traces,
     search_spans_in_traces,
     search_trace_ids,
+    timeline_trace_counts,
+    trace_roots,
+    traces_in_session,
 )
+from tracer.services.clickhouse.v2 import trajectory_sql
 from tracer.services.clickhouse.v2.span_reader import CHSpan
 from tracer.services.clickhouse.v2.trajectory_hydration import (
     TrajectoryReadState,
     pinned_read_state,
 )
+
+# The tail of every newest-version subquery (``_latest_spans``).
+_DEDUP_TAIL = " ORDER BY _version DESC LIMIT 1 BY trace_id, id)"
+# The newest-version subquery's own read of spans: its column list always
+# ends with is_deleted. A bound subquery nested in its scope never does.
+_DEDUP_FROM = ", is_deleted FROM spans "
 
 
 def _sample_span() -> CHSpan:
@@ -404,7 +434,8 @@ def test_search_spans_traces_and_sessions_share_status_message_predicate():
 
     def _eval_sql(sql: str, params: dict, **kwargs) -> list:
         q = params["q"].lower()
-        checks_status = "status_message" in sql
+        # The predicate, not the projection (_SPAN_COLS names the column).
+        checks_status = "positionCaseInsensitive(status_message" in sql
         matched = (
             q in span["input"].lower()
             or q in span["output"].lower()
@@ -493,3 +524,183 @@ def test_search_sessions_resolves_session_at_trace_level_for_child_span_match():
         assert "positionCaseInsensitive(status_message" in inner
         assert "trace_session_id" not in inner
         assert "AND trace_session_id IS NOT NULL" in sql.split("WHERE trace_id IN (")[0]
+
+
+# --------------------------------------------------------------------------- #
+# Newest version first (CHSpanReader._dedup_sql semantics) at every raw read
+# --------------------------------------------------------------------------- #
+
+_PID = "proj-1"
+_TIDS = ["tr-1", "tr-2"]
+_RAW_READERS = {
+    "aggregate_span_field": lambda: aggregate_span_field(_PID, _TIDS, "span_tool_name"),
+    "aggregate_trace_field": lambda: aggregate_trace_field(_PID, _TIDS, "version"),
+    "distinct_sessions": lambda: distinct_sessions(_PID, _TIDS),
+    "error_messages_in_traces": lambda: error_messages_in_traces(_PID, _TIDS),
+    "list_spans_in_traces": lambda: list_spans_in_traces(_PID, _TIDS),
+    "timeline_trace_counts": lambda: timeline_trace_counts(_PID, _TIDS),
+    "trace_roots": lambda: trace_roots(_PID, _TIDS),
+    "traces_in_session": lambda: traces_in_session(_PID, "sess-1"),
+}
+# The text searches keep the dev statement: the text predicate in the scan.
+_SEARCH_READERS = {
+    "search_sessions_in_traces": lambda: search_sessions_in_traces(_PID, _TIDS, "429"),
+    "search_spans_in_traces": lambda: search_spans_in_traces(_PID, _TIDS, "429"),
+    "search_trace_ids": lambda: search_trace_ids(_PID, _TIDS, "429"),
+}
+# The scope of a dev search scan and of a logical one, each followed by the
+# text predicate: tombstones are dropped in the scan, before any predicate.
+_DEV_SEARCH_SCAN = (
+    "FROM spans PREWHERE project_id = %(pid)s AND is_deleted = 0 "
+    "AND trace_id IN %(tids)s WHERE "
+)
+_LOGICAL_SEARCH_SCAN = (
+    "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
+    "AND trace_id IN (SELECT rca_trace_id FROM rca_traces) AND ("
+)
+# traces_in_session bounds its dedup by the spans any version stamps with
+# the session (the rows the dev read touched), never by whole traces.
+_SESSION_DEDUP_SCOPE = (
+    "WHERE project_id = %(pid)s AND id IN (SELECT id FROM spans "
+    "WHERE project_id = %(pid)s AND toString(trace_session_id) = %(sid)s)"
+)
+_READ_STATES = [
+    pytest.param(TrajectoryReadState.NOT_READY, False, id="not_ready"),
+    pytest.param(TrajectoryReadState.READY, False, id="ready-inline-scope"),
+    pytest.param(TrajectoryReadState.READY, True, id="ready-compacted-scope"),
+]
+
+
+def _captured_reads(reader, state, compacted) -> list[str]:
+    seen: list[str] = []
+
+    def _capture(sql: str, _params: dict, **_kwargs) -> list:
+        seen.append(sql)
+        return []
+
+    with (
+        patch.object(cluster_rca_spans, "_execute_read", side_effect=_capture),
+        patch.object(cluster_rca_spans, "_execute_read_raising", side_effect=_capture),
+        pinned_read_state(state),
+        trajectory_sql.pinned_compacted_scope(compacted),
+    ):
+        reader()
+    return seen
+
+
+def _dedup_parts(sql: str) -> list[tuple[str, str]]:
+    """``(scope, rest)`` per newest-version subquery: the predicate of its
+    own read of spans (a bound subquery nested in it included), and the text
+    after the subquery closes."""
+    chunks = sql.split(_DEDUP_TAIL)
+    parts = []
+    for chunk, rest in zip(chunks, chunks[1:], strict=False):
+        assert _DEDUP_FROM in chunk, chunk
+        parts.append((chunk.rsplit(_DEDUP_FROM, 1)[1], rest))
+    return parts
+
+
+@pytest.mark.parametrize(("state", "compacted"), _READ_STATES)
+@pytest.mark.parametrize("name", sorted(_RAW_READERS))
+def test_every_raw_read_takes_the_newest_version_before_any_filter(
+    name, state, compacted
+):
+    """Inside the dedup only what every version of a span shares (project,
+    trace set, id) bounds the rows; ``is_deleted = 0`` is the first predicate
+    on the newest version. Otherwise a span whose newest version is a
+    tombstone or an update comes back as an older version."""
+    seen = _captured_reads(_RAW_READERS[name], state, compacted)
+    assert seen, f"{name} sent no statement"
+    for sql in seen:
+        parts = _dedup_parts(sql)
+        assert parts, f"{name} reads spans without the newest-version dedup:\n{sql}"
+        for scope, rest in parts:
+            assert scope in (
+                "WHERE project_id = %(pid)s AND trace_id IN %(tids)s",
+                _SESSION_DEDUP_SCOPE,
+            ), f"{name} bounds its dedup by {scope!r}"
+            assert re.match(r" AS \w+\s+WHERE is_deleted = 0\b", rest), (
+                f"{name}: is_deleted = 0 is not the first filter after the dedup"
+            )
+
+
+@pytest.mark.parametrize(("state", "compacted"), _READ_STATES)
+def test_traces_in_session_bounds_its_dedup_by_the_session_spans_ids(state, compacted):
+    """The dedup reads every version of the spans any version stamps with
+    the session (not every span of their traces), and the session is matched
+    on the newest version, after the dedup."""
+    (sql,) = _captured_reads(_RAW_READERS["traces_in_session"], state, compacted)
+    ((scope, rest),) = _dedup_parts(sql)
+    assert scope == _SESSION_DEDUP_SCOPE
+    assert "SELECT trace_id FROM spans" not in sql
+    assert "AND toString(trace_session_id) = %(sid)s" in rest
+
+
+@pytest.mark.parametrize(
+    ("name", "predicate"),
+    [
+        ("error_messages_in_traces", "status = 'ERROR'"),
+        ("aggregate_span_field", "observation_type = 'tool'"),
+        ("distinct_sessions", "trace_session_id IS NOT NULL"),
+        ("traces_in_session", "toString(trace_session_id) = %(sid)s"),
+    ],
+)
+def test_status_and_session_predicates_match_the_newest_version(name, predicate):
+    """A span updated from ERROR to OK, or whose session changed, is matched
+    on its newest version, never on an older one."""
+    sql = _captured_reads(_RAW_READERS[name], TrajectoryReadState.NOT_READY, False)[0]
+    assert sql.rindex(predicate) > sql.index(_DEDUP_TAIL)
+
+
+@pytest.mark.parametrize(("state", "compacted"), _READ_STATES)
+@pytest.mark.parametrize("name", sorted(_SEARCH_READERS))
+def test_text_searches_keep_the_dev_scan(name, state, compacted):
+    """The text predicate runs in the scan, as on dev: no newest-version
+    subquery sorts every version's input and output before it filters."""
+    seen = _captured_reads(_SEARCH_READERS[name], state, compacted)
+    assert seen, f"{name} sent no statement"
+    for sql in seen:
+        assert _DEV_SEARCH_SCAN in sql or _LOGICAL_SEARCH_SCAN in sql, sql
+        assert "ORDER BY _version" not in sql
+        assert _DEDUP_FROM not in sql
+
+
+@pytest.mark.parametrize("name", sorted(_SEARCH_READERS))
+def test_guarded_search_drops_tombstones_before_the_inline_scope_guard(name):
+    """In a scope the item gate found without items the guard's markers sit
+    in WHERE, with ``is_deleted = 0`` in the explicit PREWHERE before them
+    (dev's ordering): a tombstone row is dropped before the markers run, not
+    left to the order ClickHouse evaluates WHERE conjuncts in."""
+    seen = _captured_reads(_SEARCH_READERS[name], TrajectoryReadState.READY, False)
+    assert seen, f"{name} sent no statement"
+    for sql in seen:
+        assert "throwIf(" in sql
+        prewheres = [m.start() for m in re.finditer(r"\bPREWHERE ", sql)]
+        assert prewheres, sql
+        for start in prewheres:
+            clause = sql[start : sql.index(" WHERE ", start)]
+            assert "AND is_deleted = 0" in clause, clause
+            assert "throwIf" not in clause, clause
+
+
+def test_latest_spans_keeps_the_newest_version_per_span_and_carries_is_deleted():
+    sql = _latest_spans("WHERE project_id = %(pid)s", ("input", "id"))
+    head, tail = sql.split(" FROM spans ", 1)
+    selected = head.removeprefix("(SELECT ").split(", ")
+    # Each column once, under its stored name, with the key and the flag.
+    assert len(selected) == len(set(selected))
+    assert set(selected) == {*_LATEST_SPANS_KEY_COLS, "input", "is_deleted"}
+    assert selected[-1] == "is_deleted"
+    # Newest _version per span id: an older row of the id under another
+    # sorting key (a moved key the writer could not retire) never wins.
+    assert tail == f"WHERE project_id = %(pid)s{_DEDUP_TAIL} AS latest_spans"
+    # The key columns the enclosing reads filter, order and group on.
+    assert {"trace_id", "id", "start_time", "observation_type"} <= set(
+        _LATEST_SPANS_KEY_COLS
+    )
+
+
+def test_stored_columns_back_every_projected_span_column():
+    """The outer _SPAN_COLS projection reads only what the subquery carries."""
+    for expr, stored in zip(_SPAN_COLS, _SPAN_STORED_COLS, strict=True):
+        assert re.search(rf"\b{stored}\b", expr.split(" AS ")[0]), (expr, stored)

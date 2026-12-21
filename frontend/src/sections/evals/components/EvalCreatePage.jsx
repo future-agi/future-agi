@@ -49,6 +49,7 @@ import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
 import LLMPromptEditor from "./LLMPromptEditor";
+import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import TestPlayground from "./TestPlayground";
@@ -655,9 +656,7 @@ function EvalCreateForm() {
         evalType === "code"
           ? undefined
           : evalType === "llm"
-            ? instructions ||
-              messages.find((m) => m.role === "system")?.content ||
-              undefined
+            ? deriveLlmInstructions(messages) || instructions || undefined
             : instructions || undefined,
       code: evalType === "code" ? code : undefined,
       code_language: evalType === "code" ? codeLanguage : undefined,
@@ -675,9 +674,9 @@ function EvalCreateForm() {
       summary: evalType === "agent" ? summary : undefined,
       error_localizer_enabled: errorLocalizerActive,
       messages: evalType === "llm" ? messages : undefined,
-      // Send [] for LLM evals so the BE can persist a user-cleared list.
+      // Send [] for Agent and LLM evals so the BE can persist a user-cleared list.
       few_shot_examples:
-        evalType === "llm"
+        evalType === "agent" || evalType === "llm"
           ? fewShotExamples.map((ds) => ({ id: ds.id, name: ds.name }))
           : undefined,
       template_format: templateFormat,
@@ -1152,7 +1151,7 @@ function EvalCreateForm() {
               variant="caption"
               sx={{
                 fontFamily: "monospace",
-                fontSize: "12px",
+                fontSize: "11px",
                 color: "text.disabled",
                 backgroundColor: "action.hover",
                 px: 0.75,
@@ -1297,7 +1296,7 @@ function EvalCreateForm() {
                                   {tab.label}
                                   <Iconify
                                     icon="solar:lock-linear"
-                                    width={14}
+                                    width={13}
                                   />
                                 </Box>
                               </CustomTooltip>
@@ -1359,8 +1358,7 @@ function EvalCreateForm() {
                         messages={messages}
                         onMessagesChange={(msgs) => {
                           setMessages(msgs);
-                          const sysMsg = msgs.find((m) => m.role === "system");
-                          if (sysMsg) setInstructions(sysMsg.content);
+                          setInstructions(deriveLlmInstructions(msgs));
                         }}
                         templateFormat={templateFormat}
                         onTemplateFormatChange={setTemplateFormat}
@@ -1370,14 +1368,17 @@ function EvalCreateForm() {
                         datasetJsonSchemas={datasetJsonSchemas}
                       />
 
-                      {/* Few-shot examples — dataset selector */}
-                      <FewShotExamples
-                        isJevModel={isJevModel}
-                        modelLabel={decisionLabel}
-                        selectedDatasets={fewShotExamples}
-                        onChange={setFewShotExamples}
-                      />
                     </>
+                  )}
+
+                  {/* Few-shot examples — shared dataset selector across Agents and LLM-As-A-Judge */}
+                  {(evalType === "agent" || evalType === "llm") && (
+                    <FewShotExamples
+                      isJevModel={isJevModel}
+                      modelLabel={decisionLabel}
+                      selectedDatasets={fewShotExamples}
+                      onChange={setFewShotExamples}
+                    />
                   )}
 
                   {/* Code tab — Monaco editor with Falcon AI */}
@@ -1555,7 +1556,7 @@ function EvalCreateForm() {
                         return (
                           <Chip
                             key={tag.value}
-                            icon={<Iconify icon={tag.icon} width={14} />}
+                            icon={<Iconify icon={tag.icon} width={13} />}
                             label={tag.label}
                             size="small"
                             variant={selected ? "filled" : "outlined"}
@@ -1582,7 +1583,7 @@ function EvalCreateForm() {
                           <Chip
                             key={tag}
                             icon={
-                              <Iconify icon="solar:tag-linear" width={14} />
+                              <Iconify icon="solar:tag-linear" width={13} />
                             }
                             label={tag}
                             size="small"
@@ -1717,7 +1718,7 @@ function EvalCreateForm() {
                   <Typography
                     variant="caption"
                     color="status.danger.fg"
-                    sx={{ mr: "auto", fontSize: "12px", maxWidth: 300 }}
+                    sx={{ mr: "auto", fontSize: "11px", maxWidth: 300 }}
                     noWrap
                   >
                     {testError}
@@ -1734,13 +1735,13 @@ function EvalCreateForm() {
                   >
                     <Iconify
                       icon="solar:check-circle-bold"
-                      width={16}
+                      width={14}
                       sx={{ color: "status.success.fg" }}
                     />
                     <Typography
                       variant="caption"
                       color="status.success.fg"
-                      sx={{ fontSize: "12px" }}
+                      sx={{ fontSize: "11px" }}
                     >
                       Test completed
                     </Typography>
@@ -1841,7 +1842,7 @@ function EvalCreateForm() {
                             ) : (
                               <Iconify
                                 icon="solar:play-circle-linear"
-                                width={16}
+                                width={14}
                               />
                             )
                           }
@@ -1912,7 +1913,7 @@ function EvalCreateForm() {
                           }
                           disabled={saveDisabled}
                           startIcon={
-                            <Iconify icon="solar:diskette-linear" width={16} />
+                            <Iconify icon="solar:diskette-linear" width={14} />
                           }
                         >
                           {isLoading ? "Saving..." : "Save Evaluation"}

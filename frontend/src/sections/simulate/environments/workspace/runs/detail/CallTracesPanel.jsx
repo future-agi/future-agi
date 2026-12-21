@@ -147,7 +147,7 @@ export default function CallTracesPanel({
               variant="outlined"
               color="inherit"
               size="small"
-              startIcon={<Iconify icon="solar:refresh-linear" width={16} />}
+              startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
               onClick={retry}
             >
               {CALL_TRACES_COPY.retry}

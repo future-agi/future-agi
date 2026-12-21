@@ -163,7 +163,7 @@ function CategoryPill({ label, selected, onClick }) {
       })}
     >
       {selected && (
-        <Iconify icon="solar:check-read-linear" width={14} aria-hidden />
+        <Iconify icon="solar:check-read-linear" width={13} aria-hidden />
       )}
       <span>{label}</span>
     </ButtonBase>
@@ -345,7 +345,7 @@ export default function IntegrationsFilterBar({
                       "&:hover": { bgcolor: "transparent", color: "text.primary" },
                     }}
                   >
-                    <Iconify icon="solar:magnifer-linear" width={16} />
+                    <Iconify icon="solar:magnifer-linear" width={14} />
                   </IconButton>
                 ),
                 endAdornment: (
@@ -363,7 +363,7 @@ export default function IntegrationsFilterBar({
                       visibility: filters.search ? "visible" : "hidden",
                     }}
                   >
-                    <Iconify icon="solar:close-circle-linear" width={17} />
+                    <Iconify icon="solar:close-circle-linear" width={15} />
                   </IconButton>
                 ),
               }}

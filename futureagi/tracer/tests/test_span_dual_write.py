@@ -14,6 +14,7 @@ import calendar
 import concurrent.futures
 import copy
 import json
+import re
 import sys
 import time
 import uuid
@@ -34,7 +35,12 @@ from tracer.services.clickhouse.v2 import (
     span_writer,
     trace_writer,
 )
-from tracer.services.clickhouse.v2.adapter import EXPECTED_PG_COLUMNS
+from tracer.services.clickhouse.v2.adapter import (
+    CH_INSERT_COLUMNS,
+    EXPECTED_PG_COLUMNS,
+    adapt,
+    row_to_tuple,
+)
 from tracer.services.clickhouse.v2.deterministic_id import (
     deterministic_trace_session_id,
 )
@@ -49,16 +55,23 @@ START = datetime(2026, 5, 1, 12, 30, tzinfo=UTC)
 
 
 class _FakeCHClient:
-    """Records inserts; raises on insert while ``fail`` is set."""
+    """Records inserts; raises on insert while ``fail`` is set.
+
+    ``kwargs`` holds each insert's other keyword arguments (``{}`` for an
+    insert sent as before, ``{"settings": ...}`` with insert settings), in
+    the order of ``inserts``.
+    """
 
     def __init__(self):
         self.fail = False
         self.inserts: list[tuple] = []
+        self.kwargs: list[dict] = []
 
-    def insert(self, table, rows, column_names=None):
+    def insert(self, table, rows, column_names=None, **kwargs):
         if self.fail:
             raise RuntimeError("forced CH outage")
         self.inserts.append((table, list(rows), list(column_names or ())))
+        self.kwargs.append(kwargs)
 
     def close(self):
         pass
@@ -90,10 +103,12 @@ def span_ch_off(span_ch, monkeypatch):
 def tombstones(monkeypatch):
     """Record the tombstone tasks a delete queues (``queued``) and any
     ``collector_tombstones`` read made outside a task (``pages``): a commit
-    callback queues the task and reads nothing from ClickHouse itself."""
+    callback queues the task and reads nothing from ClickHouse itself.
+    Session tombstone tasks (collector traces of a deleted session) are
+    recorded apart, in ``session_queued``."""
     from tracer.tasks import span_tombstones
 
-    record = SimpleNamespace(pages=[], queued=[])
+    record = SimpleNamespace(pages=[], queued=[], session_queued=[])
 
     def page(project_id, trace_ids, *, limit):
         record.pages.append((project_id, list(trace_ids), limit))
@@ -102,9 +117,15 @@ def tombstones(monkeypatch):
     def queue(args, **kwargs):
         record.queued.append((args[0], list(args[1])))
 
+    def queue_session(args, **kwargs):
+        record.session_queued.append((args[0], list(args[1])))
+
     monkeypatch.setattr(collector_tombstones, "tombstone_spans", page)
     monkeypatch.setattr(
         span_tombstones.tombstone_trace_spans_task, "apply_async", queue
+    )
+    monkeypatch.setattr(
+        span_tombstones.tombstone_session_spans_task, "apply_async", queue_session
     )
     return record
 
@@ -399,13 +420,117 @@ def test_a_move_to_another_hour_retires_the_old_key(span_ch):
     # replaces the old one.
     assert live["_version"] == _ns(moved["updated_at"])
     assert _ns(stored["updated_at"]) < tombstone["_version"] < live["_version"]
+    # Another sort key: the insert is sent as before, with no settings.
+    assert span_ch.kwargs == [{}]
 
-    # Within the same hour the key is unchanged: one row replaces the old one.
+    # With the identity unchanged one row replaces the old one.
     span_ch.inserts.clear()
+    span_ch.kwargs.clear()
     renamed = _pg_row(name="renamed", updated_at=START + timedelta(seconds=6))
     span_writer.mirror_spans_to_clickhouse([renamed], previous_spans=[stored])
     (only,) = _span_rows(span_ch)
     assert (only["is_deleted"], only["name"]) == (0, "renamed")
+    assert span_ch.kwargs == [{}]
+
+
+def test_a_move_within_the_hour_retires_the_old_start_time(span_ch):
+    # Trace readers group by the exact start_time, so the old identity would
+    # stay live beside the new one until a merge (ambiguous_span_identity).
+    # Fails before the fix: the hour-only key saw no change and sent one row.
+    stored = _pg_row()
+    moved = _pg_row(
+        start_time=START + timedelta(seconds=7),
+        updated_at=START + timedelta(seconds=8),
+    )
+    assert span_writer.mirror_spans_to_clickhouse([moved], previous_spans=[stored])
+    # Same sort key: one insert holds both rows, with insert-time dedup off,
+    # which would otherwise keep only the live row of the block.
+    ((tombstone, live),) = _span_inserts(span_ch)
+    assert span_ch.kwargs == [{"settings": {"optimize_on_insert": 0}}]
+    assert (live["is_deleted"], live["start_time"]) == (0, moved["start_time"])
+    assert (tombstone["is_deleted"], tombstone["start_time"]) == (1, START)
+    assert live["_version"] == _ns(moved["updated_at"])
+    assert tombstone["_version"] == live["_version"] - 1
+    assert _ns(stored["updated_at"]) < tombstone["_version"]
+
+
+def test_only_a_batch_with_a_move_inside_the_hour_turns_the_dedup_off(span_ch):
+    # One span moved inside its hour and one plain new span: the setting is
+    # per insert, so the whole batch goes in one block with the dedup off.
+    stored = _pg_row()
+    moved = _pg_row(
+        start_time=START + timedelta(seconds=7),
+        updated_at=START + timedelta(seconds=8),
+    )
+    other = _pg_row(id="span-b")
+    span_writer.mirror_spans_to_clickhouse([moved, other], previous_spans=[stored])
+    (sent,) = _span_inserts(span_ch)
+    assert [(row["id"], row["is_deleted"]) for row in sent] == [
+        ("span-a", 1),
+        ("span-a", 0),
+        ("span-b", 0),
+    ]
+    assert span_ch.kwargs == [{"settings": {"optimize_on_insert": 0}}]
+    # The shared settings are copied per insert, never changed in place.
+    assert trace_writer.NO_INSERT_DEDUP == {"optimize_on_insert": 0}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"trace_id": uuid.UUID("44444444-4444-4444-8444-444444444444")},
+        {"observation_type": "chain"},
+        {"resource_attributes": {"service.name": "other-service"}},
+    ],
+    ids=["trace", "type", "service"],
+)
+def test_any_identity_change_retires_the_old_row(span_ch, change):
+    # A guard for dev's behaviour, not a test of the within-hour fix: the old
+    # hour-bucket key already held trace, type and service.
+    stored = _pg_row()
+    changed = _pg_row(updated_at=START + timedelta(seconds=5), **change)
+    span_writer.mirror_spans_to_clickhouse([changed], previous_spans=[stored])
+    # Another sort key: the tombstone cannot fold into the live row, so both
+    # go in one insert, sent as before.
+    ((tombstone, live),) = _span_inserts(span_ch)
+    assert span_ch.kwargs == [{}]
+    assert (tombstone["is_deleted"], live["is_deleted"]) == (1, 0)
+    assert str(tombstone["trace_id"]) == TRACE
+    assert (tombstone["observation_type"], tombstone["service_name"]) == ("llm", "")
+    assert tombstone["_version"] == live["_version"] - 1
+
+
+def test_a_failed_move_insert_is_one_block_and_reports_both_rows(span_ch, monkeypatch):
+    # The tombstone and its live row are one insert, so a failure leaves
+    # neither half written and the log counts both.
+    reset = mock.Mock()
+    monkeypatch.setattr(trace_writer, "_reset_client", reset)
+    span_ch.fail = True
+    stored = _pg_row()
+    moved = _pg_row(
+        start_time=START + timedelta(seconds=7),
+        updated_at=START + timedelta(seconds=8),
+        input="private span text",
+    )
+    with capture_logs() as logs:
+        assert (
+            span_writer.mirror_spans_to_clickhouse([moved], previous_spans=[stored])
+            is False
+        )
+    assert span_ch.inserts == []
+    reset.assert_called_once_with()
+    (event,) = [e for e in logs if e["event"] == "span_dual_write_failed"]
+    assert (event["n_rows"], event["error_type"]) == (2, "RuntimeError")
+    assert "private span text" not in json.dumps(logs, default=str)
+
+
+def test_insert_rows_sends_settings_only_when_given(span_ch):
+    trace_writer.insert_rows("spans", [("a",)], ("id",))
+    trace_writer.insert_rows(
+        "spans", [("b",)], ["id"], settings=trace_writer.NO_INSERT_DEDUP
+    )
+    assert span_ch.kwargs == [{}, {"settings": {"optimize_on_insert": 0}}]
+    assert span_ch.kwargs[1]["settings"] is not trace_writer.NO_INSERT_DEDUP
 
 
 def test_a_row_the_adapter_refuses_is_skipped_and_counted(span_ch):
@@ -1211,11 +1336,214 @@ def test_session_delete_asks_for_no_tombstone_with_the_span_flag_off(
     from tracer.views.trace_session import _soft_delete_trace_session_tree
 
     monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", lambda **kw: 0)
+    # ClickHouse is configured: even so the PG session delete writes no
+    # ClickHouse tombstone of any kind while the span flag is off.
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
     _pg_span(observe_project, trace=session_trace)
     with django_capture_on_commit_callbacks(execute=True):
         _soft_delete_trace_session_tree([trace_session])
     assert Trace.all_objects.get(id=session_trace.id).deleted
     assert tombstones.pages == tombstones.queued == []
+    assert tombstones.session_queued == []
+
+
+@pytest.mark.django_db
+def test_pg_session_delete_queues_no_session_tombstone_task_with_the_span_flag_on(
+    observe_project,
+    trace_session,
+    session_trace,
+    span_ch,
+    tombstones,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    # The PG session path keeps dev's per-trace task only; the session task
+    # would re-read and re-tombstone the same mirrored traces.
+    from tracer.services.attachments import session_deletion
+    from tracer.views.trace_session import _soft_delete_trace_session_tree
+
+    monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", lambda **kw: 0)
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    _pg_span(observe_project, trace=session_trace)
+    with django_capture_on_commit_callbacks(execute=True):
+        _soft_delete_trace_session_tree([trace_session])
+    assert tombstones.queued == [(str(observe_project.id), [str(session_trace.id)])]
+    assert tombstones.session_queued == []
+
+
+@pytest.mark.django_db
+def test_ch_only_session_delete_queues_its_collector_traces_after_commit(
+    observe_project,
+    span_ch_off,
+    tombstones,
+    django_capture_on_commit_callbacks,
+    monkeypatch,
+):
+    from tracer.services.attachments import session_deletion
+    from tracer.views import trace_session as view
+
+    survivor = str(uuid.uuid4())
+    monkeypatch.setattr(session_deletion, "sweep_deleted_sessions", lambda **kw: 0)
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(
+        view,
+        "_resolve_ch_session_fields",
+        lambda *args: {
+            "project_id": str(observe_project.id),
+            "canonical_session_id": survivor,
+            "external_session_id": "customer-session",
+        },
+    )
+    target = view.TraceSessionView()
+    target.kwargs = {"pk": str(uuid.uuid4())}
+    with django_capture_on_commit_callbacks(execute=True):
+        assert target._destroy_ch_only_session(SimpleNamespace()).status_code == 204
+    # Keyed by the survivor id; the task widens it to the remap group.
+    assert tombstones.session_queued == [(str(observe_project.id), [survivor])]
+    assert tombstones.pages == tombstones.queued == []
+
+
+@pytest.mark.django_db
+def test_no_session_tombstone_is_queued_without_clickhouse(
+    tombstones, django_capture_on_commit_callbacks, monkeypatch
+):
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: False)
+    with django_capture_on_commit_callbacks(execute=True) as callbacks:
+        span_writer.retire_session_spans_on_commit(PROJECT, ["s1"])
+    assert callbacks == []
+    assert tombstones.session_queued == []
+
+
+@pytest.mark.django_db
+def test_a_session_tombstone_task_that_cannot_be_queued_is_logged(
+    tombstones, django_capture_on_commit_callbacks, monkeypatch
+):
+    from tracer.tasks import span_tombstones
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("temporal unavailable")
+
+    monkeypatch.setattr(collector_tombstones, "clickhouse_reads_enabled", lambda: True)
+    monkeypatch.setattr(
+        span_tombstones.tombstone_session_spans_task, "apply_async", refuse
+    )
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+        span_writer.retire_session_spans_on_commit(PROJECT, ["s1", "", "s1"])
+    (event,) = [e for e in logs if e["event"] == "session_span_tombstone_not_queued"]
+    assert (event["n_sessions"], event["error_type"]) == (1, "RuntimeError")
+
+
+def _session_pages(monkeypatch, groups, pages, closed=None):
+    """Fake the remap read and the membership pages of the session task.
+    Each reader the task closes is appended to ``closed`` when it is given."""
+    import tracer.services.clickhouse.v2 as v2
+    from tracer.services.public_query import session_traces
+
+    reads: list[tuple] = []
+    tombstoned: list[list[str]] = []
+
+    class _Reader:
+        # ``with`` looks ``__enter__``/``__exit__`` up on the type.
+        def remap_groups(self, table, ids):
+            return dict(groups)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            if closed is not None:
+                closed.append(self)
+
+    monkeypatch.setattr(v2, "get_reader", _Reader)
+
+    def read(project_id, session_id, limit):
+        reads.append((project_id, session_id, limit))
+        queue = pages.get(session_id) or [[]]
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+
+    def tombstone(project_id, trace_ids):
+        tombstoned.append(list(trace_ids))
+        return len(trace_ids)
+
+    monkeypatch.setattr(session_traces, "clickhouse_session_trace_ids", read)
+    monkeypatch.setattr(span_writer, "tombstone_trace_spans", tombstone)
+    return reads, tombstoned
+
+
+def test_the_session_tombstone_task_pages_through_the_whole_remap_group(
+    monkeypatch,
+):
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TASK_TRACES", 2)
+    closed: list = []
+    reads, tombstoned = _session_pages(
+        monkeypatch,
+        # "s-new" is an alias of the deleted survivor "s-old"; "s-other"
+        # belongs to another group and is never read.
+        {"s-new": "s-old", "s-old": "s-old", "s-other": "s-x"},
+        {"s-new": [["t2", "t1"], ["t3"]], "s-old": [[]]},
+        closed=closed,
+    )
+    assert tombstone_session_spans_task._original_func(PROJECT, ["s-old"]) == 3
+    assert tombstoned == [["t1", "t2"], ["t3"]]
+    assert [session for _, session, _ in reads] == ["s-new", "s-new", "s-old"]
+    assert {limit for _, _, limit in reads} == {2}
+    # The remap reader's client is closed, not left open on the worker.
+    assert len(closed) == 1
+
+
+def test_a_session_page_that_does_not_shrink_is_retried(monkeypatch):
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TASK_TRACES", 2)
+    _, tombstoned = _session_pages(
+        monkeypatch, {}, {"s1": [["t1", "t2"], ["t1", "t2"]]}
+    )
+    with capture_logs() as logs, pytest.raises(RuntimeError) as raised:
+        tombstone_session_spans_task._original_func(PROJECT, ["s1"])
+    # The tombstones may lag; the worker retries instead of looping on them.
+    assert tombstoned == [["t1", "t2"]]
+    assert raised.value.__cause__ is None
+    (event,) = [e for e in logs if e["event"] == "session_span_tombstone_failed"]
+    assert (event["n_sessions"], event["n_spans"]) == (1, 2)
+
+
+def test_a_session_still_full_after_its_page_budget_is_retried(monkeypatch):
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    monkeypatch.setattr(span_writer, "_TOMBSTONE_TASK_TRACES", 1)
+    monkeypatch.setattr(span_writer, "_SESSION_TOMBSTONE_PAGES", 2)
+    _, tombstoned = _session_pages(monkeypatch, {}, {"s1": [["t1"], ["t2"], ["t3"]]})
+    with pytest.raises(RuntimeError):
+        tombstone_session_spans_task._original_func(PROJECT, ["s1"])
+    # What was done stays done; the retry reads only what is still live.
+    assert tombstoned == [["t1"], ["t2"]]
+
+
+def test_a_failed_session_tombstone_task_raises_without_the_error_text(
+    monkeypatch,
+):
+    from tracer.services.public_query import session_traces
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    _session_pages(monkeypatch, {}, {})
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("private span text")
+
+    monkeypatch.setattr(session_traces, "clickhouse_session_trace_ids", refuse)
+    with pytest.raises(RuntimeError) as raised:
+        tombstone_session_spans_task._original_func(PROJECT, ["s1"])
+    assert "private span text" not in str(raised.value)
+    assert raised.value.__cause__ is None
+
+
+def test_the_session_tombstone_task_is_registered_with_the_worker():
+    from tfc.temporal.drop_in.decorator import _ACTIVITY_REGISTRY
+    from tracer.tasks.span_tombstones import tombstone_session_spans_task
+
+    assert _ACTIVITY_REGISTRY[tombstone_session_spans_task.name]["queue"] == "tasks_s"
 
 
 @pytest.mark.django_db
@@ -1257,6 +1585,249 @@ def test_a_failed_tombstone_task_raises_without_the_error_text(monkeypatch):
     assert raised.value.__cause__ is None
     (event,) = [e for e in logs if e["event"] == "span_dual_write_tombstone_failed"]
     assert (event["n_traces"], event["error_type"]) == (1, "RuntimeError")
+
+
+def _ch_span(**overrides):
+    """A ``spans`` row as ClickHouse stores it, in insert column order."""
+    return row_to_tuple(adapt(_pg_row(**overrides)))
+
+
+def _stored(version, *, deleted=False, **overrides):
+    """A physical ``spans`` row and its ``_version``, as ClickHouse keeps it."""
+    row = list(_ch_span(**overrides))
+    row[CH_INSERT_COLUMNS.index("is_deleted")] = int(deleted)
+    return tuple(row), version
+
+
+# How the trace-detail read groups a span (trace_detail_reads.py,
+# ``build_identity_query``): one live group per identity it serves.
+_READER_IDENTITY = ("project_id", "trace_id", "id", "start_time")
+
+
+class _GroupingReads:
+    """Stands in for ``collector_tombstones.V2AnalyticsQueryService`` over a
+    set of physical ``spans`` rows: ``stored`` ``(row, _version)`` pairs plus
+    every ``spans`` row the fake client has received since.
+
+    Each read takes the column list of its own inner
+    ``GROUP BY ... HAVING argMax(is_deleted, _version) = 0`` from the SQL and
+    keeps the groups whose newest row is live, as ClickHouse would, so the
+    test sees what the module's grouping really selects. The count read
+    counts distinct span ids for ``uniqExact(id)`` and groups for
+    ``count()``."""
+
+    _AT = {name: at for at, name in enumerate(CH_INSERT_COLUMNS)}
+    _GROUP_BY = re.compile(
+        r"GROUP BY ([\w,\s]+?)\s+HAVING argMax\(is_deleted, _version\) = 0"
+    )
+
+    def __init__(self, stored, client):
+        self.stored = list(stored)
+        self.client = client
+        self.queries: list[tuple] = []
+
+    def __call__(self):
+        return self
+
+    def _rows(self):
+        sent = [
+            (tuple(row[:-1]), row[-1])
+            for table, rows, _columns in self.client.inserts
+            if table == "spans"
+            for row in rows
+        ]
+        return self.stored + sent
+
+    def _value(self, row, name):
+        return str(row[self._AT[name]])
+
+    def _key(self, row, version):
+        return self._value(row, "trace_id"), self._value(row, "id"), version
+
+    def live_groups(self, columns, trace_ids):
+        """Groups of ``(row, _version)`` by ``columns`` whose newest is live."""
+        groups: dict[tuple, list] = {}
+        for row, version in self._rows():
+            if self._value(row, "trace_id") in trace_ids:
+                key = tuple(self._value(row, name) for name in columns)
+                groups.setdefault(key, []).append((row, version))
+        deleted_at = self._AT["is_deleted"]
+        return [
+            members
+            for members in groups.values()
+            if not max(members, key=lambda member: member[1])[0][deleted_at]
+        ]
+
+    def reader_live(self, trace_ids):
+        """``(span id, start_time)`` of each identity trace detail serves."""
+        live = self.live_groups(_READER_IDENTITY, trace_ids)
+        return sorted(
+            (self._value(m[0][0], "id"), self._value(m[0][0], "start_time"))
+            for m in live
+        )
+
+    def execute_ch_query(self, query, params, **kwargs):
+        self.queries.append((query, params))
+        trace_ids = {str(t) for t in params["trace_ids"]}
+        if "HAVING" not in query:
+            wanted = set(params["keys"])
+            return SimpleNamespace(
+                data=[
+                    {"span_row": row, "span_version": version}
+                    for row, version in self._rows()
+                    if self._key(row, version) in wanted
+                ]
+            )
+        match = self._GROUP_BY.search(query)
+        columns = [name.strip() for name in match.group(1).split(",")]
+        groups = self.live_groups(columns, trace_ids)
+        if "n_spans" in query:
+            per_trace: dict[str, list] = {}
+            for members in groups:
+                row = members[0][0]
+                trace, span = self._value(row, "trace_id"), self._value(row, "id")
+                per_trace.setdefault(trace, []).append(span)
+            distinct = "uniqExact(id)" in query
+            counts = {
+                trace: len(set(ids)) if distinct else len(ids)
+                for trace, ids in per_trace.items()
+            }
+            return SimpleNamespace(
+                data=[{"trace_id": t, "n_spans": n} for t, n in counts.items()]
+            )
+        cursor = (params["after_trace"], params["after_id"])
+        per_span: dict[tuple, list] = {}
+        for members in groups:
+            row = members[0][0]
+            key = (self._value(row, "trace_id"), self._value(row, "id"))
+            if key > cursor:
+                per_span.setdefault(key, []).append(max(v for _, v in members))
+        page = sorted(per_span.items())[: params["limit"]]
+        return SimpleNamespace(
+            data=[
+                {"trace_id": t, "id": s, "span_versions": versions}
+                for (t, s), versions in page
+            ]
+        )
+
+
+def test_a_trace_delete_tombstones_every_live_identity_of_a_span(span_ch, monkeypatch):
+    # A collector row and a mirror of one span id under different sort keys:
+    # a tombstone at the newest only would leave the other key live.
+    reads = _GroupingReads(
+        [
+            _stored(10, resource_attributes={"service.name": "collector"}),
+            _stored(20),
+        ],
+        span_ch,
+    )
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    collect: dict = {}
+    # ``limit`` and the count are spans, not identities: both rows still go.
+    assert (
+        collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=1, collect=collect)
+        == 1
+    )
+    assert collect == {TRACE: {"span-a"}}
+    (sent,) = _span_inserts(span_ch)
+    assert sorted(row["service_name"] for row in sent) == ["", "collector"]
+    assert {row["is_deleted"] for row in sent} == {1}
+    assert min(row["_version"] for row in sent) > 20
+    # Two rows of one span id in one insert: sent with the dedup off.
+    assert span_ch.kwargs == [{"settings": {"optimize_on_insert": 0}}]
+    assert collector_tombstones.live_span_counts(PROJECT, [TRACE]) == {}
+
+
+def test_identities_inside_one_hour_are_both_tombstoned_in_one_insert(
+    span_ch, monkeypatch
+):
+    # Same sort key, different exact start_time: trace detail serves both, so
+    # a tombstone at the newest only would leave the older one on screen.
+    moved = START + timedelta(seconds=7)
+    reads = _GroupingReads([_stored(10), _stored(20, start_time=moved)], span_ch)
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    assert len(reads.reader_live([TRACE])) == 2
+    assert collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=10) == 1
+    (sent,) = _span_inserts(span_ch)
+    assert sorted(row["start_time"] for row in sent) == [START, moved]
+    assert {row["is_deleted"] for row in sent} == {1}
+    # One block keeps both only with the dedup off (they share a sort key).
+    assert span_ch.kwargs == [{"settings": {"optimize_on_insert": 0}}]
+    assert reads.reader_live([TRACE]) == []
+
+
+def test_tombstone_pages_advance_per_span_id(span_ch, monkeypatch):
+    monkeypatch.setattr(collector_tombstones, "_READ_CHUNK", 1)
+    reads = _GroupingReads(
+        [_stored(10, id="span-a"), _stored(10, id="span-b")], span_ch
+    )
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    assert collector_tombstones.tombstone_spans(PROJECT, [TRACE], limit=10) == 2
+    cursors = [
+        (params["after_trace"], params["after_id"])
+        for query, params in reads.queries
+        if "groupArray" in query
+    ]
+    assert cursors == [("", ""), (TRACE, "span-a"), (TRACE, "span-b")]
+    assert [row["id"] for row in _span_rows(span_ch)] == ["span-a", "span-b"]
+    # One row per span id per insert: sent as before, with no settings.
+    assert span_ch.kwargs == [{}, {}]
+
+
+def test_a_delete_at_the_span_cap_also_counts_a_span_live_under_an_old_identity(
+    span_ch, monkeypatch
+):
+    # span-a moved inside its hour without a retired old row, then its new
+    # identity was tombstoned: trace detail still serves the old one. It sorts
+    # first, so a count that missed it would let the capped delete spend its
+    # budget on it and leave span-c live while reporting the trace gone.
+    from tracer.services import trace_delete
+
+    moved = START + timedelta(seconds=7)
+    reads = _GroupingReads(
+        [
+            _stored(10, id="span-a"),
+            _stored(20, id="span-a", start_time=moved, deleted=True),
+            _stored(10, id="span-b"),
+            _stored(10, id="span-c"),
+        ],
+        span_ch,
+    )
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    assert [span for span, _start in reads.reader_live([TRACE])] == [
+        "span-a",
+        "span-b",
+        "span-c",
+    ]
+    counts = collector_tombstones.live_span_counts(PROJECT, [TRACE])
+    assert counts == {TRACE: 3}
+    expected = sum(counts.values())
+    project = SimpleNamespace(id=PROJECT)
+    spans_of: dict = {}
+    # The cap equals the live count, as when a delete is exactly at the cap.
+    assert trace_delete._tombstone_ch_traces(
+        project, [TRACE], expected, expected, spans_of
+    )
+    assert spans_of == {TRACE: {"span-a", "span-b", "span-c"}}
+    assert reads.reader_live([TRACE]) == []
+    assert collector_tombstones.live_span_counts(PROJECT, [TRACE]) == {}
+    assert trace_delete._still_live(project, [TRACE]) == set()
+
+
+def test_a_trace_left_live_only_under_an_old_identity_is_still_live(
+    span_ch, monkeypatch
+):
+    # After a give-up, the recount decides deleted vs failed: a trace whose
+    # only live copy is an old identity is still served, so it is not gone.
+    from tracer.services import trace_delete
+
+    moved = START + timedelta(seconds=7)
+    reads = _GroupingReads(
+        [_stored(10), _stored(20, start_time=moved, deleted=True)], span_ch
+    )
+    monkeypatch.setattr(collector_tombstones, "V2AnalyticsQueryService", reads)
+    project = SimpleNamespace(id=PROJECT)
+    assert trace_delete._still_live(project, [TRACE]) == {TRACE}
 
 
 def test_the_tombstone_task_is_registered_with_the_worker():

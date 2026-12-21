@@ -15,6 +15,10 @@ from tracer.models.attachment import AttachmentOccurrence, AttachmentScope
 from tracer.models.trace_session import TraceSession, TraceSessionOverlay
 
 BATCH = 100
+# Deleted-session ids one read may exclude. The driver inlines a bound list
+# into the statement, and ClickHouse parses at most max_query_size (256 KiB)
+# of one; span_reader binds 2,500 ids at a time for the same reason.
+EXCLUDED_SESSIONS_LIMIT = 2500
 
 
 def deleted_sessions(project_id, session_ids=None):
@@ -39,6 +43,24 @@ def deleted_session_ids(project_id, session_ids, reader):
     } | {str(value) for value in sessions.values_list("id", flat=True)}
     survivors = {groups.get(value, value) for value in deleted}
     return {value for value in ids if groups.get(value, value) in survivors}
+
+
+def recent_deleted_overlay_session_ids(project_id, limit=EXCLUDED_SESSIONS_LIMIT):
+    """The project's CH-only deleted session ids, newest deletion first.
+
+    For a read that cannot see the deletion any other way: the insert-only
+    session rollup never subtracts tombstoned spans. One indexed read of the
+    (small) overlay table, at most ``limit`` ids. The ids are the markers'
+    own (the survivor id a CH-only delete writes); no remap group is widened
+    and PG ``TraceSession`` markers are not read.
+    """
+    markers = TraceSessionOverlay._base_manager.using("default").filter(
+        project_id=project_id, deleted=True
+    )
+    newest = markers.order_by(
+        F("deleted_at").desc(nulls_last=True), "trace_session_id"
+    ).values_list("trace_session_id", flat=True)
+    return [str(UUID(str(value))) for value in newest[: max(0, int(limit))]]
 
 
 def session_deleted(project_id, session_id):

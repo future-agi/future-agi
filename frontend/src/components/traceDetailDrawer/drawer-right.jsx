@@ -375,7 +375,7 @@ const DrawerRight = ({
           >
             <SvgColor
               src={`/assets/icons/components/ic_newcoin.svg`}
-              sx={{ width: "15px", height: "15px", color: "text.secondary" }}
+              sx={{ width: "14px", height: "14px", color: "text.secondary" }}
             />
             <Typography
               typography="s3"
@@ -405,7 +405,7 @@ const DrawerRight = ({
           >
             <SvgColor
               src={`/assets/icons/components/ic_newcoin.svg`}
-              sx={{ width: "15px", height: "15px", color: "text.secondary" }}
+              sx={{ width: "14px", height: "14px", color: "text.secondary" }}
             />
             <Typography
               typography="s3"
@@ -438,7 +438,7 @@ const DrawerRight = ({
             <Iconify
               icon="solar:clock-circle-linear"
               color="text.secondary"
-              width={16}
+              width={14}
             />
             <Typography
               typography="s3"

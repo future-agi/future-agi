@@ -96802,6 +96802,8 @@ export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyNameMax = 255;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyModalityDefault = `text`;
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax = 255;
 
+export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax = 255;
+
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioNameMax = 255;
 
 export const simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemRoleMax = 255;
@@ -96827,6 +96829,12 @@ export const SimulateApiAlkSimulateRunTestsProvisionRunTestBody = zod.object({
           .string()
           .max(
             simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemNameMax,
+          )
+          .optional(),
+        scenario_key: zod
+          .string()
+          .max(
+            simulateApiAlkSimulateRunTestsProvisionRunTestBodyPersonasItemScenarioKeyMax,
           )
           .optional(),
         scenario_name: zod
@@ -123727,7 +123735,7 @@ export const SimulateApiHarnessEnvironmentsVerifyDetailResponse = zod.object({
     .min(simulateApiHarnessEnvironmentsVerifyDetailResponseHeldBackPassRateMin)
     .max(simulateApiHarnessEnvironmentsVerifyDetailResponseHeldBackPassRateMax)
     .describe(
-      "95% range of the trial pass rate, [low, high]; null until it ends.",
+      "95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).",
     ),
   limited_validation: zod
     .boolean()
@@ -133952,6 +133960,8 @@ export const simulateApiHarnessAttemptsResultsBodyFailureCodeMax = 128;
 
 export const simulateApiHarnessAttemptsResultsBodyFailureMessageMax = 2000;
 
+export const simulateApiHarnessAttemptsResultsBodyFailureCauseMax = 128;
+
 export const simulateApiHarnessAttemptsResultsBodyReasonMax = 500;
 
 export const simulateApiHarnessAttemptsResultsBodyDigestRegExp = new RegExp(
@@ -134185,6 +134195,11 @@ export const SimulateApiHarnessAttemptsResultsBody = zod.object({
       .string()
       .min(1)
       .max(simulateApiHarnessAttemptsResultsBodyFailureMessageMax),
+    cause: zod
+      .string()
+      .min(1)
+      .max(simulateApiHarnessAttemptsResultsBodyFailureCauseMax)
+      .optional(),
   }),
   reason: zod
     .string()
@@ -136598,12 +136613,18 @@ export const SimulateApiRlAccessReadResponse = zod.object({
       split: zod.string().min(1).optional(),
       release: zod.union([zod.looseObject({}), zod.null()]).optional(),
       reward_version: zod.union([zod.string().min(1), zod.null()]).optional(),
+      weighted_reward_definition: zod
+        .union([zod.string().min(1), zod.null()])
+        .optional(),
       grading: zod.union([zod.looseObject({}), zod.null()]).optional(),
       status: zod.union([zod.string().min(1), zod.null()]).optional(),
       ended: zod.union([zod.string().min(1), zod.null()]).optional(),
       reward: zod.union([zod.number(), zod.null()]).optional(),
       scored: zod.boolean().optional(),
       cancel_reason: zod.union([zod.string().min(1), zod.null()]).optional(),
+      training_run: zod.union([zod.string().min(1), zod.null()]).optional(),
+      round: zod.union([zod.number(), zod.null()]).optional(),
+      checkpoint: zod.union([zod.string().min(1), zod.null()]).optional(),
       opened_at: zod.union([zod.string().min(1), zod.null()]).optional(),
       finished_at: zod.union([zod.string().min(1), zod.null()]).optional(),
       ended_at: zod.union([zod.string().min(1), zod.null()]).optional(),
@@ -136648,6 +136669,18 @@ export const SimulateApiRlUiReadyAttemptsListResponse = zod.object({
       title: zod.string().min(1),
       result: zod.string().min(1),
       reward: zod.number(),
+      weighted_reward: zod
+        .object({
+          definition: zod.string().min(1),
+          value: zod.number(),
+          reason: zod.string().min(1).optional(),
+          partial_cap: zod.number().optional(),
+          progress: zod.record(zod.string(), zod.string()).optional(),
+          sub_goals: zod.record(zod.string(), zod.string()).optional(),
+          score: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .optional(),
+      weighted_reward_definition: zod.string().min(1).optional(),
       status: zod.string().min(1),
       not_scored_reason: zod.string().min(1),
       steps: zod.number(),
@@ -136674,6 +136707,18 @@ export const SimulateApiRlUiReadyAttemptsReadResponse = zod.object({
   result: zod.string().min(1),
   reward: zod.number(),
   reward_version: zod.string().min(1),
+  weighted_reward: zod
+    .object({
+      definition: zod.string().min(1),
+      value: zod.number(),
+      reason: zod.string().min(1).optional(),
+      partial_cap: zod.number().optional(),
+      progress: zod.record(zod.string(), zod.string()).optional(),
+      sub_goals: zod.record(zod.string(), zod.string()).optional(),
+      score: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .optional(),
+  weighted_reward_definition: zod.string().min(1).optional(),
   credits: zod.string().min(1),
   round: zod.number(),
   checkpoint: zod.string().min(1),
@@ -137316,6 +137361,18 @@ export const SimulateApiRlUiAttemptsListResponse = zod.object({
       title: zod.string().min(1),
       result: zod.string().min(1),
       reward: zod.number(),
+      weighted_reward: zod
+        .object({
+          definition: zod.string().min(1),
+          value: zod.number(),
+          reason: zod.string().min(1).optional(),
+          partial_cap: zod.number().optional(),
+          progress: zod.record(zod.string(), zod.string()).optional(),
+          sub_goals: zod.record(zod.string(), zod.string()).optional(),
+          score: zod.record(zod.string(), zod.string()).optional(),
+        })
+        .optional(),
+      weighted_reward_definition: zod.string().min(1).optional(),
       status: zod.string().min(1),
       not_scored_reason: zod.string().min(1),
       steps: zod.number(),
@@ -137342,6 +137399,18 @@ export const SimulateApiRlUiAttemptsReadResponse = zod.object({
   result: zod.string().min(1),
   reward: zod.number(),
   reward_version: zod.string().min(1),
+  weighted_reward: zod
+    .object({
+      definition: zod.string().min(1),
+      value: zod.number(),
+      reason: zod.string().min(1).optional(),
+      partial_cap: zod.number().optional(),
+      progress: zod.record(zod.string(), zod.string()).optional(),
+      sub_goals: zod.record(zod.string(), zod.string()).optional(),
+      score: zod.record(zod.string(), zod.string()).optional(),
+    })
+    .optional(),
+  weighted_reward_definition: zod.string().min(1).optional(),
   credits: zod.string().min(1),
   round: zod.number(),
   checkpoint: zod.string().min(1),
@@ -143906,45 +143975,25 @@ export const SimulateScenariosCreateCreateBody = zod.object({
 });
 
 /**
- * Returns a paginated list of scenarios for the user's organization.
- * @summary List scenarios
+ * Returns column configurations for multiple scenarios.
+ * @summary Get multi-dataset column configs
  */
-export const simulateScenariosGetColumnsListQuerySearchDefault = ``;
-export const simulateScenariosGetColumnsListQueryPageDefault = 1;
-
-export const simulateScenariosGetColumnsListQueryLimitMax = 5000;
 
 export const SimulateScenariosGetColumnsListQueryParams = zod.object({
-  search: zod
-    .string()
-    .default(simulateScenariosGetColumnsListQuerySearchDefault),
-  agent_definition_id: zod.guid().optional(),
-  agent_type: zod.string().min(1).optional(),
-  page: zod
-    .number()
-    .min(1)
-    .default(simulateScenariosGetColumnsListQueryPageDefault),
-  limit: zod
-    .number()
-    .min(1)
-    .max(simulateScenariosGetColumnsListQueryLimitMax)
-    .optional(),
+  scenarios: zod.string().min(1).describe("JSON array of scenario UUIDs"),
 });
 
-export const simulateScenariosGetColumnsListResponseResultsItemNameMax = 255;
+export const simulateScenariosGetColumnsListResponseColumnConfigsItemNameMax = 255;
 
 export const SimulateScenariosGetColumnsListResponse = zod.object({
-  count: zod.number().optional(),
-  next: zod.string().min(1).optional(),
-  previous: zod.string().min(1).optional(),
-  results: zod
+  column_configs: zod
     .array(
       zod.object({
         id: zod.guid().optional(),
         name: zod
           .string()
           .min(1)
-          .max(simulateScenariosGetColumnsListResponseResultsItemNameMax)
+          .max(simulateScenariosGetColumnsListResponseColumnConfigsItemNameMax)
           .describe("Name of the scenario"),
         description: zod
           .string()

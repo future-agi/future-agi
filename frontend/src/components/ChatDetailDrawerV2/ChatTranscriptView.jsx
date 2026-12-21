@@ -51,7 +51,7 @@ const SkeletonBubble = ({ align, delay = 0, width }) => (
         width={56}
         sx={{
           alignSelf: align === "right" ? "flex-end" : "flex-start",
-          fontSize: 12,
+          fontSize: 11,
           opacity: 0.6,
         }}
       />
@@ -88,7 +88,7 @@ const TranscriptLoading = () => (
     >
       <Iconify
         icon="svg-spinners:3-dots-bounce"
-        width={20}
+        width={18}
         sx={{ color: "text.secondary" }}
       />
       <Typography
@@ -110,7 +110,7 @@ const TranscriptEmpty = () => (
     spacing={1}
     sx={{ width: "100%", py: 6, color: "text.secondary" }}
   >
-    <Iconify icon="solar:chat-round-line-linear" width={28} />
+    <Iconify icon="solar:chat-round-line-linear" width={25} />
     <Typography typography="s2" color="text.secondary">
       No messages in this chat
     </Typography>

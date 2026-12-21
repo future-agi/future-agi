@@ -132,9 +132,6 @@ const ComingSoon = lazyWithRetry(
 const UsageSummary = lazyWithRetry(
   () => import("src/pages/dashboard/settings/UsageSummary/UsageSummary"),
 );
-// const UserManagement = lazyWithRetry(
-//   () => import("src/pages/dashboard/settings/UserManagement"),
-// );
 const WorkSpaceManagement = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/UserManagementV2/WorkSpaceManagement"),

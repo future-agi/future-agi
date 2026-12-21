@@ -43,7 +43,7 @@ function ConnectedNodeItem({ node }) {
         >
           <SvgColor
             src={config?.iconSrc || "/assets/icons/ic_chat_single.svg"}
-            sx={{ width: 14, height: 14, color: "common.white" }}
+            sx={{ width: 13, height: 13, color: "common.white" }}
           />
         </Box>
 
@@ -78,7 +78,7 @@ function ConnectedNodeItem({ node }) {
           >
             <SvgColor
               src="/assets/icons/ic_copy.svg"
-              sx={{ width: 14, height: 14 }}
+              sx={{ width: 13, height: 13 }}
             />
           </IconButton>
         </Tooltip>

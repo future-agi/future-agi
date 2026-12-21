@@ -123642,63 +123642,26 @@
         "/simulate/scenarios/get-columns/": {
             "get": {
                 "operationId": "simulate_scenarios_get-columns_list",
-                "summary": "List scenarios",
-                "description": "Returns a paginated list of scenarios for the user's organization.",
+                "summary": "Get multi-dataset column configs",
+                "description": "Returns column configurations for multiple scenarios.",
                 "parameters": [
                     {
-                        "name": "search",
+                        "name": "scenarios",
                         "in": "query",
-                        "required": false,
+                        "description": "JSON array of scenario UUIDs",
+                        "required": true,
                         "type": "string",
-                        "default": ""
-                    },
-                    {
-                        "name": "agent_definition_id",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid",
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "agent_type",
-                        "in": "query",
-                        "required": false,
-                        "type": "string",
-                        "minLength": 1,
-                        "x-nullable": true
-                    },
-                    {
-                        "name": "page",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "default": 1,
-                        "minimum": 1
-                    },
-                    {
-                        "name": "limit",
-                        "in": "query",
-                        "required": false,
-                        "type": "integer",
-                        "maximum": 5000,
-                        "minimum": 1
+                        "minLength": 1
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ScenarioListResponse"
+                            "$ref": "#/definitions/ScenarioMultiDatasetResponse"
                         }
                     },
-                    "404": {
-                        "description": "",
-                        "schema": {
-                            "$ref": "#/definitions/ScenarioErrorResponse"
-                        }
-                    },
-                    "500": {
+                    "400": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ScenarioErrorResponse"
@@ -299014,6 +298977,11 @@
                     "type": "string",
                     "maxLength": 255
                 },
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "maxLength": 255
+                },
                 "scenario_name": {
                     "title": "Scenario name",
                     "type": "string",
@@ -323889,7 +323857,7 @@
                     "minimum": 1
                 },
                 "held_back_pass_rate": {
-                    "description": "95% range of the trial pass rate, [low, high]; null until it ends.",
+                    "description": "95% range of the mean per-case pass rate (each case is one sampling unit), [low, high]; null until the run ends or while fewer than 10 cases have a decided trial. May differ from pooled passed/(passed+failed).",
                     "type": "array",
                     "items": {
                         "type": "number",
@@ -330289,6 +330257,13 @@
                     "type": "string",
                     "maxLength": 2000,
                     "minLength": 1
+                },
+                "cause": {
+                    "title": "Cause",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "x-nullable": true
                 }
             },
             "x-nullable": true
@@ -333036,6 +333011,12 @@
                     "minLength": 1,
                     "x-nullable": true
                 },
+                "weighted_reward_definition": {
+                    "title": "Weighted reward definition",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "grading": {
                     "title": "Grading",
                     "type": "object",
@@ -333064,6 +333045,23 @@
                 },
                 "cancel_reason": {
                     "title": "Cancel reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "training_run": {
+                    "title": "Training run",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "round": {
+                    "title": "Round",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "checkpoint": {
+                    "title": "Checkpoint",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
@@ -333166,6 +333164,61 @@
                 }
             }
         },
+        "RlUiWeightedReward": {
+            "required": [
+                "definition",
+                "value"
+            ],
+            "type": "object",
+            "properties": {
+                "definition": {
+                    "title": "Definition",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "value": {
+                    "title": "Value",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "partial_cap": {
+                    "title": "Partial cap",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "progress": {
+                    "title": "Progress",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "sub_goals": {
+                    "title": "Sub goals",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                },
+                "score": {
+                    "title": "Score",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string",
+                        "x-nullable": true
+                    }
+                }
+            },
+            "x-nullable": true
+        },
         "RlUiAttemptRow": {
             "required": [
                 "attempt_ref",
@@ -333229,6 +333282,15 @@
                 "reward": {
                     "title": "Reward",
                     "type": "number",
+                    "x-nullable": true
+                },
+                "weighted_reward": {
+                    "$ref": "#/definitions/RlUiWeightedReward"
+                },
+                "weighted_reward_definition": {
+                    "title": "Weighted reward definition",
+                    "type": "string",
+                    "minLength": 1,
                     "x-nullable": true
                 },
                 "status": {
@@ -333422,6 +333484,15 @@
                 },
                 "reward_version": {
                     "title": "Reward version",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "weighted_reward": {
+                    "$ref": "#/definitions/RlUiWeightedReward"
+                },
+                "weighted_reward_definition": {
+                    "title": "Weighted reward definition",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
@@ -340604,6 +340675,18 @@
                     "enum": [
                         "processing"
                     ],
+                    "readOnly": true
+                }
+            }
+        },
+        "ScenarioMultiDatasetResponse": {
+            "type": "object",
+            "properties": {
+                "column_configs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ScenarioResponse"
+                    },
                     "readOnly": true
                 }
             }

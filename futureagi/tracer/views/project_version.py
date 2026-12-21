@@ -97,7 +97,14 @@ def _parse_zero_based_pagination(
 
 
 def _get_request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    if hasattr(request, "organization"):
+        return request.organization
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    from accounts.utils import get_user_organization
+
+    return get_user_organization(user)
 
 
 def _project_workspace_scope_q(request, project_prefix="project__"):
@@ -247,15 +254,32 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = ProjectVersionSerializer
 
+    _MUTATING_ACTIONS = frozenset(
+        {
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "delete_runs",
+            "project_version_winner",
+            "update_project_version_config",
+            "add_annotations",
+        }
+    )
+
     def check_permissions(self, request: Request) -> None:
         super().check_permissions(request)
-        if self.action not in {"destroy", "delete_runs"}:
+        if self.action not in self._MUTATING_ACTIONS:
             return
+        org = _get_request_organization(request)
+        if org is None:
+            self.permission_denied(
+                request, message="An active organization is required."
+            )
         if getattr(request, "workspace", None) is not None:
             return
-        org = getattr(request, "organization", None)
         has_global_access = getattr(request.user, "has_global_workspace_access", None)
-        if org is None or has_global_access is None or not has_global_access(org):
+        if has_global_access is None or not has_global_access(org):
             self.permission_denied(request, message="Select a workspace first.")
 
     def get_queryset(self):
@@ -268,11 +292,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         project_version_id = self.kwargs.get("pk")
 
         request_organization = _get_request_organization(self.request)
+        if request_organization is None:
+            return ProjectVersion.objects.none()
 
         # Get base queryset with automatic filtering from mixin, then add an
-        # explicit organization guard for ProjectVersion's indirect project FK.
+        # explicit organization and live-parent guard for ProjectVersion's project FK.
         query_Set = (
-            super().get_queryset().filter(project__organization=request_organization)
+            super()
+            .get_queryset()
+            .filter(project__organization=request_organization, project__deleted=False)
         )
 
         if project_version_id:
@@ -280,7 +308,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
         project_id = self.request.query_params.get("project_id")
         search_name = self.request.query_params.get("search_name", "")
-        deleted = self.request.query_params.get("deleted", False)
+        deleted_param = self.request.query_params.get("deleted", "false")
+        is_deleted = str(deleted_param).strip().lower() == "true"
 
         if search_name:
             query_Set = query_Set.filter(name__icontains=search_name)
@@ -288,8 +317,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         if project_id:
             query_Set = query_Set.filter(project_id=project_id)
 
-        if deleted:
-            query_Set = query_Set.filter(deleted=deleted)
+        query_Set = query_Set.filter(deleted=is_deleted)
 
         return query_Set
 
@@ -342,10 +370,13 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(get_error_message("CONFIG_MISSING"))
 
             request_organization = _get_request_organization(self.request)
+            if request_organization is None:
+                return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
             project = Project.objects.get(
                 _project_workspace_scope_q(self.request, project_prefix=""),
                 id=project_id,
                 organization=request_organization,
+                deleted=False,
             )
             result = {}
 
@@ -375,6 +406,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             base_query = (
                 ObservationSpan.objects.using("default")
                 .filter(project=project)
+                .exclude(project_version_id__isnull=True)
                 .values("project_version_id")
                 .annotate(
                     avg_latency_ms=Coalesce(
@@ -517,13 +549,29 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     }
                 )
 
-            for obj in base_query:
-                sum = 0
+            rows = list(base_query)
+            version_ids = [
+                obj["project_version_id"]
+                for obj in rows
+                if obj.get("project_version_id") is not None
+            ]
+            versions_by_id = ProjectVersion.objects.filter(
+                id__in=version_ids,
+                project=project,
+            ).in_bulk()
+            versions_to_update = []
+
+            for obj in rows:
+                pv_id = obj["project_version_id"]
+                project_version = versions_by_id.get(pv_id)
+                if project_version is None:
+                    continue
+                total_score = 0
                 for key, value in parsed_config.items():
                     if key == "avg_latency_ms":
-                        sum -= obj["avg_latency_ms"] * value
+                        total_score -= obj["avg_latency_ms"] * value
                     elif key == "avg_cost":
-                        sum += obj["avg_cost"] * value
+                        total_score += obj["avg_cost"] * value
                     else:
                         if "**" in key:
                             key_parts = key.split("**")
@@ -535,7 +583,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                                 and isinstance(req_obj, dict)
                                 and choice in req_obj
                             ):
-                                sum += req_obj[choice]["score"] * value
+                                total_score += req_obj[choice]["score"] * value
                         else:
                             req_obj = obj.get(f"metric_{key}")
                             if (
@@ -543,16 +591,16 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                                 and isinstance(req_obj, dict)
                                 and "score" in req_obj
                             ):
-                                sum += req_obj["score"] * value
+                                total_score += req_obj["score"] * value
 
-                # Update the project version with the calculated sum
-                project_version = ProjectVersion.objects.get(
-                    id=obj["project_version_id"],
-                    project=project,
+                project_version.avg_eval_score = total_score
+                versions_to_update.append(project_version)
+                result[project_version.id] = total_score
+
+            if versions_to_update:
+                ProjectVersion.objects.bulk_update(
+                    versions_to_update, ["avg_eval_score"]
                 )
-                project_version.avg_eval_score = sum
-                project_version.save(update_fields=["avg_eval_score"])
-                result[project_version.id] = sum
 
             if not result:
                 return self._gm.bad_request("No project versions found for project")
@@ -581,10 +629,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     current_rank += 1
 
             winner_id = sorted_versions[0][0]
-            winner = ProjectVersion.objects.get(
-                id=winner_id,
-                project=project,
+            winner = next(
+                (pv for pv in versions_to_update if str(pv.id) == winner_id),
+                None,
             )
+            if winner is None:
+                winner = ProjectVersion.objects.get(
+                    id=winner_id,
+                    project=project,
+                )
 
             try:
                 project_version_winner_qs = ProjectVersionWinner.objects.get(
@@ -634,12 +687,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 return self._gm.bad_request(serializer.errors)
 
             request_organization = _get_request_organization(request)
+            if request_organization is None:
+                return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
             try:
                 project = Project.objects.get(
                     _project_workspace_scope_q(request, project_prefix=""),
                     id=project_id,
                     organization=request_organization,
+                    deleted=False,
                 )
             except Project.DoesNotExist:
                 return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
@@ -1213,11 +1269,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
 
         try:
             request_organization = _get_request_organization(self.request)
-            project_versions = ProjectVersion.objects.filter(
-                _project_workspace_scope_q(self.request),
-                id__in=project_version_ids,
-                project__organization=request_organization,
-            )
+            if request_organization is None:
+                project_versions = ProjectVersion.objects.none()
+            else:
+                project_versions = ProjectVersion.objects.filter(
+                    _project_workspace_scope_q(self.request),
+                    id__in=project_version_ids,
+                    project__organization=request_organization,
+                    project__deleted=False,
+                )
             deleted_ids = _soft_delete_project_version_tree(project_versions)
 
             return self._gm.success_response(
@@ -1238,11 +1298,15 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
         try:
             project_version_id = self.request.data.get("project_version_id")
             visibility = self.request.data.get("visibility", {})
+            request_organization = _get_request_organization(self.request)
+            if request_organization is None:
+                return self._gm.bad_request("Project version not found")
             try:
                 project_version = ProjectVersion.objects.get(
                     _project_workspace_scope_q(self.request),
                     id=project_version_id,
-                    project__organization=_get_request_organization(self.request),
+                    project__organization=request_organization,
+                    project__deleted=False,
                 )
             except ProjectVersion.DoesNotExist:
                 return self._gm.bad_request("Project version not found")
@@ -1315,10 +1379,13 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             project_version_id = self.request.data.get("project_version_id")
             annotation_values = self.request.data.get("annotation_values")
             organization = _get_request_organization(self.request)
+            if organization is None:
+                return self._gm.bad_request("Project version not found")
             project_version = ProjectVersion.objects.get(
                 _project_workspace_scope_q(self.request),
                 id=project_version_id,
                 project__organization=organization,
+                project__deleted=False,
             )
 
             if not project_version:
@@ -1382,10 +1449,14 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             if not project_version_id:
                 raise Exception("Project version id is required")
 
+            request_organization = _get_request_organization(self.request)
+            if request_organization is None:
+                return self._gm.bad_request("Project version not found")
             project_version = ProjectVersion.objects.get(
                 _project_workspace_scope_q(self.request),
                 id=project_version_id,
-                project__organization=_get_request_organization(self.request),
+                project__organization=request_organization,
+                project__deleted=False,
             )
 
             # Get trace IDs in a single query
@@ -1641,6 +1712,8 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             project_id = str(query_data["project_id"])
 
             request_organization = _get_request_organization(request)
+            if request_organization is None:
+                return self._gm.bad_request("Project not found")
 
             # Get project and validate access
             try:
@@ -1648,6 +1721,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                     _project_workspace_scope_q(request, project_prefix=""),
                     id=project_id,
                     organization=request_organization,
+                    deleted=False,
                 )
             except Project.DoesNotExist:
                 return self._gm.bad_request("Project not found")

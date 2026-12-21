@@ -25,7 +25,7 @@ export const PREFLIGHT_REASON_COPY = {
   credentials_rejected: "A credential was rejected by the provider.",
   env_vars_detected: "Your code reads an environment variable that isn't set.",
   env_var_missing: "Your code reads an environment variable that isn't set.",
-  entrypoint_ambiguous: "We found more than one way to start your agent.",
+  entrypoint_ambiguous: "We couldn't tell which way to start your agent.",
   entry_path_invalid: "The entry file path can't be used.",
   entry_outside_folder: "The entry file is outside the agent's folder.",
   entry_is_folder: "The entry file is a folder, not a file.",
