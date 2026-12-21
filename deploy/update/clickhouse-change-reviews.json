@@ -1378,6 +1378,24 @@
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
+    },
+    {
+      "path": "futureagi/model_hub/utils/clickhouse.py",
+      "before_sha256": "666f8c40470de179001e8dd2aa2de52b887261ba04d9156a6e37294c352be577",
+      "after_sha256": "68c5b378f2b30fe53ec3a439a0a0a82ad9a3894ab9ec8f7f31261039c3c54647",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:events"
+        ],
+        "mitigation": "No DDL or mutation statement change: the two ALTER TABLE {table_name} UPDATE deleted = 1 statements at lines 51 and 140 are untouched, and every caller on dev passes 'events' (clickhouse:events). Only the missing-record branch in update_eval_record changed to raise ValueError instead of inserting a UUID-only row; rollback is a revert.",
+        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/13916#discussion_r4997949791",
+        "large_volume_rehearsal": true
+      }
     }
   ]
 }
