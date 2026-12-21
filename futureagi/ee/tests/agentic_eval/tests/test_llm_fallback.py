@@ -230,6 +230,14 @@ def test_async_final_fallback_vertex_then_openai_by_modality(
                     kwargs.get("model")
                     == ModelConfigs.VERTEX_GEMINI_3_7_FLASH.model_name
                 )
+                content = kwargs.get("messages", [{}])[0].get("content", [])
+                assert any(block.get("type") == "text" for block in content)
+                if modality == "image":
+                    assert any(block.get("type") == "image_url" for block in content)
+                if modality == "audio":
+                    assert any(block.get("type") == "image_url" for block in content)
+                if modality == "pdf":
+                    assert any(block.get("type") == "file" for block in content)
             except AssertionError as exc:
                 vertex_step_failures.append(exc)
             raise RuntimeError("vertex failed")
