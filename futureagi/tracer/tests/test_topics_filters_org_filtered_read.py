@@ -331,7 +331,10 @@ def test_outcomes_are_counted_when_the_totals_do_not_add_up(
 
 
 # ─── What the rows read under a filter ───────────────────────────────────────
-def test_falls_short_is_read_lean_under_a_filter_and_want_in_full(
+# What users want was read in full: its users and its daily series, which
+# neither the row nor the hero card shows (the card's series is read by
+# itself), so both lists are read lean under a filter now.
+def test_both_lists_are_read_lean_under_a_filter(
     auth_client, observe_project, stamped, monkeypatch
 ):
     live(observe_project)
@@ -345,11 +348,12 @@ def test_falls_short_is_read_lean_under_a_filter_and_want_in_full(
 
     _result(auth_client.get(URL, _filtered()))
     assert stamped.contexts["short"].get("lean") is True
-    assert "lean" not in stamped.contexts["want"]
+    assert stamped.contexts["want"].get("lean") is True
 
     stamped.contexts.clear()
     _result(auth_client.get(URL, query()))
     assert "lean" not in stamped.contexts["short"]
+    assert "lean" not in stamped.contexts["want"]
 
 
 def test_the_cards_series_is_read_beside_the_rows_and_draws_the_sparklines(

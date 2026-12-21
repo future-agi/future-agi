@@ -718,9 +718,11 @@ def _topic_reads(
     card read for filters whose units Topics never read is dropped once the
     counts say so. ``want_context`` is What users want's (``_lens_context``)
     when read already; ``totals_of`` (``_totals_of``) gives both lists the
-    window's units. Under filters, Where it falls short is read without the
-    users and the daily series (``_context["lean"]``): the row reads neither,
-    and they are a pass each over the filtered units."""
+    window's units. Under filters both lists, and the card's own list, are
+    read without the users and the daily series (``_context["lean"]``):
+    neither the row nor the card shows them, and they are a pass each over
+    the filtered units (the 14 days' series the card and the sparklines
+    draw is read by itself, ``_series_ahead``)."""
     if mods is None:
         return {}, lambda: None
     # The filters narrow the compared window too: hand over its units, read
@@ -744,7 +746,7 @@ def _topic_reads(
                 )
                 if totals_of is not None:
                     context["matched_of"] = lambda: totals_of()["matched"]
-                if filters and lens == SHORT:
+                if filters:
                     context["lean"] = True
                 kwargs["_context"] = context
             return list(
@@ -762,6 +764,10 @@ def _topic_reads(
 
         return read
 
+    lean_card = (
+        {"_lean": True} if filters and _accepts(mods.changes.cards, "_lean") else {}
+    )
+
     def card():
         return _hero(
             mods.changes.cards(
@@ -772,6 +778,7 @@ def _topic_reads(
                 measure_id=MEASURE_ID,
                 unit_ids=matching,
                 filters=filters,
+                **lean_card,
             )
         )
 

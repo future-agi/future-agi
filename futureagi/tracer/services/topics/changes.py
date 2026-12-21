@@ -580,6 +580,7 @@ def cards(
     measure_id: str,
     unit_ids,
     filters: list[dict],
+    _lean: bool = False,
 ) -> dict:
     """E09: {"hero_id", "cards": [...]} (CONTRACT §2.7.2).
 
@@ -587,7 +588,10 @@ def cards(
     list's copy is (the newest read, the taxonomy version and
     ``analytics.topics_stamp``); the page reads both beside each other on
     one window. A drop's why link is looked up on every read, outside the
-    copy."""
+    copy. ``_lean`` reads the cards' Topics list without the users and the
+    daily series (``analytics.topic_rows``'s ``_context["lean"]``), which no
+    card reads: for a caller that does not share the list's own copy (All
+    projects under a filter). The cards are the same."""
     # The cards test their changes with scipy: imported beside these reads.
     stats.warm()
     measure_id = measures.parse_id(measure_id)
@@ -631,6 +635,7 @@ def cards(
         filters=filters,
         why_rows=why_rows,
         stamp=stamp,
+        lean=_lean,
     )
     try:
         cache.set(key, {"result": result, "why_rows": why_rows}, CARDS_CACHE_S)
@@ -747,10 +752,12 @@ def _cards_body(
     filters: list[dict],
     why_rows: list[dict],
     stamp: str | None = None,
+    lean: bool = False,
 ) -> dict:
     """The cards (``cards``); ``why_rows`` gets the drops' rows the why
     lookup reads, so a copy can look their links up again. ``stamp`` shares
-    the grouped reads with the Topics list (``analytics.shared_read``)."""
+    the grouped reads with the Topics list (``analytics.shared_read``);
+    ``lean`` reads that list without the users and the daily series."""
     from tracer.models.topics import Topic, TopicConfig
 
     measure_id = measures.parse_id(measure_id)
@@ -798,6 +805,8 @@ def _cards_body(
         # window, as the Topics list reads them.
         "base_rates": analytics.window_signal_rates(totals, lens),
     }
+    if lean:
+        context["lean"] = True
     rows = analytics.topic_rows(
         project,
         lens,

@@ -289,6 +289,118 @@ def test_weeks_that_turn_out_not_to_tile_read_the_14_days_after_them(
     assert asked == [WEEK, BEFORE, SPAN]
 
 
+# ─── The lists and the card read lean under a filter ────────────────────────
+def _reads_of(contexts, leans):
+    def topic_rows(
+        project,
+        lens,
+        *,
+        window,
+        compare,
+        measure_id,
+        unit_ids,
+        filters=None,
+        prev_unit_ids=None,
+        _context=None,
+    ):
+        contexts[lens] = dict(_context or {})
+        return []
+
+    def cards(
+        project,
+        lens,
+        *,
+        window,
+        compare,
+        measure_id,
+        unit_ids,
+        filters,
+        _lean=False,
+    ):
+        leans.append(_lean)
+        return {"hero_id": None, "cards": []}
+
+    return SimpleNamespace(
+        analytics=SimpleNamespace(topic_rows=topic_rows),
+        changes=SimpleNamespace(cards=cards),
+    )
+
+
+def test_under_a_filter_both_lists_and_the_card_read_lean():
+    contexts, leans = {}, []
+    mods = _reads_of(contexts, leans)
+
+    calls, _ = org_overview._topic_reads(
+        PROJECT,
+        None,
+        window=WEEK,
+        compare="prev7",
+        filters=[MODEL],
+        matching={"a"},
+        previous_ids={"b"},
+        mods=mods,
+        want_context={},
+    )
+    for name in ("want", "short", "card"):
+        calls[name]()
+    assert contexts["want"]["lean"] is True
+    assert contexts["short"]["lean"] is True
+    assert leans == [True]
+
+    contexts.clear()
+    leans.clear()
+    calls, _ = org_overview._topic_reads(
+        PROJECT,
+        None,
+        window=WEEK,
+        compare="prev7",
+        filters=[],
+        matching=None,
+        previous_ids=None,
+        mods=mods,
+        want_context={},
+    )
+    for name in ("want", "short", "card"):
+        calls[name]()
+    assert "lean" not in contexts["want"] and "lean" not in contexts["short"]
+    assert leans == [False]
+
+
+@pytest.mark.django_db
+def test_lean_cards_read_their_list_lean_and_others_in_full(
+    observe_project, monkeypatch
+):
+    from tracer.services.topics import analytics, changes
+
+    live(observe_project)
+    contexts = []
+
+    def topic_rows(project, lens, *, _context=None, **kwargs):
+        contexts.append(dict(_context or {}))
+        return []
+
+    monkeypatch.setattr(analytics, "topic_rows", topic_rows)
+    monkeypatch.setattr(
+        analytics,
+        "window_totals",
+        lambda *args, **kwargs: {"matched": 1, "measure": 1.0, "counts": {}},
+    )
+    for lean in (True, False):
+        cache.clear()
+        found = changes.cards(
+            observe_project,
+            "want",
+            window=WEEK,
+            compare="prev7",
+            measure_id="resolution_rate",
+            unit_ids={"s-0"},
+            filters=[MODEL],
+            **({"_lean": True} if lean else {}),
+        )
+        assert found == {"hero_id": None, "cards": []}
+    assert [context.get("lean") for context in contexts] == [True, None]
+
+
 # ─── Topics reading more units than the filter keeps ────────────────────────
 @pytest.mark.django_db
 def test_topics_reading_more_units_is_counted_only_past_the_matches(
