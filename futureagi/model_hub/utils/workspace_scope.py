@@ -408,36 +408,25 @@ def scoped_optimize_dataset_queryset(request=None):
     # all six ownership arms so no additional role lookups occur.
     direct_scope = Q(organization=organization) & workspace_filter(workspace)
 
-    related_scope = (
-        Q(model__organization=organization, model__deleted=False)
-        & workspace_filter(workspace, field_name="model__workspace")
-    )
-    related_scope |= (
-        Q(
-            optimizer_model__organization=organization,
-            optimizer_model__deleted=False,
-        )
-        & workspace_filter(workspace, field_name="optimizer_model__workspace")
-    )
-    related_scope |= (
-        Q(
-            column__dataset__organization=organization,
-            column__dataset__deleted=False,
-            column__deleted=False,
-        )
-        & workspace_filter(workspace, field_name="column__dataset__workspace")
-    )
-    related_scope |= (
-        Q(develop__organization=organization, develop__deleted=False)
-        & workspace_filter(workspace, field_name="develop__workspace")
-    )
-    related_scope |= (
-        Q(
-            knowledge_base__organization=organization,
-            knowledge_base__deleted=False,
-        )
-        & workspace_filter(workspace, field_name="knowledge_base__workspace")
-    )
+    related_scope = Q(
+        model__organization=organization, model__deleted=False
+    ) & workspace_filter(workspace, field_name="model__workspace")
+    related_scope |= Q(
+        optimizer_model__organization=organization,
+        optimizer_model__deleted=False,
+    ) & workspace_filter(workspace, field_name="optimizer_model__workspace")
+    related_scope |= Q(
+        column__dataset__organization=organization,
+        column__dataset__deleted=False,
+        column__deleted=False,
+    ) & workspace_filter(workspace, field_name="column__dataset__workspace")
+    related_scope |= Q(
+        develop__organization=organization, develop__deleted=False
+    ) & workspace_filter(workspace, field_name="develop__workspace")
+    related_scope |= Q(
+        knowledge_base__organization=organization,
+        knowledge_base__deleted=False,
+    ) & workspace_filter(workspace, field_name="knowledge_base__workspace")
 
     # Related objects only determine scope for legacy rows without an explicit
     # organization or workspace, never overriding an existing owner.

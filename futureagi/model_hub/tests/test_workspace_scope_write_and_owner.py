@@ -59,7 +59,10 @@ def scope_fixture():
         organization_role=OrganizationRoles.MEMBER,
     )
     OrganizationMembership.no_workspace_objects.create(
-        user=viewer, organization=org_a, role=OrganizationRoles.MEMBER, level=Level.MEMBER
+        user=viewer,
+        organization=org_a,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
     )
     WorkspaceMembership.no_workspace_objects.create(
         user=viewer, workspace=ws_a_default, role=OrganizationRoles.VIEWER
