@@ -328,6 +328,8 @@ def _get_api_call_type(
 
     try:
         if template is not None:
+            if _is_deterministic_code_eval(eval_template=template):
+                return APICallTypeChoices.CODE_EVALUATOR.value
             from model_hub.utils.jev_templates import binding_model
 
             # With a template in hand, the model the run is configured with

@@ -101,6 +101,7 @@ from sdk.utils.helpers import (
     _ROUTABLE_TURING_MODELS,
     _emit_jev_usage,
     _get_api_call_type,
+    _is_deterministic_code_eval,
     _promote_routed_turing_api_call_type,
     _reconcile_turing_api_call_type,
     _without_unconfigured_jev_label,
@@ -2267,9 +2268,14 @@ class EvaluationRunner:
         )
         if eval_template is None:
             # Can only remove the Jev label: the main call hands no template.
-            api_call_type = _without_unconfigured_jev_label(
-                api_call_type, model, self.eval_template, runtime_config
-            )
+            if billing_template is None and _is_deterministic_code_eval(
+                eval_template=self.eval_template
+            ):
+                api_call_type = APICallTypeChoices.CODE_EVALUATOR.value
+            else:
+                api_call_type = _without_unconfigured_jev_label(
+                    api_call_type, model, self.eval_template, runtime_config
+                )
 
         target_org = org if org else self.user_eval_metric.organization
         if (
