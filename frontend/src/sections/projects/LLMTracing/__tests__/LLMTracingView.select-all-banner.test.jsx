@@ -278,6 +278,8 @@ const createPagedGridApi = (prefix) => ({
   addEventListener: vi.fn(),
   removeEventListener: vi.fn(),
   getDisplayedRowCount: () => 26,
+  getFirstDisplayedRowIndex: () => 0,
+  getLastDisplayedRowIndex: () => 24,
   paginationGetCurrentPage: () => 0,
   paginationGetPageSize: () => 25,
   paginationGetTotalPages: () => 2,
