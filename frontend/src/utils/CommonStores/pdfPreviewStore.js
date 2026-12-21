@@ -4,13 +4,17 @@ import { useShallow } from "zustand/react/shallow";
 export const usePdfPreviewStore = create((set, get) => ({
   openPdfPreviewDrawer: null,
 
-  setOpenPreviewPdfDrawer: ({ url, type, name }) => {
+  setOpenPreviewPdfDrawer: ({ url, type, name, isPublic = true }) => {
+    const prev = get().openPdfPreviewDrawer;
+    if (prev?.url?.startsWith("blob:") && prev.url !== url) {
+      URL.revokeObjectURL(prev.url);
+    }
     set({
       openPdfPreviewDrawer: {
-        isPublic: true,
+        isPublic,
         url,
         name: name || url.split("/").pop(),
-        type: type || getFileType(url),
+        type: type || getFileType(name || url),
       },
     });
   },
@@ -26,7 +30,25 @@ export const usePdfPreviewStore = create((set, get) => ({
 
 const getFileType = (name = "") => {
   const ext = name.split(".").pop()?.toLowerCase();
-  if (["pdf", "txt", "doc", "docx"].includes(ext)) return ext;
+  if (
+    [
+      "pdf",
+      "txt",
+      "md",
+      "doc",
+      "docx",
+      "rtf",
+      "png",
+      "jpg",
+      "jpeg",
+      "webp",
+      "gif",
+      "svg",
+      "bmp",
+    ].includes(ext)
+  ) {
+    return ext;
+  }
   return "unknown";
 };
 
