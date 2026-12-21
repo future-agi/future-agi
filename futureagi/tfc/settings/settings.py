@@ -1990,6 +1990,10 @@ RL_METERING_SETTLE_DELAY_SECONDS = _rl_positive_int(
 RL_READY_WITHHELD = [
     w.strip() for w in os.getenv("RL_READY_WITHHELD", "").split(",") if w.strip()
 ]
+ENV_HUB_PUBLIC_API = _env_switch("ENV_HUB_PUBLIC_API", False)
+ENV_HUB_PRIVATE_PUBLISH = _env_switch("ENV_HUB_PRIVATE_PUBLISH", False)
+ENV_HUB_PUBLIC_PUBLISH = _env_switch("ENV_HUB_PUBLIC_PUBLISH", False)
+ENV_HUB_CERTIFY_TTL_SECONDS = _rl_positive_int("ENV_HUB_CERTIFY_TTL_SECONDS", 1800)
 # Validate before Save on every draft save where validation is available, not only once a change was decided: the
 # Save bar validates the drafts, then saves the validated versions. Set to false to let an undecided draft save as is.
 HARNESS_REQUIRE_VALIDATE_BEFORE_SAVE = os.getenv(
