@@ -197,6 +197,57 @@ def _mark_cells_usage_limit_error(user_eval_metric, usage_check):
         )
 
 
+_IN_PROGRESS_RUN_PROMPT_STATUSES = (
+    StatusType.NOT_STARTED.value,
+    StatusType.QUEUED.value,
+    StatusType.RUNNING.value,
+    StatusType.PROCESSING.value,
+    StatusType.EDITING.value,
+    StatusType.PARTIAL_RUN.value,
+)
+
+
+def _has_in_progress_run_prompt_dependency(
+    dataset, columns_used, row_ids=None
+) -> bool:
+    """Return True if any referenced RUN_PROMPT column is still in progress.
+
+    Checks both the RunPrompter lifecycle status (covering not-started, queued,
+    running, processing, editing, and partial-run states) and active
+    CellStatus.RUNNING cells (covering row-selection prompt reruns while the
+    parent RunPrompter is already Completed), using at most two batched queries.
+    """
+    prompt_columns = [
+        column
+        for column in columns_used
+        if column.source == SourceChoices.RUN_PROMPT.value
+    ]
+    if not prompt_columns:
+        return False
+
+    prompt_source_ids = [
+        column.source_id for column in prompt_columns if column.source_id
+    ]
+    if (
+        prompt_source_ids
+        and RunPrompter.objects.filter(
+            id__in=prompt_source_ids,
+            status__in=_IN_PROGRESS_RUN_PROMPT_STATUSES,
+        ).exists()
+    ):
+        return True
+
+    cell_qs = Cell.objects.filter(
+        dataset=dataset,
+        column_id__in=[column.id for column in prompt_columns],
+        status=CellStatus.RUNNING.value,
+        deleted=False,
+    )
+    if row_ids is not None:
+        cell_qs = cell_qs.filter(row_id__in=row_ids)
+    return cell_qs.exists()
+
+
 def process_single_evaluation(user_eval_metric):
     """
     Process a single evaluation with distributed locking and state tracking.
@@ -363,20 +414,11 @@ def process_single_evaluation(user_eval_metric):
     )
 
     try:
-        skip_process = False
-        for column in columns_used:
-            if column.source == SourceChoices.RUN_PROMPT.value:
-                if RunPrompter.objects.filter(
-                    id=column.source_id,
-                    status__in=[
-                        StatusType.RUNNING.value,
-                        StatusType.EDITING.value,
-                        StatusType.PARTIAL_RUN.value,
-                    ],
-                ).exists():
-                    logger.info(f"{user_eval_metric.id} depends on a running prompt")
-                    skip_process = True
-                    break
+        skip_process = _has_in_progress_run_prompt_dependency(
+            user_eval_metric.dataset, columns_used
+        )
+        if skip_process:
+            logger.info(f"{user_eval_metric.id} depends on an in-progress prompt")
 
         if not skip_process:
             # Inject distributed cancel checker into runner if it supports it
