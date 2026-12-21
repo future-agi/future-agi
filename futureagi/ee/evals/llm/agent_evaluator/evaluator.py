@@ -384,7 +384,7 @@ def _coerce_connector_ids(tools_config) -> list[str]:
 
 
 def _format_static_few_shot_examples(
-    examples: list[dict] | None,
+    examples: list[object] | None,
 ) -> tuple[str, int]:
     """Format static few-shot examples for inclusion in the evaluation prompt."""
     if not examples:
