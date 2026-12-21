@@ -3454,6 +3454,9 @@ class TestExecutionDetailView(APIView):
             # ``template_type`` lookup. Bindings to another organization's
             # template are excluded regardless of soft-delete state so their
             # template config is never exposed by the run grid.
+            from model_hub.utils.eval_template_visibility import (
+                visible_eval_template_ids,
+            )
             from simulate.utils.test_execution_utils import (
                 eval_template_visible_to_organization,
             )
@@ -3475,6 +3478,18 @@ class TestExecutionDetailView(APIView):
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
+            visible_template_ids = visible_eval_template_ids(
+                [
+                    config.eval_template_id
+                    for config in all_eval_configs
+                    if getattr(config, "eval_template_id", None)
+                ],
+                user_organization.id,
+                getattr(request, "workspace", None),
+                has_global_workspace_access=bool(
+                    getattr(request, "has_global_workspace_access", False)
+                ),
+            )
             # The live-only view. The list builds a fresh column order; the map
             # is only what grouping is handed, an argument it accepts and never
             # reads. Filters deliberately resolve against every config instead.
@@ -3516,6 +3531,7 @@ class TestExecutionDetailView(APIView):
                 evaluated_eval_ids=evaluated_eval_ids,
                 harness_eval_outputs=harness_eval_outputs,
                 organization_id=run_organization_id,
+                visible_template_ids=visible_template_ids,
             )
             column_order = test_execution.execution_metadata.get("column_order") or []
 
@@ -3660,6 +3676,7 @@ class TestExecutionDetailView(APIView):
                     # already resolves ``template_type``, the config-name
                     # fallback and the error-localizer flag for live evals.
                     "eval_configs": all_eval_configs_map,
+                    "visible_eval_template_ids": visible_template_ids,
                     "scenarios": scenarios_map,
                     **page_detail_context,
                     "detail_mode": False,
