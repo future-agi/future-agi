@@ -439,8 +439,8 @@
     },
     {
       "pattern": "futureagi/conftest.py",
-      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup.",
-      "sha256": "5dc051ba0e31163e7e59d4a8f7eb14abf5fdc91ed92ebea055b69c8cfd55830c"
+      "reason": "Inspected pytest collection and disposable database fixtures, including the per-xdist-worker test_<name>_gwN ClickHouse databases on the guarded test sidecar, not product startup. Re-pinned after the owned session mode: FI_OWNED_SESSION_TESTS=1 refuses pytest -n, runs the owned-database preflight instead of the ClickHouse schema apply, and skips the legacy MV drop and score tenant column fixtures; without it the five owned session modules are left uncollected. It adds no statement and changes none.",
+      "sha256": "30240c23794243f7de558e0b5c2f47f25960f26810b54319857d9047b6f7c6a3"
     },
     {
       "pattern": "futureagi/tracer/services/clickhouse/v2/test_property_catalog_schema_contract.py",
@@ -479,8 +479,8 @@
     },
     {
       "pattern": "futureagi/tfc/settings/test.py",
-      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker, CREATE DATABASE IF NOT EXISTS), not product ClickHouse bootstrap. Re-pinned after the opt-in HARNESS_* boolean flags and fixed-test-key comment, which read environment variables or set constants and add no statement.",
-      "sha256": "8d82af5b614049ddd92e35343f808c407d37d70a14a787eea987a14ae13db803"
+      "reason": "Test settings initialize disposable PostgreSQL databases and the disposable ClickHouse test database (one per xdist worker, CREATE DATABASE IF NOT EXISTS), not product ClickHouse bootstrap. Re-pinned after the opt-in HARNESS_* boolean flags and fixed-test-key comment, which read environment variables or set constants and add no statement. Re-pinned again after the owned session mode guard, which skips the existing CREATE DATABASE IF NOT EXISTS of the shared test database when FI_OWNED_SESSION_TESTS=1 (those suites create and drop their own database); it adds no statement.",
+      "sha256": "aacc306651c6781e43d27bb2e579470f5e5396504f48055e9e7af5febadd8a13"
     },
     {
       "pattern": "futureagi/model_hub/utils/SQL_queries.py",
@@ -556,6 +556,16 @@
       "pattern": "futureagi/accounts/services/envelope_store.py",
       "reason": "Inspected added blob: DurableNonceStore._prune_expired executes bounded DELETE FROM accounts_envelope_nonce (exp < now-300, LIMIT 500) via connections[default].copy(alias=envelope_nonce_primary).cursor(); tfc.settings.settings._pg_config fixes the default alias ENGINE to django.db.backends.postgresql. All queries run against PostgreSQL only, never against ClickHouse. No prior blob or removed operation.",
       "sha256": "56ae2b5d0fde5cdad9b5106f924a55415650716b06795cf4afcfb3fb186e38b6"
+    },
+    {
+      "pattern": "slots/provisioning.py",
+      "reason": "Inspected local developer-slot provisioning helper: CREATE/DROP DATABASE statements run only inside local developer slot containers against database names regex-pinned to futureagi_slot_NN (_DATABASE_TARGET); never a shipping ClickHouse or PostgreSQL schema change.",
+      "sha256": "3281bff61d29d796ec2188e34760ee3aea65860ad5194582bb6507df15ce9042"
+    },
+    {
+      "pattern": "tests/slots/test_provisioning.py",
+      "reason": "Inspected unit test suite for local developer-slot provisioning: asserts generated SQL/command strings for futureagi_slot_NN targets in memory; never executes SQL or touches shipping ClickHouse or PostgreSQL schema.",
+      "sha256": "e54461327923c7a16ca81cf9843fdb7805a7150bc4a7186b59da7a99e05dc9ca"
     }
   ]
 }

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { useEpochSocket, usePageVisible } from "src/hooks/useEpochSocket";
+import { ENVIRONMENT_LIST_STALE_TIME_MS } from "src/hooks/useEnvironmentStatusSocket";
 import axios, { endpoints } from "src/utils/axios";
 
 import { fetchRunCalls, mapCallRow } from "./runCalls";
@@ -293,6 +294,9 @@ function useFixRunsList({
         agentDefinitionId,
       }),
     enabled: allowed && enabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // The list says why it failed, and steps back from a page past the end
     // at once: no toast, and no retry of a 404.
     meta: { errorHandled: true },
@@ -398,6 +402,8 @@ export function useFixRun(fixId) {
     queryKey: fixRunKey(fixId),
     queryFn: () => getFixRun(fixId),
     enabled: !!fixId,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
       fixPollInterval(query.state.data, { socketConnected: connected }),
   });

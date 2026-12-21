@@ -22,6 +22,7 @@ accumulate and hit PgBouncer's pool limit (~20 by default).
 import asyncio
 import json
 import threading
+import time
 import traceback
 from collections.abc import Mapping
 from functools import partial
@@ -49,6 +50,7 @@ from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.eval_rate_limit_retry import run_with_rate_limit_retry
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.services.execution_metadata import (
     append_tool_columns_to_execution_metadata,
@@ -1444,23 +1446,38 @@ def _run_single_evaluation(
         ):
             return
 
-        eval_result = run_eval_func(
-            config=config,
-            mappings=updated_mapping,
-            template=eval_template,
-            org=organization,
-            model=eval_config.model,
-            kb_id=resolve_eval_config_kb_id(eval_config),
-            error_localizer=eval_config.error_localizer and not check_run,
-            workspace=call_execution.test_execution.run_test.workspace,
-            source=source,
-            call_context=_call_context,
-            usage_properties={
-                "test_execution_id": str(call_execution.test_execution_id),
-                "call_execution_id": str(call_execution.id),
-            },
-            on_billed=partial(accrue_run_eval_cost, call_execution.test_execution_id),
-            usage_step=usage_step,
+        def _not_stopped() -> bool:
+            return not (
+                (cancel_event is not None and cancel_event.is_set())
+                or (owner_lost is not None and owner_lost.is_set())
+            )
+
+        eval_result = run_with_rate_limit_retry(
+            lambda: run_eval_func(
+                config=config,
+                mappings=updated_mapping,
+                template=eval_template,
+                org=organization,
+                model=eval_config.model,
+                kb_id=resolve_eval_config_kb_id(eval_config),
+                error_localizer=eval_config.error_localizer and not check_run,
+                workspace=call_execution.test_execution.run_test.workspace,
+                source=source,
+                call_context=_call_context,
+                usage_properties={
+                    "test_execution_id": str(call_execution.test_execution_id),
+                    "call_execution_id": str(call_execution.id),
+                },
+                on_billed=partial(
+                    accrue_run_eval_cost, call_execution.test_execution_id
+                ),
+                usage_step=usage_step,
+            ),
+            before_retry=_not_stopped,
+            # A cancelled call stops waiting at once instead of sleeping out the reset.
+            sleep=cancel_event.wait if cancel_event is not None else time.sleep,
+            call_execution_id=str(call_execution.id),
+            eval_config_id=str(eval_config.id),
         )
 
         if isinstance(eval_result, str):

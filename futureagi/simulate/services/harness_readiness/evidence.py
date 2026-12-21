@@ -914,9 +914,13 @@ def _traced_tools(sha256: str, object_key: str) -> list[str]:
 
 def _read_trace(object_key: str) -> bytes:
     from tfc.settings.settings import UPLOAD_BUCKET_NAME
-    from tfc.utils.storage_client import get_storage_client
+    from tfc.utils.private_storage import get_private_object
+    from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 
-    response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+    if object_key.startswith(PRIVATE_PREFIXES):
+        response = get_private_object(object_key, client=get_storage_client())
+    else:
+        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
     try:
         return response.read(_MAX_TRACE_BYTES)
     finally:

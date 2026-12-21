@@ -23,6 +23,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, OperationalError, connection, models, transaction
 from django.db.models import (
     Avg,
+    Case,
     Count,
     F,
     Max,
@@ -32,6 +33,7 @@ from django.db.models import (
     Subquery,
     Sum,
     TextField,
+    When,
     Window,
 )
 from django.db.models.functions import Cast, Coalesce, RowNumber
@@ -149,6 +151,7 @@ from simulate.serializers.response.test_execution import (
     RerunCallsResponseSerializer,
 )
 from simulate.serializers.run_test import (
+    RunTestListAgentSerializer,
     RunTestListSummarySerializer,
     RunTestSerializer,
     harness_run_tests_context,
@@ -281,6 +284,7 @@ from simulate.utils.eval_summary import (
     _get_eval_configs_with_template,
     iter_live_eval_outputs,
 )
+from simulate.utils.owned_relations import with_owned_run_relation
 from simulate.utils.recording_visibility import (
     RECORDINGS_KEPT_CONTEXT_KEY,
     call_recording_source,
@@ -485,6 +489,25 @@ def _run_test_read_queryset(queryset):
     eval_config_queryset = SimulateEvalConfig.objects.select_related(
         "eval_group", "eval_template"
     )
+    # The simulator agent and the prompt version's owner come from the same
+    # query, so the serializer's ownership checks read no row of their own.
+    live_version = Q(prompt_version__deleted=False)
+    queryset = with_owned_run_relation(queryset, "simulator_agent").annotate(
+        _prompt_version_organization_id=Case(
+            When(
+                live_version,
+                then=F("prompt_version__original_template__organization_id"),
+            ),
+            default=None,
+        ),
+        _prompt_version_workspace_id=Case(
+            When(
+                live_version,
+                then=F("prompt_version__original_template__workspace_id"),
+            ),
+            default=None,
+        ),
+    )
     return queryset.select_related(
         "agent_definition",
         "agent_definition__epoch_constraints_record",
@@ -544,24 +567,22 @@ def _run_test_summary_queryset(queryset):
         "eval_group_id",
         "eval_group__name",
     )
-    return (
-        queryset.select_related("agent_definition")
-        .only(
-            "id",
-            "name",
-            "source_type",
-            "agent_definition_id",
-            "created_at",
-            "agent_definition__id",
-            "agent_definition__agent_name",
-            "agent_definition__agent_type",
-            "agent_definition__provider",
-            "agent_definition__contact_number",
-        )
-        .prefetch_related(
-            Prefetch("scenarios", queryset=scenario_queryset),
-            Prefetch("simulate_eval_configs", queryset=eval_config_queryset),
-        )
+    # The card's agent comes from the same query, and only where the agent
+    # belongs to the run's own tenant.
+    queryset = with_owned_run_relation(
+        queryset,
+        "agent_definition",
+        fields=RunTestListAgentSerializer.Meta.fields,
+    )
+    return queryset.only(
+        "id",
+        "name",
+        "source_type",
+        "agent_definition_id",
+        "created_at",
+    ).prefetch_related(
+        Prefetch("scenarios", queryset=scenario_queryset),
+        Prefetch("simulate_eval_configs", queryset=eval_config_queryset),
     )
 
 
@@ -1891,6 +1912,14 @@ class TestExecutionCancelView(APIView):
                     status.HTTP_409_CONFLICT, "This run has already finished."
                 )
             test_execution.status = TestExecution.ExecutionStatus.CANCELLING
+            from simulate.utils.websocket_notifications import (
+                schedule_test_execution_update,
+            )
+
+            schedule_test_execution_update(
+                test_execution.id,
+                state=TestExecution.ExecutionStatus.CANCELLING,
+            )
 
             from simulate.models import HostedHarnessJob
 
