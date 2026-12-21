@@ -125,19 +125,28 @@ LEDGER_STAGE = {
 }
 
 
-def audited(bound, monkeypatch, capture, caplog, *, started, observed, stage):
+def audited(
+    bound, monkeypatch, capture, caplog, *, started, observed, stage, billable=True
+):
     """Discrepancy lines for an attempt started at `started` with one gateway
-    request of entry()'s tokens per instant in `observed`, in that order."""
+    request per item of `observed`, in that order: an instant, for entry()'s
+    tokens, or (instant, changes to entry()). `stage` is None for no ledger."""
     import logging
 
     from simulate.services import harness_authoring_meter as meter
 
     attempt, key, _, _, _ = bound
+    if not billable:
+        type(key)._base_manager.filter(pk=key.pk).update(billable=False)
+        key.refresh_from_db()
     type(attempt)._base_manager.filter(pk=attempt.pk).update(created_at=started)
     attempt.refresh_from_db()
-    for index, instant in enumerate(observed):
+    for index, item in enumerate(observed):
+        instant, changes = item if isinstance(item, tuple) else (item, {})
         set_clock(monkeypatch, instant)
-        log = entry(key, request_id=f"request-{index}", timestamp=instant.isoformat())
+        log = entry(
+            key, request_id=f"request-{index}", timestamp=instant.isoformat(), **changes
+        )
         with capture(execute=True):
             assert post(log).status_code == 200
     job = attempt.job
@@ -145,7 +154,9 @@ def audited(bound, monkeypatch, capture, caplog, *, started, observed, stage):
     payload["metadata"] = {
         **(payload.get("metadata") or {}),
         "harness_spend": {
-            "attempts": {str(attempt.attempt_number): {"stages": [stage]}}
+            "attempts": {
+                str(attempt.attempt_number): {"stages": [stage] if stage else []}
+            }
         },
     }
     type(job)._base_manager.filter(pk=job.pk).update(payload=payload)
@@ -219,12 +230,12 @@ def doubled(stage):
         pytest.param((FIRST_2027, LAST_2026), id="2027-request-first"),
     ],
 )
-def test_requests_on_both_sides_of_the_cutover_reporting_their_tokens_are_not_a_discrepancy(
+def test_an_honest_ledger_writes_no_line_whatever_the_order_of_requests_across_the_cutover(
     bound, monkeypatch, django_capture_on_commit_callbacks, caplog, observed
 ):
-    # The gateway prices one request at each rate. The ledger, with no times,
-    # holds both requests' tokens; priced at the 2026 start and the 2026
-    # request alone it would fall short of the 2027 request's rate.
+    # The gateway prices one request at each rate; the ledger, with no times,
+    # holds both requests' tokens. Whatever order they arrive in, the same
+    # tokens priced the same way are equal.
     lines = audited(
         bound,
         monkeypatch,
@@ -237,11 +248,10 @@ def test_requests_on_both_sides_of_the_cutover_reporting_their_tokens_are_not_a_
     assert lines == []
 
 
-def test_an_attempt_with_no_gateway_request_is_priced_at_its_start(
+def test_an_attempt_with_no_gateway_request_writes_no_line(
     bound, monkeypatch, django_capture_on_commit_callbacks, caplog
 ):
-    # Nothing was measured, so nothing is under-reported; the start is the one
-    # instant left to price the ledger at.
+    # Nothing was measured, so nothing is under-reported.
     lines = audited(
         bound,
         monkeypatch,
@@ -258,12 +268,12 @@ SPIKE_FROM = datetime(2026, 12, 31, 23, 0, tzinfo=UTC)
 SPIKE_UNTIL = datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
 
 
-def test_a_request_inside_a_price_spike_counts_even_when_it_is_not_the_latest(
+def test_an_honest_ledger_writes_no_line_with_a_request_inside_a_price_spike(
     bound, monkeypatch, django_capture_on_commit_callbacks, caplog
 ):
-    # With one price change the latest request's rate is the highest; here the
-    # 2027 rate holds only from 23:00 to 23:30, so the start and the later
-    # request both read the 2026 rate and only the 23:10 request reads the high one.
+    # The 2027 rate holds only from 23:00 to 23:30, so one request is billed at
+    # the high rate between two at the old one. Neither side's rates enter the
+    # comparison, so the honest ledger is still equal.
     from agentic_eval.core_evals.run_prompt import model_pricing
 
     spiked = {}
@@ -285,5 +295,179 @@ def test_a_request_inside_a_price_spike_counts_even_when_it_is_not_the_latest(
         started=datetime(2026, 12, 31, 22, 0, tzinfo=UTC),
         observed=(inside, after),
         stage=doubled(LEDGER_STAGE),
+    )
+    assert lines == []
+
+
+def scaled(stage, fraction):
+    return {
+        **stage,
+        **{
+            name: int(stage[name] * fraction)
+            for name in ("tokens_in", "tokens_out", "tokens_cached")
+        },
+    }
+
+
+def test_a_ledger_short_by_a_tenth_across_the_cutover_is_a_discrepancy(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    # Priced at the dearest instant, the ledger's 90% passed for the 75% the
+    # gateway measured at its own rates. Both sides at the start: 90% < 100%.
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=LAST_2026,
+        observed=(LAST_2026, FIRST_2027),
+        stage=scaled(doubled(LEDGER_STAGE), 0.9),
+    )
+    [line] = lines
+    # The compared figures are at the start's rate; the billed total, a third
+    # field, is the gateway's own: one request at each rate.
+    message = line.getMessage()
+    billed = float(message.split("billed_credits=")[1].split()[0])
+    measured = float(message.split("measured_credits=")[1].split()[0])
+    assert billed == pytest.approx(1.5 * measured)
+
+
+def fallen(rows):
+    """The schedule's two rows with their rates swapped: the price halves at 2027."""
+    (first, low), (second, high) = rows
+    return ((first, high), (second, low))
+
+
+def test_a_ledger_short_by_a_tenth_after_a_price_fall_is_a_discrepancy(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    # Started before the fall, every request after it. Priced at the start, the
+    # ledger read the old, higher rate and hid the shortfall.
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    monkeypatch.setattr(
+        model_pricing,
+        "_PRICE_SCHEDULE",
+        {
+            key: fallen(rows) if key.endswith("gemini-3.7-flash") else rows
+            for key, rows in model_pricing._PRICE_SCHEDULE.items()
+        },
+    )
+    assert cost_at(LAST_2026) == pytest.approx(2 * cost_at(FIRST_2027))
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=LAST_2026,
+        observed=(FIRST_2027,),
+        stage=scaled(LEDGER_STAGE, 0.9),
+    )
+    assert len(lines) == 1
+
+
+ODD = {"prompt_tokens": 1_001, "completion_tokens": 101, "cached_prompt_tokens": 0}
+
+
+def test_requests_rounded_one_by_one_are_not_a_discrepancy_for_a_ledger_of_their_sum(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    # Each priced record rounds its input and output cost to six places. Three
+    # of these round up together by two millionths of a dollar; one sum per
+    # side, priced once, rounds the same numbers the same way.
+    instant = datetime(2026, 12, 31, 12, tzinfo=UTC)
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=instant,
+        observed=((instant, ODD),) * 3,
+        stage={
+            **LEDGER_STAGE,
+            "tokens_in": 3_003,
+            "tokens_out": 303,
+            "tokens_cached": 0,
+        },
+    )
+    assert lines == []
+
+
+def test_input_before_and_output_after_the_cutover_reported_honestly_is_not_a_discrepancy(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    # Weighting each instant by its share of tokens would price this ledger's
+    # output at the 2026 rate the gateway never used for it.
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=LAST_2026,
+        observed=(
+            (
+                LAST_2026,
+                {
+                    "prompt_tokens": 1_000_000,
+                    "completion_tokens": 0,
+                    "cached_prompt_tokens": 0,
+                },
+            ),
+            (
+                FIRST_2027,
+                {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 1_000_000,
+                    "cached_prompt_tokens": 0,
+                },
+            ),
+        ),
+        stage={
+            **LEDGER_STAGE,
+            "tokens_in": 1_000_000,
+            "tokens_out": 1_000_000,
+            "tokens_cached": 0,
+        },
+    )
+    assert lines == []
+
+
+def test_a_request_from_a_key_that_is_not_billable_is_not_measured(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=LAST_2026,
+        observed=(LAST_2026,),
+        stage=None,
+        billable=False,
+    )
+    assert lines == []
+
+
+def test_a_gateway_model_unpriced_at_the_start_raises_nothing(
+    bound, monkeypatch, django_capture_on_commit_callbacks, caplog
+):
+    # The request is priced when served; at the attempt's start its model has
+    # no price. The audit runs where nothing guards it, so it must not raise.
+    real = harness_usage._authoring_stage_record
+
+    def unpriced_at_start(item, at=None):
+        if at == LAST_2026:
+            raise HostedHarnessError("authoring_model_unpriced", "no price then")
+        return real(item, at=at)
+
+    monkeypatch.setattr(harness_usage, "_authoring_stage_record", unpriced_at_start)
+    lines = audited(
+        bound,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+        caplog,
+        started=LAST_2026,
+        observed=(FIRST_2027,),
+        stage=LEDGER_STAGE,
     )
     assert lines == []
