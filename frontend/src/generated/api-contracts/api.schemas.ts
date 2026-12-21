@@ -11409,6 +11409,7 @@ export interface SkillCreateApi {
   icon?: string;
   /** @minLength 1 */
   instructions: string;
+  /** @maxItems 40 */
   tool_names?: string[];
   example_trajectories?: SkillCreateApiExampleTrajectoriesItem[];
   /** @minItems 1 */
@@ -11472,6 +11473,7 @@ export interface SkillUpdateRequestApi {
   icon?: string;
   /** @minLength 1 */
   instructions?: string;
+  /** @maxItems 40 */
   tool_names?: string[];
   trigger_phrases?: string[];
   is_active?: boolean;

@@ -208175,7 +208175,8 @@
                         "type": "string",
                         "minLength": 1
                     },
-                    "default": []
+                    "default": [],
+                    "maxItems": 40
                 },
                 "example_trajectories": {
                     "type": "array",
@@ -208325,7 +208326,8 @@
                     "items": {
                         "type": "string",
                         "minLength": 1
-                    }
+                    },
+                    "maxItems": 40
                 },
                 "trigger_phrases": {
                     "type": "array",
